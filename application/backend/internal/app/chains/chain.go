@@ -135,7 +135,7 @@ func treasuryHalt(
 	if halt != nil {
 		halt.Network = network
 		halt.Reason = fmt.Errorf("from %s: %w; recreate the api with the seed and passphrase that derive the stored "+
-			"one; see https://devforth.github.io/fiatless/operate/install/launch-checklist#bind-treasuries", seed.settings(), halt.Reason)
+			"one; see https://fiatless.devforth.io/operate/install/launch-checklist#bind-treasuries", seed.settings(), halt.Reason)
 		logHalt(halt)
 	}
 	return halt, err

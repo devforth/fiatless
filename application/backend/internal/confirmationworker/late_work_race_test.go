@@ -213,7 +213,6 @@ func TestABurstQueuedOnStatisticsFromAOneTransactionNetworkReadsEachTransactionO
 	const burst = 10_000
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	mustExec(t, f.db, `ANALYZE`)
-	mustExec(t, f.db, `ALTER TABLE chain_transactions SET (autovacuum_enabled = false)`)
 	f.bulkTransactions(t, "b1", "detected", burst)
 	read := rowsRead(t, f.db, func(tx *gorm.DB) error {
 		return tx.Exec(`
@@ -221,10 +220,10 @@ func TestABurstQueuedOnStatisticsFromAOneTransactionNetworkReadsEachTransactionO
 			SELECT id, blockchain_id FROM chain_transactions WHERE blockchain_id = ? AND state = 'detected'`,
 			f.blockchainID).Error
 	}, "chain_transactions")
-	// The burst's own read, then one key check each.
-	if read > 3*burst {
+	// The burst's own read, then one key check each, an index entry and its row.
+	if read > 5*burst {
 		t.Fatalf("queueing %d transactions read %d transaction rows, want at most %d: each key check reads the "+
-			"network's whole history", burst, read, 3*burst)
+			"network's whole history", burst, read, 5*burst)
 	}
 	t.Logf("queueing %d transactions on statistics from one read %d transaction rows", burst, read)
 }
@@ -234,9 +233,6 @@ func TestABurstQueuedOnStatisticsFromAOneTransactionNetworkReadsEachTransactionO
 func queueBehindPending(t *testing.T, f lateLinkFixture, prefix string, pending, confirmed int) {
 	t.Helper()
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "late_work_transactions"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	mustExec(t, f.db, `DELETE FROM late_work_transactions WHERE blockchain_id = ?`, f.blockchainID)
 	f.bulkTransactions(t, "d"+prefix, "detected", pending)
 	f.bulkTransactions(t, "c"+prefix, "confirmed", confirmed)
@@ -294,13 +290,13 @@ func TestTheIdleTailReadsEachQueuedTransactionOnceOnStatisticsFromAOneTransactio
 			t.Fatalf("%q: the lock statement locked %d of the confirmed transactions, want a chunk of %d", plans,
 				locked, chunk)
 		}
-		// A window's queue rows and their transactions, then the chunk's a few times.
-		if bound := int64(3*lateWorkWindow + 6*chunk); most > bound {
+		// A window's queue rows and their transactions, then the chunk's a few times, each with its index entry.
+		if bound := int64(6*lateWorkWindow + 12*chunk); most > bound {
 			t.Fatalf("%q: a chunk behind %d pending transfers read %d queue and transaction rows, want at most %d: it "+
 				"walks the pending backlog, not a window", plans, pending, most, bound)
 		}
 		// Each window's queue rows twice and their transactions once over the walk.
-		if bound := int64(3*(pending+lateWorkWindow) + 6*chunk); total > bound {
+		if bound := int64(6*(pending+lateWorkWindow) + 12*chunk); total > bound {
 			t.Fatalf("%q: %d windows behind %d pending transfers read %d rows, want at most %d", plans, windows,
 				pending, total, bound)
 		}
@@ -389,9 +385,6 @@ func TestTheTrackedAddressPassReadsEachDebitOnceOnStatisticsFromAOneTransactionN
 	const debits = 2_000
 	f := seedConfirmedTransactionWithoutVisibility(t)
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	// Confirmed moves out of an address of ours, each one debit nobody posted.
 	f.bulkTransactions(t, "c3", "confirmed", debits)
 	mustExec(t, f.db, `
@@ -457,21 +450,18 @@ func (f lateLinkFixture) bulkTransactions(t *testing.T, prefix, state string, ro
 // this backend's earlier reads not yet flushed.
 func rowsRead(t *testing.T, db *gorm.DB, run func(tx *gorm.DB) error, relations ...string) int64 {
 	t.Helper()
-	const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		WHERE relname IN ?`
-	var baseline, read int64
+	var read int64
 	if err := db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(reads, relations).Row().Scan(&baseline); err != nil {
-			return err
-		}
+		baseline := testutil.RowsRead(t, tx, relations...)
 		if err := run(tx); err != nil {
 			return err
 		}
-		return tx.Raw(reads, relations).Row().Scan(&read)
+		read = testutil.RowsRead(t, tx, relations...) - baseline
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return read - baseline
+	return read
 }
 
 // A confirmed copy of the fixture's transaction, its event and both effects; returns it and its customer's effect.

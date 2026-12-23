@@ -166,10 +166,6 @@ func (f *fixture) dustHistory(t *testing.T, count int) {
 	t.Helper()
 	f.scanThrough(t, 20)
 	testutil.MustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects",
-		"unrequested_arrival_incidents", "unrequested_arrival_payments", "unrequested_arrival_dismissals"} {
-		testutil.MustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	testutil.MustExec(t, f.db, `
 		WITH paid AS (
 		    INSERT INTO chain_transactions (
@@ -204,14 +200,7 @@ func (f *fixture) dustHistory(t *testing.T, count int) {
 // Reads by this transaction so far: effects and events.
 func transactionReads(t *testing.T, tx *gorm.DB) (int64, int64) {
 	t.Helper()
-	var effects, events int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_effects'), 0),
-		       COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_events'), 0)
-		  FROM pg_stat_xact_user_tables`).Row().Scan(&effects, &events); err != nil {
-		t.Fatalf("count the transaction's reads: %v", err)
-	}
-	return effects, events
+	return testutil.RowsRead(t, tx, "chain_effects"), testutil.RowsRead(t, tx, "chain_events")
 }
 
 // From a connection's sixth follow on, the plan cache may give the follow its generic plan, made for arrays of any

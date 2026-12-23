@@ -81,9 +81,6 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	// Statistics of a young network, from before its history and the storm: every table here looks tiny.
 	mustSeed(t, db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects"} {
-		mustSeed(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	n.history(t, 2000)
 	n.sweepPolicy(t)
 	wallet := n.depositWallet(t)

@@ -50,19 +50,6 @@ func settledCopiesOf(t *testing.T, fixture preparationFixture, template uuid.UUI
 	})
 }
 
-// The intent, allocation and quarantine rows the transaction has read, by any scan.
-func sendReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname IN ('signed_transaction_intents', 'evm_nonce_allocations', 'lane_item_quarantine')`).
-		Row().Scan(&reads); err != nil {
-		t.Fatalf("count the transaction's intent, allocation and quarantine reads: %v", err)
-	}
-	return reads
-}
-
 // The claim probes each candidate's intents, allocations and quarantine case by key: on a live install's statistics,
 // behind more queued payouts than settled sends and cases, it read each table whole for each candidate.
 func TestTheEVMClaimProbesEachCandidatesSendsByKeyOnLiveStatistics(t *testing.T) {
@@ -86,6 +73,7 @@ func TestTheEVMClaimProbesEachCandidatesSendsByKeyOnLiveStatistics(t *testing.T)
 		blockchainID: fixture.blockchainID, atomic: new(big.Int).Exp(big.NewInt(10), big.NewInt(30), nil),
 		maximumFee: big.NewInt(feeCeilingWei),
 	}}
+	sends := []string{"signed_transaction_intents", "evm_nonce_allocations", "lane_item_quarantine"}
 	reads := func(queued int) int64 {
 		testutil.LiveStatistics(t, fixture.db)
 		var read int64
@@ -95,12 +83,12 @@ func TestTheEVMClaimProbesEachCandidatesSendsByKeyOnLiveStatistics(t *testing.T)
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := sendReads(t, tx)
+			before := testutil.RowsRead(t, tx, sends...)
 			if execution, err := store.claimFundable(context.Background(), "plan-probe", time.Minute, networks,
 				funded); err != nil || execution == nil {
 				t.Fatalf("the claim behind %d payouts the treasury funds = %v, want one", queued, err)
 			}
-			read = sendReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, sends...) - before
 			return errors.New("rolled back")
 		})
 		t.Logf("the claim behind %d payouts over %d settled sends and cases read %d of their rows", queued, settled, read)

@@ -52,7 +52,6 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 	}
 	// Statistics from before the blocks: the fixture analyzed, nothing since.
 	testutil.MustExec(t, db, `ANALYZE`)
-	testutil.MustExec(t, db, `ALTER TABLE chain_blocks SET (autovacuum_enabled = false)`)
 	// Every twentieth slot skipped, so no row; the newest 190 blocks made after the recovery's first 5 minutes.
 	for from := 1; from <= blocks; from += 250_000 {
 		testutil.MustExec(t, db, `

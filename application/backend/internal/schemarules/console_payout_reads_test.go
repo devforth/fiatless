@@ -284,10 +284,7 @@ func TestTheConsoleNamesTwoHundredThousandPayoutsWaitingForFundsInsideItsWaits(t
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleHeadroomScaleTreasury0001",
 		"TConsoleHeadroomScaleDeposit00001")
 	seed := f.withdrawalOf(t, "payout", "queued", 2*time.Hour, "")
-	for _, table := range []string{"withdrawals", "treasury_payout_headroom"} {
-		mustExec(t, f.db, `ANALYZE `+table)
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
+	mustExec(t, f.db, `ANALYZE withdrawals, treasury_payout_headroom`)
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy, status,

@@ -79,7 +79,7 @@ func ReverseGapCredit(
 	}
 	refuse := func(code, format string, args ...any) error {
 		return &DepositGapRefusal{Code: code, Message: fmt.Sprintf(format, args...) + "; nothing was reversed " +
-			"(https://devforth.github.io/fiatless/operate/alerts/deposits#ledgerabovechain)"}
+			"(https://fiatless.devforth.io/operate/alerts/deposits#ledgerabovechain)"}
 	}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var wallet, network, asset uuid.UUID

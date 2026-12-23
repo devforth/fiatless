@@ -885,8 +885,9 @@ func TestTheApprovalGuardProbesAnAddressByKeyOnAFewPayoutsStatistics(t *testing.
 	t.Parallel()
 	f := seedApprovalFixture(t)
 	testutil.MustExec(t, f.DB, `ANALYZE withdrawals`)
-	var scans int64
+	var read int64
 	if err := f.DB.Transaction(func(tx *gorm.DB) error {
+		before := testutil.RowsRead(t, tx, "withdrawals")
 		if err := tx.Exec(`
 			INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type, destination_address,
 			                         fee_policy, status, next_attempt_at, requested_by, external_id)
@@ -895,11 +896,13 @@ func TestTheApprovalGuardProbesAnAddressByKeyOnAFewPayoutsStatistics(t *testing.
 			  FROM generate_series(1, 500)`, f.payoutNetwork, f.asset, approvalDestination).Error; err != nil {
 			return err
 		}
-		return tx.Raw(`SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relname = 'withdrawals'`).Scan(&scans).Error
+		read = testutil.RowsRead(t, tx, "withdrawals") - before
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if scans != 0 {
-		t.Fatalf("an insert of 500 payouts read the payouts by %d sequential scans, want none", scans)
+	// No payout here makes the address known, and the index the probe reads holds only those that do.
+	if read != 0 {
+		t.Fatalf("an insert of 500 payouts read %d payouts, want none", read)
 	}
 }

@@ -144,9 +144,6 @@ func TestTheDeliveryLaneReadsAHandfulOfRowsBehindDust(t *testing.T) {
 	for _, statistics := range []string{"absent", "stale", "fresh"} {
 		t.Run(statistics, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			for _, table := range []string{"outbox_events", "webhook_deliveries", "webhook_endpoints"} {
-				mustSeed(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-			}
 			flood, honest := uuid.New(), uuid.New()
 			mustSeed(t, db, `INSERT INTO webhook_endpoints (id, url)
 				VALUES (?, 'https://merchant.example.com/flood'), (?, 'https://merchant.example.com/b')`,
@@ -191,21 +188,11 @@ func TestTheDeliveryLaneReadsAHandfulOfRowsBehindDust(t *testing.T) {
 					tx := runtime.Begin()
 					defer tx.Rollback()
 					mustSeed(t, tx, `SET LOCAL plan_cache_mode = `+plans)
-					count := func() (n int64) {
-						if err := tx.Raw(`
-							SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) + (
-							       SELECT COALESCE(sum(pg_stat_get_xact_tuples_returned(indexrelid)), 0)
-							         FROM pg_index WHERE indrelid = ?::regclass)
-							  FROM pg_stat_xact_user_tables WHERE relname = ?`, table, table).Scan(&n).Error; err != nil {
-							t.Fatal(err)
-						}
-						return n
-					}
-					before := count()
+					before := testutil.RowsRead(t, tx, table)
 					if err := step(tx); err != nil {
 						t.Fatal(err)
 					}
-					read = count() - before
+					read = testutil.RowsRead(t, tx, table) - before
 				})
 				t.Logf("%s plans: %d rows and entries of %s read", plans, read, table)
 				return read

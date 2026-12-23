@@ -20,25 +20,37 @@ const bip39WordList = "scripts/release/bip39-english.txt"
 // The word named an internal rollout; tests, code and docs name the launch networks or the release instead. Matched
 // inside longer words too (a corpus or helper named after it), and spelled in two halves so that this file does not say it.
 func TestNoTrackedFileNamesTheOldRollout(t *testing.T) {
-	grep := func(pathspec ...string) string {
-		args := []string{"-C", repositoryRoot, "grep", "-n", "-I", "-i", "-F", "pi" + "lot", "--"}
-		found, err := exec.Command("git", append(args, pathspec...)...).Output()
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			return ""
-		}
-		if err != nil {
-			t.Fatalf("git grep, which needs git and a checkout: %v", err)
-		}
-		return string(found)
-	}
+	word := "pi" + "lot"
 	// The search finds the word where it is, so an empty answer below is a real one.
-	if found := grep(bip39WordList); strings.Count(found, "\n") != 1 {
+	if found := trackedLines(t, word, bip39WordList); strings.Count(found, "\n") != 1 {
 		t.Fatalf("git grep finds %q in %s, want its one word", found, bip39WordList)
 	}
-	if found := grep(".", ":(exclude)"+bip39WordList); found != "" {
+	if found := trackedLines(t, word, ".", ":(exclude)"+bip39WordList); found != "" {
 		t.Errorf("tracked files say the word; name the launch networks or the release instead:\n%s", found)
 	}
+}
+
+// The docs site moved to its own host: nothing links the old one, plain or as a regular expression spells it. Spelled in
+// two halves too.
+func TestNoTrackedFileNamesTheOldDocsHost(t *testing.T) {
+	if found := trackedLines(t, "devforth"+`\\?\.github\\?\.io`, "."); found != "" {
+		t.Errorf("tracked files link the old docs host; the docs site is https://fiatless.devforth.io/:\n%s", found)
+	}
+}
+
+// Every tracked line under the paths that the extended regular expression matches, in any case.
+func trackedLines(t *testing.T, expression string, pathspec ...string) string {
+	t.Helper()
+	args := []string{"-C", repositoryRoot, "grep", "-n", "-I", "-i", "-E", expression, "--"}
+	found, err := exec.Command("git", append(args, pathspec...)...).Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return ""
+	}
+	if err != nil {
+		t.Fatalf("git grep, which needs git and a checkout: %v", err)
+	}
+	return string(found)
 }
 
 func TestOperatorDocsSpeakToOperators(t *testing.T) {

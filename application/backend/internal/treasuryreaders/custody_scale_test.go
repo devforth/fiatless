@@ -19,9 +19,6 @@ import (
 func (f *fixture) waitingDeposits(t *testing.T, count int) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "late_work_transactions"} {
-		testutil.MustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
@@ -129,11 +126,11 @@ func TestTheCustodyReadsPassOverTheDepositHistory(t *testing.T) {
 	read := func(name string, tables []string, run func(tx *gorm.DB) error) {
 		t.Helper()
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			before := historyReads(t, tx, tables)
+			before := testutil.RowsRead(t, tx, tables...)
 			if err := run(tx); err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if rows := historyReads(t, tx, tables) - before; rows > 1_000 {
+			if rows := testutil.RowsRead(t, tx, tables...) - before; rows > 1_000 {
 				t.Errorf("%s read %d rows of the 20,000 deposits' %v", name, rows, tables)
 			}
 			return nil
@@ -189,9 +186,6 @@ func TestTheTreasuryPageReadsEachDepositOnce(t *testing.T) {
 		       now(), now()
 		  FROM wallet_meta AS meta, generate_series(1, 10000) AS i WHERE meta.blockchain_id = ?`, f.networkID)
 	testutil.MustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects"} {
-		testutil.MustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	testutil.MustExec(t, f.db, `
 		WITH paid AS (
 		    INSERT INTO chain_transactions (
@@ -227,7 +221,7 @@ func TestTheTreasuryPageReadsEachDepositOnce(t *testing.T) {
 	defer cancel()
 	var deposits string
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		before := historyReads(t, tx, []string{"wallets", "chain_events"})
+		before := testutil.RowsRead(t, tx, "wallets", "chain_events")
 		networks, err := treasurycustody.Overview(ctx, tx, nil)
 		if err != nil {
 			return err
@@ -239,7 +233,7 @@ func TestTheTreasuryPageReadsEachDepositOnce(t *testing.T) {
 				}
 			}
 		}
-		rows := historyReads(t, tx, []string{"wallets", "chain_events"}) - before
+		rows := testutil.RowsRead(t, tx, "wallets", "chain_events") - before
 		t.Logf("the page read %d rows of our 10,002 addresses and the 20,000 deposits' events", rows)
 		if rows > 100_000 {
 			t.Errorf("the page read %d rows of our addresses and the deposits' events, want each about once", rows)
@@ -303,11 +297,11 @@ func TestAReadingAsksOurAddressesAboutEachMovementByKey(t *testing.T) {
 
 	reading.Position, reading.BlockHash = 100, tronFamily.hash(100)
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		before := historyReads(t, tx, []string{"wallets"})
+		before := testutil.RowsRead(t, tx, "wallets")
 		if err := Record(context.Background(), tx, reading); err != nil {
 			return err
 		}
-		if rows := historyReads(t, tx, []string{"wallets"}) - before; rows > 2_000 {
+		if rows := testutil.RowsRead(t, tx, "wallets") - before; rows > 2_000 {
 			t.Errorf("the reading read %d rows of our 10,001 addresses about 2,000 movements", rows)
 		}
 		return nil
@@ -315,19 +309,6 @@ func TestAReadingAsksOurAddressesAboutEachMovementByKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.requireCustody(t, f.native, 90, tronFamily.hash(90), "5")
-}
-
-// The rows the transaction has read of tables so far, plus the backend's earlier reads not yet flushed to the shared
-// stats: count from a baseline taken in the same transaction.
-func historyReads(t *testing.T, tx *gorm.DB, tables []string) int64 {
-	t.Helper()
-	var rows int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname IN ?`, tables).Row().Scan(&rows); err != nil {
-		t.Fatalf("count the transaction's reads: %v", err)
-	}
-	return rows
 }
 
 func custodyEvaluation(t *testing.T, f *fixture) string {

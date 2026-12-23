@@ -503,9 +503,6 @@ func TestTheUnreadableCheckRefusesATrackedAddressItCannotRead(t *testing.T) {
 // match, against a deployment with many addresses and statistics that never saw them.
 func TestTheUnreadableCheckReadsAnAttackerSizedTransaction(t *testing.T) {
 	db := testutilDB(t)
-	for _, table := range []string{"wallets", "wallet_meta"} {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	const tracked, logs, internals, operations = 100_000, 40_000, 40_000, 40_000
 	addresses := make([]string, tracked)
 	for index := range addresses {

@@ -14,18 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The withdrawal_reservations rows the transaction has read, by any scan.
-func holdReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'withdrawal_reservations'`).Row().Scan(&reads); err != nil {
-		t.Fatalf("count the transaction's hold reads: %v", err)
-	}
-	return reads
-}
-
 // count payouts like template due now; or, given held, sent and not yet settled, each holding held as its principal
 // and its fee. Written with the guards off.
 func copiesOf(t *testing.T, db *gorm.DB, template uuid.UUID, count int, held string) {
@@ -87,12 +75,12 @@ func TestTheEVMGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.claimFundable(context.Background(), "reads-probe", time.Minute, networks,
 				reading); !errors.Is(err, ErrNoWithdrawal) {
 				t.Fatalf("the claim behind %d payouts the treasury cannot fund = %v, want none", queued, err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			return errors.New("rolled back")
 		})
 		t.Logf("the claim behind %d payouts read %d holds", queued, read)
@@ -139,13 +127,13 @@ func TestTheEVMSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			due, err := store.dueSweeps(context.Background(), []uuid.UUID{f.blockchainID}, testReorgDepth)
 			if err != nil || len(due) != 0 {
 				t.Fatalf("behind %d sweeps the ledger cannot hold the fee of, %d due (%v), want none", queued,
 					len(due), err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			return errors.New("rolled back")
 		})
 		t.Logf("the due read behind %d sweeps read %d holds", queued, read)
@@ -208,10 +196,7 @@ func TestTheEVMHeadroomRecordStaysInsideASecondBehindTwoHundredThousandPayouts(t
 	fixture := seedPreparationFixture(t)
 	template := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1000")
-	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
-		testutil.MustExec(t, fixture.db, `ANALYZE `+table)
-		testutil.MustExec(t, fixture.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
+	testutil.MustExec(t, fixture.db, `ANALYZE withdrawals, withdrawal_reservations`)
 	copiesOf(t, fixture.db, template, holders, "0.000001")
 	copiesOf(t, fixture.db, template, queued-1, "")
 	reading := treasuryReading{fixture.nativeAssetID: treasuryBalance{
@@ -247,10 +232,7 @@ func TestAnIdleEVMSweepCycleBehindTwoHundredThousandSweepsAndFourThousandHoldsSt
 	f := seedSweepFixture(t)
 	// The fixture funds five ether: no ceiling of six is held.
 	template := f.sweep(t, f.db, f.source(t, 70), f.nativeAssetID, "1", ether("6").String(), nil)
-	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
-		testutil.MustExec(t, f.db, `ANALYZE `+table)
-		testutil.MustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
+	testutil.MustExec(t, f.db, `ANALYZE withdrawals, withdrawal_reservations`)
 	sweepsLike(t, f.db, template, queued-1)
 	copiesOf(t, f.db, createPreparationWithdrawal(t, f.preparationFixture, f.nativeAssetID, "1.0"), holders,
 		"0.000001")

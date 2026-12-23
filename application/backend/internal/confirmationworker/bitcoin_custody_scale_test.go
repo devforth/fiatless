@@ -14,9 +14,6 @@ import (
 func (f *treasuryFixture) dustTransactions(t *testing.T, count int) {
 	t.Helper()
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "ledger_postings"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
@@ -123,8 +120,9 @@ func TestAnEffectsForeignKeyReadsItsEventByKey(t *testing.T) {
 			  FROM generate_series(1, ?) AS i`, f.blockchainID, f.assetID, f.network.treasury, effects)
 		_, after := effectAndEventReads(t, tx)
 		t.Logf("%d effects' foreign keys read %d of the network's %d events", effects, after-before, events+1)
-		// The foreign key and the custody totals', wallet movements' and pending verdicts' triggers once each.
-		if after-before > 4*effects {
+		// The foreign key and the custody totals', wallet movements' and pending verdicts' triggers once each: an index
+		// entry and its row.
+		if after-before > 8*effects {
 			t.Errorf("%d effects' foreign keys read %d of the network's %d events, want one per reader", effects,
 				after-before, events+1)
 		}

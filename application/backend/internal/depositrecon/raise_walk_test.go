@@ -93,9 +93,9 @@ func TestARaisePassCutByItsCycleResumesWhereItStopped(t *testing.T) {
 			t.Fatalf("read a chunk's drifted shares: %v", err)
 		}
 	})
-	// Each payment's two effects and one event, read again by the own-spend test.
-	if effects > 5*raiseWalkChunk || events > 4*raiseWalkChunk {
-		t.Errorf("a chunk of %d payments read %d effects and %d events at %d earlier arrivals, want at most 5 and 4 a payment",
+	// Each payment's two effects and one event, read again by the own-spend test, each with its index entry.
+	if effects > 10*raiseWalkChunk || events > 8*raiseWalkChunk {
+		t.Errorf("a chunk of %d payments read %d effects and %d events at %d earlier arrivals, want at most 10 and 8 a payment",
 			raiseWalkChunk, effects, events, earlier)
 	}
 }

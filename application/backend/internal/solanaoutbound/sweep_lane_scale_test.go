@@ -13,10 +13,6 @@ const scaleSweeps = 10_000
 // count deposit wallets, each with a queued native sweep to the treasury; no statistics are gathered.
 func (s *sweepFixture) manyQueuedSweeps(t *testing.T, count int) {
 	t.Helper()
-	// Unanalyzed until the cleanup's ANALYZE: autovacuum's next visit would rescue a plan only statistics rescue.
-	for _, table := range []string{"wallets", "deposit_wallets", "withdrawals"} {
-		mustExec(t, s.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	mustExec(t, s.db, `
 		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
 		SELECT md5(? || ':wallet:' || n)::uuid, 'Scale' || lpad(n::text, 39, 'z'), meta.id, n + 1000, 'm/' || n, now(),
@@ -101,8 +97,6 @@ func TestAnIdleSolanaSweepCycleBehindTwoHundredThousandSweepsAndFourThousandHold
 	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
 		mustExec(t, s.db, `ANALYZE `+table)
 	}
-	// manyQueuedSweeps turns it off on withdrawals.
-	mustExec(t, s.db, `ALTER TABLE withdrawal_reservations SET (autovacuum_enabled = false)`)
 	s.manyQueuedSweeps(t, queued)
 	s.copies(t, s.seedWithdrawal(t, s.nativeAssetID, destinationPubkey), holders, "0.000001")
 	s.node.treasury.Lamports = treasuryRentExemptLamports + sweepFee - 1

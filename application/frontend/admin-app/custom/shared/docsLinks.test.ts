@@ -37,10 +37,11 @@ test("a docs address in a sentence becomes a link on the console's docs base, it
 test("an address that is not a page of the default docs site stays text", () => {
   for (const address of [
     "https://example.com/fiatless/operate/alerts",
-    "http://devforth.github.io/fiatless/operate/alerts",
-    "https://devforth.github.io/fiatlessx/operate",
-    "https://devforth.github.io/fiatless.example.com/operate",
-    "https://devforth.github.io/other/operate",
+    "http://fiatless.devforth.io/operate/alerts",
+    "https://fiatless.devforth.iox/operate",
+    "https://fiatless.devforth.io.example.com/operate",
+    "https://other.devforth.io/operate",
+    `${DEFAULT_DOCS_URL}:8443/operate`,
     `${DEFAULT_DOCS_URL}/operate/alerts:8080`,
     `${DEFAULT_DOCS_URL}/operate?next=https://example.com`,
   ]) {
@@ -65,7 +66,7 @@ test("a reason that looks like markup stays text, and only its docs address link
 test("no text, an external_id that looks like an address included, makes a link off the docs base", () => {
   const climbs = [`${DEFAULT_DOCS_URL}/../x`, `${DEFAULT_DOCS_URL}/operate/../../x`, `${DEFAULT_DOCS_URL}/%2e%2e/x`];
   const foreign = [
-    "https://devforth.github.io.evil.example/",
+    "https://fiatless.devforth.io.evil.example/",
     "javascript:alert(document.domain)",
     `${DEFAULT_DOCS_URL}@evil.example/x`,
     `${DEFAULT_DOCS_URL}/x:@evil.example`,

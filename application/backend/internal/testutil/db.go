@@ -292,6 +292,16 @@ func (s *sharedState) prepare(adminDB string) error {
 	if err := applyMigrations(templateDB, s.dsnFor(s.template, PostgresSchemaOwner, testRolePassword)); err != nil {
 		return fmt.Errorf("migrate template db: %w", err)
 	}
+	// Only a test analyzes its database: autovacuum comes by within a minute, so on a slow host "statistics from before
+	// the rows" would be fresh ones.
+	if err := templateDB.Exec(`
+		DO $$ DECLARE owned regclass; BEGIN
+			FOR owned IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP
+				EXECUTE format('ALTER TABLE %s SET (autovacuum_enabled = false)', owned);
+			END LOOP;
+		END $$`).Error; err != nil {
+		return fmt.Errorf("turn autovacuum off in the template: %w", err)
+	}
 	// The shipped Auto holds every payout of a database with no USD rates: a test of the approval sets its own mode.
 	if err := templateDB.Exec(`UPDATE payout_approval_settings SET mode = 'off'`).Error; err != nil {
 		return fmt.Errorf("turn payout approval off in the template: %w", err)

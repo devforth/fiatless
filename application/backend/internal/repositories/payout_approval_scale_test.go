@@ -37,14 +37,14 @@ const clearApprovalStatistics = `
 // A create's approval over 200,000 payouts to 10,000 addresses, 20,000 of them in the last 24 hours, half the
 // addresses approved before: the api's count and the database's answer it again at the insert, so each create counts
 // the window twice and probes its address twice. On each statistics state a create to a new address waits past the
-// budget and one to a known address goes, each inside its budget, and on fresh statistics no count reads the table.
+// budget and one to a known address goes, each inside its budget, and on fresh statistics the counts read only the
+// last day's.
 func TestTheApprovalCountsAtScaleInsideItsBudget(t *testing.T) {
 	testutil.Budget(t)
 	const payouts, recent, addresses = 200000, 20000, 10000
 	f := seedApprovalFixture(t)
-	// Statistics from before the payouts, kept there: autovacuum is off for the table the counts read.
+	// Statistics from before the payouts.
 	testutil.MustExec(t, f.DB, `ANALYZE withdrawals`)
-	testutil.MustExec(t, f.DB, `ALTER TABLE withdrawals SET (autovacuum_enabled = false)`)
 	testutil.WithTriggersDisabled(t, f.DB, "withdrawals", func(tx *gorm.DB) {
 		// Every other address approved once; a third of the last day's payouts to an address new to the install.
 		testutil.MustExec(t, tx, `
@@ -87,25 +87,21 @@ func TestTheApprovalCountsAtScaleInsideItsBudget(t *testing.T) {
 		if state.analyze != "" {
 			testutil.MustExec(t, f.DB, `ANALYZE `+state.analyze)
 		}
-		// The two counts in one transaction, by the runtime's role: how they read the table.
-		var scans struct {
-			SeqScans  int64 `gorm:"column:seq_scan"`
-			IdxFetch  int64 `gorm:"column:idx_tup_fetch"`
-			SeqTuples int64 `gorm:"column:seq_tup_read"`
-		}
+		// The two counts in one transaction, by the runtime's role: how much of the table they read.
+		var read int64
 		var counted time.Duration
 		testutil.WithPostgresRole(t, f.DB, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 			if err := runtime.Transaction(func(tx *gorm.DB) error {
-				started := time.Now()
-				defer func() { counted = time.Since(started) }()
+				before, started := testutil.RowsRead(t, tx, "withdrawals"), time.Now()
 				var held struct{ Known bool }
 				if err := tx.Raw(`SELECT public.payout_destination_known(?, ?, NULL) AS known
 				                    FROM public.payout_limit_window(?)`, f.payoutNetwork, fresh, fresh).
 					Scan(&held).Error; err != nil {
 					return err
 				}
-				return tx.Raw(`SELECT seq_scan, idx_tup_fetch, seq_tup_read FROM pg_stat_xact_user_tables
-				                WHERE relname = 'withdrawals'`).Scan(&scans).Error
+				counted = time.Since(started)
+				read = testutil.RowsRead(t, tx, "withdrawals") - before
+				return nil
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -130,10 +126,9 @@ func TestTheApprovalCountsAtScaleInsideItsBudget(t *testing.T) {
 		}
 		newStatus, newTook := pay("0x" + fmtAddress(addresses+100+n))
 		knownStatus, knownTook := pay(known)
-		t.Logf("%s: the counts took %s (%d sequential scans of the payouts, %d rows read by them, %d by index); "+
-			"a create to a new address %s (%s), to a known one %s (%s)", state.label, counted.Round(time.Millisecond),
-			scans.SeqScans, scans.SeqTuples, scans.IdxFetch, newTook.Round(time.Millisecond), newStatus,
-			knownTook.Round(time.Millisecond), knownStatus)
+		t.Logf("%s: the counts took %s, reading %d payouts and index entries; a create to a new address %s (%s), to a "+
+			"known one %s (%s)", state.label, counted.Round(time.Millisecond), read, newTook.Round(time.Millisecond),
+			newStatus, knownTook.Round(time.Millisecond), knownStatus)
 		switch {
 		case newStatus != "needs_approval" || knownStatus != "queued":
 			t.Errorf("%s: a new address's create is %s and a known one's %s, want needs_approval and queued",
@@ -141,8 +136,9 @@ func TestTheApprovalCountsAtScaleInsideItsBudget(t *testing.T) {
 		case counted > 2*time.Second || newTook > 3*time.Second || knownTook > 3*time.Second:
 			t.Errorf("%s: past the budget: the counts took %s, the creates %s and %s", state.label, counted,
 				newTook, knownTook)
-		case state.label == "fresh statistics" && scans.SeqScans > 0:
-			t.Errorf("%s: the counts read the payouts by a sequential scan (%d rows)", state.label, scans.SeqTuples)
+		case state.label == "fresh statistics" && read > 3*recent:
+			t.Errorf("%s: the counts read %d payouts and index entries, want the last day's %d and their entries",
+				state.label, read, recent)
 		}
 	}
 }

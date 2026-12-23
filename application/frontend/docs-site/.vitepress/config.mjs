@@ -22,7 +22,7 @@ import { markSvg, shikiThemes } from './tokens.mjs'
 const inputs = loadInputs()
 const openapi = mergedSpec(inputs.spec, inputs.catalog)
 const assets = join(siteRoot, '../admin-app/custom/assets')
-// GitHub Pages serves the site under /fiatless/ (.github/workflows/docs.yml).
+// GitHub Pages serves the site at the root of its own host (.github/workflows/docs.yml).
 const base = process.env.DOCS_BASE || '/'
 
 export const REPO_URL = 'https://github.com/devforth/fiatless'

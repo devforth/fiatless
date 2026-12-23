@@ -72,11 +72,11 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 	// hashed every wallet of the install once per payment.
 	small := f.transfer(t, f.walletAddress, "1", airdropStranger)
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		before := tableReads(t, tx, "wallets")
+		before := testutil.RowsRead(t, tx, "wallets")
 		if err := tx.Exec(sqlfrag.JudgeOwnSpends("payment.id = ?"), small.transactionID).Error; err != nil {
 			return err
 		}
-		if read := tableReads(t, tx, "wallets") - before; read > 10 {
+		if read := testutil.RowsRead(t, tx, "wallets") - before; read > 10 {
 			t.Fatalf("judging a one-transfer payment read %d wallets, want a few", read)
 		}
 		return nil
@@ -138,11 +138,6 @@ func seedAirdrops(t *testing.T, customers, airdrops, pendingAirdrops, history in
 		 WHERE deposit.external_id LIKE 'many-%'`, f.assetID)
 	// Statistics from before the airdrops: the customers analyzed, nothing written since.
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"wallets", "deposit_wallets", "deposit_wallet_requested_assets", "chain_effects",
-		"chain_events", "chain_transactions", "own_spend_verdicts", "ledger_chain_transaction_roles", "wallet_movements",
-		"wallet_activity", "pending_own_spend_verdicts"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	var payment, pending uuid.UUID
 	for index := range airdrops + pendingAirdrops {
 		settled := index < airdrops
@@ -399,7 +394,7 @@ func listsInsideTheirWaits(
 		}
 	}()
 	for _, read := range reads {
-		var effects, movements int64
+		var effects, movements, entries int64
 		var took time.Duration
 		started := time.Now()
 		count := 0
@@ -418,7 +413,8 @@ func listsInsideTheirWaits(
 			if wide := wholeAssetReads(t, plan); wide != "" {
 				t.Errorf("%s: %s reads the asset's effects %s, its whole history:\n%s", label, read.name, wide, plan)
 			}
-			before, movementsBefore := effectReads(t, tx), tableReads(t, tx, "wallet_movements")
+			before, movementsBefore := testutil.RowsRead(t, tx, "chain_effects"), tableReads(t, tx, "wallet_movements")
+			entriesBefore := testutil.RowsRead(t, tx, "wallet_movements")
 			rows, err := tx.Raw(read.sql, read.args...).Rows()
 			if err != nil {
 				return err
@@ -429,12 +425,14 @@ func listsInsideTheirWaits(
 			if err := rows.Close(); err != nil {
 				return err
 			}
-			effects, movements = effectReads(t, tx)-before, tableReads(t, tx, "wallet_movements")-movementsBefore
+			effects = testutil.RowsRead(t, tx, "chain_effects") - before
+			entries = testutil.RowsRead(t, tx, "wallet_movements") - entriesBefore
+			movements = tableReads(t, tx, "wallet_movements") - movementsBefore
 			return nil
 		})
 		took = time.Since(started)
-		t.Logf("%s: %s took %s, %d rows, reading %d effects and %d movements", label, read.name,
-			took.Round(time.Millisecond), count, effects, movements)
+		t.Logf("%s: %s took %s, %d rows, reading %d effects and %d movements (%d with their index entries)", label,
+			read.name, took.Round(time.Millisecond), count, effects, movements, entries)
 		switch {
 		case err != nil:
 			t.Errorf("%s: %s: %v", label, read.name, err)
@@ -443,6 +441,10 @@ func listsInsideTheirWaits(
 		case bounds[read.name] != [2]int64{} && (effects > bounds[read.name][0] || movements > bounds[read.name][1]):
 			t.Errorf("%s: %s read %d effects and %d movements, past the %d and %d its key names", label, read.name,
 				effects, movements, bounds[read.name][0], bounds[read.name][1])
+		// On older statistics the planner may AND a key's entries with the network's every entry.
+		case bounds[read.name] != [2]int64{} && label == "fresh statistics" && entries > 4*bounds[read.name][1]:
+			t.Errorf("%s: %s read %d movements and index entries, past four for each of the %d its key names", label,
+				read.name, entries, bounds[read.name][1])
 		case strings.Contains(read.sql, "customer_payments") && effects != 0:
 			t.Errorf("%s: %s read %d effects, want none: every payment's verdict is kept", label, read.name, effects)
 		case byKey[read.name] && took > time.Second:
@@ -478,7 +480,7 @@ func listsInsideTheirWaits(
 		{"a customer's", repositories.TransactionListQuery{WalletID: &deposit, Limit: page + 1}},
 		{"the asset's", repositories.TransactionListQuery{NetworkID: &network, AssetID: &f.assetID, Limit: page + 1}},
 	} {
-		listed, slowest, widest, eventsRead := 0, time.Duration(0), int64(0), int64(0)
+		listed, slowest, widest, eventsRead, entries := 0, time.Duration(0), int64(0), int64(0), int64(0)
 		for query := list.query; ; {
 			var records []repositories.ExternalTransactionRecord
 			started := time.Now()
@@ -489,11 +491,13 @@ func listsInsideTheirWaits(
 				if err != nil {
 					return err
 				}
-				before, eventsBefore := effectReads(t, tx), tableReads(t, tx, "chain_events")
+				before, eventsBefore := tableReads(t, tx, "chain_effects"), tableReads(t, tx, "chain_events")
+				entriesBefore := testutil.RowsRead(t, tx, "chain_effects", "chain_events")
 				if records, err = store.ListTransactions(ctx, query); err != nil {
 					return err
 				}
-				widest = max(widest, effectReads(t, tx)-before)
+				entries = max(entries, testutil.RowsRead(t, tx, "chain_effects", "chain_events")-entriesBefore)
+				widest = max(widest, tableReads(t, tx, "chain_effects")-before)
 				eventsRead = max(eventsRead, tableReads(t, tx, "chain_events")-eventsBefore)
 				return nil
 			})
@@ -511,7 +515,8 @@ func listsInsideTheirWaits(
 			query.Cursor = &repositories.PageCursor{CreatedAt: records[page-1].CreatedAt, ID: records[page-1].ID}
 		}
 		t.Logf("%s: the merchant API listed %s %d transactions, the slowest page in %s, the widest reading %d effects "+
-			"and %d events", label, list.name, listed, slowest.Round(time.Millisecond), widest, eventsRead)
+			"and %d events (%d with their index entries)", label, list.name, listed, slowest.Round(time.Millisecond),
+			widest, eventsRead, entries)
 		if listed != transactions {
 			t.Errorf("%s: the merchant API listed %s %d transactions, want %d", label, list.name, listed, transactions)
 		}
@@ -519,6 +524,12 @@ func listsInsideTheirWaits(
 		if effects, events := 3*(page+1)*2*airdrop, 3*(page+1)*airdrop; widest > effects || eventsRead > events {
 			t.Errorf("%s: a page of %s transactions read %d effects and %d events, past the %d and %d of its own "+
 				"transfers", label, list.name, widest, eventsRead, effects, events)
+		}
+		// Each row with its index entry, on fresh statistics two more entries by index alone, and for the asset's list
+		// each transaction's event entries once (4,120,408); the asset's history by an index alone adds 1,000,000.
+		if most := (7*3*(page+1) + int64(transactions)) * airdrop; entries > most {
+			t.Errorf("%s: a page of %s transactions read %d effects, events and index entries, past the %d of its own "+
+				"transfers", label, list.name, entries, most)
 		}
 	}
 }
@@ -550,13 +561,7 @@ func wholeAssetReads(t *testing.T, plan string) string {
 	return found
 }
 
-// What the transaction has read of chain_effects so far.
-func effectReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	return tableReads(t, tx, "chain_effects")
-}
-
-// What the transaction has read of the table so far.
+// The table's rows alone the transaction has read so far: testutil.RowsRead counts the index entries beside them.
 func tableReads(t *testing.T, tx *gorm.DB, table string) int64 {
 	t.Helper()
 	var reads int64

@@ -62,7 +62,7 @@ test("the console spells the default docs site once, here", () => {
     for (const name of readdirSync(dir, { recursive: true, encoding: "utf8" })) {
       // A build's own copies (.adminforth) are not sources.
       if (!/\.(ts|vue)$/.test(name) || /\.(test|e2e)\.ts$/.test(name) || /(^|\/)\./.test(name)) continue;
-      if (readFileSync(new URL(name, dir), "utf8").includes("devforth.github.io")) spelled.push(`${root}/${name}`);
+      if (readFileSync(new URL(name, dir), "utf8").includes("fiatless.devforth.io")) spelled.push(`${root}/${name}`);
     }
   }
   assert.deepEqual(spelled, ["../../custom/shared/runbooks.ts"]);

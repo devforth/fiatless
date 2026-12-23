@@ -80,10 +80,6 @@ func (f *paymentFixture) bulkPayments(t *testing.T, state, prefix string, count 
 func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveThousandPending(t *testing.T) {
 	testutil.Budget(t)
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TVerdictScaleTreasury000000000001", "TVerdictScaleDeposit00000000000001")
-	// Autovacuum would analyze the block before the first state reads it.
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "pending_own_spend_verdicts"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	f.bulkPayments(t, "confirmed", "settled:", 100000)
 	// As each confirmation stores them.
 	mustExec(t, f.db, sqlfrag.JudgeOwnSpends("payment.tx_hash LIKE 'settled:%'"))
@@ -173,22 +169,22 @@ func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveTho
 			t.Fatal(err)
 		}
 		if err := console.Transaction(func(tx *gorm.DB) error {
-			before := effectReads(t, tx)
+			before := testutil.RowsRead(t, tx, "chain_effects")
 			var page []string
 			if err := tx.Raw(`SELECT id FROM customer_payments WHERE deposit_wallet_id = ? AND blockchain_id IN (?)
 			                   ORDER BY event_time desc LIMIT 20 OFFSET 0`, f.depositID, f.blockchainID).
 				Scan(&page).Error; err != nil {
 				return err
 			}
-			listedEffects = effectReads(t, tx) - before
+			listedEffects = testutil.RowsRead(t, tx, "chain_effects") - before
 			return nil
 		}); err != nil {
 			t.Fatalf("%s: a customer's payments page: %v", state.label, err)
 		}
 		t.Logf("%s: a customer's payments page read %d effects, %d of them on pending payments with none kept",
 			state.label, listedEffects, unkept)
-		if listedEffects > 4*unkept+10 {
-			t.Errorf("%s: a customer's payments page read %d effects, past four for each of the %d on pending payments "+
+		if listedEffects > 8*unkept+10 {
+			t.Errorf("%s: a customer's payments page read %d effects, past eight for each of the %d on pending payments "+
 				"with none kept", state.label, listedEffects, unkept)
 		}
 		// One session a state, as the runtime: its plans are made on these statistics.
@@ -202,16 +198,16 @@ func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveTho
 			t.Fatal(err)
 		}
 		pool.SetMaxOpenConns(1)
-		// Each table at most so many reads per transaction named: one reader of each, the triggers before these
-		// beside the forgets and the keep; never the 75,000 pending, nor the asset's every effect.
-		perNamed := map[string]int64{"chain_transactions": 3, "chain_events": 6, "chain_effects": 6,
-			"pending_own_spend_verdicts": 3}
+		// Each table at most so many rows and index entries per transaction named: one reader of each, the triggers before
+		// these beside the forgets and the keep; never the 75,000 pending, nor the asset's every effect.
+		perNamed := map[string]int64{"chain_transactions": 6, "chain_events": 12, "chain_effects": 12,
+			"pending_own_spend_verdicts": 8}
 		measure := func(name string, named int64, statement string, args ...any) {
 			read := map[string]int64{}
 			var took time.Duration
 			if err := runtime.Transaction(func(tx *gorm.DB) error {
 				for table := range perNamed {
-					read[table] = -tableReads(t, tx, table)
+					read[table] = -testutil.RowsRead(t, tx, table)
 				}
 				started := time.Now()
 				if err := tx.Exec(statement, args...).Error; err != nil {
@@ -219,7 +215,7 @@ func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveTho
 				}
 				took = time.Since(started)
 				for table := range perNamed {
-					read[table] += tableReads(t, tx, table)
+					read[table] += testutil.RowsRead(t, tx, table)
 				}
 				return nil
 			}); err != nil {
@@ -232,7 +228,8 @@ func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveTho
 						read[table], table, most, named)
 				}
 			}
-			// An index read whole fetches no table row, so the counts miss it; its time does not.
+			// An index searched whole by a column it does not lead with returns few entries, so the counts miss it; its
+			// time does not.
 			if took > 30*time.Second {
 				t.Errorf("%s: %s took %s, past 30 s", state.label, name, took.Round(time.Millisecond))
 			}
@@ -279,7 +276,8 @@ func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveTho
 			var effectsRead, keptRead int64
 			listed := 0
 			if err := console.Transaction(func(tx *gorm.DB) error {
-				effectsBefore, keptBefore := effectReads(t, tx), tableReads(t, tx, "pending_own_spend_verdicts")
+				effectsBefore := testutil.RowsRead(t, tx, "chain_effects")
+				keptBefore := testutil.RowsRead(t, tx, "pending_own_spend_verdicts")
 				rows, err := tx.Raw(`SELECT id FROM customer_payments WHERE id = ? AND blockchain_id IN (?)
 				                      AND chain_asset_id = ? AND chain_transaction_id = ? LIMIT 1 OFFSET 0`,
 					f.depositWalletID.String()+":"+f.assetID.String()+":"+read.payment.String(), f.blockchainID,
@@ -293,8 +291,8 @@ func TestEachVerdictStatementReadsOnlyTheTransactionsItNamesBesideSeventyFiveTho
 				if err := rows.Close(); err != nil {
 					return err
 				}
-				effectsRead = effectReads(t, tx) - effectsBefore
-				keptRead = tableReads(t, tx, "pending_own_spend_verdicts") - keptBefore
+				effectsRead = testutil.RowsRead(t, tx, "chain_effects") - effectsBefore
+				keptRead = testutil.RowsRead(t, tx, "pending_own_spend_verdicts") - keptBefore
 				return nil
 			}); err != nil {
 				t.Fatalf("%s: %s: %v", state.label, read.name, err)

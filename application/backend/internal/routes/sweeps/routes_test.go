@@ -563,15 +563,6 @@ func TestTheSweepListAndTheLastSweepReadByIndexPastFailedMoves(t *testing.T) {
 	})
 	testutil.MustExec(t, db, `ANALYZE withdrawals`)
 
-	reads := func(tx *gorm.DB) int64 {
-		var count int64
-		if err := tx.Raw(`
-			SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-			 WHERE relname = 'withdrawals'`).Row().Scan(&count); err != nil {
-			t.Fatalf("count the reads: %v", err)
-		}
-		return count
-	}
 	for _, read := range []struct {
 		name, path string
 		most       int64
@@ -580,12 +571,12 @@ func TestTheSweepListAndTheLastSweepReadByIndexPastFailedMoves(t *testing.T) {
 		{"the last sweep", "/api/v1/sweeps/assets?network_id=" + n.id.String(), 10},
 	} {
 		if err := db.Transaction(func(tx *gorm.DB) error {
-			before := reads(tx)
+			before := testutil.RowsRead(t, tx, "withdrawals")
 			status, body := serve(t, sweeps.NewHandler(tx, nil, nil), http.MethodGet, read.path, "")
 			if status != http.StatusOK {
 				t.Fatalf("%s: %d %v", read.name, status, body)
 			}
-			if got := reads(tx) - before; got > read.most {
+			if got := testutil.RowsRead(t, tx, "withdrawals") - before; got > read.most {
 				t.Errorf("%s read %d withdrawals under %d failed sweeps, want at most %d", read.name, got, failed,
 					read.most)
 			}

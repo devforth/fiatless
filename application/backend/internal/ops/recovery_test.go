@@ -1200,9 +1200,6 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 		  FROM made`, recoveryDestination, f.network, f.network)
 	// Statistics from before the dust: the fixture analyzed, nothing since.
 	testutil.MustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects"} {
-		testutil.MustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	block := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)

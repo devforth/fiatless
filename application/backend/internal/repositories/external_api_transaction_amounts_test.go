@@ -205,9 +205,6 @@ func TestExternalAPIReadsATransactionToTenThousandCustomersOnce(t *testing.T) {
 	policyID, policyVersion := seedAmountsConfirmationPolicy(t, db, fixture.BlockchainID)
 	first := seedActiveDepositWallet(t, db, fixture.BlockchainID, "0x1111111111111111111111111111111111111111")
 	testutil.MustExec(t, db, `ANALYZE`)
-	for _, table := range []string{"wallets", "deposit_wallets", "chain_events", "chain_effects", "chain_transactions"} {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	const customers = 10000
 	testutil.MustExec(t, db, `
 		WITH made AS (

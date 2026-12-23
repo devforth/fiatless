@@ -25,9 +25,6 @@ func TestTheTreasuryPageFindsWhatMovedAboveItsReadingByIndex(t *testing.T) {
 		       now(), now()
 		  FROM wallet_meta AS meta, generate_series(1, 10000) AS i WHERE meta.blockchain_id = ?`, n.network)
 	testutil.MustExec(t, db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "wallets"} {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,

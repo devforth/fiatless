@@ -418,18 +418,15 @@ func TestCanonicalSendSolvencyReadsThePostedTotalNotThePostings(t *testing.T) {
 		admission.PrincipalAccountID.String(), admission.PrincipalAccountID).Error; err != nil {
 		t.Fatal(err)
 	}
-	const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		WHERE relname = 'ledger_postings'`
-	var before, after int64
+	var read int64
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Raw(reads).Row().Scan(&before); err != nil {
-			return err
-		}
+		before := testutil.RowsRead(t, tx, "ledger_postings")
 		if err := requireCanonicalSendSolvency(tx, admission); err != nil {
 			return err
 		}
-		return tx.Raw(reads).Row().Scan(&after)
-	}); err != nil || after != before {
-		t.Fatalf("the send's solvency = %v after reading %d postings, want covered reading none", err, after-before)
+		read = testutil.RowsRead(t, tx, "ledger_postings") - before
+		return nil
+	}); err != nil || read != 0 {
+		t.Fatalf("the send's solvency = %v after reading %d postings, want covered reading none", err, read)
 	}
 }

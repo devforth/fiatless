@@ -14,18 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The withdrawal_reservations rows the transaction has read, by any scan.
-func holdReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'withdrawal_reservations'`).Row().Scan(&reads); err != nil {
-		t.Fatalf("count the transaction's hold reads: %v", err)
-	}
-	return reads
-}
-
 // count more payouts like template, due now and newer than every row before them.
 func (f adoptionFixture) queueLike(t *testing.T, template uuid.UUID, count int) {
 	t.Helper()
@@ -90,12 +78,12 @@ func TestTheTronGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.claimFundable(context.Background(), "reads-probe", f.networks(), time.Minute, reading,
 				fee); !errors.Is(err, ErrNoWork) {
 				t.Fatalf("the claim behind %d USDT payouts the treasury cannot fund = %v, want no work", queued, err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			return errors.New("rolled back")
 		})
 		t.Logf("the claim behind %d payouts read %d holds", queued, read)
@@ -145,11 +133,11 @@ func TestTheTronSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testin
 				t.Fatal(err)
 			}
 			worker := f.sweepWorker(t, store, &sweepNode{}, agreeingTronscan{}, ExpirationWindow)
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if err := worker.ProcessNext(context.Background()); err != nil {
 				t.Fatalf("a sweep cycle behind %d sweeps: %v", queued, err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			var claimed int
 			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE kind = 'sweep' AND status <> 'queued'`).
 				Scan(&claimed).Error; err != nil || claimed != 0 {
@@ -265,10 +253,7 @@ func TestAPayoutTheTreasuryCanFundGoesOutBehindTwoHundredThousandItCannotAndTwoT
 	prices := pricedAt(100)
 	token, node := f.usdtPayout(t, &prices)
 	node.tokens = 0
-	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
-		mustExec(t, f.db, `ANALYZE `+table)
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
+	mustExec(t, f.db, `ANALYZE withdrawals, withdrawal_reservations`)
 	f.queueLike(t, token.withdrawalID, queued-1)
 	f.inFlight(t, token.withdrawalID, holders)
 	fundable := f.seedPayout(t, f.assetID, "2.5")
@@ -323,10 +308,7 @@ func TestTheTronHeadroomRecordStaysInsideASecondBesideTwentyThousandInFlight(t *
 	f := newAdoptionFixture(t)
 	prices := pricedAt(100)
 	token, _ := f.usdtPayout(t, &prices)
-	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
-		mustExec(t, f.db, `ANALYZE `+table)
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
+	mustExec(t, f.db, `ANALYZE withdrawals, withdrawal_reservations`)
 	f.queueLike(t, token.withdrawalID, queued-1)
 	f.inFlight(t, token.withdrawalID, holders)
 	reading := TreasuryReading{Balances: map[uuid.UUID]*big.Int{
@@ -370,10 +352,7 @@ func TestAnIdleTronSweepCycleBehindTwoHundredThousandSweepsAndFourThousandHoldsS
 	template := f.sweep(t, f.db, sweepRow{asset: f.assetID, wallet: wallet, address: deposit, amount: "4.68",
 		maxFee: nativeSweepCapSun})
 	f.setLedger(t, f.assetID, "0.319999")
-	for _, table := range []string{"withdrawals", "withdrawal_reservations"} {
-		mustExec(t, f.db, `ANALYZE `+table)
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
+	mustExec(t, f.db, `ANALYZE withdrawals, withdrawal_reservations`)
 	f.sweepsLike(t, template, queued-1)
 	f.inFlight(t, f.withdrawalID, holders)
 	f.sweepAsRuntime(t, &sweepNode{}, func(worker *SweepWorker) {

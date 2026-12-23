@@ -66,12 +66,9 @@ func TestHeldPayoutsAreNamedAtScale(t *testing.T) {
 		t.Fatalf("premise: the token's hold is %s", got)
 	}
 	f.outflowIncident(t, token.assetID, "9.9")
-	// Statistics from before the payouts, kept there: autovacuum is off for the tables the statement reads.
+	// Statistics from before the payouts.
 	mustExec(t, f.db, `ANALYZE withdrawals`)
 	mustExec(t, f.db, `ANALYZE outbound_fee_limit_holds`)
-	for _, table := range []string{"withdrawals", "outbound_fee_limit_holds", "chain_sync_checkpoints"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, amount, destination_type,

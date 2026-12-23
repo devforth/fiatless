@@ -59,9 +59,6 @@ func TestAThousandPayoutsWaitPastAHundredAndFiftyThousandPostings(t *testing.T) 
 	budget := LeaseDuration / 4
 	f := newOutboundFixture(t)
 	f.freezeYoungStatistics(t)
-	for _, table := range []string{"ledger_postings", "ledger_account_balances", "withdrawals"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	for range 999 {
 		f.seedWithdrawal(t, "0.005")
 	}

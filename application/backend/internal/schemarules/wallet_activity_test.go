@@ -244,9 +244,9 @@ func TestTheLastActivityRecountReadsOnlyAHotWalletsNewestMovements(t *testing.T)
 		}
 		testutil.WithTriggersDisabled(t, f.db, "wallet_activity", func(tx *gorm.DB) {
 			mustExec(t, tx, `DISCARD PLANS`)
-			before := tableReads(t, tx, "wallet_movements")
+			before := testutil.RowsRead(t, tx, "wallet_movements")
 			mustExec(t, tx, `SELECT public.recount_wallet_activity(ARRAY[?::uuid])`, f.walletID)
-			if read := tableReads(t, tx, "wallet_movements") - before; read > 10 {
+			if read := testutil.RowsRead(t, tx, "wallet_movements") - before; read > 10 {
 				t.Errorf("%s: recounting the treasury read %d of its movements, want its newest few", state.label, read)
 			}
 		})

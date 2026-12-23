@@ -194,18 +194,6 @@ func TestTheRecoveryReadingWaitsForABlockTheDatabaseStoredInTheFirstMinutesWhate
 	}
 }
 
-// The transaction's reads of chain_transactions so far.
-func transactionReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var rows int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'chain_transactions'`).Row().Scan(&rows); err != nil {
-		t.Fatalf("count the transaction's reads: %v", err)
-	}
-	return rows
-}
-
 // Attacker-chosen: 250,000 transactions of ours the UTXO ingester already holds, 20,000 quiet blocks past its cursor
 // from before the recovery opened, and a storm of 40,000 transactions in the newest block, after the recovery's first
 // minutes. On statistics from before the storm, on none and on fresh ones, the due rule reads at most one transaction per
@@ -281,12 +269,12 @@ func TestTheRecoveryReadingsDueRuleReadsOnlyWhatTheIngesterDoesNotHold(t *testin
 		var took time.Duration
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
 			// From a baseline: the backend's earlier reads not yet flushed show here too.
-			before, started := transactionReads(t, tx), time.Now()
+			before, started := testutil.RowsRead(t, tx, "chain_transactions"), time.Now()
 			var due []struct{ Treasury string }
 			if err := tx.Raw(recoveryReadingState, f.blockchainID).Scan(&due).Error; err != nil || len(due) != 1 {
 				return fmt.Errorf("the due rule = %v, %d rows; want one", err, len(due))
 			}
-			read, took = transactionReads(t, tx)-before, time.Since(started)
+			read, took = testutil.RowsRead(t, tx, "chain_transactions")-before, time.Since(started)
 			return nil
 		}); err != nil {
 			t.Fatalf("%s: %v", state.label, err)

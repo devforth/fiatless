@@ -13,18 +13,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The withdrawal_reservations rows the transaction has read, by any scan.
-func holdReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'withdrawal_reservations'`).Row().Scan(&reads); err != nil {
-		t.Fatalf("count the transaction's hold reads: %v", err)
-	}
-	return reads
-}
-
 // count payouts like template due now; or, given held, sent and not yet settled, each holding held of its asset and
 // a fee of it in SOL. Written with the guards off.
 func (f *fixture) copies(t *testing.T, template uuid.UUID, count int, held string) {
@@ -85,7 +73,7 @@ func TestTheSolanaGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.claimFundable(context.Background(), "reads-probe", networks, time.Minute, treasury,
 				testFee); !errors.Is(err, ErrNoWork) {
 				t.Fatalf("the claim behind %d token payouts the treasury cannot fund = %v, want no work", queued, err)
@@ -93,7 +81,7 @@ func TestTheSolanaGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T
 			if err := store.markHeldBack(context.Background(), networks, treasury, testFee); err != nil {
 				t.Fatalf("mark the payouts waiting: %v", err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			var marked int
 			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE chain_asset_id = ? AND last_error = ?`,
 				f.assetID, fundsHeldBackCode).Scan(&marked).Error; err != nil || marked != queued {
@@ -147,7 +135,7 @@ func TestTheSolanaSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *test
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.claimSweep(context.Background(), WorkerConfig{
 				Owner: SweepOwner, NetworkIDs: networks, LeaseDuration: time.Minute,
 			}, payer); !errors.Is(err, ErrNoWork) {
@@ -157,7 +145,7 @@ func TestTheSolanaSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *test
 				outbound.ClaimedKinds("candidate", true)); err != nil {
 				t.Fatalf("mark the sweeps waiting: %v", err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			var marked int
 			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE kind = 'sweep' AND last_error = ?`,
 				treasuryHeldBackCode).Scan(&marked).Error; err != nil || marked != queued {

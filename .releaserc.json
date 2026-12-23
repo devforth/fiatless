@@ -13,7 +13,7 @@
         "failCommentCondition": false,
         "releasedLabels": false,
         "labels": false,
-        "releaseBodyTemplate": "<% if (lastRelease.version) { %><%= nextRelease.notes %><% } else { %>The first release. What it holds for an operator is on the docs site's [releases page](https://devforth.github.io/fiatless/operate/run/releases#first-release); each later release lists its features, fixes and performance changes here.<% } %>"
+        "releaseBodyTemplate": "<% if (lastRelease.version) { %><%= nextRelease.notes %><% } else { %>The first release. What it holds for an operator is on the docs site's [releases page](https://fiatless.devforth.io/operate/run/releases#first-release); each later release lists its features, fixes and performance changes here.<% } %>"
       }
     ]
   ]

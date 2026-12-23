@@ -14,10 +14,6 @@ const scaleSweeps = 10_000
 // statistics are gathered.
 func (s *sweepFixture) manyQueuedSweeps(t *testing.T, count int) {
 	t.Helper()
-	// Unanalyzed until the cleanup's ANALYZE: autovacuum's next visit would rescue a plan only statistics rescue.
-	for _, table := range []string{"wallets", "deposit_wallets", "withdrawals"} {
-		mustExec(t, s.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	// Base58 on the ripple alphabet: no 0 in it.
 	mustExec(t, s.db, `
 		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)

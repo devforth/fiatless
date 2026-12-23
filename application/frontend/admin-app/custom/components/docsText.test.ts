@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { afterEach } from "node:test";
 import test from "node:test";
 
-const DEFAULT = "https://devforth.github.io/fiatless";
+const DEFAULT = "https://fiatless.devforth.io";
 const OWN = "https://docs.example.test/fiatless";
 // The docs base the server was started with, as the login panel's meta carries it.
 const docsBase = (docs: string) => {

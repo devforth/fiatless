@@ -124,9 +124,6 @@ func TestAWriteHoldsOneNamingLockPerAsset(t *testing.T) {
 func TestAWriteToCustomersNoAnalyzeHasSeenReadsAFewRowsEach(t *testing.T) {
 	testutil.Budget(t)
 	f := seedTronUnrequested(t)
-	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	n := dustCount(10000)
 	transaction := f.observe(t, 101, f.stranger, f.multiSend(seedTronCustomersUnanalyzed(t, f, n)))
 	var read int64
@@ -135,8 +132,8 @@ func TestAWriteToCustomersNoAnalyzeHasSeenReadsAFewRowsEach(t *testing.T) {
 		if err := f.writeIn(tx, transaction); err != nil {
 			return err
 		}
-		return tx.Raw(`SELECT COALESCE(sum(seq_tup_read + idx_tup_fetch), 0) FROM pg_stat_xact_user_tables
-		                WHERE relname IN ('wallets', 'deposit_wallets')`).Row().Scan(&read)
+		read = testutil.RowsRead(t, tx, "wallets", "deposit_wallets")
+		return nil
 	}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -288,11 +285,6 @@ func TestOneDecisionOfAPaymentToMoreAddressesThanTheLockTableHoldsFitsIt(t *test
 		t.Run(fmt.Sprintf("%s of %d payments to %d addresses", c.outcome, c.payments, c.addresses), func(t *testing.T) {
 			f := seedTronUnrequested(t)
 			// Analyzed with the customers (seedTronCustomers), never after the payment.
-			for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
-				"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-				"unrequested_arrival_dismissals", "chain_runtime_identities"} {
-				mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-			}
 			n := dustCount(c.addresses)
 			if c.addresses == moreThanTheLockTable && !raceDetector {
 				requireMoreThanTheLockTable(t, f.db, n)
@@ -366,12 +358,6 @@ func TestAnAcceptOfFivePaymentsToTenThousandAddressesPostsInsideTheRuns(t *testi
 	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
-	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
-		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-		"unrequested_arrival_dismissals", "ledger_postings", "ledger_chain_transaction_roles",
-		"chain_runtime_identities"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	n, payments := dustCount(10000), 5
 	_, _, hashes := f.multiSendConfirmed(t, n, payments)
 	var payment uuid.UUID
@@ -450,11 +436,6 @@ func TestTenPaymentsToTheSameTenThousandAddressesConfirmInOneRun(t *testing.T) {
 	testutil.Budget(t)
 	f := seedTronUnrequested(t)
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
-	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
-		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-		"unrequested_arrival_dismissals", "chain_runtime_identities"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	f.multiSendConfirmed(t, dustCount(10000), 10)
 }
 
@@ -492,14 +473,7 @@ func (f tronUnrequested) tokenHistory(t *testing.T, like uuid.UUID, count int) {
 // the shared stats: measure from a baseline taken in the same transaction.
 func effectAndEventReads(t *testing.T, tx *gorm.DB) (int64, int64) {
 	t.Helper()
-	var effects, events int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_effects'), 0),
-		       COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)) FILTER (WHERE relname = 'chain_events'), 0)
-		  FROM pg_stat_xact_user_tables`).Row().Scan(&effects, &events); err != nil {
-		t.Fatalf("count the transaction's reads: %v", err)
-	}
-	return effects, events
+	return testutil.RowsRead(t, tx, "chain_effects"), testutil.RowsRead(t, tx, "chain_events")
 }
 
 // Twenty payments to the same 10,000 customers, on statistics older than them, beside a popular token's history at
@@ -513,12 +487,6 @@ func TestTwentyPaymentsToTheSameTenThousandAddressesAreDecidedInsideTheConsole(t
 	testutil.StartOwnPostgres(t)
 	f := seedTronUnrequested(t)
 	// Analyzed with the customers (seedTronCustomers), never after the payments.
-	for _, table := range []string{"wallets", "wallet_meta", "deposit_wallets", "deposit_wallet_requested_assets",
-		"chain_effects", "chain_events", "chain_transactions", "unrequested_arrival_incidents",
-		"unrequested_arrival_dismissals", "ledger_postings", "ledger_chain_transaction_roles",
-		"chain_runtime_identities"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	n, payments := dustCount(10000), 20
 	// Ten confirm in one run (pinned above); twenty take one run on a 16-core host; two leave a 4-core runner room.
 	_, _, hashes := f.multiSendConfirmedIn(t, n, payments, 2)

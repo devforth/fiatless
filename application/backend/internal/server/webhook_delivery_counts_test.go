@@ -29,9 +29,6 @@ func requireDeliveryCountOfLive(t *testing.T, ended int, statistics ...string) {
 	for _, statistics := range statistics {
 		t.Run(statistics, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			for _, table := range []string{"outbox_events", "webhook_deliveries"} {
-				mustSeed(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-			}
 			mustSeed(t, db, `INSERT INTO webhook_endpoints (id, url)
 				VALUES (gen_random_uuid(), 'https://merchant.example.com/a')`)
 			mustSeed(t, db, `
@@ -80,23 +77,13 @@ func requireDeliveryCountOfLive(t *testing.T, ended int, statistics ...string) {
 					tx := runtime.Begin()
 					defer tx.Rollback()
 					mustSeed(t, tx, `SET LOCAL plan_cache_mode = `+plans)
-					read := func() (n int64) {
-						if err := tx.Raw(`
-							SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) + (
-							       SELECT COALESCE(sum(pg_stat_get_xact_tuples_returned(indexrelid)), 0)
-							         FROM pg_index WHERE indrelid = 'webhook_deliveries'::regclass)
-							  FROM pg_stat_xact_user_tables WHERE relname = 'webhook_deliveries'`).Scan(&n).Error; err != nil {
-							t.Fatal(err)
-						}
-						return n
-					}
-					before := read()
+					before := testutil.RowsRead(t, tx, "webhook_deliveries")
 					samples, err := newMetricsCollector(tx, nil, nil).collectStateCounts(context.Background(),
 						webhookDeliveriesQuery(t))
 					if err != nil {
 						t.Fatalf("%s plans: count: %v", plans, err)
 					}
-					reads := read() - before
+					reads := testutil.RowsRead(t, tx, "webhook_deliveries") - before
 					counted := map[string]float64{}
 					for _, sample := range samples {
 						counted[sample.labels["status"]] = sample.value

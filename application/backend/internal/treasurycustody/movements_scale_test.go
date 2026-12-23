@@ -47,25 +47,17 @@ func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 		t.Helper()
 		var read int64
 		if err := n.db.Transaction(func(tx *gorm.DB) error {
-			reads := func() (read int64) {
-				if err := tx.Raw(`
-					SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-					 WHERE relname = 'wallets'`).Row().Scan(&read); err != nil {
-					t.Fatal(err)
-				}
-				return read
-			}
-			before := reads()
+			before := testutil.RowsRead(t, tx, "wallets")
 			if err := tx.Exec(statement, args...).Error; err != nil {
 				return err
 			}
-			read = reads() - before
+			read = testutil.RowsRead(t, tx, "wallets") - before
 			return nil
 		}); err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}
 		// A few by address per effect; every wallet per effect is 4,000,000.
-		if read > 10*wallets {
+		if read > 20*wallets {
 			t.Fatalf("%s read %d wallet rows for %d transfers: each effect read every wallet of the network", step,
 				read, wallets)
 		}

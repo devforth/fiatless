@@ -28,9 +28,8 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
 		) VALUES (?, ?, ?, 1, 'address', 'TConsoLiveTestPayoutDestination123', 'normal', 'queued',
 		          clock_timestamp(), 'console-scale-seed', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text)`, seed, f.blockchainID, f.assetID)
-	// Statistics from before the payouts, kept there: autovacuum is off for the table the list reads.
+	// Statistics from before the payouts.
 	mustExec(t, f.db, `ANALYZE withdrawals`)
-	mustExec(t, f.db, `ALTER TABLE withdrawals SET (autovacuum_enabled = false)`)
 	mustExec(t, f.db, `
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, amount, destination_type,
@@ -77,7 +76,7 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 		name, sql string
 		args      []any
 		rows      int
-		// The most rows of the table it may read; 0 is no bound.
+		// The most rows and index entries of the table it may read, a day's payouts being 1,440; 0 is no bound.
 		reads int64
 	}
 	newest := `"created_at" desc, "id" desc`
@@ -89,8 +88,8 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 		{"a status none has", page(`WHERE "status" = ?`, newest), []any{"confirmed"}, 0, 0},
 		{"a network's", page(`WHERE "blockchain_id" = ?`, newest), []any{f.blockchainID}, 10, 0},
 		{"a network's, counted", count(`WHERE "blockchain_id" = ?`), []any{f.blockchainID}, 1, 0},
-		{"a day's window", page(`WHERE "created_at" >= ? AND "created_at" < ?`, newest), []any{day, day.AddDate(0, 0, 1)}, 10, 2000},
-		{"a day's window, counted", count(`WHERE "created_at" >= ? AND "created_at" < ?`), []any{day, day.AddDate(0, 0, 1)}, 1, 2000},
+		{"a day's window", page(`WHERE "created_at" >= ? AND "created_at" < ?`, newest), []any{day, day.AddDate(0, 0, 1)}, 10, 4000},
+		{"a day's window, counted", count(`WHERE "created_at" >= ? AND "created_at" < ?`), []any{day, day.AddDate(0, 0, 1)}, 1, 4000},
 		{"a reference searched", page(search, newest), []any{"%refund-199999%", "%refund-199999%", "%refund-199999%"}, 1, 0},
 		{"a search, counted", count(search), []any{"%refund-199999%", "%refund-199999%", "%refund-199999%"}, 1, 0},
 		{"an id searched", page(search, newest), []any{"%" + seed.String()[:8] + "%", "%" + seed.String()[:8] + "%", "%" + seed.String()[:8] + "%"}, -1, 0},
@@ -100,9 +99,9 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 		{"an asset's, counted", count(`WHERE "chain_asset_id" IN (?)`), []any{f.assetID}, 1, 0},
 		{"one asset exactly", page(`WHERE "chain_asset_id" = ?`, newest), []any{f.assetID}, 10, 0},
 		{"a network's day of one status", page(`WHERE "status" = ? AND "blockchain_id" = ? AND "created_at" >= ? AND "created_at" < ?`, newest),
-			[]any{"failed", f.blockchainID, day, day.AddDate(0, 0, 1)}, 10, 2000},
+			[]any{"failed", f.blockchainID, day, day.AddDate(0, 0, 1)}, 10, 4000},
 		{"a network's day of one status, counted", count(`WHERE "status" = ? AND "blockchain_id" = ? AND "created_at" >= ? AND "created_at" < ?`),
-			[]any{"failed", f.blockchainID, day, day.AddDate(0, 0, 1)}, 1, 2000},
+			[]any{"failed", f.blockchainID, day, day.AddDate(0, 0, 1)}, 1, 4000},
 		{"the past seven days", page(`WHERE "created_at" >= ?`, newest), []any{time.Now().AddDate(0, 0, -7)}, 10, 100},
 		{"the past seven days, counted", count(`WHERE "created_at" >= ?`), []any{time.Now().AddDate(0, 0, -7)}, 1, 0},
 	}
@@ -135,7 +134,7 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 					if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
 						return err
 					}
-					before := tableReads(t, tx, "withdrawals")
+					before := testutil.RowsRead(t, tx, "withdrawals")
 					rows, err := tx.Raw(read.sql, append(slices.Clone(read.args), "payout")...).Rows()
 					if err != nil {
 						return err
@@ -146,7 +145,7 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 					if err := rows.Close(); err != nil {
 						return err
 					}
-					reads = tableReads(t, tx, "withdrawals") - before
+					reads = testutil.RowsRead(t, tx, "withdrawals") - before
 					return nil
 				})
 				t.Logf("statistics %s: %s took %s, %d rows, reading %d payouts", statistics, read.name,
@@ -158,7 +157,8 @@ func TestThePayoutsListAnswersEveryFilterSearchAndSortAtScale(t *testing.T) {
 					t.Errorf("statistics %s: %s answered %d rows, want %d", statistics, read.name, got, read.rows)
 				// Statistics of a near-empty table plan a whole-table scan, which still answers inside the wait.
 				case statistics == "fresh" && read.reads > 0 && reads > read.reads:
-					t.Errorf("statistics %s: %s read %d payouts, past the %d an index walk reads", statistics, read.name, reads, read.reads)
+					t.Errorf("statistics %s: %s read %d payouts and index entries, past the %d an index walk reads", statistics,
+						read.name, reads, read.reads)
 				}
 			}
 		})

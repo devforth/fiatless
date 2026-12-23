@@ -1,7 +1,6 @@
 package treasurycustody
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -27,12 +26,9 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 		VALUES (gen_random_uuid(), ?, 'live:tron:canonical:v1', 41, 1)`, n.network)
 	waiting, hash := n.signPayout(t, db, n.native)
 	n.land(t, db, hash, 30)
+	// The waiting list's statistics stay those of one landing.
 	testutil.MustExec(t, db, `ANALYZE`)
 	tables := []string{"withdrawals", "signed_transaction_intents", "chain_transactions", "ledger_postings"}
-	// The waiting list's statistics stay those of one landing.
-	for _, table := range append(tables, "unsettled_payout_landings") {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	seeded := time.Now()
 	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -101,18 +97,9 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 		started := time.Now()
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			testutil.MustExec(t, tx, `SET LOCAL statement_timeout = '20s'`)
-			// What this session has read of the payouts' tables, its earlier statements' reads included.
-			reads := func() (read int64) {
-				if err := tx.Raw(`
-					SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-					 WHERE relname = ANY (?)`, "{"+strings.Join(tables, ",")+"}").Row().Scan(&read); err != nil {
-					t.Fatal(err)
-				}
-				return read
-			}
-			before := reads()
+			before := testutil.RowsRead(t, tx, tables...)
 			evaluation, err := Evaluate(tx, quietPaths, n.network, n.native, 40, "")
-			reason, read = evaluation.Reason, reads()-before
+			reason, read = evaluation.Reason, testutil.RowsRead(t, tx, tables...)-before
 			return err
 		}); err != nil {
 			t.Fatalf("%s: evaluate: %v", state.label, err)
@@ -140,9 +127,6 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 	_, hash := n.signPayout(t, db, n.native)
 	n.land(t, db, hash, 30)
 	testutil.MustExec(t, db, `ANALYZE`)
-	for _, table := range []string{"withdrawals", "signed_transaction_intents", "chain_transactions"} {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	const payouts = 2000
 	withdraw := func(from, to int) {
 		testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
@@ -188,17 +172,9 @@ func TestALandingAndItsIntentFindEachOtherByHashOnStaleStatistics(t *testing.T) 
 	reads := func(step, table string, limit int64, write func(tx *gorm.DB)) {
 		var read int64
 		if err := db.Transaction(func(tx *gorm.DB) error {
-			count := func() (read int64) {
-				if err := tx.Raw(`
-					SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-					 WHERE relname = ?`, table).Row().Scan(&read); err != nil {
-					t.Fatal(err)
-				}
-				return read
-			}
-			before := count()
+			before := testutil.RowsRead(t, tx, table)
 			write(tx)
-			read = count() - before
+			read = testutil.RowsRead(t, tx, table) - before
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -262,9 +238,6 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 	_, hash := n.signPayout(t, db, n.native)
 	n.land(t, db, hash, 30)
 	testutil.MustExec(t, db, `ANALYZE`)
-	for _, table := range []string{"withdrawals", "signed_transaction_intents", "chain_transactions"} {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	// 9,999 payouts that never land and 1,000 that do: 11,000 intents with the first, inside the window.
 	const never, payouts = 9999, 1000
 	withdraw := func(from, to int) {
@@ -306,17 +279,9 @@ func TestALandingInsideTheIndexTieWindowFindsItsIntentByHash(t *testing.T) {
 	// What a statement read of a table, its triggers included, counted in its own transaction.
 	reads := func(table string, write func(tx *gorm.DB)) (read int64) {
 		if err := db.Transaction(func(tx *gorm.DB) error {
-			count := func() (read int64) {
-				if err := tx.Raw(`
-					SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-					 WHERE relname = ?`, table).Row().Scan(&read); err != nil {
-					t.Fatal(err)
-				}
-				return read
-			}
-			before := count()
+			before := testutil.RowsRead(t, tx, table)
 			write(tx)
-			read = count() - before
+			read = testutil.RowsRead(t, tx, table) - before
 			return nil
 		}); err != nil {
 			t.Fatal(err)

@@ -80,12 +80,6 @@ func earlierDust(t *testing.T, f evmCustomers, address string, n int) {
 func keepStatistics(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	mustExec(t, db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects", "chain_blocks",
-		"ledger_postings", "ledger_chain_transaction_roles", "deposit_wallets",
-		"wallets", "unrequested_arrival_incidents", "unrequested_arrival_payments", "unrequested_arrival_dismissals",
-		"late_work_transactions", "outbox_events"} {
-		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 }
 
 // The open incident's amount at the deposit wallet and asset, and what its payments' shares add up to.
@@ -216,8 +210,8 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 		}); !errors.Is(err, rolledBack) {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if effects > 20 || events > 20 {
-			t.Errorf("%s read %d effects and %d events at %d earlier arrivals, want at most 20 each", name, effects,
+		if effects > 40 || events > 40 {
+			t.Errorf("%s read %d effects and %d events at %d earlier arrivals, want at most 40 each", name, effects,
 				events, earlier)
 		}
 	}

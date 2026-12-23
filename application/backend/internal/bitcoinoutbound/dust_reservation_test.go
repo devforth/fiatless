@@ -40,9 +40,6 @@ func (f *outboundFixture) dustStorm(t *testing.T, address string, count int, sat
 func (f *outboundFixture) freezeYoungStatistics(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "bitcoin_utxos"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 }
 
 // Attacker-sized: 156,000 dust coins, each from a transaction of its own, at a deposit address or at the treasury.

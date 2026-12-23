@@ -12,18 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The withdrawal_reservations rows the transaction has read, by any scan.
-func holdReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'withdrawal_reservations'`).Row().Scan(&reads); err != nil {
-		t.Fatalf("count the transaction's hold reads: %v", err)
-	}
-	return reads
-}
-
 // count payouts like template of amount due now; or, given held, sent and not yet settled, each holding held of its
 // asset and a fee of it in XRP. Written with the guards off.
 func (f *fixture) copies(t *testing.T, template uuid.UUID, count int, amount, held string) {
@@ -88,7 +76,7 @@ func TestTheXRPLGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.claimFundable(context.Background(), "reads-probe", networks, time.Minute,
 				testFeeDrops, false); !errors.Is(err, ErrNoWork) {
 				t.Fatalf("the claim behind %d issued payouts the line cannot fund = %v, want no work", queued, err)
@@ -96,7 +84,7 @@ func TestTheXRPLGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) 
 			if err := store.markHeldBack(context.Background(), networks, testFeeDrops, false); err != nil {
 				t.Fatalf("mark the payouts waiting: %v", err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			var marked int
 			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE chain_asset_id = ? AND last_error = ?`,
 				f.issuedAssetID, fundsHeldBackCode).Scan(&marked).Error; err != nil || marked != queued {

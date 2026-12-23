@@ -29,9 +29,6 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 	mustExec(t, db, `ANALYZE`)
 	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents",
 		"ledger_chain_transaction_roles", "outbox_events", "late_work_transactions"}
-	for _, table := range tables {
-		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	cloneSettledPayouts(t, db, fixture, payouts)
 	// Every connection of the seeding's pool reports what it read, so none lands inside a pass below.
 	pool, err := db.DB()
@@ -115,9 +112,6 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 	mustExec(t, db, `ANALYZE`)
 	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents",
 		"ledger_chain_transaction_roles", "outbox_events", "late_work_transactions"}
-	for _, table := range tables {
-		mustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	cloneSettledPayouts(t, db, fixture, payouts)
 	// Other transactions' announcements, as a network's history holds them; the harness checks each event it finds.
 	testutil.WithTriggersDisabled(t, db, "outbox_events", func(tx *gorm.DB) {

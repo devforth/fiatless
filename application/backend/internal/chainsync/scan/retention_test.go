@@ -1077,9 +1077,6 @@ func TestAPruneBesideAMillionKeptBlocks(t *testing.T) {
 	db, network := fixture.db, fixture.blockchainID
 	// Statistics from before the blocks: the fixture analyzed, nothing since.
 	testutil.MustExec(t, db, `ANALYZE`)
-	for _, table := range []string{"chain_blocks", "wallets", "deposit_wallets", "deposit_balance_readings"} {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	blocks := func(from, to int64) {
 		for ; from <= to; from += 250_000 {
 			testutil.MustExec(t, db, `

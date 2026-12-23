@@ -231,11 +231,11 @@ func TestTheTronHeadroomRecordWritesNoPayoutWhateverTheQueue(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			before, updatedBefore := holdReads(t, tx), payoutUpdates(t, tx)
+			before, updatedBefore := testutil.RowsRead(t, tx, "withdrawal_reservations"), payoutUpdates(t, tx)
 			if err := f.treasuryWorker(t, store, node).ProcessNext(context.Background()); err != nil {
 				t.Fatalf("a cycle behind %d payouts: %v", queued, err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			updated := payoutUpdates(t, tx) - updatedBefore
 			var rows, named int
 			if err := tx.Raw(`SELECT count(*) FROM treasury_payout_headroom`).Scan(&rows).Error; err != nil {

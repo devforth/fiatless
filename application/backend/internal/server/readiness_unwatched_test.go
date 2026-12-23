@@ -33,7 +33,7 @@ func TestReadinessNamesANetworkTheDatabaseScannedThatNothingHereWatches(t *testi
 
 		want := fmt.Sprintf("failed: %sRestored one TESTNET (%s), Restored two TESTNET (%s); configure each and "+
 			"recreate the api with the new environment, or retire it -- see "+
-			"https://devforth.github.io/fiatless/operate/install/deploy#a-network-nothing-runs",
+			"https://fiatless.devforth.io/operate/install/deploy#a-network-nothing-runs",
 			unwatchedSentence, first, second)
 		detail := requireOnlyChainsFailed(t, router)
 		if detail != want {

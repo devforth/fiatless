@@ -179,9 +179,6 @@ func TestBigEffectWritesAfterAOneRowStartStayLinear(t *testing.T) {
 	// One session, so its plan cache is the one every statement below meets.
 	plain.SetMaxOpenConns(1)
 	mustExec(t, f.db, `ANALYZE`)
-	for _, table := range []string{"chain_transactions", "chain_events", "chain_effects"} {
-		mustExec(t, f.db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-	}
 	f.movement(t, f.db, f.walletAddress, "1", "canonical", "confirmed", 2)
 	first, effect := f.movement(t, f.db, f.walletAddress, "1", "canonical", "confirmed", 3)
 	mustExec(t, f.db, `UPDATE chain_effects SET raw_amount = raw_amount WHERE id = ?`, effect)
@@ -203,14 +200,14 @@ func TestBigEffectWritesAfterAOneRowStartStayLinear(t *testing.T) {
 		if insert.Error != nil {
 			return insert.Error
 		}
-		return tx.Raw(`SELECT COALESCE(sum(seq_tup_read), 0) FROM pg_stat_xact_user_tables WHERE relname = 'chain_events'`).
-			Row().Scan(&read)
+		read = testutil.RowsRead(t, tx, "chain_events")
+		return nil
 	}); err != nil {
 		t.Fatalf("20,000 effects after a one-row start: %v", err)
 	}
-	// One scan of the events selects the statement's own rows; a trigger reading by scan would read millions.
-	if read > 100_000 {
-		t.Fatalf("20,000 effects read %d events by scan: the totals' trigger read every event per effect", read)
+	// The statement's own scan, then a few by key per effect; every event per effect is 400,000,000.
+	if read > 400_000 {
+		t.Fatalf("20,000 effects read %d events and index entries: the totals' trigger read every event per effect", read)
 	}
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		// About a second when paired by hash; comparing every pair takes half a minute.
@@ -227,7 +224,6 @@ func TestBigEffectWritesAfterAOneRowStartStayLinear(t *testing.T) {
 func TestAPayoutsBroadcastAttemptsAreFoundByIndex(t *testing.T) {
 	f := seedLedgerFixture(t, "TCustodyAttemptsTreasury00000001")
 	mustExec(t, f.db, `ANALYZE outbound_broadcast_attempts`)
-	mustExec(t, f.db, `ALTER TABLE outbound_broadcast_attempts SET (autovacuum_enabled = false)`)
 	// Attempts without their intents: the probe reads neither the intent nor the payout.
 	mustExec(t, f.db, `ALTER TABLE outbound_broadcast_attempts DROP CONSTRAINT fk_outbound_broadcast_attempts_intent`)
 	testutil.WithTriggersDisabled(t, f.db, "outbound_broadcast_attempts", func(tx *gorm.DB) {
@@ -257,8 +253,8 @@ func TestAPayoutsBroadcastAttemptsAreFoundByIndex(t *testing.T) {
 			if err := tx.Exec(probe, uuid.New()).Error; err != nil {
 				return err
 			}
-			return tx.Raw(`SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-				WHERE relname = 'outbound_broadcast_attempts'`).Row().Scan(&read)
+			read = testutil.RowsRead(t, tx, "outbound_broadcast_attempts")
+			return nil
 		}); err != nil {
 			t.Fatal(err)
 		}

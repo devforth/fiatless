@@ -92,8 +92,8 @@ func TestTheCaseReadsAnswerAtAirdropScaleInsideTheirWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	arrivals := consoleSQL(t, "api/paymentArrivals.ts", "ARRIVALS_SQL")
-	// effects: the most effects a read may read (-1: any). The outflow reads the alarm's address; once, on stale
-	// statistics, an ordered scan of the network's transactions read every effect of the network, 4.1 million.
+	// effects: the most effects and index entries a read may read (-1: any). The outflow reads the alarm's address; once,
+	// on stale statistics, an ordered scan of the network's transactions read every effect of the network, 4.1 million.
 	reads := []struct {
 		name    string
 		sql     string
@@ -108,7 +108,7 @@ func TestTheCaseReadsAnswerAtAirdropScaleInsideTheirWaits(t *testing.T) {
 			func(rows []map[string]any) bool { return len(rows) == airdrops }},
 		{"every arrival of the network", arrivals, []any{"all", f.blockchainID, false}, 0,
 			func(rows []map[string]any) bool { return len(rows) == 2*airdrops }},
-		{"the alarm's outflow", consoleSQL(t, "api/depositGaps.ts", "OUTFLOW_SQL"), []any{alarm}, 2 * atAddress,
+		{"the alarm's outflow", consoleSQL(t, "api/depositGaps.ts", "OUTFLOW_SQL"), []any{alarm}, 4 * atAddress,
 			func(rows []map[string]any) bool { return len(rows) == 1 && rows[0]["tx_hash"] != nil }},
 		// The airdrops' blocks are months old: a window holding all of them.
 		{"money in and out", consoleSQL(t, "api/networks.ts", "FLOW_SQL"), []any{f.blockchainID, "2026-03-01", "2026-04-30"},
@@ -152,11 +152,11 @@ func TestTheCaseReadsAnswerAtAirdropScaleInsideTheirWaits(t *testing.T) {
 				if wide := wholeAssetReads(t, plan); wide != "" {
 					t.Errorf("%s: %s reads the asset's effects %s, its whole history:\n%s", state.label, read.name, wide, plan)
 				}
-				before := effectReads(t, tx)
+				before := testutil.RowsRead(t, tx, "chain_effects")
 				if err := tx.Raw(sql, bound...).Scan(&rows).Error; err != nil {
 					return err
 				}
-				effects = effectReads(t, tx) - before
+				effects = testutil.RowsRead(t, tx, "chain_effects") - before
 				if read.effects >= 0 && effects > read.effects {
 					var lines []string
 					if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS) "+sql, bound...).Scan(&lines).Error; err == nil {
@@ -174,7 +174,7 @@ func TestTheCaseReadsAnswerAtAirdropScaleInsideTheirWaits(t *testing.T) {
 				t.Errorf("%s: %s answered %d rows, not what was seeded: %v", state.label, read.name, len(rows),
 					rows[:min(len(rows), 2)])
 			case read.effects >= 0 && effects > read.effects:
-				t.Errorf("%s: %s read %d effects, past the %d its key names", state.label, read.name, effects,
+				t.Errorf("%s: %s read %d effects and index entries, past the %d its key names", state.label, read.name, effects,
 					read.effects)
 			}
 		}

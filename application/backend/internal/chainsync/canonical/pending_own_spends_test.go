@@ -93,17 +93,6 @@ func (n keptNetwork) kept(t *testing.T, transaction uuid.UUID) string {
 	return kept[0]
 }
 
-// What the transaction has read of chain_effects so far.
-func effectsRead(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-	                   WHERE relname = 'chain_effects'`).Row().Scan(&reads); err != nil {
-		t.Fatal(err)
-	}
-	return reads
-}
-
 // A batch keeps each pending transaction's verdicts as the rule gives them, which customer_payments then reads by key;
 // a confirmed one in the batch gets none, a later batch that adds an effect judges again, and one that only observes
 // the transaction again reads none of its effects to keep it.
@@ -120,13 +109,13 @@ func TestTheWriterKeepsAPendingPaymentsVerdicts(t *testing.T) {
 		t.Fatalf("a stranger's pending payment keeps %q, want false", got)
 	}
 	if err := n.DB.Transaction(func(tx *gorm.DB) error {
-		before := effectsRead(t, tx)
+		before := testutil.RowsRead(t, tx, "chain_effects")
 		var listed int64
 		if err := tx.Raw(`SELECT count(*) FROM customer_payments WHERE chain_transaction_id = ?`, payment).
 			Row().Scan(&listed); err != nil {
 			return err
 		}
-		if read := effectsRead(t, tx) - before; listed != 1 || read != 0 {
+		if read := testutil.RowsRead(t, tx, "chain_effects") - before; listed != 1 || read != 0 {
 			t.Errorf("customer_payments listed the pending payment %d times reading %d effects, want once reading none",
 				listed, read)
 		}
@@ -172,21 +161,21 @@ func TestTheWriterKeepsAPendingPaymentsVerdicts(t *testing.T) {
 	}
 
 	if err := n.DB.Transaction(func(tx *gorm.DB) error {
-		before := effectsRead(t, tx)
+		before := testutil.RowsRead(t, tx, "chain_effects")
 		if err := tx.Exec(sqlfrag.KeepPendingOwnSpends, "{"+payment.String()+"}").Error; err != nil {
 			return err
 		}
-		if read := effectsRead(t, tx) - before; read != 0 {
+		if read := testutil.RowsRead(t, tx, "chain_effects") - before; read != 0 {
 			t.Errorf("keeping a payment kept already read %d effects, want none", read)
 		}
 		if err := tx.Exec(`DELETE FROM pending_own_spend_verdicts WHERE chain_transaction_id = ?`, payment).Error; err != nil {
 			return err
 		}
-		before = effectsRead(t, tx)
+		before = testutil.RowsRead(t, tx, "chain_effects")
 		if err := tx.Exec(sqlfrag.KeepPendingOwnSpends, "{"+payment.String()+"}").Error; err != nil {
 			return err
 		}
-		if read := effectsRead(t, tx) - before; read == 0 {
+		if read := testutil.RowsRead(t, tx, "chain_effects") - before; read == 0 {
 			t.Error("keeping a payment with no verdict kept read no effects: the bound above proves nothing")
 		}
 		return nil

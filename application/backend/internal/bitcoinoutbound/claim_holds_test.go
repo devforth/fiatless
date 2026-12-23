@@ -12,18 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The withdrawal_reservations rows the transaction has read, by any scan.
-func holdReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'withdrawal_reservations'`).Row().Scan(&reads); err != nil {
-		t.Fatalf("count the transaction's hold reads: %v", err)
-	}
-	return reads
-}
-
 // count payouts like the fixture's due now; or, given held, sent and not yet settled, each holding held as its
 // principal and its fee. Written with the guards off.
 func (f *outboundFixture) copies(t *testing.T, count int, held string) {
@@ -83,7 +71,7 @@ func TestTheBitcoinGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.claimFundable(context.Background(), "reads-probe", networks, time.Minute,
 				gate); !errors.Is(err, ErrNoWork) {
 				t.Fatalf("the claim behind %d payouts the coins cannot fund = %v, want no work", queued, err)
@@ -91,7 +79,7 @@ func TestTheBitcoinGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.
 			if err := store.markHeldBack(context.Background(), networks, gate); err != nil {
 				t.Fatalf("mark the payouts waiting: %v", err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			var marked int
 			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE status = 'queued' AND last_error = ?`,
 				string(CodeTreasuryFundsInsufficient)).Scan(&marked).Error; err != nil || marked != queued {

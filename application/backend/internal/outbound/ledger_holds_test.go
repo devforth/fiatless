@@ -12,18 +12,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The withdrawal_reservations rows the transaction has read, by any scan.
-func holdReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var reads int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'withdrawal_reservations'`).Row().Scan(&reads); err != nil {
-		t.Fatalf("count the transaction's hold reads: %v", err)
-	}
-	return reads
-}
-
 // count copies of template due now; or, with a hold amount, sent and not yet settled, each holding that amount of its
 // asset and a fee of it in TRX. Written with the guards off.
 func (f *kindsFixture) copies(t *testing.T, template uuid.UUID, count int, amount string) {
@@ -86,12 +74,12 @@ func TestTheLedgerGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T
 				AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())`); got != queued {
 				t.Fatalf("%d payouts due, want %d", got, queued)
 			}
-			before := holdReads(t, tx)
+			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.Claim(context.Background(), "reads-probe", []uuid.UUID{f.network}, time.Minute,
 				gate, admitted); !errors.Is(err, ErrNoWork) {
 				t.Fatalf("a claim past %d payouts the ledger covers = %v, want no work", queued, err)
 			}
-			read = holdReads(t, tx) - before
+			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			return nil
 		}); err != nil {
 			t.Fatal(err)

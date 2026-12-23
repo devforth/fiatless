@@ -52,6 +52,9 @@ BITCOIN_WALLET_ADDRESS_TYPE=p2tr
 
 ## Solana {#solana}
 
+Solana support is early: it has known issues and has not yet been tested against a production mainnet node, which
+needs a paid plan or a node of your own.
+
 | Fiatless needs | Why | Without it |
 |---|---|---|
 | `SOLANA_NODE_URL`, on every network | There is no default endpoint | Solana is left out, naming the setting. |

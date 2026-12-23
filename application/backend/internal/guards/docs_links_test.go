@@ -12,7 +12,7 @@ import (
 
 var (
 	// A docs site link as the code, the console and the deploy files write it, up to its anchor.
-	docsSiteLink = regexp.MustCompile(`https://devforth\.github\.io/fiatless/[A-Za-z0-9_./-]*(?:#[A-Za-z0-9_-]+)?`)
+	docsSiteLink = regexp.MustCompile(`https://fiatless\.devforth\.io/[A-Za-z0-9_./-]*(?:#[A-Za-z0-9_-]+)?`)
 	// The repository docs the site replaced.
 	retiredDocsPath = regexp.MustCompile(`docs/(?:runbooks|V1-)`)
 	pageAnchorID    = regexp.MustCompile(`\bid="([^"]+)"`)
@@ -63,9 +63,20 @@ func TestEveryDocsLinkOpensASectionOfTheSite(t *testing.T) {
 	}
 }
 
+// The site's own links and assets start at the base docs.yml builds it for, the root of its host.
+func TestTheDocsSiteIsBuiltForTheRootOfItsHost(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join(repositoryRoot, ".github/workflows/docs.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "\n          DOCS_BASE: /\n") {
+		t.Error("docs.yml builds the docs site for another base than /, so its pages load no styles and its links open nothing")
+	}
+}
+
 // Why a docs site link opens no page, or no section of it; empty when it opens both.
 func docsLinkProblem(link string) string {
-	path, anchor, _ := strings.Cut(strings.TrimPrefix(link, "https://devforth.github.io/fiatless/"), "#")
+	path, anchor, _ := strings.Cut(strings.TrimPrefix(link, "https://fiatless.devforth.io/"), "#")
 	if path == "" || strings.HasSuffix(path, "/") {
 		path += "index"
 	}

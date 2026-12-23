@@ -350,7 +350,7 @@ func (s *RPCSource) cheapInFull(
 		return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: NodeLogsTooMany, Err: fmt.Errorf(
 			"Tron block %d holds more transfers of the listed tokens than one eth_getLogs answer lists (10,000), and "+
 				"its transaction infos were refused: %w; read Tron through a plan or node that serves them, see "+
-				"https://devforth.github.io/fiatless/operate/connect/tron#small-plans", header.Position, err)}
+				"https://fiatless.devforth.io/operate/connect/tron#small-plans", header.Position, err)}
 	}
 	return s.observeInfos(header, block, infos, head)
 }

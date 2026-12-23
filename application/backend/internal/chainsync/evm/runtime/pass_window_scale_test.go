@@ -68,12 +68,9 @@ func TestTheUntraceablePassReadTouchesItsWindowAloneBesideMillionsOfBlocks(t *te
 			  FROM generate_series(?::int, ?::int) AS p`,
 			network, network.String(), network.String(), chainevm.Stream, from, from+count-1)
 	}
-	// Statistics as autovacuum's first analyze leaves them, a thousand blocks in, then kept: it is off from here.
+	// Statistics as autovacuum's first analyze leaves them, a thousand blocks in, then kept.
 	seed(blockchainID, 1000, 1000)
-	for _, table := range []string{"chain_blocks", "chain_sync_checkpoints"} {
-		testutil.MustExec(t, db, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
-		testutil.MustExec(t, db, `ANALYZE `+table)
-	}
+	testutil.MustExec(t, db, `ANALYZE chain_blocks, chain_sync_checkpoints`)
 	seeded := time.Now()
 	seed(blockchainID, 2000, blocks-1000)
 	seed(other, 1000, blocks/10)

@@ -266,13 +266,8 @@ func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
 		  FROM audit`, f.accountID.String(), f.accountID, f.blockchainID, f.assetID)
 	withdrawal := f.signingWithdrawal(t, "guard-scale-test")
 	reserve := func() (read int64, reserved error) {
-		const reads = `SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-			WHERE relname = 'ledger_postings'`
-		var before, after int64
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Raw(reads).Row().Scan(&before); err != nil {
-				return err
-			}
+			before := testutil.RowsRead(t, tx, "ledger_postings")
 			mustExec(t, tx, `SAVEPOINT reserving`)
 			if reserved = tx.Exec(`
 				INSERT INTO withdrawal_reservations (
@@ -282,11 +277,12 @@ func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
 				uuid.New(), withdrawal, f.accountID, f.blockchainID, f.assetID, uuid.New()).Error; reserved != nil {
 				mustExec(t, tx, `ROLLBACK TO SAVEPOINT reserving`)
 			}
-			return tx.Raw(reads).Row().Scan(&after)
+			read = testutil.RowsRead(t, tx, "ledger_postings") - before
+			return nil
 		}); err != nil {
 			t.Fatalf("reserve the payout: %v", err)
 		}
-		return after - before, reserved
+		return read, reserved
 	}
 	read, reserved := reserve()
 	testutil.RequireRefusal(t, reserved, "23514", "insufficient confirmed ledger balance for reservation",

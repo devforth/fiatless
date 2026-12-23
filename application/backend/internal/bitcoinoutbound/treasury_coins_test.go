@@ -14,19 +14,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// The coins the transaction has read so far, plus the backend's earlier reads not yet flushed to the shared stats: count
-// from a baseline taken in the same transaction.
-func coinReads(t *testing.T, tx *gorm.DB) int64 {
-	t.Helper()
-	var rows int64
-	if err := tx.Raw(`
-		SELECT COALESCE(sum(seq_tup_read + COALESCE(idx_tup_fetch, 0)), 0) FROM pg_stat_xact_user_tables
-		 WHERE relname = 'bitcoin_utxos'`).Row().Scan(&rows); err != nil {
-		t.Fatalf("count the transaction's coin reads: %v", err)
-	}
-	return rows
-}
-
 // Attacker-sized: 20,000 dust coins at the treasury, on statistics of a young network. The gate, the treasury page and
 // a payout's selection read the treasury's coins largest first by address (idx_bitcoin_utxos_address),
 // as many as each takes: by network or by address alone, each read every coin and sorted them (25.9 s for 500 held
@@ -57,11 +44,11 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 	read := func(name string, limit int64, run func(tx *gorm.DB) error) {
 		t.Helper()
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			before := coinReads(t, tx)
+			before := testutil.RowsRead(t, tx, "bitcoin_utxos")
 			if err := run(tx); err != nil {
 				return err
 			}
-			if rows := coinReads(t, tx) - before; rows > limit {
+			if rows := testutil.RowsRead(t, tx, "bitcoin_utxos") - before; rows > limit {
 				t.Errorf("%s read %d of the treasury's 20,001 coins, want at most %d", name, rows, limit)
 			}
 			return nil
@@ -102,7 +89,7 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), LeaseDuration/4)
 	defer cancel()
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		before := coinReads(t, tx)
+		before := testutil.RowsRead(t, tx, "bitcoin_utxos")
 		store, err := NewStore(tx)
 		if err != nil {
 			return err
@@ -118,7 +105,7 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 		if err := paying.ProcessNext(ctx); err != nil {
 			return err
 		}
-		if rows := coinReads(t, tx) - before; rows > 4*maxSelectedInputs {
+		if rows := testutil.RowsRead(t, tx, "bitcoin_utxos") - before; rows > 8*maxSelectedInputs {
 			t.Errorf("the funded payout's cycle read %d of the treasury's 20,002 coins", rows)
 		}
 		return nil

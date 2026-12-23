@@ -149,6 +149,12 @@ func TestTheWalletsListAnswersEverySortSearchAndCountAtScale(t *testing.T) {
 						t.Errorf("%s read %d movements unsearched", label, read.movements)
 					case state.label == "fresh statistics" && read.movements > 0:
 						t.Errorf("%s scanned %d movements, not looked up by the asset's key", label, read.movements)
+					case search == nil && read.entries > 0:
+						t.Errorf("%s read %d of the history's and the movements' index entries unsearched", label, read.entries)
+					// By the asset's key one entry a wallet that holds it; an index read whole holds over a million.
+					case state.label == "fresh statistics" && read.entries > 2*int64(all):
+						t.Errorf("%s read %d index entries for %d wallets, not one a wallet by the asset's key", label,
+							read.entries, all)
 					case read.probe > 2:
 						t.Errorf("%s read %.0f movements per wallet it probed, past two: each wallet's movements by "+
 							"their time, not the asset's key\n%s", label, read.probe, read.plan)
@@ -174,6 +180,8 @@ func TestTheWalletsListAnswersEverySortSearchAndCountAtScale(t *testing.T) {
 type walletsListScaleReading struct {
 	took                                    time.Duration
 	effects, events, movements, dates, gaps int64
+	// The effects, events and movements with their index entries: a read of an index alone reads no row.
+	entries int64
 	// The most movements a probe repeated per wallet read (rows and rows filtered out, per loop), and the plan.
 	probe float64
 	plan  string
@@ -193,6 +201,7 @@ func walletsListScaleRead(t *testing.T, console *gorm.DB, sql string, args []any
 		if err := tx.Exec(`SET LOCAL jit = off`).Error; err != nil {
 			return err
 		}
+		entries := testutil.RowsRead(t, tx, tables[:3]...)
 		before := make([]int64, len(tables))
 		for i, table := range tables {
 			before[i] = tableReads(t, tx, table)
@@ -229,6 +238,7 @@ func walletsListScaleRead(t *testing.T, console *gorm.DB, sql string, args []any
 		for i, table := range tables {
 			*counts[i] = tableReads(t, tx, table) - before[i]
 		}
+		reading.entries = testutil.RowsRead(t, tx, tables[:3]...) - entries
 		return nil
 	}); err != nil {
 		t.Fatal(err)
