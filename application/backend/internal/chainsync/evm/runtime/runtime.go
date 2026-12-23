@@ -65,7 +65,7 @@ type Network struct {
 
 type Config struct {
 	Owner                         string
-	MaxReorgDepth                 uint64 `env:"EVM_MAX_REORG_DEPTH"`
+	MaxReorgDepth                 uint64 `env:"EVM_MAX_REORG_DEPTH, default=128"`
 	CheckpointMaximumAge          time.Duration
 	ExistingWalletEnrollmentLimit int
 	HistoryTaskTimeout            time.Duration

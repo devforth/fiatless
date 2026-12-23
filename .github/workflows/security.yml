@@ -68,6 +68,33 @@ jobs:
           set -o pipefail
           npm audit --omit=dev --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
+  release-tooling:
+    name: The release tooling's dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .github/release
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: application/frontend/admin-app/.nvmrc
+
+      # All of them print. A high or critical advisory fails the job, but for those in the npm that @semantic-release/npm
+      # brings: .releaserc.json names its own plugins, so nothing loads that one.
+      - name: Audit the release tooling's dependencies
+        run: |
+          npm audit 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          npm audit --json > "$RUNNER_TEMP/audit.json" || true
+          jq -e 'all(.vulnerabilities[]; all(.nodes[]; startswith("node_modules/npm/")) or
+            all(.via[] | objects; .severity != "high" and .severity != "critical"))' "$RUNNER_TEMP/audit.json"
+
   images:
     name: What the image ships
     runs-on: ubuntu-latest

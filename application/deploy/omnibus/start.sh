@@ -155,15 +155,16 @@ start_database() {
             >/dev/null
         mv "$pgdata.new" "$pgdata"
     fi
-    # As postgres, whose directory it is.
-    version=$(su-exec postgres cat "$pgdata/PG_VERSION")
+    # As postgres, whose directory it is. The environment is cleared before the user changes, here and below: a host
+    # process of uid 70 reads whatever a process of that uid holds.
+    version=$(env -i PATH="$PATH" su-exec postgres cat "$pgdata/PG_VERSION")
     [[ $version == "$major" ]] || refuse "the volume holds a PostgreSQL $version database and this image runs $major:" \
         "upgrade it (pg_dump from the old image, pg_restore into this one) before starting"
     # The volume's claim shows no server runs on it, so a pid file is what a killed container left.
     rm -f "$pgdata/postmaster.pid"
     # The socket alone, which never leaves the container: no TCP listener, so no TLS to configure. Every part connects
     # to it, each with its own role's password.
-    setsid su-exec postgres env -i PATH="$PATH" LANG="$LANG" postgres -D "$pgdata" -c listen_addresses= \
+    setsid env -i PATH="$PATH" LANG="$LANG" su-exec postgres postgres -D "$pgdata" -c listen_addresses= \
         -c unix_socket_directories="$run" -c unix_socket_permissions=0777 -c jit=off &
     pg_pid=$!
     # Recovery after an unclean stop replays the WAL first: a short bound would cut it at every restart.

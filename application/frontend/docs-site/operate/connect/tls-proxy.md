@@ -14,7 +14,7 @@ client may call, and who reaches the console at all.
 | Port | Serves | Who needs it |
 |---|---|---|
 | 8080, the api (`PORT`) | `/api/v1/`, `/livez`, `/readyz`, and the icons under `/static/` | Your backend, and your monitoring |
-| 3500, the console | Everything under `/admin`: its pages, its own api and its websocket, `/admin/afws` | Your people |
+| 3500, the console | Everything under `/admin`: its pages, its own api and its websocket, `/admin/afws`; and two addresses where [an AI client](ai-clients.md) finds the sign-in, `/.well-known/oauth-protected-resource/admin/adminapi/v1/mcp` and `/.well-known/oauth-authorization-server/admin/adminapi/v1/mcp` | Your people |
 
 The console calls the api over its own private address, never through the proxy.
 
@@ -181,6 +181,13 @@ server {
     location /admin {
         proxy_pass http://127.0.0.1:3500;
     }
+    # Where an AI client finds the console's sign-in.
+    location = /.well-known/oauth-protected-resource/admin/adminapi/v1/mcp {
+        proxy_pass http://127.0.0.1:3500;
+    }
+    location = /.well-known/oauth-authorization-server/admin/adminapi/v1/mcp {
+        proxy_pass http://127.0.0.1:3500;
+    }
     location = /admin/adminapi/v1/login {
         limit_req zone=fiatless_sign_in burst=5 nodelay;
         proxy_pass http://127.0.0.1:3500;
@@ -193,12 +200,13 @@ server {
 
 Then give the console `ADMINFORTH_CLIENT_IP_HEADER=X-Real-IP`, the header this example overwrites. The example passes
 `nginx -t` on nginx 1.30.8, and was run in front of the image: through it the console answered with HSTS and its
-websocket allowed at `wss://console.example.com`; a name it does not serve was refused at the TLS handshake; calls
-past the burst were answered 429; and each request was logged with the id it was answered under. Its api block was run
-from an address of each kind: your backend's reached the reads and payout requests, and was refused 403 on every route
-that takes an operator scope, however its path was spelled; your own network's reached the reads, the operator routes
-and `/readyz`, and was refused payout requests; any other address was refused everything but `/livez` and `/static/`.
-The rates are a starting point: raise the api's for a busy backend, rather than let it meet 429.
+websocket allowed at `wss://console.example.com`, and at both addresses an AI client asks; a name it does not serve was
+refused at the TLS handshake; calls past the burst were answered 429; and each request was logged with the id it was
+answered under. Its api block was run from an address of each kind: your backend's reached the reads and payout
+requests, and was refused 403 on every route that takes an operator scope, however its path was spelled; your own
+network's reached the reads, the operator routes and `/readyz`, and was refused payout requests; any other address was
+refused everything but `/livez` and `/static/`. The rates are a starting point: raise the api's for a busy backend,
+rather than let it meet 429.
 
 ## Verify {#verify}
 

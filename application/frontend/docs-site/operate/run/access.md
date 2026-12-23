@@ -35,7 +35,7 @@ shell's command line, which strips them: `-e API_AUTH_KEYS_JSON='[...]'`.
 | `wallets:write` | Creating customer addresses |
 | `payouts:write` | Creating payouts: give it only to the one backend that decides payouts |
 | `webhooks:manage` | Webhook endpoints, their secrets and deliveries |
-| `admin:chains` | The operator doors: networks, tokens, fee limits, confirmation counts, payout approval |
+| `admin:chains` | The operator doors: networks, tokens, fee limits, confirmation counts, payout approval, and which [private addresses](../reference/http.md#setwebhookprivateaddresses) webhook endpoints may reach |
 | `admin:sweep` | Sweep policies, Auto sweep and Sweep now |
 | `admin:metrics` | `/api/v1/admin/metrics`, and the detail of each check on `/readyz` |
 

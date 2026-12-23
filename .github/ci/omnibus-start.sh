@@ -10,7 +10,8 @@
 #   4. on mainnet, which takes the same defaults and reaches its embedded database over the socket without TLS too, a
 #      network left out leaves /readyz degraded and the container healthy: the health check asks /livez; the console
 #      holds no seed, and the api not the console's session secret; the first start's TZ is the cluster's time zone;
-#      no seed, password or key is on a command line env, setsid or su-exec ran;
+#      no seed, password or key is on a command line env, setsid or su-exec ran, and nothing runs as PostgreSQL's or the
+#      console's user with a seed in its environment;
 #   5. an api that exits 75 to compose a network it left out is started again, and any other exit of the api ends the
 #      container;
 #   6. DATABASE_URL set starts no embedded server, and migrate reads its URL from its environment, not a command line;
@@ -126,6 +127,8 @@ $(docker exec "$run-$1" ls -l /var/lib/fiatless/secrets)"
 cat >"$work/argv" <<'EOF'
 #!/bin/sh
 (umask 0 && printf '%s %s\n' "${0##*/}" "$*" >>/tmp/ci-argv)
+# The names, never a value, of what a user other than the api's is handed: the program su-exec runs inherits them all.
+[ "${0##*/}" != su-exec ] || [ "$1" = fiatless ] || tr '\0' '\n' </proc/$$/environ | sed "s/=.*//;s/^/$1 /" >>/tmp/ci-handed
 for dir in /usr/bin /sbin /bin; do [ -x "$dir/${0##*/}" ] && exec "$dir/${0##*/}" "$@"; done
 exit 127
 EOF
@@ -340,6 +343,12 @@ $(logs leftout | tail -n 40)"
 mapfile -t generated < <(docker exec "$run-leftout" sh -c 'for file in /var/lib/fiatless/secrets/*; do cat "$file"; echo; done')
 argv_holds_none leftout "$session" fiatless-ci-not-a-seed "${generated[@]}"
 echo "ok   no seed, password or key is on a command line the start ran"
+handed=$(docker cp "$run-leftout:/tmp/ci-handed" - | tar -xO)
+[[ $handed == *'postgres PATH'* && $handed == *'fiatless-console PATH'* ]] ||
+    fail "the start handed PostgreSQL's or the console's user no environment: the stand-ins did not see it"
+[[ $handed != *MNEMONIC* ]] || fail "the start ran a command with a seed in its environment as:
+$(grep MNEMONIC <<<"$handed" | sort | uniq -c)"
+echo "ok   no command the start runs as PostgreSQL's or the console's user holds a seed"
 [[ $(readyz leftout) == *' 503 '* ]] || fail "a network left out, yet /readyz answers: $(readyz leftout)"
 echo "ok   mainnet with a network left out: /readyz degraded, the container healthy"
 zone=$(docker exec "$run-leftout" sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) \

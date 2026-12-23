@@ -78,15 +78,21 @@ schema, the deploy files and CI. Anything in it that lets someone:
 - A version taken by hand within those 14 days needs a security reason, and
   its merge records when it was published, whether it carries a provenance
   attestation, and a diff of the published package against its upstream tag.
+- AdminForth installs the assistant's browser packages while the image builds,
+  some at versions no lock names: the build takes none published in the last 7
+  days (`NPM_CONFIG_MIN_RELEASE_AGE` in `application/deploy/Dockerfile`). A
+  plugin taken sooner by hand can pin one, and the build then stops, naming it:
+  lower the limit in the same change.
 - Known advisories are checked apart from push CI, in
-  `.github/workflows/security.yml`: npm audit of the console, the docs site
-  and the SPA trees the admin image ships, Trivy on both images, and
-  govulncheck. It runs daily, on a push to `main` that changes a dependency,
-  and before a release. A red run on `main` means an advisory was published
-  against something Fiatless ships, and is fixed by a dependency bump, not by
-  a code change. GitHub mails a failed daily run only to the person who last
-  changed the workflow's `cron` line, and a failed push run to whoever pushed:
-  the maintainer who answers security reports keeps that line in their name.
+  `.github/workflows/security.yml`: npm audit of the console, the docs site,
+  the release tooling and the SPA trees the admin image ships, Trivy on both
+  images, and govulncheck. It runs daily, on a push to `main` that changes a
+  dependency, and before a release. A red run on `main` means an advisory was
+  published against something Fiatless ships, and is fixed by a dependency
+  bump, not by a code change. GitHub mails a failed daily run only to the
+  person who last changed the workflow's `cron` line, and a failed push run to
+  whoever pushed: the maintainer who answers security reports keeps that line
+  in their name.
 - A pull request that adds a dependency with a high or critical advisory
   fails `.github/workflows/dependency-review.yml`.
 - Dependabot security updates, CodeQL's default setup, secret scanning with

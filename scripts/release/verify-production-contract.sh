@@ -18,7 +18,8 @@
 #   PC9  the rendered composition passes every value through a required input, sets no other field, and runs the api
 #        as PID 1
 #   PC10 no documented command prints the whole compose render, or starts a "clean" shell that reads the profile
-#   PC11 the images build from base images pinned by digest, and CI's scanner and tool images are pinned by digest
+#   PC11 the images build from base images pinned by digest, CI's scanner and tool images are pinned by digest, and the
+#        console's bundle takes no npm version published in the last few days
 #   PC12 the seed library is the reviewed go-bip39 v1.1.0, by its recorded hash
 #   PC13 the role bootstrap turns JIT off on the console's role, which no pooler can drop
 #
@@ -1115,7 +1116,7 @@ $(printf '%s\n' "$found" | sed "s|^$ROOT/||" | sed 's/^/     /')"
 }
 
 # ---------------------------------------------------------------------------
-# PC11 — base and scanner images are pinned by digest
+# PC11 — base and scanner images are pinned by digest, and the console's bundle waits a release out
 # ---------------------------------------------------------------------------
 # A tag can be moved to other bytes between two builds; a digest cannot. The Dockerfile's syntax frontend runs at
 # build time too. CI's scanner images run with the Docker socket mounted; security.yml holds the one that gates.
@@ -1158,7 +1159,15 @@ check_pinned_images() {
 $(printf '%s\n' "$found" | sed 's/^/     /')"
     fi
 
-    note PC11 "every base image, the Dockerfile frontend and CI's scanner and tool images are pinned by digest" "$entered"
+    # AdminForth installs the assistant's packages with npm install, whose transitive versions no lock names.
+    if ! awk 'toupper($1) == "FROM" { stage = $NF }
+            stage == "admin-builder" && /^ENV NPM_CONFIG_MIN_RELEASE_AGE=[1-9][0-9]*$/ { found = 1 }
+            END { exit !found }' "$DOCKERFILE"; then
+        fail PC11 "the Dockerfile's admin-builder stage sets no NPM_CONFIG_MIN_RELEASE_AGE, so the SPA can ship an npm
+     version published minutes before the build. Put the ENV line back (.github/SECURITY.md, Dependencies)"
+    fi
+
+    note PC11 "every base image, the Dockerfile frontend and CI's scanner and tool images are pinned by digest, and the console's bundle waits a release out" "$entered"
 }
 
 # ---------------------------------------------------------------------------
@@ -1554,6 +1563,7 @@ self_test() {
         "PC11|a base image is pinned by tag again|grep -q '^FROM alpine:3.25@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.25@sha256:[0-9a-f]*|FROM alpine:3.25|' application/deploy/Dockerfile"
         "PC11|the Dockerfile syntax frontend floats again|grep -q '^# syntax=docker/dockerfile:1.7@sha256:' application/deploy/Dockerfile && sed -i 's|^# syntax=docker/dockerfile:1.7@sha256:[0-9a-f]*\$|# syntax=docker/dockerfile:1.7|' application/deploy/Dockerfile"
         "PC11|a build stage starts from an ARG-named image|grep -q '^FROM alpine:3.25@sha256:' application/deploy/Dockerfile && sed -i 's|^FROM alpine:3.25@sha256:[0-9a-f]* AS omnibus|ARG BASE=alpine:3.25\nFROM \${BASE} AS omnibus|' application/deploy/Dockerfile"
+        "PC11|the console's bundle takes a package as soon as it is published|grep -q '^ENV NPM_CONFIG_MIN_RELEASE_AGE=7\$' application/deploy/Dockerfile && sed -i '/^ENV NPM_CONFIG_MIN_RELEASE_AGE=/d' application/deploy/Dockerfile"
         "PC11|a CI scanner image floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/ci.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/ci.yml"
         "PC11|a CI scanner digest is cut short|grep -q 'syft:v1.56.0@sha256:' .github/workflows/ci.yml && sed -i 's|\(syft:v1.56.0@sha256:[0-9a-f]\{12\}\)[0-9a-f]*|\1|' .github/workflows/ci.yml"
         "PC11|the scanner that gates floats on latest|grep -q 'trivy:0.76.2@sha256:' .github/workflows/security.yml && sed -i 's|trivy:0.76.2@sha256:[0-9a-f]*|trivy:latest|' .github/workflows/security.yml"

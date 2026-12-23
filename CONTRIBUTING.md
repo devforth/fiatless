@@ -220,9 +220,9 @@ These tests and scripts hold rules no single package can. Each fails with what t
 - `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and holds only what the commit
   decides: builds, tests, lints, contracts and the secret scan. Trivy prints the images' known vulnerabilities there
   and fails nothing.
-- `.github/workflows/security.yml` holds what an advisory database decides: npm audit of the console, of the docs site
-  and of the SPA trees the admin image ships, Trivy's CRITICAL gate on both images, and govulncheck. It runs daily, by
-  hand, on a push to `main` that changes a `package-lock.json` (the console SPA's pins in
+- `.github/workflows/security.yml` holds what an advisory database decides: npm audit of the console, of the docs site,
+  of the release tooling and of the SPA trees the admin image ships, Trivy's CRITICAL gate on both images, and
+  govulncheck. It runs daily, by hand, on a push to `main` that changes a `package-lock.json` (the console SPA's pins in
   `admin-app/custom/package-lock.json` among them), `go.mod`, `go.sum` or a Dockerfile, and from a release. A new
   advisory turns it red with no commit at all, so a red run on `main` is fixed by a dependency bump to the patched
   release, not by a code change. `internal/guards` fails when one of these checks leaves it or gates `ci.yml` again.

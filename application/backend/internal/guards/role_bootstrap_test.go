@@ -19,7 +19,8 @@ import (
 )
 
 // The demo stack's role bootstrap runs again on a database that outlived it, where someone granted the
-// application roles CREATE or TEMPORARY themselves. Revoking PUBLIC's privileges alone left those grants.
+// application roles CREATE or TEMPORARY themselves. Revoking PUBLIC's privileges alone left those grants. It also gives
+// the console's role its statement_timeout there.
 func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testing.T) {
 	testutil.NeedsPostgres(t)
 	const password = "role-bootstrap-test-password"
@@ -92,6 +93,8 @@ func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testin
 	for _, statement := range []string{
 		`GRANT CREATE, TEMPORARY ON DATABASE fiatless TO fiatless_runtime, fiatless_admin`,
 		`GRANT CREATE ON SCHEMA public TO fiatless_runtime, fiatless_admin`,
+		// As an install made before the script set it.
+		`ALTER ROLE fiatless_admin RESET statement_timeout`,
 	} {
 		if _, err := superuser.Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
@@ -115,6 +118,13 @@ func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testin
 		}
 		if _, err := connect(role).Exec(ctx, `SELECT 1`); err != nil {
 			t.Errorf("after the bootstrap ran again, %s cannot connect: %v", role, err)
+		}
+	}
+	// The console's reads end; the api's lanes keep their own deadlines.
+	for role, want := range map[string]string{testutil.PostgresAdminRole: "1min", testutil.PostgresRuntimeRole: "0"} {
+		var timeout string
+		if err := connect(role).QueryRow(ctx, `SHOW statement_timeout`).Scan(&timeout); err != nil || timeout != want {
+			t.Errorf("after the bootstrap ran again, %s signs in with statement_timeout %q (%v), want %s", role, timeout, err, want)
 		}
 	}
 }

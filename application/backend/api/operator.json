@@ -618,7 +618,7 @@
     },
     {
       "name": "EVM_MAX_REORG_DEPTH",
-      "default": "0"
+      "default": "128"
     },
     {
       "name": "EVM_OUTBOUND_ENABLED",

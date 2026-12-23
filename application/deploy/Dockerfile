@@ -27,6 +27,8 @@ FROM node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280
 ENV CI=true
 # No dependency runs an install script, here or in the SPA's own install.
 ENV NPM_CONFIG_IGNORE_SCRIPTS=true
+# In days: AdminForth's install of the assistant's packages names versions no lock holds, and takes none younger.
+ENV NPM_CONFIG_MIN_RELEASE_AGE=7
 WORKDIR /code
 
 COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json ./

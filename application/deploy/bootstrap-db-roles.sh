@@ -78,6 +78,8 @@ ALTER ROLE fiatless_runtime WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINH
 ALTER ROLE fiatless_admin WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'admin_password' VALID UNTIL 'infinity';
 -- On the role, since a pooler can drop the console's own -c jit=off startup option without a word.
 ALTER ROLE fiatless_admin SET jit = off;
+-- A read whose page or client gave up frees its connection; the console's scale tests hold its reads inside this.
+ALTER ROLE fiatless_admin SET statement_timeout = '60s';
 
 SELECT format('REVOKE %I FROM %I', granted.rolname, member.rolname)
 FROM pg_auth_members AS membership

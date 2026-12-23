@@ -190,12 +190,13 @@ Read [production.env.reference](../../../../deploy/production/production.env.ref
   account reaches the api's or the migrate job's files. The console's stay readable to host uid 1000 while it runs
   ([The host's uids](#host-uids)).
 - **A PostgreSQL {{ facts.postgres_floor }} database or later** with point-in-time recovery
-  ([Database](../connect/database.md), [Backups and recovery](../run/backups-and-recovery.md)), and its three roles
-  made before the first migration: `fiatless_schema_owner` migrates, `fiatless_runtime` runs the api, `fiatless_admin`
-  runs the console; [bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) shows the exact role and grant
-  set. Give `fiatless_admin` JIT off on the role: `ALTER ROLE fiatless_admin SET jit = off;`. If a private CA signed
-  the database's certificate, put the CA bundle in each secrets directory and name it: `DATABASE_SSLROOTCERT` for the
-  api, `sslrootcert=` in the console's and the migrate job's URLs.
+  ([Database](../connect/database.md), [Backups and recovery](../run/backups-and-recovery.md)), and its three roles made
+  before the first migration: `fiatless_schema_owner` migrates, `fiatless_runtime` runs the api, `fiatless_admin` runs
+  the console; [bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) shows the exact role and grant set.
+  Give `fiatless_admin` its two settings, JIT off and a statement limit, as [the roles'
+  SQL](../connect/database.md#roles) does. If a private CA signed the database's certificate, put the CA bundle in each
+  secrets directory and name it: `DATABASE_SSLROOTCERT` for the api, `sslrootcert=` in the console's and the migrate
+  job's URLs.
 - **The schema owner's URL** for the migrate job, `sslmode=verify-full`, in a file `database-url` in the migrate secrets
   directory, its password in a `pgpass` file beside it: the job reads it through `FIATLESS_MIGRATION_DATABASE_URL_FILE`,
   since every account on the host reads a command line and `docker inspect` shows the environment. A file it cannot read

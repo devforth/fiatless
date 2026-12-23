@@ -641,6 +641,15 @@ jobs:
       - name: Render the demo composition
         run: docker compose -f application/deploy/local/compose.yml config >/dev/null
 
+      # The mnemonics it takes from the shell, which are no seeds: config starts nothing.
+      - name: Render the testnet override over the demo composition
+        env:
+          TRON_WALLET_MNEMONIC: not-a-seed
+          ETHEREUM_WALLET_MNEMONIC: not-a-seed
+        run: >-
+          docker compose -f application/deploy/local/compose.yml -f application/deploy/local/nile.override.yml config
+          >/dev/null
+
       - name: Render the production composition from fixture inputs
         working-directory: application/deploy/production
         run: docker compose --env-file fixture.env -f compose.yml config >/dev/null

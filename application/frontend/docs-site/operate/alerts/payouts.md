@@ -707,7 +707,7 @@ minutes on Ethereum after the transaction that took the nonce mines) and is
 still canonical; meanwhile the payout is not read again, and a rewind that
 orphans the block lets the task read a fresh proof. A proof recorded before
 this rule names no depth and is taken again. That proof moves nothing. With it,
-fail the payout from the console's Reconciliation page, beside its case, once
+fail the payout from the console's Cases (Outgoing), beside its case, once
 you have checked on chain that the transaction which took the nonce is not this
 payout: the door records your attestation of exactly that. The payout fails
 with `nonce_consumed_elsewhere`, both of its holds go back to the ledger and

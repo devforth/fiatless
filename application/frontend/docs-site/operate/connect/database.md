@@ -66,7 +66,7 @@ it, restore the dump into your database once the roles exist, and start with the
 |---|---|---|
 | `fiatless_schema_owner` | `fiatless migrate`: at each start of the image, or the production composition's `migrate` job | Owns the `fiatless` database, its `public` schema and every table, view and function in it. Nothing else signs in as it: the api and the console refuse it. |
 | `fiatless_runtime` | The api, and every `fiatless` command | Reads and writes the tables the api runs on, with the privileges the schema grants it table by table; some, such as the audit trail and treasury incidents, it may only add to. It creates nothing. |
-| `fiatless_admin` | The console | Reads what its pages show. Writes its own accounts, roles, sessions and assistant conversations, adds audit rows, and changes three things elsewhere: a treasury incident's acknowledgement, a node read mode's check request, and a set-aside item it returns to its lane. Every other change it asks of the api, with its key. JIT is off on the role. |
+| `fiatless_admin` | The console | Reads what its pages show. Writes its own accounts, roles, sessions and assistant conversations, adds audit rows, and changes three things elsewhere: a treasury incident's acknowledgement, a node read mode's check request, and a set-aside item it returns to its lane. Every other change it asks of the api, with its key. On the role, JIT is off and no statement runs longer than 60 seconds. |
 | `postgres` | The image's start, on the image's own database only | That cluster's superuser: it creates the three roles and the database. No part of Fiatless runs as it. |
 
 The three are `NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS`. Only they may connect to the
@@ -86,6 +86,7 @@ CREATE ROLE fiatless_admin LOGIN NOINHERIT;
 \password fiatless_runtime
 \password fiatless_admin
 ALTER ROLE fiatless_admin SET jit = off;
+ALTER ROLE fiatless_admin SET statement_timeout = '60s';
 -- So the admin may make the schema owner the database's owner.
 GRANT fiatless_schema_owner TO <your admin role>;
 CREATE DATABASE fiatless OWNER fiatless_schema_owner;
@@ -137,6 +138,10 @@ PostgreSQL allows 100 by default. Connect directly: no pooler is needed at these
 session: the console's live updates and the migrate job's lock live in a session, which transaction pooling does not
 keep. The console asks for JIT off when it connects, and the role carries it too, since a pooler can drop that request
 without a word.
+
+The 60 seconds on `fiatless_admin` end a read that outlived the page that asked for it, which gives its connection back.
+Where you made the roles before that line was here, run it once as the admin and restart the console: a connection
+already open keeps its old settings.
 
 ### Settings {#settings}
 

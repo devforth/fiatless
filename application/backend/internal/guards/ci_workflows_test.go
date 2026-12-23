@@ -95,6 +95,8 @@ var advisoryChecks = []struct {
 }{
 	{"the console's npm audit", "application/frontend/admin-app", regexp.MustCompile(`npm audit --omit=dev --audit-level=high`)},
 	{"the docs site's npm audit", "application/frontend/docs-site", regexp.MustCompile(`npm audit --omit=dev --audit-level=high`)},
+	{"the release tooling's npm audit", ".github/release", regexp.MustCompile(`(?s)npm audit --json > "\$RUNNER_TEMP/audit\.json".*` +
+		`jq -e .*startswith\("node_modules/npm/"\).*!= "high" and .*!= "critical".*"\$RUNNER_TEMP/audit\.json"`)},
 	{"the audit of the SPA trees the image ships", "",
 		regexp.MustCompile(`(?s)/code/\.spa/\$spa/package-lock\.json.*npm audit --omit=dev --omit=optional --audit-level=high`)},
 	{"Trivy's CRITICAL gate on the image", "",

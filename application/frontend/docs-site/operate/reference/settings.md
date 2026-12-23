@@ -123,7 +123,7 @@ The api reads these too; the template does not set them.
 | <span id="bsc_scanner_prefetch_depth"></span>`BSC_SCANNER_PREFETCH_DEPTH` |  |
 | <span id="ethereum_scanner_prefetch_depth"></span>`ETHEREUM_SCANNER_PREFETCH_DEPTH` |  |
 | <span id="evm_canonical_confirmations"></span>`EVM_CANONICAL_CONFIRMATIONS` | `12` |
-| <span id="evm_max_reorg_depth"></span>`EVM_MAX_REORG_DEPTH` | `0` |
+| <span id="evm_max_reorg_depth"></span>`EVM_MAX_REORG_DEPTH` | `128` |
 | <span id="solana_canonical_confirmations"></span>`SOLANA_CANONICAL_CONFIRMATIONS` | `8` |
 | <span id="solana_canonical_max_reorg_depth"></span>`SOLANA_CANONICAL_MAX_REORG_DEPTH` | `32` |
 | <span id="solana_history_floor_slot"></span>`SOLANA_HISTORY_FLOOR_SLOT` | `0` |
