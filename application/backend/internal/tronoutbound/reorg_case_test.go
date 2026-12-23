@@ -10,6 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -119,7 +120,8 @@ func (f adoptionFixture) supersede(t *testing.T, request ops.SupersedeReorgCaseR
 		err   error
 	)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		ended, err = ops.SupersedeReorgCase(t.Context(), runtime, request)
+		ended, err = ops.SupersedeReorgCase(reqctx.WithClient(reqctx.WithRequestID(t.Context(), "door-request-1"),
+			"203.0.113.5:41234", "fiatless-cli/1.0"), runtime, request)
 	})
 	return ended, err
 }
@@ -240,6 +242,10 @@ func TestTheReorgCaseDoorThawsTheNetworkAndLeavesThePayoutItsHolds(t *testing.T)
 	if ended.CaseID != request.CaseID || ended.WithdrawalID != f.withdrawalID || ended.TxHash != prepared.TxHash ||
 		f.text(t, `SELECT metadata->>'reason' FROM audit_events WHERE id = ?`, ended.AuditEventID) != request.Reason {
 		t.Fatalf("the door answered %+v", ended)
+	}
+	if got := f.text(t, `SELECT request_id || ' ' || host(source_ip) || ' ' || user_agent FROM audit_events WHERE id = ?`,
+		ended.AuditEventID); got != "door-request-1 203.0.113.5 fiatless-cli/1.0" {
+		t.Fatalf("the door's audit row names %q, want the request, its peer and its user agent", got)
 	}
 	if got := f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "broadcast" ||
 		f.activeHolds(t) != 2 {

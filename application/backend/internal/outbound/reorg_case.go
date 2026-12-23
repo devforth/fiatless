@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -73,11 +74,14 @@ func SupersedeReorgCase(tx *gorm.DB, withdrawalID uuid.UUID, by Supersession) (S
 		return SupersededCase{}, fmt.Errorf("encode the reorg case audit: %w", err)
 	}
 	ended := SupersededCase{CaseID: open.ID, AuditEventID: uuid.New()}
+	requestID, sourceIP, userAgent := reqctx.AuditSource(tx.Statement.Context)
 	if err := tx.Exec(`
 		INSERT INTO audit_events (
-			id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at, created_at
-		) VALUES (?, ?, ?, 'withdrawal.canonical_reorg_superseded', 'withdrawal', ?, ?::jsonb, ?, ?)`,
-		ended.AuditEventID, by.ActorType, by.Actor, withdrawalID.String(), string(encoded), now, now).Error; err != nil {
+			id, actor_type, actor_id, action, target_type, target_id, metadata, request_id, source_ip, user_agent,
+			occurred_at, created_at
+		) VALUES (?, ?, ?, 'withdrawal.canonical_reorg_superseded', 'withdrawal', ?, ?::jsonb, ?, ?::inet, ?, ?, ?)`,
+		ended.AuditEventID, by.ActorType, by.Actor, withdrawalID.String(), string(encoded), requestID, sourceIP,
+		userAgent, now, now).Error; err != nil {
 		return SupersededCase{}, fmt.Errorf("append the reorg case audit: %w", err)
 	}
 	closed := tx.Exec(`

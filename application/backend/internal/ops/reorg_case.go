@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -161,22 +160,13 @@ func failPayoutReorgedOut(
 
 // Re-debits each reversal the case left standing, so the payout's settlement stands as it did before the reorg.
 func restoreSettlement(tx *gorm.DB, caseID, withdrawalID uuid.UUID, operator, reason string) error {
-	now, err := outbound.DatabaseTime(tx)
+	auditID, now, err := recordAuditAt(tx, auditEntry{
+		Operator: operator, Action: "withdrawal.canonical_reorg_settlement_restored",
+		TargetType: "withdrawal", TargetID: withdrawalID.String(),
+		Metadata: map[string]any{"case_id": caseID.String(), "reason": reason},
+	})
 	if err != nil {
 		return err
-	}
-	metadata, err := json.Marshal(map[string]string{"case_id": caseID.String(), "reason": reason})
-	if err != nil {
-		return fmt.Errorf("encode the settlement restore audit: %w", err)
-	}
-	auditID := uuid.New()
-	if err := tx.Exec(`
-		INSERT INTO audit_events (
-			id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at, created_at
-		) VALUES (?, ?, ?, 'withdrawal.canonical_reorg_settlement_restored', 'withdrawal', ?, ?::jsonb, ?, ?)`,
-		auditID, models.AuditActorTypeAdminUser, operator, withdrawalID.String(), string(metadata), now, now).
-		Error; err != nil {
-		return fmt.Errorf("append the settlement restore audit: %w", err)
 	}
 	if err := tx.Exec(`
 		INSERT INTO ledger_postings (

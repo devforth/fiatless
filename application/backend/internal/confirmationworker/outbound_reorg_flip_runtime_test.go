@@ -9,6 +9,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
@@ -173,12 +174,20 @@ func TestTheReorgCaseDoorEndsAChangedOutcomesCaseWithItsSettlementRestored(t *te
 	var ended ops.SupersededReorgCase
 	var doorErr error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		ended, doorErr = ops.SupersedeReorgCase(t.Context(), runtime, ops.SupersedeReorgCaseRequest{
-			CaseID: caseID, Operator: "owner@example.test", Reason: "re-included as failed; checked on an explorer",
-		})
+		ended, doorErr = ops.SupersedeReorgCase(reqctx.WithRequestID(t.Context(), "door-request-1"), runtime,
+			ops.SupersedeReorgCaseRequest{
+				CaseID: caseID, Operator: "owner@example.test", Reason: "re-included as failed; checked on an explorer",
+			})
 	})
 	if doorErr != nil || ended.CaseID != caseID {
 		t.Fatalf("the door on a changed outcome's case = %+v, %v; want it ended", ended, doorErr)
+	}
+	var recorded string
+	if err := db.Raw(`SELECT string_agg(action || ' ' || COALESCE(request_id, '-'), ', ' ORDER BY action)
+		  FROM audit_events WHERE target_id = ? AND actor_type = 'admin_user'`, payout.lane.withdrawalID.String()).
+		Row().Scan(&recorded); err != nil || recorded != "withdrawal.canonical_reorg_settlement_restored door-request-1, "+
+		"withdrawal.canonical_reorg_superseded door-request-1" {
+		t.Fatalf("the door recorded %q (%v), want both of its rows naming the request", recorded, err)
 	}
 	const kept = "confirmed/- cases=1/1 frozen=0 confirmed=1 failed=0"
 	if got := confirmationworker.FlippedPayout(t, db, payout.lane.withdrawalID); got != kept {
