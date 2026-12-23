@@ -1171,7 +1171,7 @@ var raceDetector bool
 // ones; then recovery-record-outflow decides the one treasury transfer among them and recovery-accept closes it.
 func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	testutil.Budget(t)
-	// One goroutine: the race detector would only slow its seeding past the race job's ten minutes.
+	// One goroutine: the race detector would find nothing and only slow its seeding.
 	if raceDetector {
 		t.Skip("writes 4 million rows")
 	}

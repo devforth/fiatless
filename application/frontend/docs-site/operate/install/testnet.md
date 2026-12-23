@@ -59,6 +59,5 @@ holding every setting, so any process of that uid on the machine reads the seeds
 networks and trying Fiatless out only, and real funds run under the production composition
 ([What it guarantees](deploy.md#guarantees)).
 
-The release contract refuses the demo stack's credentials on every production surface, and an override that would turn
-it to mainnet. To run Fiatless anywhere but your own machine, run the image: it generates every credential on its own
-volume and prints none.
+Never use the demo stack's credentials anywhere else, and never turn it to mainnet. To run Fiatless anywhere but your
+own machine, run the image: it generates every credential on its own volume and prints none.

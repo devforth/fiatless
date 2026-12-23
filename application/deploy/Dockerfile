@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
-# Base images by digest, which a registry cannot move; Dependabot proposes new ones (the release contract's PC11).
+# Base images by digest, which a registry cannot move; Dependabot proposes new ones.
 FROM golang:1.27.5-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS backend-builder
 
 WORKDIR /src
@@ -96,7 +96,7 @@ RUN rm -rf /usr/local/bin/gosu /usr/local/bin/docker-* /usr/local/lib/postgresql
 ENV LANG=en_US.utf8
 WORKDIR /app
 # Execute-only: exec makes a process that runs it, holding no capability, not dumpable from its first instruction, so
-# no process of its uid reads the seeds of the api or of a command (the release contract's PC2).
+# no process of its uid reads the seeds of the api or of a command.
 COPY --from=backend-builder --chmod=0111 /out/fiatless ./fiatless
 COPY --from=backend-builder --chmod=0555 /src/static ./static
 # The console's working copy of its SPA is the one thing in /code it writes. Not 0555: AdminForth gives each source it

@@ -1,6 +1,6 @@
 import { closeSync, constants, fstatSync, openSync, readFileSync } from "node:fs";
 
-// The release contract's secret and endpoint name shapes, as the api reads them (internal/config).
+// A setting whose name ends in one of these holds a secret or an endpoint; the api lists the same (internal/config).
 const SECRET_SUFFIXES = [
   "PASSWORD",
   "PASSPHRASE",

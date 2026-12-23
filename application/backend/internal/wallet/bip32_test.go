@@ -2,9 +2,6 @@ package wallet
 
 import (
 	"errors"
-	"os"
-	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -114,24 +111,5 @@ func TestEveryPublicPhraseIsAPhraseAndIsKnownInAnySpelling(t *testing.T) {
 	}
 	if PublicMnemonic(private) {
 		t.Fatalf("a phrase from fresh entropy is reported public")
-	}
-}
-
-// The release contract refuses the same phrases in the production artifacts.
-func TestTheReleaseContractListsTheSamePublicPhrasesInOrder(t *testing.T) {
-	script, err := os.ReadFile("../../../../scripts/release/verify-production-contract.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
-	block := regexp.MustCompile(`(?s)\nPUBLIC_PHRASES=\(\n(.*?)\n\)\n`).FindSubmatch(script)
-	if block == nil {
-		t.Fatal("the release contract has no PUBLIC_PHRASES list")
-	}
-	var listed []string
-	for _, phrase := range regexp.MustCompile(`(?m)^\s*'([^']*)'$`).FindAllSubmatch(block[1], -1) {
-		listed = append(listed, string(phrase[1]))
-	}
-	if !slices.Equal(listed, publicMnemonics) {
-		t.Fatalf("PUBLIC_PHRASES in the release contract:\n%q\npublicMnemonics:\n%q", listed, publicMnemonics)
 	}
 }

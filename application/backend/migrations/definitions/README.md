@@ -8,8 +8,7 @@ should know about.
 ## The header
 
 Each function, view and trigger opens with three fields, and its `COMMENT ON` carries the same text into the
-catalog, so `\df+`, `\d+` and the file say one thing (`internal/guards/definition_headers_test.go` fails when they
-differ):
+catalog, so `\df+`, `\d+` and the file say one thing:
 
 ```sql
 -- Rule: what holds once this object exists.

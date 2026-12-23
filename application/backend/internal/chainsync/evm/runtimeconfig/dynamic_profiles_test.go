@@ -106,18 +106,18 @@ func TestDynamicProfileCatalogRejectsCrossEnvironmentAndChainSelection(t *testin
 	}
 }
 
-// The release contract finds a seed by its variable's suffix, whatever the profile's environment.
+// Config resolves NAME_FILE for a seed by its variable's suffix, whatever the profile's environment.
 func TestASignerProfileNamesItsSeedVariablesAsSecrets(t *testing.T) {
 	for _, environment := range []string{DynamicEnvironmentMainnet, DynamicEnvironmentTestnet} {
 		for _, tc := range []struct{ mnemonicEnv, passphraseEnv, want string }{
 			{"POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_PASSPHRASE", ""},
 			{"POLYGON_WALLET_MNEMONIC", "", ""},
 			{"POLYGON_SEED_WORDS", "", `EVM dynamic signer profile "signer": mnemonic_env ` +
-				`POLYGON_SEED_WORDS must end in _MNEMONIC, so the release contract treats it as a secret; rename the ` +
+				`POLYGON_SEED_WORDS must end in _MNEMONIC, so POLYGON_SEED_WORDS_FILE can hold it; rename the ` +
 				`variable and set mnemonic_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
 			{"POLYGON_WALLET_MNEMONIC", "POLYGON_WALLET_WORDS", `EVM dynamic signer profile "signer": ` +
-				`passphrase_env POLYGON_WALLET_WORDS must end in _PASSPHRASE, so the release contract treats it as a ` +
-				`secret; rename the variable and set passphrase_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
+				`passphrase_env POLYGON_WALLET_WORDS must end in _PASSPHRASE, so POLYGON_WALLET_WORDS_FILE can hold ` +
+				`it; rename the variable and set passphrase_env to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON`},
 		} {
 			signer := fmt.Sprintf(`[{"id":"signer","environment":%q,"mnemonic_env":%q,"passphrase_env":%q}]`,
 				environment, tc.mnemonicEnv, tc.passphraseEnv)
@@ -138,8 +138,8 @@ func TestANodeProfileNamesItsEndpointVariableAsAnEndpoint(t *testing.T) {
 	for _, environment := range []string{DynamicEnvironmentMainnet, DynamicEnvironmentTestnet} {
 		for _, tc := range []struct{ rpcURLEnv, want string }{
 			{"BASE_EVM_RPC_URL", ""},
-			{"BASE_RPC", `EVM dynamic node profile "node": rpc_url_env BASE_RPC must end in _URL, so the ` +
-				`release contract checks it as an endpoint and BASE_RPC_FILE can hold it; rename the variable and set ` +
+			{"BASE_RPC", `EVM dynamic node profile "node": rpc_url_env BASE_RPC must end in _URL, so ` +
+				`BASE_RPC_FILE can hold it; rename the variable and set ` +
 				`rpc_url_env to the new name in EVM_DYNAMIC_NODE_PROFILES_JSON`},
 		} {
 			_, err := ParseDynamicProfileCatalog("", fmt.Sprintf(`[{"id":"node","environment":%q,"chain_id":8453,`+

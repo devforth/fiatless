@@ -101,8 +101,6 @@ schema, the deploy files and CI. Anything in it that lets someone:
 - `github.com/tyler-smith/go-bip39`, which turns every seed phrase into keys,
   has no upstream repository any more (GitHub answered 404 on 2026-11-18); the
   module proxy and the checksum database still serve v1.1.0 under the hash
-  `go.sum` records. `scripts/release/verify-production-contract.sh` (PC12)
-  fails when that pin changes, and Dependabot is told to ignore the module: a
-  new version under that path could come from whoever holds the name now, so
-  it is adopted only after its source is read against v1.1.0 and its test
-  vectors.
+  `go.sum` pins. Dependabot is told to ignore the module: a new version under
+  that path could come from whoever holds the name now, so it is adopted only
+  after its source is read against v1.1.0 and its test vectors.

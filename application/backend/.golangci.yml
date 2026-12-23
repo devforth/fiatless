@@ -30,8 +30,8 @@ linters:
       excludes:
         # errcheck reports an unhandled error, with the exclusions below; G104 repeats it without them.
         - G104
-        # Names of settings, headers, program ids and SQL that read like credentials; gitleaks and the release
-        # contract's PC3 scan every tracked file and commit for real ones.
+        # Names of settings, headers, program ids and SQL that read like credentials; gitleaks scans every tracked file
+        # for real ones, and a test of internal/wallet for seed phrases.
         - G101
         # Every file read is the operator's own NAME_FILE setting or the repository's own file; no request names a path.
         - G304

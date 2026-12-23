@@ -17,11 +17,6 @@ application/backend/internal/proto/tron/
     generated code, a work based on them, stays under it. application/backend/gen-proto.sh regenerates it from the
     submodule. The licence: https://www.gnu.org/licenses/lgpl-3.0.html
 
-scripts/release/bip39-english.txt
-    The English word list of BIP-39, bip-0039/english.txt in github.com/bitcoin/bips, unchanged (SHA-256
-    2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda). BIP-39 is by Marek Palatinus, Pavol Rusnak,
-    Aaron Voisine and Sean Bowe, under the MIT licence.
-
 application/backend/static/{btc,eth,bnb,sol,trx,xrp,usdt,usdc}.svg
     The logos of Bitcoin, Ethereum, BNB, Solana, TRON, XRP, Tether USD and USD Coin, shown to name each asset. They
     are the marks of their projects and issuers and are not covered by Fiatless's licence. Their source was not

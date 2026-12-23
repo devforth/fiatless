@@ -1,4 +1,4 @@
-// What the AI clients page says, and operate/connect/ai-clients.md says too (a Go guard keeps the warning the same).
+// What the AI clients page says; operate/connect/ai-clients.md says the same warning, so change both.
 
 /** Shown before full access is given, and beside every connection that holds it. */
 export const FULL_ACCESS_WARNING: readonly string[] = [

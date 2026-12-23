@@ -88,8 +88,8 @@ and BSC. The first start binds it (section 4), and payouts draw on it.
 **Keys.**
 
 - Mint every API key fresh and store only its digest in `API_AUTH_KEYS_JSON` ([API keys](../run/access.md#api-keys)).
-  Never reuse the demo stack's key: the release contract refuses it on every production surface. One key holds
-  `admin:metrics` alone, for the scraper and for reading `/readyz` ([Monitoring](../connect/monitoring.md#metrics-key)).
+  Never reuse the demo stack's key: it is public. One key holds `admin:metrics` alone, for the scraper and for reading
+  `/readyz` ([Monitoring](../connect/monitoring.md#metrics-key)).
 - `WEBHOOK_SIGNING_KEY`: every webhook endpoint's secret derives from it, so changing it breaks every receiver's
   signature check at once. The one image generates it on its first start and keeps it on its volume; under the
   production composition generate it once (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'`), and every
@@ -242,7 +242,7 @@ Before you take traffic, all of these must hold:
 - No account or service on the host holds uid 1000, 1001 or 70, or Docker's user namespace remapping is on
   ([The host's uids](deploy.md#host-uids)).
 
-Keep, without credentials or seed material: the image digest and the release contract's output; each treasury's
+Keep, without credentials or seed material: the image digest; each treasury's
 derivation check and who checked it; each token's contract check; the `/readyz` answer above; the funded cycles of your
 release gates; and who approved going live, when.
 

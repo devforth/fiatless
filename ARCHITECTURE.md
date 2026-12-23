@@ -36,7 +36,7 @@ chain.
 | Prices | `internal/rates` (USD reference prices, never a payment quote) |
 | The schema | `migrations/`, `internal/migrate`, `internal/sqlfrag` (SQL fragments several packages embed) |
 | Shared stores | `internal/repositories` (the merchant API's store and the catalog's), `internal/models` |
-| Repository checks | `internal/guards` (pins over the source tree, the CI workflows and the schema's catalog) |
+| Repository checks | `internal/guards` (pins over the source tree, the release workflow and the schema's catalog) |
 
 ## One deposit
 

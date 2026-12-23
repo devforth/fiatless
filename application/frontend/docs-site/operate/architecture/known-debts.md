@@ -61,9 +61,8 @@ Considered for later releases, in no fixed order:
   both in Go and in SQL, with no shared SQL function or domain between them.
 - **Refusals the suite never reaches.** The test suite provokes part of the schema's refusal branches, not all;
   `application/backend/scripts/ci/refusal-arms.sh` measures how many, and a test keeps the number from falling.
-- **Rules enforced by matching text.** The release contract, `scripts/release/verify-production-contract.sh`, is a long
-  shell script that greps the repository, and several tests read other files' source. A change to a comment, a page or a
-  CI step can fail a test far from it; [CONTRIBUTING.md](https://github.com/devforth/fiatless/blob/main/CONTRIBUTING.md#guards)
+- **Rules enforced by matching text.** Several tests read other files' source, so a change to a comment, a page or a CI
+  step can fail a test far from it; [CONTRIBUTING.md](https://github.com/devforth/fiatless/blob/main/CONTRIBUTING.md#guards)
   lists each guard.
 
 **The console.**

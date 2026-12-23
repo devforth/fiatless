@@ -20,7 +20,7 @@ import (
 
 // The demo stack's role bootstrap runs again on a database that outlived it, where someone granted the
 // application roles CREATE or TEMPORARY themselves. Revoking PUBLIC's privileges alone left those grants. It also gives
-// the console's role its statement_timeout there.
+// the console's role its statement_timeout there, and turns its JIT off.
 func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testing.T) {
 	testutil.NeedsPostgres(t)
 	const password = "role-bootstrap-test-password"
@@ -95,6 +95,8 @@ func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testin
 		`GRANT CREATE ON SCHEMA public TO fiatless_runtime, fiatless_admin`,
 		// As an install made before the script set it.
 		`ALTER ROLE fiatless_admin RESET statement_timeout`,
+		// PostgreSQL 19's own default is off, which would pass for the role's setting.
+		`ALTER ROLE fiatless_admin SET jit = on`,
 	} {
 		if _, err := superuser.Exec(ctx, statement); err != nil {
 			t.Fatalf("%s: %v", statement, err)
@@ -126,5 +128,9 @@ func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testin
 		if err := connect(role).QueryRow(ctx, `SHOW statement_timeout`).Scan(&timeout); err != nil || timeout != want {
 			t.Errorf("after the bootstrap ran again, %s signs in with statement_timeout %q (%v), want %s", role, timeout, err, want)
 		}
+	}
+	var jit string
+	if err := connect(testutil.PostgresAdminRole).QueryRow(ctx, `SHOW jit`).Scan(&jit); err != nil || jit != "off" {
+		t.Errorf("after the bootstrap ran again, the console signs in with jit %q (%v), want off", jit, err)
 	}
 }

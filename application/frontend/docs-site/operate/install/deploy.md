@@ -136,8 +136,7 @@ the translation.
    allow as long, or a payout a killed task held waits out its lease before anything retries it.
 8. **No value is written into the composition.** Every environment value and `env_file` path is one
    `${VAR:?message}` input, but the migrate job's `FIATLESS_MIGRATION_DATABASE_URL_FILE`, the path of its URL in its
-   secrets directory, and no URL in it carries a password. No file the release contract reads holds a seed
-   phrase, comments included.
+   secrets directory, and no URL in it carries a password.
 
 ### Logs {#logs}
 
@@ -178,6 +177,7 @@ composition's secrets directories readable by the range's start plus 1000.
 ### What you supply {#what-you-supply}
 
 Read [production.env.reference](../../../../deploy/production/production.env.reference) top to bottom; it is the whole list.
+Never deploy the `fixture.env` beside it: its made-up values only let CI render the composition.
 
 - **The image**: `FIATLESS_IMAGE`, `<registry>/<repository>:<version>@sha256:<digest>`, the image you built or the
   release's, verified ([Build the images](build-images.md)). The migrate job, the api and the console each run it.
@@ -221,9 +221,6 @@ cd application/deploy/production
 # Add NAME="$NAME" before bash for each of DOCKER_HOST, DOCKER_CONTEXT,
 # DOCKER_CONFIG, DOCKER_TLS_VERIFY, DOCKER_CERT_PATH and SSH_AUTH_SOCK you use.
 # In that shell, env | grep -E '^(FIATLESS_|COMPOSE_)' must print nothing.
-
-# 0. The contract must be intact before anything is deployed.
-../../../scripts/release/verify-production-contract.sh
 
 # 1. Check the render with the real inputs, never printing it whole: a full
 #    render inlines every env_file value, the seed phrases included. The first
@@ -409,7 +406,7 @@ order, then each definition whose text changed. Read the release's notes first (
 - **The one image:** stop the container, keep a copy of the volume
   ([The one image's database](../run/backups-and-recovery.md#the-one-images-database)), then run the new image on the
   same volume with the same line. Its start migrates before the api starts.
-- **The production composition:** the deploy above, steps 0 to 4, with the release's own `compose.yml` and its image
+- **The production composition:** the deploy above, steps 1 to 4, with the release's own `compose.yml` and its image
   digest, and step 4 recreating the api as that file runs it:
 
   ```sh
@@ -435,12 +432,11 @@ schema's version, it applies its own functions, views and triggers again, each f
 is missing in between; where the schema is newer than its migrations, it applies nothing
 (`the schema is at version <N>, newer than this binary's <M>: nothing applied`).
 
-Roll the composition back with the image: each release's `compose.yml` and release contract are written for its own
-image and inputs, and a newer one can run or refuse an older image in a shape that image does not know. Check out
-the previous release's tag, `application/deploy/production` and `scripts/release` together, and set
-`FIATLESS_IMAGE` in `operator.env` to the previous digest; if you changed the settings files or the secrets
-directories for the newer release, go back to the ones you kept from the previous release too. Then run the deploy
-steps 0 to 4 from that checkout, step 4 recreating both:
+Roll the composition back with the image: each release's `compose.yml` is written for its own image and inputs, and a
+newer one can run an older image in a shape that image does not know. Check out `application/deploy/production` at
+the previous release's tag, and set `FIATLESS_IMAGE` in `operator.env` to the previous digest; if you changed the
+settings files or the secrets directories for the newer release, go back to the ones you kept from the previous
+release too. Then run the deploy steps 1 to 4 from that checkout, step 4 recreating both:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api admin

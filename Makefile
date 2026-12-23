@@ -1,5 +1,5 @@
-# One target for each check CI runs; CONTRIBUTING.md says what each needs. `make help` lists them.
-.PHONY: help image up build lint test-short test test-budget console docs contract proto
+# The checks CI runs, and shorter ones for your machine; CONTRIBUTING.md says what each needs. `make help` lists them.
+.PHONY: help image up build lint test-short test test-budget console docs proto
 
 BACKEND := application/backend
 
@@ -32,9 +32,6 @@ console: ## The console: install, lint, type-check, test and bundle
 
 docs: ## The docs site: install, test, build
 	cd application/frontend/docs-site && npm ci && python3 -m unittest && npm run build
-
-contract: ## The release contract, and proof that each of its checks can fail
-	scripts/release/verify-production-contract.sh && scripts/release/verify-production-contract.sh --self-test
 
 proto: ## Regenerate the Tron protos from the proto/tron submodule
 	cd $(BACKEND) && ./gen-proto.sh

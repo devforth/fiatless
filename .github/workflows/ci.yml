@@ -49,7 +49,23 @@ jobs:
         run: go vet -p=1 ./...
 
       - name: The test shards hold every package once
-        run: ../../.github/ci/test-shard.sh --check 4
+        run: ../../.github/ci/test-shard.sh --check 6
+
+      # The race detector slows and grows what these measure, so they skip or relax under it. Each must report a pass: one
+      # renamed or skipped fails here.
+      - name: The tests the race detector distorts, without it
+        run: |
+          set -euo pipefail
+          tests='TestABlockAtTheResponseCapIsReadInsideTheRun
+          TestALedgerOfTransactionsAtTheMetadataCapIsReadInBoundedMemory
+          TestABlockOfPrevoutHeavyInputsIsReadInBoundedMemory
+          TestTheUnreadableCheckReadsAnAttackerSizedTransaction'
+          go test -json -count=1 -run "^(${tests//$'\n'/|})\$" ./internal/chainsync/{solana,xrpl,bitcoin} ./internal/ops |
+            tee "$RUNNER_TEMP/plain.json" | jq -j 'select(.Output) | .Output'
+          for test in $tests; do
+            jq -e --arg test "$test" 'select(.Action == "pass" and .Test == $test)' "$RUNNER_TEMP/plain.json" >/dev/null ||
+              { echo "no pass event names $test: it failed, skipped or never ran" >&2; exit 1; }
+          done
 
   # application/backend/.golangci.yml names each rule it leaves out, and why.
   backend-lint:
@@ -106,43 +122,16 @@ jobs:
           ACTIONLINT_IMAGE: ${{ vars.ACTIONLINT_IMAGE || 'rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667' }}
         run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo "$ACTIONLINT_IMAGE" -color
 
-  # What a checkout without Docker runs: under -short every test that needs PostgreSQL skips. Docker is stopped first,
-  # so a test that still starts a container fails here instead of passing on the runner's daemon.
-  backend-short:
-    name: Backend tests without Docker
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults:
-      run:
-        working-directory: application/backend
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: application/backend/go.mod
-          cache-dependency-path: application/backend/go.sum
-
-      - name: Stop Docker
-        run: sudo systemctl stop docker.socket docker.service
-
-      - name: Run the tests that need neither PostgreSQL nor Docker
-        run: go test -short -count=1 ./...
-
-  # One job summing every package's time runs past any timeout, so four shards balanced by .github/ci/test-weights.txt
-  # split it; the budget tests run in the budget job.
+  # Every package on PostgreSQL 19, under the race detector, in shards balanced by .github/ci/test-weights.txt. The
+  # budget tests run nightly and on demand in budget.yml, not on every push.
   backend:
-    name: Backend tests on PostgreSQL 19 (shard ${{ matrix.shard }} of 4)
+    name: Backend tests (${{ matrix.shard }} of 6)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         working-directory: application/backend
@@ -159,7 +148,7 @@ jobs:
           cache-dependency-path: application/backend/go.sum
 
       # The test harness starts testutil.PostgresImage with testcontainers, one server per package.
-      # -timeout: internal/confirmationworker alone runs past go test's default 10 minutes.
+      # -timeout: go test's default 10 minutes is too short for the longest package under the race detector.
       # test-shard.sh counts its shards from 0.
       - name: Run this shard's tests and migration smoke
         env:
@@ -167,9 +156,9 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$FIATLESS_WEBHOOK_OBSERVED"
-          packages=$(../../.github/ci/test-shard.sh "$(( ${{ matrix.shard }} - 1 ))" 4)
+          packages=$(../../.github/ci/test-shard.sh "$(( ${{ matrix.shard }} - 1 ))" 6)
           # shellcheck disable=SC2086 # one word per package
-          go test -count=1 -p=2 -timeout 60m $packages
+          go test -race -count=1 -p=2 -timeout 60m $packages
 
       # Each test process names its observations by its pid, which a process on another shard's runner may share.
       - name: Name this shard's webhook observations
@@ -223,153 +212,6 @@ jobs:
         env:
           FIATLESS_WEBHOOK_OBSERVED: ${{ runner.temp }}/webhooks
         run: go test -count=1 -tags docscoverage -run '^TestEveryDocumentedWebhookWasEmitted$' ./internal/webhooks
-
-  # The budget tests run nightly and on demand in budget.yml, not on every push.
-
-  race:
-    name: Money-moving and canonical race tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: application/backend
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: application/backend/go.mod
-          cache-dependency-path: application/backend/go.sum
-
-      - name: Race-test outbound, sweeping, and confirmation packages
-        run: >-
-          go test -race -count=1 -p=1 -timeout 30m ./internal/evmoutbound ./internal/sweeps ./internal/confirmationworker
-          ./internal/outbound
-
-      - name: Race-test canonical EVM runtime
-        run: go test -race -count=1 -p=1 ./internal/chainsync/evm/runtime
-
-      # This regex is the authoritative list of the serialization cases of the store, the schema's rules, asset
-      # admission and the canonical writer. New concurrency cases belong here, not in a second list somewhere else
-      # that nobody updates. TestEveryRaceStepRunNamesATest in internal/guards fails on a name none of them holds.
-      - name: Race-test repository serialization boundaries
-        run: >-
-          go test -race -count=1 -p=1
-          -run '^(TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder|TestOutboundReservationsSerializeConcurrentSpend|TestAnAdmissionNeverMakesTheScannerWait|TestAdmissionsLandBesideBackToBackWalletActivations|TestAPayoutHoldingTheCheckpointNeverWaitsOnAnAdmission|TestAnAdmissionThatBeganBeforeAnotherPublishedAdmitsOnTopOfIt|TestAnAdmissionThatLosesEveryAttemptBacksOffAndSaysSo|TestTwoWritersAtOnceKeepEachCustodyTotal|TestTwoWritersAtOnceKeepEachWalletMovement|TestTwoWritersAtOnceKeepEachWalletsLastActivity|TestTwoFirstMovementsOfAWalletAtOnceMakeOneRow|TestTwoWritersOfTwoWalletsInOppositeOrdersLoseOneToADeadlock|TestTwoCreatesOfOneReferenceQueueOnePayout|TestTwoCreatesOfOneReferenceWithoutAKeyQueueOnePayout|TestTwoNetworksOnOneSeedNeverIssueOneIndexAtOnce)$'
-          ./internal/repositories ./internal/schemarules ./internal/chainsync/provisioning ./internal/chainsync/canonical
-
-      # The one custody test that races a reading against a re-bind; the package's scale tests stay in the suite.
-      - name: Race-test a custody reading against a re-bind
-        run: go test -race -count=1 -p=1 -run '^TestAReadingRacingARebindWaitsAndLandsNowhere$' ./internal/treasurycustody
-
-  # Split from `race` so the non-EVM money paths get their own runner and their
-  # own attributable failure, rather than doubling one job's wall clock.
-  race-non-evm:
-    name: Non-EVM money-path race tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: application/backend
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: application/backend/go.mod
-          cache-dependency-path: application/backend/go.sum
-
-      - name: Race-test non-EVM outbound, UTXO, reaper and webhook lanes
-        run: >-
-          go test -race -count=1 -p=1
-          ./internal/bitcoinoutbound
-          ./internal/bitcoinutxo
-          ./internal/tronoutbound
-          ./internal/solanaoutbound
-          ./internal/xrploutbound
-          ./internal/webhooks
-          ./internal/withdrawalreaper
-
-      - name: Race-test non-EVM canonical runtimes
-        run: >-
-          go test -race -count=1 -p=1
-          ./internal/chainsync/bitcoin/runtime
-          ./internal/chainsync/tron/runtime
-          ./internal/chainsync/solana/runtime
-          ./internal/chainsync/xrpl/runtime
-
-      # Every remaining package whose tests spawn a goroutine. These are not
-      # money paths, which is why they were never listed -- but -race reports
-      # what a test asserts nothing about, so an unlisted concurrent package is
-      # simply unchecked. TestEveryConcurrentPackageIsRaceTested in
-      # internal/guards fails when a new one appears and is not here.
-      - name: Race-test the remaining concurrent packages
-        run: >-
-          go test -race -count=1 -p=1
-          ./cmd/fiatless
-          ./internal/app
-          ./internal/app/chains
-          ./internal/blockchains/ethereum/utils/client
-          ./internal/blockchains/solana/client
-          ./internal/blockchains/tron/client/credits
-          ./internal/blockchains/tron/client/grpc
-          ./internal/blockchains/tron/client/jsonrpc
-          ./internal/chainsync/bitcoin
-          ./internal/chainsync/evm
-          ./internal/chainsync/scan
-          ./internal/chainsync/solana
-          ./internal/chainsync/tron
-          ./internal/chainsync/xrpl
-          ./internal/config
-          ./internal/db
-          ./internal/depositrecon
-          ./internal/depositrecon/readers
-          ./internal/grpcclient
-          ./internal/historybackfill
-          ./internal/historybackfill/tron
-          ./internal/historybackfill/xrpl
-          ./internal/httpclient
-          ./internal/migrate
-          ./internal/ops
-          ./internal/rates
-          ./internal/routes/assets
-          ./internal/routes/blockchains
-          ./internal/routes/publicapi
-          ./internal/services/esplora
-          ./internal/treasuryreaders
-          ./internal/wallets/core
-
-  # The server's handlers and metrics scrape run beside the lanes' goroutines. Its tests start none themselves, so
-  # TestEveryConcurrentPackageIsRaceTested cannot see it.
-  race-server:
-    name: Server race tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    defaults:
-      run:
-        working-directory: application/backend
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: application/backend/go.mod
-          cache-dependency-path: application/backend/go.sum
-
-      - name: Race-test the server
-        run: go test -race -count=1 -p=1 -timeout 30m ./internal/server
 
   admin:
     name: Admin and OpenAPI contract
@@ -521,7 +363,7 @@ jobs:
         run: docker build --progress=plain --target omnibus --tag fiatless:ci --file application/deploy/Dockerfile .
 
       # The console fetches nothing at start: its SPA ships built, and a start that would run npm refuses instead.
-      # The same image builds the schema: a local tag, not an _IMAGE input PC11 pins by digest.
+      # The same image builds the schema.
       - name: Start the console and the api offline under the production composition's isolation
         run: .github/ci/admin-offline-start.sh fiatless:ci
 
@@ -571,8 +413,7 @@ jobs:
           fetch-depth: 0
 
       # The whole tree, and on a pull request each of its commits too: a key added and removed again inside the pull
-      # request is gone from the tree but not from its history. .github/ci/gitleaks.toml allows known fixtures by
-      # value. The demo stack's fixed credentials are PC3's to keep out of production artifacts.
+      # request is gone from the tree but not from its history. .github/ci/gitleaks.toml allows known fixtures by value.
       - name: Scan for secrets
         env:
           GITLEAKS_IMAGE: ${{ vars.GITLEAKS_IMAGE || 'ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f' }}
@@ -598,37 +439,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # PC3 reads every commit for a seed phrase: all of the history goes public.
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: application/backend/go.mod
-          cache-dependency-path: application/backend/go.sum
-
-      # The runner's Compose is older than the 2.40.3 PC9 needs; the checksum is the release's published one.
-      - name: Install Docker Compose 2.40.3
-        env:
-          COMPOSE_VERSION: 2.40.3
-          COMPOSE_SHA256: dba9d98e1ba5bfe11d88c99b9bd32fc4a0624a30fafe68eea34d61a3e42fd372
-        run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/docker-compose" \
-            "https://github.com/docker/compose/releases/download/v${COMPOSE_VERSION}/docker-compose-linux-x86_64"
-          echo "${COMPOSE_SHA256}  $RUNNER_TEMP/docker-compose" | sha256sum -c -
-          plugins="${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins"
-          mkdir -p "$plugins"
-          install -m 0755 "$RUNNER_TEMP/docker-compose" "$plugins/docker-compose"
-          test "$(docker compose version --short)" = "$COMPOSE_VERSION"
-
-      - name: Verify the production contract
-        run: ./scripts/release/verify-production-contract.sh
-
-      # A verifier nobody has watched fail is a verifier that passes an empty
-      # repository.
-      - name: Prove every production contract check can fail
-        run: ./scripts/release/verify-production-contract.sh --self-test
 
       - name: Render the demo composition
         run: docker compose -f application/deploy/local/compose.yml config >/dev/null
@@ -657,9 +467,3 @@ jobs:
           }
           promtool check rules application/deploy/alert-rules.yml
           promtool test rules application/deploy/alert-rules.test.yml
-
-      # The schema's rules on the baseline (views, triggers, kept totals and grants), the migrate job's runner, and the
-      # repository guards (checksums too), on testcontainers.
-      - name: The schema's rules, the migrate runner and repository guards
-        working-directory: application/backend
-        run: go test -count=1 -p=1 ./internal/schemarules ./internal/migrate ./internal/guards

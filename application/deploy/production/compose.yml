@@ -91,7 +91,7 @@ services:
     # A stop drains requests for up to 15 s, then waits up to 12 s for running
     # tasks: killed sooner, a cut claim waits out its lease.
     stop_grace_period: 30s
-    # The image is root's and read-only to the service (PC2): no capability, no privilege a setuid file could add.
+    # The image is root's and read-only to the service: no capability, no privilege a setuid file could add.
     read_only: true
     tmpfs:
       - /tmp

@@ -191,7 +191,7 @@ func (c DatabaseConfig) ConnectionString() string {
 	)
 }
 
-// The release contract's secret and endpoint name shapes (verify-production-contract.sh's SECRET_KEY_RE and URLs).
+// A setting whose name ends in one of these holds a secret or an endpoint; the console's secretFiles.ts lists the same.
 var secretFileSuffixes = []string{"PASSWORD", "PASSPHRASE", "SECRET", "MNEMONIC", "API_KEY", "KEYS_JSON",
 	"HMAC_KEY", "SIGNING_KEY", "TOKEN", "DSN", "_URL"}
 

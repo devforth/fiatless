@@ -107,16 +107,16 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON string, allowPrivate bool) 
 			(profile.PassphraseEnv != "" && !ValidDynamicEnvName(profile.PassphraseEnv)) {
 			return nil, errors.New("EVM dynamic signer profile catalog contains an invalid name, environment, or environment reference")
 		}
-		// The release contract knows a secret variable by its suffix.
+		// The NAME_FILE form knows a secret variable by its suffix.
 		for _, variable := range []struct{ field, name, suffix string }{
 			{"mnemonic_env", profile.MnemonicEnv, "_MNEMONIC"}, {"passphrase_env", profile.PassphraseEnv, "_PASSPHRASE"},
 		} {
 			if variable.name == "" || strings.HasSuffix(variable.name, variable.suffix) {
 				continue
 			}
-			return nil, fmt.Errorf("EVM dynamic signer profile %q: %s %s must end in %s, so the release contract "+
-				"treats it as a secret; rename the variable and set %s to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON",
-				profile.ID, variable.field, variable.name, variable.suffix, variable.field)
+			return nil, fmt.Errorf("EVM dynamic signer profile %q: %s %s must end in %s, so %s_FILE can hold it; "+
+				"rename the variable and set %s to the new name in EVM_DYNAMIC_SIGNER_PROFILES_JSON",
+				profile.ID, variable.field, variable.name, variable.suffix, variable.name, variable.field)
 		}
 		if _, duplicate := catalog.signers[profile.ID]; duplicate {
 			return nil, fmt.Errorf("EVM dynamic signer profile %q is duplicated", profile.ID)
@@ -136,11 +136,10 @@ func ParseDynamicProfileCatalog(signerJSON, nodeJSON string, allowPrivate bool) 
 			profile.ScannerPrefetchDepth < 0 || profile.ScannerPrefetchDepth > MaximumLivePrefetchDepth {
 			return nil, errors.New("EVM dynamic node profile catalog contains invalid identity, provider, environment reference, RPS, or scanner prefetch depth")
 		}
-		// The release contract and the NAME_FILE form know an endpoint variable by its suffix.
+		// The NAME_FILE form knows an endpoint variable by its suffix.
 		if !strings.HasSuffix(profile.RPCURLEnv, "_URL") {
-			return nil, fmt.Errorf("EVM dynamic node profile %q: rpc_url_env %s must end in _URL, so the release "+
-				"contract checks it as an endpoint and %s_FILE can hold it; rename the variable and set rpc_url_env to "+
-				"the new name in EVM_DYNAMIC_NODE_PROFILES_JSON", profile.ID, profile.RPCURLEnv, profile.RPCURLEnv)
+			return nil, fmt.Errorf("EVM dynamic node profile %q: rpc_url_env %s must end in _URL, so %s_FILE can hold it; "+
+				"rename the variable and set rpc_url_env to the new name in EVM_DYNAMIC_NODE_PROFILES_JSON", profile.ID, profile.RPCURLEnv, profile.RPCURLEnv)
 		}
 		if _, duplicate := catalog.nodes[profile.ID]; duplicate {
 			return nil, fmt.Errorf("EVM dynamic node profile %q is duplicated", profile.ID)

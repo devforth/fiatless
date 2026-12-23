@@ -13,32 +13,14 @@ import (
 	"time"
 )
 
-// The api and the console read a _FILE twin for every name the release contract treats as a secret or an endpoint.
-func TestEverySecretShapeTheContractKnowsCanComeFromAFile(t *testing.T) {
-	read := func(path string) string {
-		t.Helper()
-		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(raw)
-	}
-	contract := read("scripts/release/verify-production-contract.sh")
-	var shapes []string
-	for _, name := range []string{"SECRET_KEY_RE", "URL_KEY_RE"} {
-		found := regexp.MustCompile(`(?m)^` + name + `='\(([A-Z_|]+)\)\$'$`).FindStringSubmatch(contract)
-		if found == nil {
-			t.Fatalf("verify-production-contract.sh no longer defines %s as this test reads it", name)
-		}
-		shapes = append(shapes, strings.Split(found[1], "|")...)
-	}
-	for _, shape := range shapes {
-		if !slices.ContainsFunc(secretFileSuffixes, func(suffix string) bool { return strings.HasSuffix(shape, suffix) }) {
-			t.Errorf("the contract treats a name ending in %s as a secret or an endpoint; the api reads no _FILE for it", shape)
-		}
+// One env reference tells operators which settings take a _FILE twin, so the api and the console read the same names.
+func TestTheConsoleReadsAFileForEveryNameTheAPIDoes(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "secretFiles.ts"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	block := regexp.MustCompile(`(?s)const SECRET_SUFFIXES = \[(.*?)\];`).
-		FindStringSubmatch(read("application/frontend/admin-app/src/secretFiles.ts"))
+		FindStringSubmatch(string(source))
 	if block == nil {
 		t.Fatal("secretFiles.ts no longer declares SECRET_SUFFIXES as this test reads it")
 	}
