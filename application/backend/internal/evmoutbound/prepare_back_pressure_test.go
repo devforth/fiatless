@@ -1,6 +1,7 @@
 package evmoutbound
 
 import (
+	"context"
 	"math/big"
 	"strings"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 )
 
@@ -69,9 +71,9 @@ func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
 	}
 }
 
-// The send gate saw the scanner inside the count, and a step past it lands before the reservation guard reads the
+// The admission saw the scanner inside the count, and a step past it lands before the reservation guard reads the
 // checkpoint again, in the same transaction. That refusal is the same back-pressure: nothing spent, paid on a later claim.
-func TestTheReservationGuardRefusingAfterTheSendGateSpendsNoAttempt(t *testing.T) {
+func TestTheReservationGuardRefusingAfterTheAdmissionSpendsNoAttempt(t *testing.T) {
 	t.Parallel()
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
@@ -98,4 +100,19 @@ func TestTheReservationGuardRefusingAfterTheSendGateSpendsNoAttempt(t *testing.T
 		t.Fatalf("once the guard admitted it the payout is %s after %d sends, want broadcast/1 once", got,
 			len(node.sent))
 	}
+}
+
+// The scanner or an operator acts while the lane reads the node, between a claim and its signing: onHead once, at the
+// first head read.
+type actingNode struct {
+	*fakeOutboundNode
+	onHead func()
+}
+
+func (n *actingNode) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	if n.onHead != nil {
+		n.onHead()
+		n.onHead = nil
+	}
+	return n.fakeOutboundNode.HeaderByNumber(ctx, number)
 }

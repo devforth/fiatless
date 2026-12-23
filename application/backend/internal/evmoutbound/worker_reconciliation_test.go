@@ -65,7 +65,8 @@ func TestWorkerReconcileNextRebroadcastsOnlyExactPersistedBytes(t *testing.T) {
 	}
 }
 
-func TestWorkerReconcileNextDoesNotRebroadcastAfterCheckpointFence(t *testing.T) {
+// The claim read the scanner; the exact bytes go out though it falls behind before the send.
+func TestWorkerReconcileNextRebroadcastsAfterCheckpointFence(t *testing.T) {
 	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	node := &checkpointFencingNode{
@@ -79,24 +80,43 @@ func TestWorkerReconcileNextDoesNotRebroadcastAfterCheckpointFence(t *testing.T)
 	if node.fenceErr != nil {
 		t.Fatalf("persist reconciliation checkpoint fence: %v", node.fenceErr)
 	}
-	if len(node.sent) != 0 {
-		t.Fatalf("checkpoint-fenced reconciliation sends = %d, want 0", len(node.sent))
+	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], fixture.prepared.SignedTransactionBytes()) {
+		t.Fatalf("reconciliation sent %d times after the fence, want the exact bytes once", len(node.sent))
 	}
-	assertWorkerRetryCode(t, fixture, canonicalSendDeferredCode)
-	var attemptCount int
-	if err := fixture.db.Raw(
-		"SELECT attempt_count FROM outbound_reconciliation_cases WHERE id = ?",
-		fixture.caseID,
-	).Scan(&attemptCount).Error; err != nil {
+	assertWorkerReconciliationState(
+		t, fixture, "resolved", reconciliationRebroadcastResolutionCode, "broadcast", fixture.prepared.TxHash,
+	)
+}
+
+// The row an earlier release left for a first send it had refused unsent: the bytes go out as any case's do.
+func TestAFirstSendAnEarlierReleaseDeferredGoesOut(t *testing.T) {
+	t.Parallel()
+	fixture, prepared := seedPreparedReconciliationBase(t)
+	code, now := "canonical_send_deferred", databaseTime(t, fixture.db)
+	const deferred = `{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}`
+	var caseID uuid.UUID
+	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
+		id, appended := insertAttemptReconciliationCase(tx, prepared.BroadcastAttemptID,
+			prepared.SignedTransactionIntentID, prepared.WithdrawalID, fixture.blockchainID,
+			"canonical_admission_deferred", code, deferred, "earlier-release", now)
+		caseID = id
+		return errors.Join(appended.Error,
+			closeInitialBroadcastAttempt(tx, prepared, "rejected", nil, &code, deferred, now).Error,
+			requireNonceReconciliation(tx, prepared.NonceAllocationID, prepared.NonceStateID, prepared.WithdrawalID,
+				prepared.AllocationFencingToken, now).Error)
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if attemptCount != 0 {
-		t.Fatalf("checkpoint deferral consumed reconciliation budget: %d", attemptCount)
+	node := &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000)}
+	if err := nativeWorker(t, fixture, node).ReconcileNext(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
-		"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 2 {
-		t.Fatalf("checkpoint-fenced attempts = %d, want original plus preserved rebroadcast attempt", attempts)
+	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], prepared.SignedTransactionBytes()) {
+		t.Fatalf("the deferred payout was sent %d times, want its exact bytes once", len(node.sent))
 	}
+	assertWorkerReconciliationState(t,
+		reconciliationFixture{preparationFixture: fixture, prepared: prepared, caseID: caseID},
+		"resolved", reconciliationRebroadcastResolutionCode, "broadcast", prepared.TxHash)
 }
 
 func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T) {

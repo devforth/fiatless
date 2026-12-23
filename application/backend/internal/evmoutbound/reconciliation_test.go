@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
@@ -469,5 +471,21 @@ func assertReconciliationEvidenceAndHoldsUnchanged(
 	}
 	if activeHolds != 2 {
 		t.Fatalf("active holds after attention = %d, want 2", activeHolds)
+	}
+}
+
+// A reconciliation case is claimed only while its network's scanner is healthy, as a payout is.
+func TestAReconciliationWaitsForAHealthyScanner(t *testing.T) {
+	t.Parallel()
+	fixture := seedReconciliationFixture(t)
+	testutil.SetCheckpoint(t, fixture.db, fixture.blockchainID, "live:evm:canonical:v1", "scanner_stale = true")
+	if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "scanner-wait", time.Minute); !errors.Is(err,
+		ErrNoReconciliationWork) {
+		t.Fatalf("a reconciliation under a stale scanner = %v, want it left unclaimed", err)
+	}
+	testutil.SetCheckpoint(t, fixture.db, fixture.blockchainID, "live:evm:canonical:v1", "scanner_stale = false")
+	lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "scanner-wait", time.Minute)
+	if err != nil || lease.CaseID != fixture.caseID {
+		t.Fatalf("the reconciliation once its scanner is healthy = %+v, %v", lease, err)
 	}
 }

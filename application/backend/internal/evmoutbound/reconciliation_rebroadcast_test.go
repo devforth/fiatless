@@ -404,33 +404,6 @@ func claimAndPrepareReconciliationRebroadcast(
 	return fixture, lease, prepared
 }
 
-func TestReconciliationCanonicalSendDeferralIsExactIdempotentAndBudgetNeutral(t *testing.T) {
-	t.Parallel()
-	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "deferred-rebroadcast-worker")
-	for attempt := 1; attempt <= 2; attempt++ {
-		if err := fixture.store.DeferReconciliationRebroadcast(
-			t.Context(), prepared, time.Second, canonicalSendDeferredCode, defaultParkRefusedSendAfter,
-		); err != nil {
-			t.Fatalf("defer reconciliation send replay %d: %v", attempt, err)
-		}
-	}
-	var state struct {
-		Status       string
-		AttemptCount int     `gorm:"column:attempt_count"`
-		SafeCode     *string `gorm:"column:last_safe_error_code"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT status, attempt_count, last_safe_error_code
-		  FROM outbound_reconciliation_cases WHERE id = ?
-	`, fixture.caseID).Scan(&state).Error; err != nil {
-		t.Fatal(err)
-	}
-	if state.Status != "retry" || state.AttemptCount != 0 || state.SafeCode == nil ||
-		*state.SafeCode != canonicalSendDeferredCode {
-		t.Fatalf("budget-neutral deferred reconciliation = %#v", state)
-	}
-}
-
 func samePreparedReconciliationRebroadcast(
 	left PreparedReconciliationRebroadcast,
 	right PreparedReconciliationRebroadcast,

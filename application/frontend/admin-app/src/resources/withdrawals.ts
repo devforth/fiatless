@@ -39,18 +39,6 @@ export const EVIDENCE_SQL = `
     LEFT JOIN public.chain_transactions AS tx ON tx.id = w.chain_transaction_id
    WHERE w.id = ANY($1::uuid[]) AND w.kind = 'payout'`;
 
-// A token held over its fee limit writes one row, not its payouts; as the lane reads it (tronoutbound/store.go
-// notHeldOverTheFeeLimit), a row whose payout left the queue holds nothing.
-export const HELD_SQL = `
-  SELECT w.id::text AS withdrawal_id
-    FROM public.withdrawals AS w
-   WHERE w.id = ANY($1::uuid[]) AND w.kind = 'payout' AND w.status = 'queued'
-     AND EXISTS (SELECT 1 FROM public.outbound_fee_limit_holds AS held
-                  WHERE held.blockchain_id = w.blockchain_id AND held.chain_asset_id = w.chain_asset_id
-                    AND held.held_until > clock_timestamp()
-                    AND (SELECT holder.status FROM public.withdrawals AS holder WHERE holder.id = held.withdrawal_id)
-                        IN ('queued', 'signing'))`;
-
 // A Tron or EVM lane names a payout the treasury cannot fund once per asset, never on the payout
 // (sqlfrag.TreasuryShort): above what it can fund, within what the ledger covers, read in the last 5 minutes.
 export const TREASURY_SHORT_SQL = `
@@ -118,18 +106,13 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     row._block = found?.block ?? null;
     row._fee = found?.fee ?? null;
   }
-  for (const [field, sql] of [
-    ["_fee_limit_held", HELD_SQL],
-    ["_treasury_short", TREASURY_SHORT_SQL],
-  ] as const) {
-    try {
-      const held = await client.query(sql, [rows.map((row) => String(row.id))]);
-      const ids = new Set(held.rows.map((row: { withdrawal_id: string }) => row.withdrawal_id));
-      for (const row of rows) row[field] = ids.has(String(row.id));
-    } catch (error: unknown) {
-      // Only why a payout waits: its status stands without it.
-      console.error(`held payout read failed: ${reasonOf(error)}`);
-    }
+  try {
+    const short = await client.query(TREASURY_SHORT_SQL, [rows.map((row) => String(row.id))]);
+    const ids = new Set(short.rows.map((row: { withdrawal_id: string }) => row.withdrawal_id));
+    for (const row of rows) row._treasury_short = ids.has(String(row.id));
+  } catch (error: unknown) {
+    // Only why a payout waits: its status stands without it.
+    console.error(`held payout read failed: ${reasonOf(error)}`);
   }
   // An operator holding every send: each queued payout says so; unread, it says why it waits as before.
   if (rows.some((row) => row.status === "queued")) {

@@ -67,11 +67,6 @@ func NoRepeatHold(payout string) string {
 	OR NOT public.payout_repeats_outflow(` + payout + `.id))`
 }
 
-// The Tron lane's token hold over its fee limit (alias held) still holds: unlapsed, and its own payout still waits. A
-// subquery, never a join: each hold reads its payout by key whatever the statistics say.
-const FeeLimitHoldActive = `(held.held_until > clock_timestamp()
-	AND (SELECT holder.status FROM withdrawals AS holder WHERE holder.id = held.withdrawal_id) IN ('queued', 'signing'))`
-
 // How long a payout lane's treasury_payout_headroom row names waits: past every lane's run, and a payout it holds back
 // stays due, so its lane writes the row again first; a lane that stopped reading names nothing.
 const TreasuryHeadroomFresh = "5 minutes"

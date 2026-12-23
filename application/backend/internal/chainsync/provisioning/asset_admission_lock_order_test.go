@@ -126,7 +126,7 @@ func TestAdmissionsLandBesideBackToBackWalletActivations(t *testing.T) {
 	}
 }
 
-// A payout's send gate key-shares the checkpoint and then share-locks the asset states. An admission waiting for the
+// A payout's preparation key-shares the checkpoint and then share-locks the asset states. An admission waiting for the
 // checkpoint holds no asset state, so the payout's lock is granted at once and no deadlock can cost it.
 func TestAPayoutHoldingTheCheckpointNeverWaitsOnAnAdmission(t *testing.T) {
 	t.Parallel()

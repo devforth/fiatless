@@ -24,6 +24,8 @@ var ErrTreasuryUnderfunded = errors.New("the Tron treasury cannot fund this payo
 // The worker's pre-claim read of the treasury, atomic units by chain asset.
 type TreasuryReading struct {
 	Balances map[uuid.UUID]*big.Int
+	// Tokens priced above what may be signed (tokensOverTheFeeLimit): their payouts wait unclaimed.
+	OverTheFeeLimit []uuid.UUID
 }
 
 // The ledger covers it (the reservation's own check) but the treasury, net of in-flight holds, cannot.
@@ -81,10 +83,13 @@ func (s *Store) claimFundable(
 	ctx context.Context, owner string, networkIDs []uuid.UUID, leaseDuration time.Duration,
 	reading TreasuryReading, maximumFeeSun *big.Int,
 ) (*Execution, error) {
-	return s.claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{
-		CandidateFilter: `
-			          AND NOT ` + treasuryHeldBack(reading, maximumFeeSun),
-	})
+	var filter strings.Builder
+	filter.WriteString(`
+			          AND NOT ` + treasuryHeldBack(reading, maximumFeeSun))
+	for _, assetID := range reading.OverTheFeeLimit {
+		fmt.Fprintf(&filter, ` AND candidate.chain_asset_id <> '%s'`, assetID)
+	}
+	return s.claim(ctx, owner, networkIDs, leaseDuration, outbound.ClaimOptions{CandidateFilter: filter.String()})
 }
 
 // The fence, under the native account lock every Tron signing takes: the gate can race a replica.
@@ -113,9 +118,28 @@ func (s *Store) recordTreasuryHeadroom(ctx context.Context, reading TreasuryRead
 	return nil
 }
 
+// Names why a token's payouts wait for its price, on each queued one that names nothing else; over false clears it.
+func (s *Store) markOverTheFeeLimit(ctx context.Context, asset treasuryAsset, over bool) error {
+	code := outbound.FeeAboveLimitCode
+	before, after := &code, (*string)(nil)
+	if over {
+		before, after = nil, &code
+	}
+	if err := s.db.WithContext(ctx).Exec(`
+		UPDATE withdrawals
+		   SET last_error = ?, last_error_at = CASE WHEN ? THEN clock_timestamp() END, updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND chain_asset_id = ? AND kind = 'payout' AND status = 'queued'
+		   AND last_error IS NOT DISTINCT FROM ?`,
+		after, over, asset.BlockchainID, asset.ID, before).Error; err != nil {
+		return fmt.Errorf("record the Tron payouts waiting for the network fee to fall: %w", err)
+	}
+	return nil
+}
+
 type treasuryAsset struct {
-	ID       uuid.UUID `gorm:"column:id"`
-	Contract *string   `gorm:"column:contract"`
+	ID           uuid.UUID `gorm:"column:id"`
+	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+	Contract     *string   `gorm:"column:contract"`
 }
 
 // The assets a due payout or gas top-up needs read, native first and always; none lets an idle cycle skip the node.
@@ -123,7 +147,7 @@ type treasuryAsset struct {
 func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) ([]treasuryAsset, error) {
 	var assets []treasuryAsset
 	if err := s.db.WithContext(ctx).Raw(`
-		SELECT DISTINCT asset.id, asset.identity ->> 'contract_address' AS contract,
+		SELECT DISTINCT asset.id, asset.blockchain_id, asset.identity ->> 'contract_address' AS contract,
 		       asset.standard <> 'native' AS token
 		  FROM withdrawals AS withdrawal
 		  JOIN chain_assets AS asset
@@ -131,7 +155,7 @@ func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) (
 		   AND (asset.id = withdrawal.chain_asset_id OR asset.standard = 'native')
 		 WHERE withdrawal.blockchain_id IN ? AND withdrawal.kind <> 'sweep'
 		   AND `+outbound.Due("withdrawal")+`
-		   AND asset.standard IN ('native', 'tron_trc20')`+notHeldOverTheFeeLimit("withdrawal")+`
+		   AND asset.standard IN ('native', 'tron_trc20')
 		 ORDER BY token, asset.id
 	`, networkIDs).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("look for a due Tron withdrawal: %w", err)

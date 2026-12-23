@@ -14,7 +14,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/withdrawal"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
@@ -98,15 +97,11 @@ type Worker struct {
 	observationTimeout time.Duration
 	broadcastTimeout   time.Duration
 	retryDelay         time.Duration
-	// How long a ledger's refusal of a never-sent payout holds the network before the case parks.
-	parkRefusedSendAfter time.Duration
-	reorgDepth           uint64
+	reorgDepth         uint64
 	// Networks whose cursor check at the confirmed block went unread, warned once until it reads again.
 	unreadConfirmed sync.Map
 	sweeps          bool
 }
-
-const defaultParkRefusedSendAfter = 30 * time.Minute
 
 func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UUID]Network) (*Worker, error) {
 	config.Owner = strings.TrimSpace(config.Owner)
@@ -115,7 +110,6 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 		config.ObservationTimeout >= config.LeaseDuration || config.BroadcastTimeout <= 0 ||
 		config.LeaseDuration <= outboundPersistenceTimeout ||
 		config.BroadcastTimeout >= config.LeaseDuration-outboundPersistenceTimeout ||
-		config.BroadcastTimeout >= scan.ReorgFenceWaitTimeout-outboundPersistenceTimeout ||
 		config.RetryDelay < 0 || config.ReorgDepth == 0 || config.ReorgDepth > math.MaxInt64 || len(networks) == 0 {
 		return nil, errors.New("invalid EVM withdrawal worker configuration")
 	}
@@ -143,8 +137,7 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 		owner: config.Owner, leaseDuration: config.LeaseDuration,
 		observationTimeout: config.ObservationTimeout,
 		broadcastTimeout:   config.BroadcastTimeout, retryDelay: config.RetryDelay,
-		parkRefusedSendAfter: defaultParkRefusedSendAfter,
-		reorgDepth:           config.ReorgDepth, sweeps: config.Sweeps,
+		reorgDepth: config.ReorgDepth, sweeps: config.Sweeps,
 	}, nil
 }
 
@@ -326,7 +319,7 @@ func (w *Worker) gasAlreadyThere(ctx context.Context, network Network, execution
 	return native.Cmp(cap) >= 0, nil
 }
 
-// Holds, nonce and signature in one transaction, then the send under the canonical gate; never signs twice.
+// Holds, nonce and signature in one transaction, then the send; never signs twice.
 func (w *Worker) signAndSend(
 	ctx context.Context, deadline time.Time, network Network, execution *Execution,
 	signer withdrawal.TransactionSigner, estimate SignedAttemptEstimate,
@@ -362,32 +355,11 @@ func (w *Worker) signAndSend(
 	}
 
 	broadcastContext, cancelBroadcast := context.WithTimeout(ctx, w.broadcastTimeout)
-	var txHash common.Hash
-	sendInvoked := false
-	send := func() error {
-		return w.store.WithCanonicalSendAuthorization(
-			broadcastContext, prepared.canonicalSendRequest(execution.BlockchainID), func(sendContext context.Context) error {
-				sendInvoked = true
-				var err error
-				txHash, err = network.Node.SendRawTransaction(sendContext, prepared.SignedTransactionBytes())
-				return err
-			},
-		)
-	}
-	sendErr := send()
-	// The send gate refused before the node was called: the same bytes wait out the drain under the same lease.
-	w.waitOutScanner(ctx, deadline, func() (uuid.UUID, bool) {
-		return execution.BlockchainID, !sendInvoked && errors.Is(sendErr, ErrCanonicalCheckpointUnavailable)
-	}, func() { sendErr = send() }, "step", "send", "withdrawal_id", execution.Lease.WithdrawalID)
+	txHash, sendErr := network.Node.SendRawTransaction(broadcastContext, prepared.SignedTransactionBytes())
 	cancelBroadcast()
 	cleanupContext, cancel := w.persistenceContext(ctx)
 	defer cancel()
 	if sendErr != nil {
-		if !sendInvoked {
-			// Database admission proved the node was never called: a durable no-send deferral, not ambiguous.
-			transitioned = true
-			return w.store.DeferInitialBroadcast(cleanupContext, prepared, w.retryDelay, sendRefusalCode(sendErr))
-		}
 		// Never assume the send did not land: signed evidence and holds stay live for reconciliation.
 		err = w.store.MarkBroadcastAmbiguous(cleanupContext, prepared, "rpc_send_failed")
 		transitioned = err == nil
@@ -536,29 +508,11 @@ func (w *Worker) reconcileClaimed(ctx context.Context) error {
 	}
 
 	broadcastContext, cancelBroadcast := context.WithTimeout(ctx, w.broadcastTimeout)
-	var txHash common.Hash
-	sendInvoked := false
-	sendErr := w.store.WithCanonicalSendAuthorization(
-		broadcastContext, prepared.canonicalSendRequest(), func(sendContext context.Context) error {
-			sendInvoked = true
-			var err error
-			txHash, err = network.Node.SendRawTransaction(
-				sendContext, prepared.SignedTransactionBytes(),
-			)
-			return err
-		},
-	)
+	txHash, sendErr := network.Node.SendRawTransaction(broadcastContext, prepared.SignedTransactionBytes())
 	cancelBroadcast()
 	cleanupContext, cancel := w.persistenceContext(ctx)
 	defer cancel()
 	if sendErr != nil {
-		if !sendInvoked {
-			// The rebroadcast never reached the node, so the retry consumes no reconciliation attempt.
-			transitioned = true
-			return w.store.DeferReconciliationRebroadcast(
-				cleanupContext, prepared, w.retryDelay, sendRefusalCode(sendErr), w.parkRefusedSendAfter,
-			)
-		}
 		err = w.store.MarkReconciliationRebroadcastAmbiguous(
 			cleanupContext, prepared, w.retryDelay, reconciliationSendFailedCode,
 		)

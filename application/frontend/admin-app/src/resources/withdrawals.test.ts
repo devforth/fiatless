@@ -98,36 +98,6 @@ test("an open reorg case overrides the status on the list and on the detail, and
   }
 });
 
-test("a queued payout of a token held over its fee limit is marked from the token's one hold row", async () => {
-  for (const phase of ["list", "show"] as const) {
-    const rows: Row[] = [
-      { id: "w-held", status: "queued", chain_asset_id: "a" },
-      { id: "w-free", status: "queued", chain_asset_id: "b" },
-    ];
-    const statements: string[] = [];
-    const adminforth = consoleWith(async (sql) => {
-      statements.push(sql);
-      return { rows: sql.includes("outbound_fee_limit_holds") ? [{ withdrawal_id: "w-held" }] : [] };
-    });
-    assert.deepEqual(await run(phase, rows, adminforth), { ok: true }, phase);
-    assert.deepEqual(
-      rows.map((row) => row._fee_limit_held),
-      [true, false],
-      phase,
-    );
-    // Read as the merchant API reads it (repositories/external_api.go): the payout's network and asset, a live hold.
-    const sql = statements.find((statement) => statement.includes("outbound_fee_limit_holds")) ?? "";
-    for (const clause of [
-      "w.status = 'queued'",
-      "held.blockchain_id = w.blockchain_id",
-      "held.chain_asset_id = w.chain_asset_id",
-      "held.held_until > clock_timestamp()",
-    ]) {
-      assert.ok(sql.includes(clause), `${phase}: the hold read lost "${clause}"`);
-    }
-  }
-});
-
 test("a queued payout the treasury cannot fund is marked from its asset's one headroom row", async () => {
   for (const phase of ["list", "show"] as const) {
     const rows: Row[] = [
@@ -159,12 +129,11 @@ test("a queued payout the treasury cannot fund is marked from its asset's one he
   }
 });
 
-test("an unreadable headroom row leaves the payout's status and the fee-limit hold", async () => {
+test("an unreadable headroom row leaves the payout's status and only drops the waiting line", async () => {
   const rows: Row[] = [{ id: "w1", status: "queued", chain_asset_id: "a" }];
   const adminforth = consoleWith(async (sql) => {
     if (sql.includes("treasury_payout_headroom"))
       throw new Error("permission denied for table treasury_payout_headroom");
-    if (sql.includes("outbound_fee_limit_holds")) return { rows: [{ withdrawal_id: "w1" }] };
     return {
       rows: sql.includes("outbound_canonical_reorg_cases") ? [{ withdrawal_id: "w1", open_case_status: null }] : [],
     };
@@ -178,30 +147,7 @@ test("an unreadable headroom row leaves the payout's status and the fee-limit ho
     console.error = original;
   }
   assert.equal(rows[0]._display_status, "queued");
-  assert.equal(rows[0]._fee_limit_held, true);
   assert.equal(rows[0]._treasury_short, undefined);
-  assert.equal(errors.length, 1);
-});
-
-test("an unreadable hold leaves the payout's status and only drops the waiting line", async () => {
-  const rows: Row[] = [{ id: "w1", status: "queued", chain_asset_id: "a" }];
-  const adminforth = consoleWith(async (sql) => {
-    if (sql.includes("outbound_fee_limit_holds"))
-      throw new Error("permission denied for table outbound_fee_limit_holds");
-    return {
-      rows: sql.includes("outbound_canonical_reorg_cases") ? [{ withdrawal_id: "w1", open_case_status: null }] : [],
-    };
-  });
-  const errors: unknown[] = [];
-  const original = console.error;
-  console.error = (...args: unknown[]) => errors.push(args);
-  try {
-    assert.deepEqual(await run("list", rows, adminforth), { ok: true });
-  } finally {
-    console.error = original;
-  }
-  assert.equal(rows[0]._display_status, "queued");
-  assert.equal(rows[0]._fee_limit_held, undefined);
   assert.equal(errors.length, 1);
 });
 

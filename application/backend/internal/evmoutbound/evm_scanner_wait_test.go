@@ -1,7 +1,7 @@
 package evmoutbound_test
 
 // The EVM payout lane waits out the scanner's back-pressure inside its tick, at most min(a third of the retry delay,
-// 5 s). Each retry rechecks the gate it waits on, so nothing signs or sends on evidence above the reference;
+// 5 s). Each retry rechecks the gate it waits on, so nothing signs on evidence above the reference;
 // back-pressure that outlasts the wait is named, never failed.
 
 import (
@@ -155,75 +155,5 @@ func runPayoutGuardWait(t *testing.T, heal, retry time.Duration) {
 	}
 	if sent != 1 || spent != 1 || len(f.world.Sent()) != 1 || took > budget {
 		t.Fatalf("a payout whose guard healed was not sent once in the same tick, on one attempt:\n%s", report)
-	}
-}
-
-// The send gate refuses before the node is called: the scanner falls past the count after the payout was signed.
-// The same bytes wait under the same lease; healed, they go out once on the first attempt, and persistent, the send is
-// deferred unsent, as before, and named.
-func TestThePayoutSendGateWait(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name        string
-		heal, retry time.Duration
-	}{
-		{"persistent", 0, 3 * time.Second},
-		{"healed", 1500 * time.Millisecond, bscPayoutRetry},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			runPayoutSendGateWait(t, tc.heal, tc.retry)
-		})
-	}
-}
-
-func runPayoutSendGateWait(t *testing.T, heal, retry time.Duration) {
-	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
-	worker := f.payoutWorkerOver(t, f.world, retry)
-	budget := min(retry/3, evmoutbound.MaxScannerWait)
-	payout := f.queuePayout(t, "0.05")
-	// Inside the signing transaction, after the reservation guard passed: it commits with the signed bytes.
-	testutil.MustExec(t, f.db, fmt.Sprintf(`
-		CREATE FUNCTION public.fall_behind_after_signing() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-		SET search_path = public AS $$
-		BEGIN
-			UPDATE chain_sync_checkpoints SET scanner_lag = %[1]d, observed_position = next_position - 1 + %[1]d
-			 WHERE id = '%[2]s';
-			RETURN NEW;
-		END $$`, testutil.DrainRequired, f.checkpointID))
-	testutil.MustExec(t, f.db, `CREATE TRIGGER fall_behind_after_signing AFTER INSERT ON outbound_broadcast_attempts
-		FOR EACH ROW WHEN (NEW.reconciliation_case_id IS NULL) EXECUTE FUNCTION public.fall_behind_after_signing()`)
-	healed := f.healAfterFallingBehind(heal)
-	logs := testutil.CaptureNetworkLog(t, f.asset.BlockchainID)
-	began := time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	err := worker.ProcessNext(ctx)
-	cancel()
-	took := time.Since(began)
-	testutil.MustExec(t, f.db, `DROP TRIGGER fall_behind_after_signing ON outbound_broadcast_attempts`)
-	if healErr := <-healed; healErr != nil {
-		t.Fatal(healErr)
-	}
-	sent := f.scalar(t, `SELECT count(*) FROM withdrawals WHERE id = ? AND broadcast_at IS NOT NULL`, payout.ID)
-	spent := f.scalar(t, `SELECT attempt_count FROM withdrawals WHERE id = ?`, payout.ID)
-	deferred := f.scalar(t, `SELECT count(*) FROM outbound_broadcast_attempts
-		WHERE withdrawal_id = ? AND status = 'rejected' AND safe_error_code = 'canonical_send_deferred'`, payout.ID)
-	report := fmt.Sprintf("ProcessNext returned %v after %s; sent %d; attempts %d; deferred sends %d; node sends %d\n%s"+
-		"\nlog:\n%s", err, took.Round(time.Millisecond), sent, spent, deferred, len(f.world.Sent()),
-		f.payoutReport(t, payout.ID), logs.String())
-	if err != nil {
-		t.Fatalf("the payout tick failed:\n%s", report)
-	}
-	if heal == 0 {
-		gaveUp := `msg="an EVM payout gave up waiting for the scanner this tick" network_id=` +
-			f.asset.BlockchainID.String() + ` gate=scanner_lag required=12 scanner_lag=12 step=send`
-		if sent != 0 || len(f.world.Sent()) != 0 || deferred != 1 || !strings.Contains(logs.String(), gaveUp) ||
-			took < budget-300*time.Millisecond || took > budget+3*time.Second {
-			t.Fatalf("a send the gate refused throughout was not deferred unsent and named:\n%s", report)
-		}
-		return
-	}
-	if sent != 1 || spent != 1 || deferred != 0 || len(f.world.Sent()) != 1 || took > budget {
-		t.Fatalf("a send whose gate healed did not go out once in the same tick, on one attempt:\n%s", report)
 	}
 }

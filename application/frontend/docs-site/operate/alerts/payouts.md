@@ -331,8 +331,8 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
     payouts wait for it, unclaimed and spending nothing: see
     [TreasuryNonceDrift](#treasurynoncedrift).
 12. Does a payout the ledger covers fail `insufficient_balance`? The payout
-    gates, a payout's check before it is signed, the reservations and the
-    sends' solvency checks, the sweeps' fee gate and the treasury page read
+    gates, a payout's check before it is signed, the reservations, the sweeps'
+    fee gate and the treasury page read
     each ledger account's posted total from `ledger_account_balances`,
     which the statement that posts keeps. This check lists every account
     whose total differs from its postings, and lists none unless something
@@ -396,21 +396,20 @@ at the highest. A node that reports dynamic energy on (`getAllowDynamicEnergy`
 its hold (that limit plus 400000 sun) less 400 bytes of bandwidth at today's price, it is
 not signed: signed short, it would run out of energy, burn its whole limit and
 fail. It waits in `queued` with `last_error` `network_fee_above_limit`, spending
-no attempt and burning nothing, and is priced again at each retry, about every
-30 seconds. When even a new holder's figure is past the limit, the whole token
-is held by one row in `outbound_fee_limit_holds`, written again at each of the
-claimed payout's retries and lapsing 10 minutes after the last: its other
-payouts stay queued, unclaimed and unwritten, so payouts of other assets go out
-meanwhile and only the claimed one asks the price each retry. Once a payout of
-the token fits again, or a new holder's figure does while the claimed one's own
-transfer costs more, the row is deleted and its payouts are claimed again,
-oldest first. If the claimed one leaves the queue (failed by its own check, by
-the door below or by the reaper), the row holds nothing and the token's next
-payout is priced at its next cycle. A payout with every attempt spent
-stays due, so the reaper fails it, and one its own last check found short of
-treasury funds (`treasury_funds_insufficient`) keeps that reason. The merchant sees
-`waiting_reason` `network_unavailable`, and the console's Payouts page says
-"Waiting for the network fee to fall" on each of the token's queued payouts. The log
+no attempt and burning nothing.
+
+The lane also prices each token once every 3 minutes, before it claims anything:
+one unit from the treasury to a fresh address, at today's prices. While that is
+past the limit, none of the token's payouts is claimed and each queued one names
+the wait, unless it names something else already, such as
+`treasury_funds_insufficient`; payouts of other assets go out meanwhile. Once
+the price fits, they lose the name and go out, oldest first. A token that
+refuses that simulation, or a node that does not answer it, holds nothing: each
+payout's own check decides. A payout whose own transfer alone is past the limit
+waits by itself and is priced again about every 30 seconds.
+
+The merchant sees `waiting_reason` `network_unavailable`, and the console's
+Payouts page says "Waiting for the network fee to fall". The log
 says once per token, at WARN, "a Tron token payout needs a fee limit above what
 this deployment may sign at today's energy price" with `fee_limit_sun`,
 `limit_sun`, `energy_price_sun` and `next_step`, and at INFO once one fits
@@ -421,8 +420,7 @@ energy price was 210 sun from September 2024 to August 2025 and 420 sun before
 that.
 
 1. Read the price: `getEnergyFee` in the node's `/wallet/getchainparameters`.
-   Once it falls back, the claimed payout goes out at its next retry and the
-   token's other payouts are claimed behind it.
+   Once it falls back, the token's payouts go out within about 3 minutes.
 2. To send meanwhile, raise `TRON_OUTBOUND_FEE_LIMIT_SUN` to at least the logged
    `fee_limit_sun` (each payout then holds it plus 400000 sun), then recreate
    the `api`
@@ -593,16 +591,6 @@ On EVM, `attention_reason_code` says why it was parked:
 * `nonce_consumed_elsewhere` — a flag: another transaction from the treasury
   took the payout's nonce. Our key signed something the gateway did not send;
   treat it as an incident.
-* `ledger_insolvent` or `ledger_account_frozen` — no node was ever given the
-  payout's bytes, and for 30 minutes the send authorization refused them
-  because the ledger's posted balance no longer covered its holds, or an
-  account it draws on stayed frozen (see
-  [OutboundReconciliationNotResolving](#outboundreconciliationnotresolving)). The payout held its network's nonce
-  lane all that time, so the case parks and the task sends the exact bytes, as
-  for any parked case: the payout is paid over the shortfall, and settles
-  as usual. Find what took the balance (a credit a reorg reversed, a failed
-  payout re-included as succeeded, a fee charged past its hold), credit the
-  ledger if it is owed, and resolve the case.
 
 A flag moves nothing by itself, and the payout keeps its holds; it closes
 itself if the exact bytes land.
@@ -748,30 +736,19 @@ SELECT id, blockchain_id, withdrawal_id, last_safe_error_code, last_error_at, at
 network's node does not answer the transaction, nonce or head read; fix or
 replace the provider. `reconciliation_max_fee_below_base_fee`: the signed fee
 cap is below the base fee, and the bytes go out once it falls. A case the lane
-stopped claiming, or one on `canonical_send_deferred`: the scanner is not
-healthy, and no case is claimed until it is; see [ScannerStreamStalled](scanners.md#scannerstreamstalled).
+stopped claiming: the scanner is not healthy, and no case is claimed until it
+is; see [ScannerStreamStalled](scanners.md#scannerstreamstalled).
 
-The send authorization's other refusals are named too, and none spends an
-attempt. `canonical_send_not_admitted`: the payout's network, asset or signer
-no longer admits a send (withdrawals disabled, an asset or chain switched off,
-an allowlist revision not yet adopted); it waits until that is undone and
-never parks, holding its network's other payouts behind its nonce meanwhile:
-switch the asset back on. `ledger_insolvent`: the ledger's posted balance no longer covers
-its holds. `ledger_account_frozen`: a reorg case froze an account the payout
-draws on ([OutboundReorgCasesOpen](#outboundreorgcasesopen)). The last two refuse only bytes no node
-was ever given: a payout whose bytes a node had, even once, is sent again
-whatever the ledger says, since refusing public bytes stops no one else from
-sending them. Each waits for a credit or the thaw, then sends; after 30 minutes
-of such refusals the case parks under the same code
-([OutboundReconciliationNeedsAnOperator](#outboundreconciliationneedsanoperator)), so the payout holds its network's
-nonce lane no longer than that.
+A payout is checked before it is signed. Once it is signed its exact bytes go
+out, whatever the ledger or the asset's switch says since: switching an asset
+off does not stop a payout already signed.
 
 ## OutboundReorgCasesOpen {#outboundreorgcasesopen}
 
 A payout's transaction the scanner had seen was orphaned by a chain
 reorganisation. The case freezes the payout's accounts, the network's native
 account among them, and while that account is frozen no payout on the network
-is sent. A settled payout's debits are reversed until the case ends. A
+is signed. A settled payout's debits are reversed until the case ends. A
 sweep's or gas top-up's case freezes nothing and tells no merchant: the move
 posted only what the chain moved, and the reorg reverses that. It ends by itself
 when the transaction confirms again, with either outcome; one that never comes

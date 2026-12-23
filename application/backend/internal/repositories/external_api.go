@@ -1340,11 +1340,7 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	        ON runtime.blockchain_id = lane.blockchain_id AND runtime.namespace = 'eip155'
 	     WHERE lane.blockchain_id = withdrawal.blockchain_id)
 	THEN 'treasury_busy'
-	WHEN withdrawal.last_error = ANY(?::text[]) OR EXISTS (
-	    SELECT 1 FROM outbound_fee_limit_holds AS held
-	     WHERE held.blockchain_id = withdrawal.blockchain_id AND held.chain_asset_id = withdrawal.chain_asset_id
-	       AND ` + sqlfrag.FeeLimitHoldActive + `)
-	THEN 'network_unavailable'
+	WHEN withdrawal.last_error = ANY(?::text[]) THEN 'network_unavailable'
 	WHEN withdrawal.last_error = '` + outbound.AccountFrozenCode + `' THEN 'reorg_in_progress'
 	WHEN withdrawal.last_error IS NOT NULL AND withdrawal.next_attempt_at > clock_timestamp() THEN 'retry_scheduled'
 END END`

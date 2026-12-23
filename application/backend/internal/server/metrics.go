@@ -18,7 +18,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 // Backlog series only; scrapes are cached so an aggressive interval cannot load the database.
@@ -48,25 +47,14 @@ const webhookDeliveriesSQL = `
 	UNION ALL SELECT 'delivering', count(*) FROM webhook_deliveries WHERE status = 'delivering'
 	UNION ALL SELECT status, sum(total)::bigint FROM webhook_delivery_totals GROUP BY status`
 
-// Claimed again at every retry, so one mid-claim counts until its claim signs; a held token's other payouts count
-// through its one row, from which they wait unwritten. A sweep prices its own fee at its claim: no hold holds it.
+// Claimed again at every retry, so one mid-claim counts until its claim signs.
 const withdrawalsOverTheFeeLimitSQL = `
-	SELECT network_id, kind, sum(waiting)::bigint FROM (
-	    SELECT payout.blockchain_id::text AS network_id, payout.kind, count(*) AS waiting FROM withdrawals AS payout
-	     WHERE payout.status IN ('queued', 'signing') AND payout.last_error = '` + outbound.FeeAboveLimitCode + `'
-	       AND NOT EXISTS (
-	           SELECT 1 FROM signed_transaction_intents AS intent
-	            WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
-	     GROUP BY payout.blockchain_id, payout.kind
-	    UNION ALL
-	    SELECT held.blockchain_id::text, payout.kind, count(*) FROM outbound_fee_limit_holds AS held
-	      JOIN withdrawals AS payout
-	        ON payout.blockchain_id = held.blockchain_id AND payout.chain_asset_id = held.chain_asset_id
-	       AND payout.status = 'queued' AND payout.kind <> 'sweep'
-	       AND payout.last_error IS DISTINCT FROM '` + outbound.FeeAboveLimitCode + `'
-	     WHERE ` + sqlfrag.FeeLimitHoldActive + `
-	     GROUP BY held.blockchain_id, payout.kind) AS waiting
-	 GROUP BY network_id, kind`
+	SELECT payout.blockchain_id::text, payout.kind, count(*) FROM withdrawals AS payout
+	 WHERE payout.status IN ('queued', 'signing') AND payout.last_error = '` + outbound.FeeAboveLimitCode + `'
+	   AND NOT EXISTS (
+	       SELECT 1 FROM signed_transaction_intents AS intent
+	        WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
+	 GROUP BY payout.blockchain_id, payout.kind`
 
 type metricsSample struct {
 	name   string

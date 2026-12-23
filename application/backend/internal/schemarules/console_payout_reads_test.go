@@ -92,8 +92,6 @@ func TestTheConsoleReadsPayoutsAndNoInternalMove(t *testing.T) {
 	all := slices.Concat(payouts, []string{of["sweep"]["queued"], of["sweep"]["failed"], of["sweep"]["confirmed"],
 		of["gas_top_up"]["queued"], of["gas_top_up"]["failed"], of["gas_top_up"]["confirmed"]})
 	array := "{" + strings.Join(all, ",") + "}"
-	mustExec(t, f.db, `INSERT INTO outbound_fee_limit_holds (blockchain_id, chain_asset_id, withdrawal_id, held_until)
-		VALUES (?, ?, ?, now() + interval '10 minutes')`, f.blockchainID, f.assetID, of["payout"]["queued"])
 	day := func(offset int) string { return time.Now().UTC().AddDate(0, 0, offset).Format(time.DateOnly) }
 	codes := "{" + strings.Join(consoleStrings(t, "api/overview.ts", "TREASURY_FUNDS_CODES"), ",") + "}"
 
@@ -120,8 +118,6 @@ func TestTheConsoleReadsPayoutsAndNoInternalMove(t *testing.T) {
 			"status", nil},
 		{"the Payouts list's evidence", "resources/withdrawals.ts", "EVIDENCE_SQL", []any{array}, "withdrawal_id",
 			sorted(payouts...)},
-		{"the Payouts list's fee-limit hold", "resources/withdrawals.ts", "HELD_SQL", []any{array}, "withdrawal_id",
-			[]string{of["payout"]["queued"]}},
 	} {
 		rows := caseRead(t, f.db, consoleSQL(t, read.file, read.constant), read.args...)
 		if got := readIDs(rows, read.column); !slices.Equal(got, read.want) {

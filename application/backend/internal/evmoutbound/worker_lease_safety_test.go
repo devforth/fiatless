@@ -117,7 +117,8 @@ func TestWorkerDoesNotSendAfterPostPrepareLeaseLossAndRoutesEvidence(t *testing.
 	}
 }
 
-func TestWorkerDoesNotSendAfterScannerFenceQueuesDuringPreparation(t *testing.T) {
+// The claim and the preparation read the scanner; what they signed goes out once, though it falls behind before the send.
+func TestAPayoutSignedBeforeTheScannersFenceIsSentOnce(t *testing.T) {
 	fixture := seedPreparationFixture(t)
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
@@ -139,8 +140,8 @@ func TestWorkerDoesNotSendAfterScannerFenceQueuesDuringPreparation(t *testing.T)
 	if err := <-fencer.done; err != nil {
 		t.Fatalf("queued checkpoint fencer: %v", err)
 	}
-	if len(node.sent) != 0 {
-		t.Fatalf("network sends after scanner fence = %d, want 0", len(node.sent))
+	if len(node.sent) != 1 {
+		t.Fatalf("network sends after scanner fence = %d, want 1", len(node.sent))
 	}
 	var checkpoint models.ChainSyncCheckpoint
 	if err := fixture.db.First(
@@ -151,13 +152,11 @@ func TestWorkerDoesNotSendAfterScannerFenceQueuesDuringPreparation(t *testing.T)
 	if !checkpoint.ScannerStale || checkpoint.LastError == nil || *checkpoint.LastError != "reorg_projection_pending" {
 		t.Fatalf("queued scanner fence checkpoint = %#v", checkpoint)
 	}
-	if got := count(t, fixture, &OutboundBroadcastAttempt{},
-		"withdrawal_id = ? AND status = 'rejected' AND safe_error_code = ?",
-		withdrawalID, canonicalSendDeferredCode); got != 1 {
-		t.Fatalf("checkpoint-fenced no-send attempts = %d, want 1", got)
+	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") {
+		t.Fatalf("the payout is %s, want broadcast on its first attempt", got)
 	}
-	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ? AND status = 'pending'", withdrawalID); got != 1 {
-		t.Fatalf("checkpoint-fenced reconciliation cases = %d, want 1", got)
+	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+		t.Fatalf("reconciliation cases of an accepted send = %d, want 0", got)
 	}
 }
 
@@ -223,9 +222,7 @@ type queuedCheckpointFencerSigner struct {
 	db           *gorm.DB
 	blockchainID uuid.UUID
 	done         chan error
-	// Another write that queues behind the preparation instead of the checkpoint fence.
-	write func(*gorm.DB) error
-	// Set while signing; closed once the fence or the write holds its row.
+	// Set while signing; closed once the fence holds its row.
 	locked chan struct{}
 }
 
@@ -262,11 +259,6 @@ func (signer *queuedCheckpointFencerSigner) SignTransaction(
 				return err
 			}
 			backendPID <- pid
-			if signer.write != nil {
-				err := signer.write(fencer)
-				held()
-				return err
-			}
 			// As the scanner fences: the row locked FOR UPDATE, then marked.
 			if err := fencer.Exec(`SELECT id FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ? FOR UPDATE`,
 				signer.blockchainID, "live:evm:canonical:v1").Error; err != nil {

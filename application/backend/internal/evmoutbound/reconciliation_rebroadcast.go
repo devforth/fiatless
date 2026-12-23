@@ -9,7 +9,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -40,7 +39,6 @@ type PreparedReconciliationRebroadcast struct {
 
 	ReconciliationFencingToken int64
 	WithdrawalFencingToken     int64
-	ClaimedAttemptCount        int
 	AttemptNumber              int
 
 	Owner        string
@@ -114,7 +112,6 @@ type reconciliationRebroadcastAttemptRow struct {
 	StartedContext             bool       `gorm:"column:started_context"`
 	AcceptedContext            bool       `gorm:"column:accepted_context"`
 	AmbiguousContext           bool       `gorm:"column:ambiguous_context"`
-	DeferredContext            bool       `gorm:"column:deferred_context"`
 	StartedAt                  time.Time  `gorm:"column:started_at"`
 	CompletedAt                *time.Time `gorm:"column:completed_at"`
 }
@@ -357,111 +354,6 @@ func (s *Store) MarkReconciliationRebroadcastAmbiguous(
 	return normalizeReconciliationRebroadcastError(err)
 }
 
-// Authorization blocked the send, so the retry consumes no attempt. A send refused for the ledger's sake since at
-// least parkAfter parks the case under the refusal's code instead: past that the lane re-sends the bytes unowned.
-func (s *Store) DeferReconciliationRebroadcast(
-	ctx context.Context,
-	prepared PreparedReconciliationRebroadcast,
-	delay time.Duration,
-	code string,
-	parkAfter time.Duration,
-) error {
-	if !validPreparedReconciliationRebroadcast(prepared) || delay < 0 ||
-		(delay > 0 && delay.Microseconds() == 0) || delay > maxReconciliationRetryDelay ||
-		!validSendRefusalCode(code) || parkAfter < 0 {
-		return ErrInvalidReconciliationRebroadcast
-	}
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		state, err := lockReconciliationRebroadcastTransition(tx, prepared)
-		if err != nil {
-			return err
-		}
-		switch state.attempt.Status {
-		case "rejected":
-			if deferredReconciliationReplayed(state, prepared, delay, code) {
-				return nil
-			}
-			return ErrReconciliationRebroadcastConflict
-		case "started":
-			if !livePreparedReconciliationRebroadcastLease(state.caseRow, prepared) {
-				return ErrReconciliationLeaseLost
-			}
-			if !readyReconciliationRebroadcastTransition(state) {
-				return ErrReconciliationRebroadcastConflict
-			}
-			if state.caseRow.AttemptCount != prepared.ClaimedAttemptCount {
-				return ErrReconciliationRebroadcastConflict
-			}
-		default:
-			return ErrReconciliationRebroadcastConflict
-		}
-
-		now, err := dbclock.Wall(tx)
-		if err != nil {
-			return err
-		}
-		result := finishReconciliationRebroadcastAttempt(tx, prepared, "rejected", nil, &code,
-			broadcastAttemptDeferredSafeContext, now)
-		if err := requireReconciliationRebroadcastRow(
-			result, "defer unauthorized EVM reconciliation send", true,
-		); err != nil {
-			return err
-		}
-		park := false
-		if parksRefusedSend(code) {
-			// Bytes refused for the ledger's sake were never sent: the bound runs from their first such refusal.
-			if err := tx.Raw(`
-				SELECT COALESCE(min(refusal.completed_at) <= CAST(? AS timestamptz) - (? * INTERVAL '1 microsecond'), false)
-				  FROM outbound_broadcast_attempts AS refusal
-				 WHERE refusal.signed_transaction_intent_id = ?
-				   AND refusal.status = 'rejected'
-				   AND refusal.safe_error_code IN (?, ?)
-			`, now, parkAfter.Microseconds(), prepared.SignedTransactionIntentID,
-				ledgerInsolventCode, outbound.AccountFrozenCode).Row().Scan(&park); err != nil {
-				return fmt.Errorf("read how long the EVM payout's send has been refused: %w", err)
-			}
-		}
-		if park {
-			result = escalateRunningReconciliation(tx, prepared.CaseID, prepared.Owner,
-				prepared.ReconciliationFencingToken, code, code, now)
-			return requireReconciliationRebroadcastRow(result, "park refused EVM reconciliation case", true)
-		}
-		result = retryRunningReconciliation(tx, prepared.CaseID, prepared.Owner,
-			prepared.ReconciliationFencingToken, 1, delay, code, now)
-		return requireReconciliationRebroadcastRow(
-			result, "defer canonical EVM reconciliation case", true,
-		)
-	})
-	return normalizeReconciliationRebroadcastError(err)
-}
-
-// The deferral already committed: refunded into retry, or parked under the same refusal.
-func deferredReconciliationReplayed(
-	state reconciliationRebroadcastTransition,
-	prepared PreparedReconciliationRebroadcast,
-	delay time.Duration,
-	code string,
-) bool {
-	caseRow, attempt := state.caseRow, state.attempt
-	if !attempt.DeferredContext || attempt.SafeErrorCode == nil || *attempt.SafeErrorCode != code ||
-		attempt.CompletedAt == nil || caseRow.Owner != nil || caseRow.LastSafeErrorCode == nil ||
-		*caseRow.LastSafeErrorCode != code || caseRow.LastErrorAt == nil ||
-		!caseRow.LastErrorAt.Equal(*attempt.CompletedAt) {
-		return false
-	}
-	switch caseRow.Status {
-	case "retry":
-		return caseRow.NextAttemptAt != nil && caseRow.NextAttemptAt.Equal(attempt.CompletedAt.Add(delay)) &&
-			caseRow.AttemptCount == prepared.ClaimedAttemptCount-1
-	case "operator_attention":
-		return parksRefusedSend(code) && caseRow.AttemptCount == prepared.ClaimedAttemptCount &&
-			caseRow.AttentionReasonCode != nil && *caseRow.AttentionReasonCode == code &&
-			caseRow.AttentionRequestedAt != nil && caseRow.AttentionRequestedAt.Equal(*attempt.CompletedAt)
-	default:
-		return false
-	}
-}
-
 type reconciliationRebroadcastTransition struct {
 	caseRow   reconciliationRebroadcastCaseRow
 	attempt   reconciliationRebroadcastAttemptRow
@@ -599,7 +491,6 @@ const reconciliationRebroadcastAttemptSelect = `
 		       attempt.safe_context = '` + reconciliationRebroadcastStartedContext + `'::jsonb AS started_context,
 		       attempt.safe_context = '` + reconciliationRebroadcastAcceptedContext + `'::jsonb AS accepted_context,
 		       attempt.safe_context = '` + reconciliationRebroadcastAmbiguousContext + `'::jsonb AS ambiguous_context,
-		       attempt.safe_context = '` + broadcastAttemptDeferredSafeContext + `'::jsonb AS deferred_context,
 		       attempt.started_at,
 		       attempt.completed_at
 		  FROM outbound_broadcast_attempts AS attempt`
@@ -997,7 +888,6 @@ func preparedReconciliationRebroadcast(
 		BroadcastAttemptID:        attempt.AttemptID, BroadcastAttemptToken: attempt.AttemptToken,
 		ReconciliationFencingToken: caseRow.Fence,
 		WithdrawalFencingToken:     evidence.WithdrawalFencingToken,
-		ClaimedAttemptCount:        caseRow.AttemptCount,
 		AttemptNumber:              attempt.AttemptNumber,
 		Owner:                      attempt.WorkerID,
 		ProviderID:                 attempt.ProviderID,
@@ -1020,7 +910,7 @@ func validPreparedReconciliationRebroadcast(prepared PreparedReconciliationRebro
 		prepared.SignedTransactionIntentID != uuid.Nil && prepared.NonceAllocationID != uuid.Nil &&
 		prepared.BroadcastAttemptID != uuid.Nil &&
 		prepared.BroadcastAttemptToken != uuid.Nil && prepared.ReconciliationFencingToken > 0 &&
-		prepared.WithdrawalFencingToken > 0 && prepared.ClaimedAttemptCount > 0 && prepared.AttemptNumber > 1 &&
+		prepared.WithdrawalFencingToken > 0 && prepared.AttemptNumber > 1 &&
 		validPrincipalHold(prepared.PrincipalReservationID, prepared.PrincipalReservationToken,
 			prepared.PrincipalAmount) &&
 		prepared.FeeReservationID != uuid.Nil && prepared.FeeReservationToken != uuid.Nil &&

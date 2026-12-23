@@ -139,20 +139,6 @@ func TestEveryWithdrawalGaugeNamesItsKind(t *testing.T) {
 	}
 }
 
-// A token held over its fee limit holds the treasury's payouts; a sweep prices its own fee at its claim and waits on
-// no hold, so the hold's count leaves it out.
-func TestTheFeeLimitHoldCountsNoSweep(t *testing.T) {
-	db, n := evmMoneyNetwork(t)
-	held := n.payout(t, "queued", time.Hour, 0, "")
-	n.sweep(t, n.depositWallet(t), "queued", time.Hour, 0, "", "")
-	mustSeed(t, db, `INSERT INTO outbound_fee_limit_holds (blockchain_id, chain_asset_id, withdrawal_id, held_until)
-		VALUES (?, ?, ?, now() + interval '10 minutes')`, n.blockchainID, n.assetID, held)
-	rendered := renderAsRuntime(t, db, nil)
-	network := fmt.Sprintf(`network="%s",network_id="%s"`, n.code(), n.blockchainID)
-	requireGauge(t, rendered, `fiatless_withdrawals_over_the_fee_limit{kind="payout",`+network+`}`, 1, 0)
-	requireNoGauge(t, rendered, `fiatless_withdrawals_over_the_fee_limit{kind="sweep",`+network+`}`)
-}
-
 // The payouts lane is a merchant's payouts alone: a sweep that waits is not a payout owed, and one that finishes is no
 // payout's progress.
 func TestThePayoutsLaneAgesPayoutsAlone(t *testing.T) {

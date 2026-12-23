@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
@@ -25,10 +26,6 @@ const (
 	broadcastAttemptInitialSafeContext   = `{"exact_persisted_bytes":true,"phase":"prepared_for_send"}`
 	broadcastAttemptAcceptedSafeContext  = `{"exact_persisted_bytes":true,"phase":"send_accepted"}`
 	broadcastAttemptAmbiguousSafeContext = `{"exact_persisted_bytes":true,"phase":"send_outcome_ambiguous"}`
-	broadcastAttemptDeferredSafeContext  = `{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}`
-	canonicalSendDeferredCode            = "canonical_send_deferred"
-	canonicalSendNotAdmittedCode         = "canonical_send_not_admitted"
-	ledgerInsolventCode                  = "ledger_insolvent"
 )
 
 // Accepts only an ack naming the hash of the signed bytes; replaying the same result is safe.
@@ -125,105 +122,9 @@ func (s *Store) MarkBroadcastAmbiguous(
 		}
 		_, appended := insertAttemptReconciliationCase(tx, prepared.BroadcastAttemptID,
 			prepared.SignedTransactionIntentID, prepared.WithdrawalID, state.IntentBlockchainID,
-			"ambiguous_broadcast", 0, safeErrorCode, string(safeContext), state.AttemptWorker, now)
+			"ambiguous_broadcast", safeErrorCode, string(safeContext), state.AttemptWorker, now)
 		return requireBroadcastTransitionRow(appended, "append EVM broadcast reconciliation case")
 	})
-}
-
-// Authorization denied the call, so the attempt is a proven no-send, not ambiguous; evidence and holds stay.
-func (s *Store) DeferInitialBroadcast(
-	ctx context.Context,
-	prepared PreparedSignedAttempt,
-	delay time.Duration,
-	code string,
-) error {
-	if !validPreparedBroadcast(prepared) || delay < 0 || delay > maxReconciliationRetryDelay ||
-		!validSendRefusalCode(code) {
-		return ErrInvalidBroadcastResult
-	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		state, err := lockBroadcastTransition(tx, prepared)
-		if err != nil {
-			return err
-		}
-		if state.AttemptStatus == "rejected" {
-			return verifyDeferredInitialBroadcastReplay(tx, prepared, state, delay, code)
-		}
-		if state.AttemptStatus != "started" || !state.readyForInitialTransition() {
-			return ErrBroadcastConflict
-		}
-		now, err := dbclock.Wall(tx)
-		if err != nil {
-			return err
-		}
-		attempt := closeInitialBroadcastAttempt(tx, prepared, "rejected", nil, &code,
-			broadcastAttemptDeferredSafeContext, now)
-		if err := requireBroadcastTransitionRow(attempt, "defer unauthorized EVM broadcast attempt"); err != nil {
-			return err
-		}
-		nonce := requireNonceReconciliation(tx, prepared.NonceAllocationID, prepared.NonceStateID,
-			prepared.WithdrawalID, state.AllocationFence, now)
-		if err := requireBroadcastTransitionRow(nonce, "require EVM nonce reconciliation"); err != nil {
-			return err
-		}
-		_, appended := insertAttemptReconciliationCase(tx, prepared.BroadcastAttemptID,
-			prepared.SignedTransactionIntentID, prepared.WithdrawalID, state.IntentBlockchainID,
-			"canonical_admission_deferred", delay, code, broadcastAttemptDeferredSafeContext, state.AttemptWorker, now)
-		return requireBroadcastTransitionRow(appended, "append deferred EVM broadcast reconciliation case")
-	})
-}
-
-func verifyDeferredInitialBroadcastReplay(
-	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	state broadcastTransitionState,
-	delay time.Duration,
-	code string,
-) error {
-	if !state.AttemptDeferredContext || state.AttemptProviderRef != nil ||
-		state.AttemptSafeErrorCode == nil || *state.AttemptSafeErrorCode != code ||
-		state.AttemptCompletedAt == nil || state.AttemptReconciliationID != nil ||
-		state.AllocationStatus != "reconciliation_required" || state.AllocationBroadcastAt != nil ||
-		state.WithdrawalStatus != "signing" || state.WithdrawalTxHash != nil ||
-		state.WithdrawalBroadcastAt != nil || !state.principalHeld() ||
-		state.FeeReservationStatus != "active" {
-		return ErrBroadcastConflict
-	}
-	var exact bool
-	result := tx.Raw(`
-		SELECT EXISTS (
-			SELECT 1
-			  FROM outbound_reconciliation_cases
-			 WHERE id = ?
-			   AND blockchain_id = ?
-			   AND withdrawal_id = ?
-			   AND signed_transaction_intent_id = ?
-			   AND broadcast_attempt_id = ?
-			   AND generation = 1
-			   AND reason_code = 'canonical_admission_deferred'
-			   AND status = 'pending'
-			   AND attempt_count = 0 AND max_attempts = 20
-			   AND next_attempt_at = CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond')
-			   AND lease_fencing_token = 0
-			   AND last_safe_error_code = ?
-			   AND last_error_at = ?
-			   AND safe_context = ?::jsonb
-			   AND created_by = ?
-			   AND created_at = ? AND updated_at = ?
-		)
-	`, deterministicBroadcastUUID("reconciliation", prepared.BroadcastAttemptID),
-		state.IntentBlockchainID, prepared.WithdrawalID,
-		prepared.SignedTransactionIntentID, prepared.BroadcastAttemptID,
-		*state.AttemptCompletedAt, delay.Microseconds(), code,
-		*state.AttemptCompletedAt, broadcastAttemptDeferredSafeContext,
-		state.AttemptWorker, *state.AttemptCompletedAt, *state.AttemptCompletedAt).Scan(&exact)
-	if result.Error != nil {
-		return fmt.Errorf("verify deferred EVM broadcast replay: %w", result.Error)
-	}
-	if !exact {
-		return ErrBroadcastConflict
-	}
-	return nil
 }
 
 type broadcastTransitionState struct {
@@ -237,7 +138,6 @@ type broadcastTransitionState struct {
 	AttemptInitialContext   bool       `gorm:"column:attempt_initial_context"`
 	AttemptAcceptedContext  bool       `gorm:"column:attempt_accepted_context"`
 	AttemptAmbiguousContext bool       `gorm:"column:attempt_ambiguous_context"`
-	AttemptDeferredContext  bool       `gorm:"column:attempt_deferred_context"`
 	AttemptProviderRef      *string    `gorm:"column:attempt_provider_reference"`
 	AttemptSafeErrorCode    *string    `gorm:"column:attempt_safe_error_code"`
 	AttemptCompletedAt      *time.Time `gorm:"column:attempt_completed_at"`
@@ -302,7 +202,6 @@ func lockBroadcastTransition(
 		       attempt.safe_context = ?::jsonb AS attempt_initial_context,
 		       attempt.safe_context = ?::jsonb AS attempt_accepted_context,
 		       attempt.safe_context = ?::jsonb AS attempt_ambiguous_context,
-		       attempt.safe_context = ?::jsonb AS attempt_deferred_context,
 		       attempt.provider_reference AS attempt_provider_reference,
 		       attempt.safe_error_code AS attempt_safe_error_code,
 		       attempt.completed_at AS attempt_completed_at,
@@ -369,7 +268,7 @@ func lockBroadcastTransition(
 		   AND nonce_state.id = ?
 		 FOR UPDATE OF attempt, intent, allocation, nonce_state, withdrawal, fee
 	`, broadcastAttemptInitialSafeContext, broadcastAttemptAcceptedSafeContext,
-		broadcastAttemptAmbiguousSafeContext, broadcastAttemptDeferredSafeContext,
+		broadcastAttemptAmbiguousSafeContext,
 		prepared.FeeReservationID, prepared.FeeReservationToken,
 		prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
 		prepared.SignedTransactionIntentID, prepared.NonceAllocationID,
@@ -564,9 +463,7 @@ func requireNonceReconciliation(
 func insertAttemptReconciliationCase(
 	tx *gorm.DB,
 	attemptID, intentID, withdrawalID, blockchainID uuid.UUID,
-	reason string,
-	delay time.Duration,
-	safeErrorCode, safeContext, createdBy string,
+	reason, safeErrorCode, safeContext, createdBy string,
 	now time.Time,
 ) (uuid.UUID, *gorm.DB) {
 	caseID := deterministicBroadcastUUID("reconciliation", attemptID)
@@ -578,10 +475,8 @@ func insertAttemptReconciliationCase(
 			next_attempt_at, lease_fencing_token,
 			last_safe_error_code, last_error_at, safe_context,
 			created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20,
-		          CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond'), 0,
-		          ?, ?, ?::jsonb, ?, ?, ?)
-	`, caseID, blockchainID, withdrawalID, intentID, attemptID, reason, now, delay.Microseconds(),
+		) VALUES (?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20, ?, 0, ?, ?, ?::jsonb, ?, ?, ?)
+	`, caseID, blockchainID, withdrawalID, intentID, attemptID, reason, now,
 		safeErrorCode, now, safeContext, createdBy, now, now)
 }
 
@@ -712,6 +607,15 @@ func validPreparedBroadcast(prepared PreparedSignedAttempt) bool {
 		canonicalEVMTransactionHash(prepared.TxHash) &&
 		!prepared.SignedAt.IsZero() &&
 		!prepared.BroadcastStartedAt.IsZero()
+}
+
+// A principal hold is whole, or absent altogether (a sweep's).
+func validPrincipalHold(id, token uuid.UUID, amount string) bool {
+	if id == uuid.Nil {
+		return token == uuid.Nil && amount == ""
+	}
+	principal, err := ledger.ParseExactAmount(amount)
+	return token != uuid.Nil && err == nil && !principal.IsZero() && principal.Coefficient().Sign() > 0
 }
 
 func canonicalEVMTransactionHash(value string) bool {

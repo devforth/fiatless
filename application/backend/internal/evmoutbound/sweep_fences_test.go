@@ -1,7 +1,6 @@
 package evmoutbound
 
 import (
-	"context"
 	"errors"
 	"math/big"
 	"strings"
@@ -53,6 +52,23 @@ func TestASweepFollowsItsAssetsSweepingAndPolicyNotItsPayouts(t *testing.T) {
 				t.Fatalf("the sweep is %s, want %s", state, tc.want)
 			}
 		})
+	}
+}
+
+// Its policy's switch is read once more under the signing's lock: off since the claim, nothing is signed.
+func TestASweepWhosePolicyWentOffSinceItsClaimIsNotSigned(t *testing.T) {
+	t.Parallel()
+	f := seedSweepFixture(t)
+	sweepID := f.sweep(t, f.db, f.source(t, 43), f.nativeAssetID, "1", roomyFee, nil)
+	node := &actingNode{fakeOutboundNode: sweepNode(ether("2"), nil), onHead: func() {
+		if state := sweepState(t, f.db, sweepID); !strings.HasPrefix(state, "signing/1/") {
+			t.Errorf("premise: the sweep is %s when its policy goes off, want it claimed", state)
+		}
+		testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE blockchain_id = ?`, f.blockchainID)
+	}}
+	f.asSweeper(t, node, func(worker *Worker) { cycle(t, worker, 1) })
+	if state := sweepState(t, f.db, sweepID); state != "queued/1/prepare_failed/0/0/-" || len(node.sent) != 0 {
+		t.Fatalf("the sweep is %s after %d sends, want nothing signed or sent", state, len(node.sent))
 	}
 }
 
@@ -199,23 +215,15 @@ func TestASweepIsNeverPreparedPastItsFeeCeiling(t *testing.T) {
 	}
 }
 
-// A payout's attempt that names no principal is refused at broadcast and at the send gate: only a sweep holds none.
+// A payout's attempt that names no principal is refused at broadcast: only a sweep holds none.
 func TestAPayoutsAttemptWithoutItsPrincipalIsRefused(t *testing.T) {
 	t.Parallel()
-	fixture, prepared := prepareCanonicalSendAuthorization(t)
+	fixture, prepared := seedPreparedReconciliationBase(t)
 	stripped := prepared
 	stripped.PrincipalReservationID, stripped.PrincipalReservationToken, stripped.PrincipalAmount = uuid.Nil, uuid.Nil, ""
 	if err := fixture.store.AcceptBroadcast(t.Context(), stripped, stripped.TxHash); !errors.Is(err,
 		ErrBroadcastConflict) {
 		t.Fatalf("a payout broadcast without its principal was accepted: %v", err)
-	}
-	err := fixture.store.WithCanonicalSendAuthorization(t.Context(), stripped.canonicalSendRequest(fixture.blockchainID),
-		func(context.Context) error {
-			t.Fatal("a payout without its principal reached the node")
-			return nil
-		})
-	if !errors.Is(err, ErrCanonicalSendAdmissionDenied) {
-		t.Fatalf("the send gate answered %v, want its admission denied", err)
 	}
 }
 

@@ -182,43 +182,18 @@ test("a payout handed back with its attempt refunded reads as waiting, never as 
   );
 });
 
-test("a held token's other payouts wait for the fee, though the lane wrote nothing on them", () => {
-  const view = withdrawalView({ status: "queued", last_error: null, _fee_limit_held: true });
-  assert.equal(view.reason, "Waiting for the network fee to fall");
-  assert.match(view.why, /#payoutsoverthefeelimit\)/);
-  assert.notEqual(view.tone, "negative");
-  // The hold is read live; a code the payout recorded before it is older.
-  for (const code of ["rpc_estimate_failed", "treasury_funds_insufficient", "a node error"]) {
-    assert.equal(
-      withdrawalView({ status: "queued", last_error: code, _fee_limit_held: true }).reason,
-      "Waiting for the network fee to fall",
-      code,
-    );
-  }
-  assert.equal(withdrawalView({ status: "queued", _fee_limit_held: false }).reason, "");
-  assert.equal(withdrawalView({ status: "signing", _fee_limit_held: true }).reason, "", "a claimed payout");
-  assert.equal(
-    withdrawalView({ status: "failed", failure_code: "attempts_exhausted", _fee_limit_held: true }).reason,
-    "Gave up after all retries",
-  );
-});
-
 test("a Tron or EVM payout the treasury cannot fund waits for funds, though its lane wrote nothing on it", () => {
   const view = withdrawalView({ status: "queued", last_error: null, _treasury_short: true });
   assert.equal(view.reason, "Waiting for treasury funds");
   assert.notEqual(view.tone, "negative");
-  // Read live, as the fee-limit hold is: a code the payout recorded before is older, the hold outranks it.
-  for (const code of ["rpc_estimate_failed", "signing_interrupted", "a node error"]) {
+  // Read live: a code the payout recorded before is older.
+  for (const code of ["network_fee_above_limit", "rpc_estimate_failed", "signing_interrupted", "a node error"]) {
     assert.equal(
       withdrawalView({ status: "queued", last_error: code, _treasury_short: true }).reason,
       "Waiting for treasury funds",
       code,
     );
   }
-  assert.equal(
-    withdrawalView({ status: "queued", _treasury_short: true, _fee_limit_held: true }).reason,
-    "Waiting for the network fee to fall",
-  );
   assert.equal(withdrawalView({ status: "queued", _treasury_short: false }).reason, "");
   for (const status of ["signing", "broadcast", "confirming"]) {
     assert.equal(withdrawalView({ status, _treasury_short: true }).reason, "", `a ${status} payout`);
@@ -491,7 +466,7 @@ test("a payout's S mark: grey on its way, green confirmed, amber when it waits o
     "Queued/warn/warning/Waiting for treasury funds",
   );
   assert.equal(
-    mark({ status: "queued", _fee_limit_held: true }),
+    mark({ status: "queued", last_error: "network_fee_above_limit" }),
     "Queued/warn/warning/Waiting for the network fee to fall",
   );
   assert.equal(

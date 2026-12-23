@@ -117,9 +117,9 @@ func TestAPayoutOfATokenThatRefusesTheTreasuryFailsUnsignedAndPayableReadsZero(t
 		"failed/"+treasurycustody.TokenRefusesTreasury+"/1/0/0/payout.failed" {
 		t.Fatalf("the payout is %s, want failed by the token's refusal on its first attempt, nothing signed or held", got)
 	}
-	if node.sent != 0 || node.simulations != 3 {
-		t.Fatalf("sent %d and simulated %d times, want no send after the transfer, refused twice, and the "+
-			"treasury's own refused", node.sent, node.simulations)
+	if node.sent != 0 || node.simulations != 4 {
+		t.Fatalf("sent %d and simulated %d times, want no send after the token's price, the transfer, refused twice, "+
+			"and the treasury's own refused", node.sent, node.simulations)
 	}
 	if got := f.payable(t, token.assetID); got != "0" {
 		t.Fatalf("payable = %s while the token refuses the treasury, want 0", got)
@@ -326,7 +326,7 @@ func TestATreasuryDrainedBeforeItsOwnTransferIsNotBlamedForTheTokensRefusal(t *t
 	}
 	f.runShipped(t, node, 1)
 	if got, want := f.text(t, payoutRow, token.withdrawalID),
-		"queued/0/-/"+treasuryHeldBackCode+"/0"; got != want || node.sent != 0 || node.simulations != 3 {
+		"queued/0/-/"+treasuryHeldBackCode+"/0"; got != want || node.sent != 0 || node.simulations != 4 {
 		t.Fatalf("the payout whose treasury drained before its own transfer is %s after %d sends and %d simulations, "+
 			"want %s after none and the treasury's own transfer asked", got, node.sent, node.simulations, want)
 	}
@@ -352,10 +352,10 @@ func TestATRC20PayoutRefusedOnlyBeforeARefillPays(t *testing.T) {
 	}
 	f.runShipped(t, node, 1)
 	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		token.withdrawalID); got != "broadcast/1" || node.sent != 1 || node.simulations != 3 ||
-		node.recipients[1] != destination || node.recipients[2] == destination {
+		token.withdrawalID); got != "broadcast/1" || node.sent != 1 || node.simulations != 4 ||
+		node.recipients[2] != destination || node.recipients[3] == destination {
 		t.Fatalf("the payout refused only before the refill is %s after %d sends and simulations to %v, want "+
-			"broadcast/1 after 1 send, the transfer simulated twice and a new holder's once", got, node.sent,
+			"broadcast/1 after 1 send, the token priced, then the transfer simulated twice and a new holder's once", got, node.sent,
 			node.recipients)
 	}
 }

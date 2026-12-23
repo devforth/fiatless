@@ -28,7 +28,7 @@ const SweepStaleCode = "sweep_stale"
 const DepositKeyMismatchCode = outbound.DepositKeyMismatchCode
 
 // The sweep instance: a deposit wallet's own key signs each sweep, which holds only its fee, its row's cap. It never
-// records or lifts a treasury refusal or a payout fee-limit hold: a deposit's simulation tells neither.
+// records or lifts a treasury refusal: a deposit's simulation tells none.
 type SweepWorker struct {
 	store  *Store
 	node   Node
@@ -201,7 +201,7 @@ func (w *SweepWorker) tokenFeeLimit(ctx context.Context, execution Execution, am
 	if err != nil {
 		return unanswered(err)
 	}
-	feeLimit, _, prices, err := priceTokenTransfer(ctx, w.node, execution, own, data)
+	feeLimit, prices, err := priceTokenTransfer(ctx, w.node, execution, &own, data)
 	if err == nil && prices.BandwidthPerByte <= 0 {
 		err = errUnusablePrices
 	}

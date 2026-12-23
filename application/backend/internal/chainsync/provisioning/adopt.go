@@ -43,7 +43,7 @@ func adoptWithinTransaction(
 			"%w: network has no allowlist revision", ErrInvalidAdmission)
 	}
 
-	// A payout's send gate holds the checkpoint key-shared while it broadcasts: this side times out and runs again.
+	// A payout's preparation holds the checkpoint key-shared while it signs: this side times out and runs again.
 	if err := tx.Exec(`SET LOCAL lock_timeout = '500ms'`).Error; err != nil {
 		return AdoptionResult{}, fmt.Errorf("bound the adoption's lock waits: %w", err)
 	}

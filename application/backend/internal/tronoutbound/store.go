@@ -10,7 +10,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -120,11 +119,7 @@ func (s *Store) claim(
 	if s == nil || s.lane == nil {
 		return nil, ErrInvalidStore
 	}
-	// The payouts' fee-limit hold is the treasury's: a sweep prices its own fee at its claim.
 	options.Sweeps = s.sweeps
-	if !s.sweeps {
-		options.CandidateFilter = notHeldOverTheFeeLimit("candidate") + options.CandidateFilter
-	}
 	var execution Execution
 	if _, err := s.lane.Claim(ctx, owner, networkIDs, leaseDuration, options,
 		func(tx *gorm.DB, lease Lease) error {
@@ -306,42 +301,6 @@ func intentColumns(signed SignedTransaction) map[string]any {
 	return map[string]any{
 		"tron_expiration": parameters.Expiration, "tron_contract_address": parameters.ContractAddress,
 	}
-}
-
-// Far past one retry: the claimed payout alone asks the price at each retry, and its check writes the hold again.
-const feeLimitHold = 10 * time.Minute
-
-// A token held over its fee limit leaves its payouts unclaimed, but for the one whose check held it; a hold whose
-// payout left the queue (failed or reaped) holds nothing, so the next payout asks the price.
-func notHeldOverTheFeeLimit(payout string) string {
-	holds := ` FROM outbound_fee_limit_holds AS held WHERE ` + sqlfrag.FeeLimitHoldActive
-	return `
-		AND (` + payout + `.chain_asset_id <> ALL (ARRAY(SELECT held.chain_asset_id` + holds + `))
-		     OR ` + payout + `.id = ANY (ARRAY(SELECT held.withdrawal_id` + holds + `)))`
-}
-
-// One row for the token, written at each fee check: its payouts wait unclaimed and unwritten, so none spends an attempt.
-func (s *Store) holdBackOverTheFeeLimit(ctx context.Context, lease Lease) error {
-	if err := s.db.WithContext(ctx).Exec(`
-		INSERT INTO outbound_fee_limit_holds (blockchain_id, chain_asset_id, withdrawal_id, held_until, updated_at)
-		VALUES (?, ?, ?, clock_timestamp() + make_interval(secs => ? / 1000000.0), clock_timestamp())
-		ON CONFLICT (blockchain_id, chain_asset_id) DO UPDATE
-		   SET withdrawal_id = EXCLUDED.withdrawal_id, held_until = EXCLUDED.held_until,
-		       updated_at = EXCLUDED.updated_at
-	`, lease.BlockchainID, lease.ChainAssetID, lease.WithdrawalID, feeLimitHold.Microseconds()).Error; err != nil {
-		return fmt.Errorf("hold back the Tron token's payouts over the fee limit: %w", err)
-	}
-	return nil
-}
-
-// A payout of the token fits again: the hold ends and its payouts are claimed again.
-func (s *Store) endFeeLimitHold(ctx context.Context, lease Lease) error {
-	if err := s.db.WithContext(ctx).Exec(`
-		DELETE FROM outbound_fee_limit_holds WHERE blockchain_id = ? AND chain_asset_id = ?`,
-		lease.BlockchainID, lease.ChainAssetID).Error; err != nil {
-		return fmt.Errorf("end the Tron token's hold over the fee limit: %w", err)
-	}
-	return nil
 }
 
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {

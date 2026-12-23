@@ -486,7 +486,7 @@ func recoveryInsertCase(
 		code, reason, safeContext = recoveryInvalidSafeCode, "invalid_prepared_evidence", recoveryInvalidCaseContext
 	}
 	caseID, result := insertAttemptReconciliationCase(tx, candidate.AttemptID, candidate.IntentID,
-		candidate.WithdrawalID, candidate.IntentBlockchainID, reason, 0, code, safeContext, recoveredBy, now)
+		candidate.WithdrawalID, candidate.IntentBlockchainID, reason, code, safeContext, recoveredBy, now)
 	if result.Error != nil || result.RowsAffected != 1 {
 		return uuid.Nil, ErrPreparedRecoveryFailed
 	}

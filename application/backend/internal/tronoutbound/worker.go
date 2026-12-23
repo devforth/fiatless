@@ -12,7 +12,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 	"math/big"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,6 +59,17 @@ type Worker struct {
 	config WorkerConfig
 	// Assets whose payouts wait on the fee limit: logged once per wait, not once per cycle.
 	feeLimitWaits sync.Map
+	// Each token's last tokenPrice.
+	tokenPrices sync.Map
+}
+
+// How long a token's price answers for its payouts before the node is asked again.
+const tokenPriceLife = 3 * time.Minute
+
+// Whether a token's transfer to a new holder was over the fee limit when last priced.
+type tokenPrice struct {
+	over  bool
+	until time.Time
 }
 
 var ErrInvalidWorker = errors.New("invalid Tron outbound worker")
@@ -136,8 +146,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	if len(treasury.Balances) == 0 {
 		return fmt.Errorf("read the Tron treasury: %w", err)
 	}
+	over, priceErr := w.tokensOverTheFeeLimit(ctx, due)
+	treasury.OverTheFeeLimit = over
 	// Every cycle, a busy one too, so a wait is named while smaller payouts go out and ends after a refill.
-	return errors.Join(err, w.store.recordTreasuryHeadroom(ctx, treasury, w.config.MaximumFeeSun),
+	return errors.Join(err, priceErr, w.store.recordTreasuryHeadroom(ctx, treasury, w.config.MaximumFeeSun),
 		w.processFundable(ctx, treasury))
 }
 
@@ -286,76 +298,126 @@ func (w *Worker) tokenFeeLimit(ctx context.Context, execution Execution) (int64,
 	if !passed {
 		return 0, false, err
 	}
-	feeLimit, anyPayout, prices, err := priceTokenTransfer(ctx, w.node, execution, own, data)
+	feeLimit, prices, err := priceTokenTransfer(ctx, w.node, execution, &own, data)
 	if err != nil {
 		return 0, false, errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
 	}
-	// The hold covers what is signed: the fee limit and today's bandwidth beside it.
-	limit := new(big.Int).Sub(w.config.MaximumFeeSun,
-		new(big.Int).Mul(big.NewInt(TRC20TransferBandwidthBytes), big.NewInt(prices.BandwidthPerByte)))
-	limit = slices.MinFunc([]*big.Int{limit, big.NewInt(w.config.FeeLimitSun)}, (*big.Int).Cmp)
-	asset := execution.Lease.ChainAssetID
+	lease := execution.Lease
 	// Signed short, it would run out of energy and burn its whole limit.
-	if feeLimit.Cmp(limit) > 0 {
-		if _, waiting := w.feeLimitWaits.LoadOrStore(asset, struct{}{}); !waiting {
-			applog.L().Warn("a Tron token payout needs a fee limit above what this deployment may sign at today's "+
-				"energy price: its payouts wait, unsigned and uncharged", "network_id", execution.Lease.BlockchainID,
-				"asset_id", asset, "fee_limit_sun", feeLimit, "limit_sun", limit,
-				"energy_price_sun", prices.EnergyPerUnit, "next_step", "they go out once the price falls; to send "+
-					"meanwhile, raise TRON_OUTBOUND_FEE_LIMIT_SUN to at least fee_limit_sun, then recreate the api "+
-					"with the new environment (https://fiatless.devforth.io/operate/alerts/payouts#payoutsoverthefeelimit)")
-		}
-		err := w.deferClaim(ctx, execution.Lease, outbound.FeeAboveLimitCode)
-		// The token's other due payouts need as much: they wait, so the payouts behind them go first.
-		if anyPayout != nil && anyPayout.Cmp(limit) > 0 {
-			return 0, false, errors.Join(err, w.store.holdBackOverTheFeeLimit(ctx, execution.Lease))
-		}
-		// Only this transfer costs more than a new holder's: the token's other payouts may fit.
-		w.liftFeeLimitHold(ctx, execution.Lease)
-		return 0, false, err
+	if w.overTheFeeLimit(lease.BlockchainID, lease.ChainAssetID, feeLimit, prices) {
+		return 0, false, w.deferClaim(ctx, lease, outbound.FeeAboveLimitCode)
 	}
-	if _, waited := w.feeLimitWaits.LoadAndDelete(asset); waited {
-		applog.L().Info("a Tron token payout fits its fee limit again: its payouts go out",
-			"network_id", execution.Lease.BlockchainID, "asset_id", asset)
-	}
-	w.liftFeeLimitHold(ctx, execution.Lease)
+	w.fitsTheFeeLimit(lease.BlockchainID, lease.ChainAssetID)
 	return feeLimit.Int64(), true, nil
 }
 
-// A hold left in place lapses by itself, so a failed delete only warns.
-func (w *Worker) liftFeeLimitHold(ctx context.Context, lease Lease) {
-	if err := w.store.endFeeLimitHold(ctx, lease); err != nil {
-		applog.L().Warn("the Tron token's hold over the fee limit was not lifted: its payouts are claimed again when "+
-			"it ends", "network_id", lease.BlockchainID, "asset_id", lease.ChainAssetID, "error", err)
+// The due tokens whose transfer to a new holder costs more than may be signed at today's price: their payouts wait
+// unclaimed and say so. A refused or unanswered price holds none: each payout's own check decides.
+func (w *Worker) tokensOverTheFeeLimit(ctx context.Context, due []treasuryAsset) ([]uuid.UUID, error) {
+	var over []uuid.UUID
+	var failed []error
+	for _, asset := range due {
+		if asset.Contract == nil {
+			continue
+		}
+		last, known := w.tokenPrices.Load(asset.ID)
+		price, _ := last.(tokenPrice)
+		if !known || time.Now().After(price.until) {
+			waited := !known || price.over
+			var err error
+			if price.over, err = w.newHolderOverTheFeeLimit(ctx, asset); err != nil {
+				failed = append(failed, err)
+				continue
+			}
+			// Only as a wait ends: a payout dearer than a new holder's keeps the code its own check wrote.
+			if waited && !price.over {
+				if err := w.store.markOverTheFeeLimit(ctx, asset, false); err != nil {
+					failed = append(failed, err)
+					continue
+				}
+				w.fitsTheFeeLimit(asset.BlockchainID, asset.ID)
+			}
+			price.until = time.Now().Add(tokenPriceLife)
+			w.tokenPrices.Store(asset.ID, price)
+		}
+		if price.over {
+			over = append(over, asset.ID)
+			failed = append(failed, w.store.markOverTheFeeLimit(ctx, asset, true))
+		}
+	}
+	return over, errors.Join(failed...)
+}
+
+// Prices one unit from the treasury to a fresh address; false when the token refuses it.
+func (w *Worker) newHolderOverTheFeeLimit(ctx context.Context, asset treasuryAsset) (bool, error) {
+	treasury := w.signer.Address()
+	data, err := TRC20TransferData(treasury, big.NewInt(1))
+	if err != nil {
+		return false, err
+	}
+	feeLimit, prices, err := priceTokenTransfer(ctx, w.node,
+		Execution{SourceAddress: treasury, ContractAddress: asset.Contract}, nil, data)
+	if errors.Is(err, ErrTransferRefused) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("price a transfer of the Tron token %s: %w", *asset.Contract, err)
+	}
+	return w.overTheFeeLimit(asset.BlockchainID, asset.ID, feeLimit, prices), nil
+}
+
+// The hold covers what is signed: the fee limit and today's bandwidth beside it.
+func (w *Worker) overTheFeeLimit(networkID, assetID uuid.UUID, feeLimit *big.Int, prices FeePrices) bool {
+	limit := new(big.Int).Sub(w.config.MaximumFeeSun,
+		new(big.Int).Mul(big.NewInt(TRC20TransferBandwidthBytes), big.NewInt(prices.BandwidthPerByte)))
+	limit = minInt(limit, big.NewInt(w.config.FeeLimitSun))
+	if feeLimit.Cmp(limit) <= 0 {
+		return false
+	}
+	if _, waiting := w.feeLimitWaits.LoadOrStore(assetID, struct{}{}); !waiting {
+		applog.L().Warn("a Tron token payout needs a fee limit above what this deployment may sign at today's "+
+			"energy price: its payouts wait, unsigned and uncharged", "network_id", networkID,
+			"asset_id", assetID, "fee_limit_sun", feeLimit, "limit_sun", limit,
+			"energy_price_sun", prices.EnergyPerUnit, "next_step", "they go out once the price falls; to send "+
+				"meanwhile, raise TRON_OUTBOUND_FEE_LIMIT_SUN to at least fee_limit_sun, then recreate the api "+
+				"with the new environment (https://fiatless.devforth.io/operate/alerts/payouts#payoutsoverthefeelimit)")
+	}
+	return true
+}
+
+func (w *Worker) fitsTheFeeLimit(networkID, assetID uuid.UUID) {
+	if _, waited := w.feeLimitWaits.LoadAndDelete(assetID); waited {
+		applog.L().Info("a Tron token payout fits its fee limit again: its payouts go out",
+			"network_id", networkID, "asset_id", assetID)
 	}
 }
 
-// A destination that empties its balance before the payout lands is written as a new holder; anyPayout is what every
-// payout of the token needs, nil when the token refused a new holder.
+// A destination that empties its balance before the payout lands is written as a new holder. A nil own prices the new
+// holder alone, and its refusal is then the answer.
 func priceTokenTransfer(
-	ctx context.Context, node Node, execution Execution, own Energy, data []byte,
-) (feeLimit, anyPayout *big.Int, prices FeePrices, err error) {
+	ctx context.Context, node Node, execution Execution, own *Energy, data []byte,
+) (*big.Int, FeePrices, error) {
 	newHolder, err := node.SimulateTRC20Transfer(ctx, execution.SourceAddress, *execution.ContractAddress,
 		evmoutbound.NewHolderTransferData(data))
 	held := &newHolder
-	if errors.Is(err, ErrTransferRefused) {
+	if own == nil {
+		own = held
+	} else if errors.Is(err, ErrTransferRefused) {
 		held, err = nil, nil
 	}
 	if err != nil {
-		return nil, nil, FeePrices{}, err
+		return nil, FeePrices{}, err
 	}
-	if prices, err = node.FeePricesAtHead(ctx); err != nil {
-		return nil, nil, FeePrices{}, err
+	prices, err := node.FeePricesAtHead(ctx)
+	if err != nil {
+		return nil, FeePrices{}, err
 	}
 	factor, err := node.EnergyFactor(ctx, *execution.ContractAddress)
 	if err != nil {
-		return nil, nil, FeePrices{}, err
+		return nil, FeePrices{}, err
 	}
-	if feeLimit, err = TRC20FeeLimitSun(prices, factor, own, held); err != nil || held == nil {
-		return feeLimit, nil, prices, err
-	}
-	anyPayout, err = TRC20FeeLimitSun(prices, factor, newHolder, held)
-	return feeLimit, anyPayout, prices, err
+	feeLimit, err := TRC20FeeLimitSun(prices, factor, *own, held)
+	return feeLimit, prices, err
 }
 
 // A refused token transfer would burn its fee and pay nothing, so it fails unsigned; false means the claim is done.

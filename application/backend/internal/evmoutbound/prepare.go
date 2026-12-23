@@ -16,6 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/withdrawal"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,6 +28,8 @@ var (
 	ErrSigningFailed       = errors.New("local EVM transaction signing failed")
 	// A sweep's fee at today's price is above the ceiling its amount was fixed under.
 	ErrSweepFeeAboveCeiling = errors.New("the EVM sweep's fee is above its ceiling")
+	// The scanner is behind, stale or halted.
+	ErrCanonicalCheckpointUnavailable = errors.New("canonical EVM checkpoint is unavailable")
 
 	providerIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,99}$`)
 )
@@ -45,8 +48,7 @@ type SignedAttemptEstimate struct {
 }
 
 type PreparedSignedAttempt struct {
-	WithdrawalID           uuid.UUID
-	WithdrawalFencingToken int64
+	WithdrawalID uuid.UUID
 
 	PrincipalReservationID    uuid.UUID
 	PrincipalReservationToken uuid.UUID
@@ -154,9 +156,8 @@ func (s *Store) PrepareSignedAttempt(
 		}
 
 		prepared = PreparedSignedAttempt{
-			WithdrawalID:           execution.Lease.WithdrawalID,
-			WithdrawalFencingToken: execution.Lease.FencingToken,
-			FeeReservationID:       uuid.New(), FeeReservationToken: uuid.New(),
+			WithdrawalID:     execution.Lease.WithdrawalID,
+			FeeReservationID: uuid.New(), FeeReservationToken: uuid.New(),
 			MaximumFeeAmount: maximumFee.String(), MaximumFeeAtomic: validatedEstimate.maximumFeeAtomic.String(),
 			NonceStateID: uuid.New(), NonceAllocationID: uuid.New(),
 			SignedTransactionIntentID: uuid.New(),
@@ -335,6 +336,27 @@ func lockLivePreparationLease(tx *gorm.DB, lease Lease) (Lease, error) {
 		return Lease{}, ErrLeaseLost
 	}
 	return row.lease(), nil
+}
+
+func lockCaughtUpCanonicalCheckpoint(tx *gorm.DB, blockchainID uuid.UUID) error {
+	var checkpoint struct {
+		ID uuid.UUID `gorm:"column:id"`
+	}
+	result := tx.Raw(`
+		SELECT checkpoint.id
+		  FROM chain_sync_checkpoints AS checkpoint
+		 WHERE checkpoint.blockchain_id = ?
+		   AND checkpoint.stream = 'live:evm:canonical:v1'
+		   AND `+sqlfrag.HealthyCheckpoint+`
+		 FOR KEY SHARE
+	`, blockchainID).Scan(&checkpoint)
+	if result.Error != nil {
+		return fmt.Errorf("lock the caught-up canonical EVM checkpoint: %w", result.Error)
+	}
+	if result.RowsAffected != 1 || checkpoint.ID == uuid.Nil {
+		return ErrCanonicalCheckpointUnavailable
+	}
+	return nil
 }
 
 func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
@@ -668,7 +690,7 @@ func normalizePreparationError(err error) error {
 	if outbound.IsInsufficientBalance(err) {
 		return ErrInsufficientBalance
 	}
-	// The scanner fell past the count between the send gate and the reservation guard: refunded back-pressure.
+	// The scanner fell past the count between the admission and the reservation guard: refunded back-pressure.
 	if outbound.IsCheckpointUnavailable(err) {
 		return ErrCanonicalCheckpointUnavailable
 	}

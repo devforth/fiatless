@@ -14,6 +14,7 @@ import (
 	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -73,8 +74,19 @@ func captureLogs(t *testing.T) *bytes.Buffer {
 	return &logs
 }
 
+const heldFor = `SELECT COALESCE(EXTRACT(EPOCH FROM next_attempt_at - clock_timestamp())::bigint, 0)
+	FROM withdrawals WHERE id = ?`
+
+// As if each token was last priced longer ago than its price answers for.
+func expireTokenPrices(worker *Worker) {
+	worker.tokenPrices.Range(func(asset, last any) bool {
+		worker.tokenPrices.Store(asset, tokenPrice{over: last.(tokenPrice).over})
+		return true
+	})
+}
+
 // At 210 sun a USDT payout to a new holder needs 27.8 TRX: signed at the 15 TRX default it burned that and failed. It
-// waits unsigned and refunded, said once, and pays at its own figure when the price falls.
+// waits unsigned and uncharged, said once, and pays at its own figure when the price falls.
 func TestATronTokenPayoutPastItsFeeLimitWaitsUnsignedUntilThePriceFalls(t *testing.T) {
 	f := newAdoptionFixture(t)
 	prices := pricedAt(210)
@@ -95,6 +107,13 @@ func TestATronTokenPayoutPastItsFeeLimitWaitsUnsignedUntilThePriceFalls(t *testi
 		if signed := f.signedFeeLimit(t, token.withdrawalID.String()); signed != "-" || node.sent != 0 {
 			t.Fatalf("signed fee limits %s and sent %d, want nothing signed or sent", signed, node.sent)
 		}
+		if node.simulations != 1 {
+			t.Fatalf("simulated %d transfers in three cycles, want the token priced once", node.simulations)
+		}
+		// What a claim says of the scanner, a recovery or an incident.
+		if strings.Contains(logs.String(), "a payout waits") {
+			t.Fatalf("the wait for the price was given another reason:\n%s", logs)
+		}
 		if strings.Count(logs.String(), "needs a fee limit above what this deployment may sign") != 1 ||
 			!strings.Contains(logs.String(), "fee_limit_sun="+strconv.Itoa(132_499*210)) ||
 			!strings.Contains(logs.String(), "raise TRON_OUTBOUND_FEE_LIMIT_SUN to at least fee_limit_sun") {
@@ -102,12 +121,12 @@ func TestATronTokenPayoutPastItsFeeLimitWaitsUnsignedUntilThePriceFalls(t *testi
 		}
 
 		prices.EnergyPerUnit = 100
+		expireTokenPrices(worker)
 		if err := worker.ProcessNext(context.Background()); err != nil {
 			t.Fatalf("at 100 sun: %v", err)
 		}
 	})
-	if got := f.text(t, payoutRow, token.withdrawalID); got != "broadcast/1/-/"+outbound.FeeAboveLimitCode+"/2" ||
-		node.sent != 1 {
+	if got := f.text(t, payoutRow, token.withdrawalID); got != "broadcast/1/-/-/2" || node.sent != 1 {
 		t.Fatalf("at 100 sun the payout is %s after %d sends, want broadcast on its first attempt", got, node.sent)
 	}
 	if signed := f.signedFeeLimit(t, token.withdrawalID.String()); signed != strconv.Itoa(132_499*100) {
@@ -131,7 +150,7 @@ func TestATronTokenPayoutPastItsFeeLimitWaitsUnsignedUntilThePriceFalls(t *testi
 	}
 }
 
-// Claimed one by one, older token payouts re-due every retry would hold a younger payout back for as long as they wait.
+// Claimed one by one, older token payouts would hold a younger payout back for as long as they wait.
 func TestTokenPayoutsPastTheFeeLimitDoNotHoldBackThePayoutsBehindThem(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
@@ -141,28 +160,121 @@ func TestTokenPayoutsPastTheFeeLimitDoNotHoldBackThePayoutsBehindThem(t *testing
 	for range 6 {
 		waiting = append(waiting, f.seedPayout(t, token.assetID, "7.5"))
 	}
+	cheap := f.seedPayoutOfToken(t, 0x55)
+	node.cheap = cheap.contract
 	younger := f.seedPayout(t, f.assetID, "0.5")
 	f.runShipped(t, node, 2)
-	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		younger); got != "broadcast/1" {
-		t.Fatalf("the younger TRX payout is %s after two cycles, want broadcast/1", got)
-	}
-	// The claimed one asks the price at each retry; the token's hold leaves the rest unclaimed and unwritten.
-	for i, id := range waiting {
-		want := "queued/0/-/-/0"
-		if i == 0 {
-			want = "queued/0/-/" + outbound.FeeAboveLimitCode + "/0"
+	for name, id := range map[string]uuid.UUID{"another token's": cheap.withdrawalID, "the TRX": younger} {
+		if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
+			id); got != "broadcast/1" {
+			t.Fatalf("%s younger payout is %s after two cycles, want broadcast/1", name, got)
 		}
+	}
+	want := "queued/0/-/" + outbound.FeeAboveLimitCode + "/0"
+	for _, id := range waiting {
 		if got := f.text(t, payoutRow, id); got != want {
 			t.Fatalf("the token payout %s is %s, want %s", id, got, want)
 		}
 	}
-	if got, want := f.tokenHold(t, token.assetID), token.withdrawalID.String()+"/true"; got != want {
-		t.Fatalf("the token's hold is %s, want %s", got, want)
+	if node.simulations != 4 {
+		t.Fatalf("simulated %d transfers, want each token priced once and the other token's payout twice",
+			node.simulations)
 	}
-	if node.simulations != 2 {
-		t.Fatalf("simulated %d transfers, want one payout priced: its own and a new holder's", node.simulations)
+	// Each reads to its merchant as every wait on the network does.
+	api, err := repositories.NewSQLExternalAPIStore(f.db, f.networks(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	shown, err := api.GetWithdrawal(t.Context(), waiting[3])
+	if err != nil || shown.WaitingReason == nil || *shown.WaitingReason != "network_unavailable" {
+		t.Fatalf("a payout waiting for the price reads %v, %v, want network_unavailable", shown.WaitingReason, err)
+	}
+}
+
+// The wait names only a payout that names nothing else and never a sweep, which prices its own fee; its end clears that
+// name alone, a name an earlier process left included, and the token's payouts go out.
+func TestAFallenPriceClearsTheWaitAndTheTokensPayoutsGoOut(t *testing.T) {
+	t.Parallel()
+	f := newSweepFixture(t)
+	token := f.sweepableToken(t)
+	wallet, deposit := f.depositWallet(t, 3)
+	sweep := f.sweep(t, f.db, sweepRow{asset: token.assetID, wallet: wallet, address: deposit, amount: "5",
+		maxFee: tokenSweepCapSun})
+	f.park(t, f.withdrawalID)
+	due, fresh, short := f.seedPayout(t, token.assetID, "7.5"), f.seedPayout(t, token.assetID, "7.5"),
+		f.seedPayout(t, token.assetID, "7.5")
+	mustExec(t, f.db, `UPDATE withdrawals SET last_error = ?, last_error_at = clock_timestamp() WHERE id = ?`,
+		treasuryHeldBackCode, short)
+	f.park(t, short)
+	f.park(t, fresh)
+	names := func() string {
+		var of []string
+		for _, id := range []uuid.UUID{due, fresh, short, sweep} {
+			of = append(of, f.text(t, `SELECT COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`, id))
+		}
+		return strings.Join(of, ",")
+	}
+	prices := pricedAt(210)
+	node := &treasuryNode{trx: plentySun, tokens: plentySun, prices: &prices, factor: usdtFactor,
+		energy: func(string) Energy { return usdtIntoNewHolder }}
+	over := outbound.FeeAboveLimitCode + "," + outbound.FeeAboveLimitCode + "," + treasuryHeldBackCode + ",-"
+	f.shippedWorker(t, node, func(worker *Worker) {
+		f.cycle(t, worker, 2)
+		if got := names(); got != over {
+			t.Fatalf("over the limit the payouts and the sweep name %s, want %s", got, over)
+		}
+		prices.EnergyPerUnit = 100
+		f.cycle(t, worker, 1)
+		if got := names(); got != over || node.simulations != 1 {
+			t.Fatalf("before the price is asked again they name %s after %d simulations, want %s after one", got,
+				node.simulations, over)
+		}
+	})
+	// Another process, whose first price fits.
+	f.shippedWorker(t, node, func(worker *Worker) { f.cycle(t, worker, 1) })
+	if got, want := names(), "-,-,"+treasuryHeldBackCode+",-"; got != want {
+		t.Fatalf("once the price fits they name %s, want %s", got, want)
+	}
+	if got := f.scalar(t, `SELECT count(*) FROM withdrawals WHERE chain_asset_id = ? AND status = 'broadcast'`,
+		token.assetID); got != 1 {
+		t.Fatalf("%d of the token's payouts went out on the cycle that found the price fits, want one", got)
+	}
+}
+
+// The node stops answering the price of a token that was over the limit: nothing is held on what it said before, and
+// the payout its own check then claims is refunded.
+func TestATokenWhosePriceGoesUnansweredIsNotHeld(t *testing.T) {
+	t.Parallel()
+	f := newAdoptionFixture(t)
+	prices := pricedAt(210)
+	token, node := f.usdtPayout(t, &prices)
+	unavailable := errors.New("rpc error: code = Unavailable desc = connection refused")
+	f.shippedWorker(t, node, func(worker *Worker) {
+		f.cycle(t, worker, 1)
+		if got, want := f.text(t, payoutRow, token.withdrawalID), "queued/0/-/"+outbound.FeeAboveLimitCode+"/0"; got != want {
+			t.Fatalf("premise: the payout is %s, want %s", got, want)
+		}
+		expireTokenPrices(worker)
+		node.pricesErr = unavailable
+		if err := worker.ProcessNext(context.Background()); !errors.Is(err, unavailable) {
+			t.Fatalf("the cycle = %v, want the node's silence reported", err)
+		}
+		if got := f.text(t, payoutRow, token.withdrawalID); got != "queued/0/-/rpc_estimate_failed/0" {
+			t.Fatalf("the payout is %s, want its own check's queued/0/-/rpc_estimate_failed/0", got)
+		}
+	})
+}
+
+func (f adoptionFixture) seedPayoutTo(t *testing.T, assetID uuid.UUID, destination string) uuid.UUID {
+	t.Helper()
+	payout := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, amount, destination_type,
+			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
+		) VALUES (?, ?, ?, 7.5, 'address', ?, 'normal', 'queued', now(), 'tron-treasury-test', clock_timestamp(),
+			clock_timestamp(), gen_random_uuid()::text)`, payout, f.blockchainID, assetID, destination)
+	return payout
 }
 
 // A destination that alone costs past the limit waits by itself: the token's payouts elsewhere still go out.
@@ -176,14 +288,7 @@ func TestAPayoutWhoseDestinationAloneIsPastTheFeeLimitWaitsAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, destination_type,
-			destination_address, fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) SELECT ?, blockchain_id, chain_asset_id, amount, 'address', ?, 'normal',
-			'queued', now(), 'tron-treasury-test', clock_timestamp(), clock_timestamp(), gen_random_uuid()::text
-		    FROM withdrawals WHERE id = ?`, next, elsewhere.String(), token.withdrawalID)
+	next := f.seedPayoutTo(t, token.assetID, elsewhere.String())
 	holder := usdtEnergy(elsewhere.String())
 	node.energy = func(recipient string) Energy {
 		if recipient == dear {
@@ -191,11 +296,16 @@ func TestAPayoutWhoseDestinationAloneIsPastTheFeeLimitWaitsAlone(t *testing.T) {
 		}
 		return holder(recipient)
 	}
-	f.runShipped(t, node, 2)
+	f.shippedWorker(t, node, func(worker *Worker) {
+		f.cycle(t, worker, 2)
+		expireTokenPrices(worker)
+		f.seedPayoutTo(t, token.assetID, elsewhere.String())
+		f.cycle(t, worker, 1)
+	})
+	// Its own check named it: the token's price, asked again while its payouts fit, leaves that name and its retry.
 	if got, want := f.text(t, payoutRow, token.withdrawalID), "queued/0/-/"+outbound.FeeAboveLimitCode+"/0"; got != want {
 		t.Fatalf("the dear destination's payout is %s, want %s", got, want)
 	}
-	// The payout that fit brings forward only what a hold-back held, not this one's retry.
 	if waits := f.scalar(t, heldFor, token.withdrawalID); waits <= 0 {
 		t.Fatalf("the dear destination's payout waits %d s after another paid, want its retry", waits)
 	}
@@ -300,8 +410,9 @@ func TestATronTokenThatRefusesANewHolderSignsItsOwnFigureAndAWriteFromZero(t *te
 		return nil
 	}
 	f.runShipped(t, node, 1)
+	// The token's price is refused too, and holds nothing.
 	if signed := f.signedFeeLimit(t, token.withdrawalID.String()); signed != strconv.Itoa(111_719*100) ||
-		len(node.recipients) != 2 || node.recipients[1] == destination {
+		len(node.recipients) != 3 || node.recipients[2] == destination {
 		t.Fatalf("signed fee limit %s after simulating to %v, want 11,171,900 after a new holder's refusal",
 			signed, node.recipients)
 	}

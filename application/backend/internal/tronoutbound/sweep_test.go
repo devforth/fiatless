@@ -182,8 +182,8 @@ func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	}
 }
 
-// Its top-up already paid the deposit's gas, so a fee rise past its cap is waited out, unsigned, spending no attempt
-// and writing no payout fee-limit hold; it signs once the price is back.
+// Its top-up already paid the deposit's gas, so a fee rise past its cap is waited out, unsigned, spending no attempt:
+// it signs once the price is back.
 func TestATokenSweepBehindItsTopUpWaitsOutAFeeRiseSpendingNoAttempt(t *testing.T) {
 	t.Parallel()
 	f := newSweepFixture(t)
@@ -207,9 +207,6 @@ func TestATokenSweepBehindItsTopUpWaitsOutAFeeRiseSpendingNoAttempt(t *testing.T
 		if got, want := f.text(t, sweepState, sweep), "queued - network_fee_above_limit attempts=0 intents=0 holds=-"; got != want {
 			t.Fatalf("cycle %d over the cap: the sweep = %q, want %q", cycle, got, want)
 		}
-	}
-	if got := f.scalar(t, `SELECT count(*) FROM outbound_fee_limit_holds WHERE blockchain_id = ?`, f.blockchainID); got != 0 {
-		t.Fatalf("a sweep wrote %d payout fee-limit holds", got)
 	}
 	node.prices = nil
 	f.sweepCycle(t, node)
@@ -304,19 +301,14 @@ func TestARefusedSweepEndsWithItsVerdictOrStaysClaimed(t *testing.T) {
 }
 
 // A refusal the payout lane records while a sweep of the token prices itself stays: a deposit's passing transfer says
-// nothing of the treasury's (attack S2). Neither the treasury's refusal nor the payouts' fee-limit hold is lifted, and a
-// sweep of a token with a refusal recorded is never claimed.
-func TestASweepLeavesTheTreasurysRefusalAndThePayoutsFeeLimitHoldInPlace(t *testing.T) {
+// nothing of the treasury's (attack S2), and a sweep of a token with a refusal recorded is never claimed.
+func TestASweepLeavesTheTreasurysRefusalInPlace(t *testing.T) {
 	t.Parallel()
 	f := newSweepFixture(t)
 	token := f.sweepableToken(t)
 	wallet, deposit := f.depositWallet(t, 5)
 	sweep := f.sweep(t, f.db, sweepRow{asset: token.assetID, wallet: wallet, address: deposit, amount: "5",
 		maxFee: tokenSweepCapSun})
-	mustExec(t, f.db, `
-		INSERT INTO outbound_fee_limit_holds (blockchain_id, chain_asset_id, withdrawal_id, held_until, updated_at)
-		VALUES (?, ?, ?, clock_timestamp() + interval '10 minutes', clock_timestamp())`,
-		f.blockchainID, token.assetID, token.withdrawalID)
 	node := &sweepNode{trx: map[string]int64{deposit: tokenSweepCapSun}, tokens: map[string]int64{deposit: 5_000_000}}
 	recorded := false
 	node.onSimulate = func() {
@@ -335,10 +327,6 @@ func TestASweepLeavesTheTreasurysRefusalAndThePayoutsFeeLimitHoldInPlace(t *test
 	if got := f.scalar(t, `SELECT count(*) FROM treasury_transfer_refusals WHERE chain_asset_id = ?`,
 		token.assetID); got != 1 {
 		t.Fatal("a sweep's passing simulation lifted the treasury's refusal")
-	}
-	if got := f.scalar(t, `SELECT count(*) FROM outbound_fee_limit_holds WHERE chain_asset_id = ?`,
-		token.assetID); got != 1 {
-		t.Fatal("a sweep's passing fee check lifted the payouts' fee-limit hold")
 	}
 
 	// With the refusal recorded, the next sweep of the token waits unclaimed.

@@ -42,7 +42,7 @@ const maximumGrownLease = 30 * time.Minute
 
 const MaximumHeadsReuse = time.Second
 
-// Outbound and sweep workers refuse a broadcast budget that does not fit inside this.
+// The longest a reorg's fence waits for the writes that hold the checkpoint shared.
 const ReorgFenceWaitTimeout = 3 * time.Minute
 
 var (

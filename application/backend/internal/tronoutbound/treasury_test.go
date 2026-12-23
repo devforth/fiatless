@@ -1,6 +1,7 @@
 package tronoutbound
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +49,8 @@ type treasuryNode struct {
 	recipients  []string
 	// What a passing simulation to recipient used; nil is stubEnergy.
 	energy func(recipient string) Energy
+	// A token whose transfers use stubEnergy whatever energy says.
+	cheap string
 	// Read at the head; nil is stubPrices.
 	prices    *FeePrices
 	pricesErr error
@@ -92,7 +95,7 @@ func (n *treasuryNode) TRC20BalanceAtHead(_ context.Context, contract, holder st
 	return big.NewInt(n.tokens), n.tokenErr
 }
 
-func (n *treasuryNode) SimulateTRC20Transfer(_ context.Context, _, _ string, data []byte) (Energy, error) {
+func (n *treasuryNode) SimulateTRC20Transfer(_ context.Context, _, contract string, data []byte) (Energy, error) {
 	n.simulations++
 	// transfer(address,uint256): the recipient is the first word's last 20 bytes.
 	recipient, err := tronaddress.NewTronAddressFromBytes(append([]byte{0x41}, data[16:36]...))
@@ -105,7 +108,7 @@ func (n *treasuryNode) SimulateTRC20Transfer(_ context.Context, _, _ string, dat
 			return Energy{}, err
 		}
 	}
-	if n.energy == nil {
+	if n.energy == nil || contract == n.cheap {
 		return stubEnergy, nil
 	}
 	return n.energy(recipient.String()), nil
@@ -158,13 +161,13 @@ type trc20Payout struct {
 
 // A 7.5-token payout of a new TRC-20 asset whose ledger holds 1000.
 func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
+	return f.seedPayoutOfToken(t, 0x33)
+}
+
+// Its contract's address is fill repeated.
+func (f adoptionFixture) seedPayoutOfToken(t *testing.T, fill byte) trc20Payout {
 	t.Helper()
-	raw := make([]byte, 21)
-	raw[0] = 0x41
-	for index := 1; index < len(raw); index++ {
-		raw[index] = 0x33
-	}
-	contract, err := tronaddress.NewTronAddressFromBytes(raw)
+	contract, err := tronaddress.NewTronAddressFromBytes(append([]byte{0x41}, bytes.Repeat([]byte{fill}, 20)...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +178,7 @@ func (f adoptionFixture) seedTRC20Payout(t *testing.T) trc20Payout {
 	coinID, accountID, auditID := uuid.New(), uuid.New(), uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO coins (id, code, name, symbol)
-		VALUES (?, ?, 'Tether', 'USDT')`, coinID, "usdt-"+f.blockchainID.String()[:8])
+		VALUES (?, ?, 'Tether', 'USDT')`, coinID, fmt.Sprintf("usdt-%x-%s", fill, f.blockchainID.String()[:8]))
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
 			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity,

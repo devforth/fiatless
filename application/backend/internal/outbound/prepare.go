@@ -159,8 +159,8 @@ func (s *Store) Prepare(
 	return prepared, nil
 }
 
-// Locks whatever the status, so a freeze that landed after the ledger check still reads as a freeze. By id, as the EVM
-// send gate locks them: a sweep prepares beside a payout's send on the same accounts.
+// Locks whatever the status, so a freeze that landed after the ledger check still reads as a freeze. By id: a sweep
+// prepares beside a payout on the same accounts.
 func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`

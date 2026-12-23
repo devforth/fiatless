@@ -218,9 +218,9 @@ func TestTheTronHeadroomRecordWritesNoPayoutWhateverTheQueue(t *testing.T) {
 	t.Parallel()
 	const holders, small, large = 50, 20, 220
 	f := newAdoptionFixture(t)
-	prices := pricedAt(100)
-	token, node := f.usdtPayout(t, &prices)
-	node.tokens = 0
+	token, node := f.usdtPayout(t, nil)
+	// Priced inside this worker's fee limit.
+	node.tokens, node.energy = 0, nil
 	f.inFlight(t, token.withdrawalID, holders)
 	f.queueLike(t, token.withdrawalID, small-1)
 	cycle := func(queued int) int64 {
