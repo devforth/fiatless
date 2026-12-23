@@ -33,6 +33,8 @@ func TestAnAssetsIdentityStaysImmutableWhileItsStateChanges(t *testing.T) {
 	changed := map[string]string{"uuid": "gen_random_uuid()", "text": "%s || 'x'", "character varying": "%s || 'x'",
 		"integer": "%s + 1", "bigint": "%s + 1", "jsonb": `'{"other": true}'`,
 		"timestamp with time zone": "%s - interval '1 hour'"}
+	testutil.RequireRefusal(t, f.db.Exec(`DELETE FROM chain_assets WHERE id = ?`, token).Error, "55000",
+		"chain asset identity is immutable", "the owner deletes the asset")
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		identity := 0
 		for _, column := range columns {
@@ -47,8 +49,6 @@ func TestAnAssetsIdentityStaysImmutableWhileItsStateChanges(t *testing.T) {
 		if identity != 10 {
 			t.Errorf("an asset has %d identity columns, want the 10 the guard names", identity)
 		}
-		err := runtime.Exec(`DELETE FROM chain_assets WHERE id = ?`, token).Error
-		testutil.RequireRefusal(t, err, "55000", "chain asset identity is immutable", "delete the asset")
 		mustExec(t, runtime, `
 			UPDATE chain_assets SET state = 'active', reason_code = NULL, deposit_enabled = true, withdraw_enabled = true,
 			       verified_position = 7, verification = '{"source": "test"}', updated_at = clock_timestamp()

@@ -378,6 +378,10 @@ func (c *tronChain) buildWithdrawalWorker(networkID uuid.UUID) (*tronoutbound.Wo
 		return nil, err
 	}
 	config := c.cfg.Outbound.WorkerConfig(networkID)
+	if config.DepositKeys, err = tronoutbound.NewDepositKeys(
+		wallet.NewBIP44KeyGenerator(c.cfg.Mnemonic, c.cfg.Passphrase)); err != nil {
+		return nil, err
+	}
 	// An expired payout is signed again only once Tronscan also shows its send absent.
 	if config.Absence, err = tronoutbound.NewTronscanWitness(c.tronscanClient(), c.canonicalReference()); err != nil {
 		return nil, err

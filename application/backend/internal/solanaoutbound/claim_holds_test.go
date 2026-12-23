@@ -142,7 +142,7 @@ func TestTheSolanaSweepGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *test
 				t.Fatalf("the claim behind %d sweeps the treasury cannot carry = %v, want no work", queued, err)
 			}
 			if err := store.markWaiting(context.Background(), networks, payer.heldBackReason(),
-				outbound.ClaimedKinds("candidate", true)); err != nil {
+				outbound.ClaimedKinds("candidate", true, false)); err != nil {
 				t.Fatalf("mark the sweeps waiting: %v", err)
 			}
 			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before

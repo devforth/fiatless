@@ -51,12 +51,12 @@ var (
 		"internal/confirmationworker/treasury.go":           1,
 		"internal/evmoutbound/canonical_checkpoint_gate.go": 1,
 		"internal/evmoutbound/nonce_drift.go":               1,
-		"internal/evmoutbound/store.go":                     9,
+		"internal/evmoutbound/store.go":                     8,
 		"internal/evmoutbound/sweep.go":                     3,
 		"internal/evmoutbound/treasury.go":                  4,
 		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
 		"internal/outbound/claim.go":                        5,
-		"internal/outbound/gas_top_up.go":                   2, // a sweep's own top-up, and the sweep that waits on one
+		"internal/outbound/gas_top_up.go":                   3, // a sweep's own top-up, and the sweep that waits on one
 		"internal/outbound/prepare.go":                      2,
 		"internal/outbound/recovered.go":                    2,
 		"internal/outbound/settlement.go":                   9, // and the inclusion link: every kind its lane signed
@@ -123,6 +123,7 @@ var (
 		// Test support.
 		"internal/testutil/custody_totals.go":   2,
 		"internal/testutil/db.go":               1, // the lock a lane takes after a payout's case
+		"internal/testutil/forged_top_up.go":    2, // the top-up and sweep a stolen api password writes
 		"internal/testutil/outbound.go":         5,
 		"internal/testutil/payout_transfer.go":  1,
 		"internal/testutil/webhook_order.go":    2,

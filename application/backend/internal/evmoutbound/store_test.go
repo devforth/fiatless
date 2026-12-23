@@ -606,6 +606,26 @@ func TestStorePreBroadcastTransitionRejectsSignedEvidence(t *testing.T) {
 	}
 }
 
+// A treasury that is sending holds back its own network's payouts only: another network's goes out meanwhile, though
+// both treasuries are one address and the busy one's next payout has waited longer.
+func TestABusyTreasuryHoldsBackNoOtherNetworksPayout(t *testing.T) {
+	t.Parallel()
+	busy := seedPreparationFixture(t)
+	other := seedPreparationNetwork(t, busy.db, "10")
+	sending := createPreparationWithdrawal(t, busy, busy.nativeAssetID, "1.0")
+	createPreparationWithdrawal(t, busy, busy.nativeAssetID, "1.0")
+	free := createPreparationWithdrawal(t, other, other.nativeAssetID, "1.0")
+	for _, want := range []uuid.UUID{sending, free} {
+		execution, err := busy.store.claimAllNetworks(t.Context(), "busy-lane", time.Minute)
+		if err != nil || execution.Lease.WithdrawalID != want {
+			t.Fatalf("the claim took %+v (%v), want the payout %s", execution, err, want)
+		}
+	}
+	if _, err := busy.store.claimAllNetworks(t.Context(), "busy-lane", time.Minute); !errors.Is(err, ErrNoWithdrawal) {
+		t.Fatalf("the claim while both treasuries send = %v, want none", err)
+	}
+}
+
 func TestStoreClaimSkipsSignerLaneWithNonterminalNonce(t *testing.T) {
 	t.Parallel()
 	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 2, runtimeActivate: -time.Minute, signerActivate: -time.Minute})

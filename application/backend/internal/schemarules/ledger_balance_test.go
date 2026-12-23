@@ -207,12 +207,11 @@ func TestEachLedgerAccountKeepsTheSumOfItsPostings(t *testing.T) {
 			"insert": `INSERT INTO ledger_account_balances (ledger_account_id, posted) VALUES (?, 1)`,
 			"update": `UPDATE ledger_account_balances SET posted = posted + 1
 			            WHERE ledger_account_id = ? OR ledger_account_id IS NOT NULL`,
-			"delete": `DELETE FROM ledger_account_balances
-			            WHERE ledger_account_id = ? OR ledger_account_id IS NOT NULL`,
 		} {
 			testutil.RequireRefusal(t, runtime.Exec(statement, other).Error, "55000", refused, "the runtime's "+name)
 		}
 	})
+	testutil.RequireRefusal(t, f.db.Exec(`DELETE FROM ledger_account_balances`).Error, "55000", refused, "the owner's delete")
 	f.requireTotals(t, "the refused writes", "6.25 7.999999")
 
 	// The check sees totals written past the guard, one of an account with no postings, and the runbook's repair

@@ -66,7 +66,7 @@ func TestTheLedgerGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T
 	reads := func(queued int64) int64 {
 		var read int64
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
-			store, err := NewStore(tx, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron"})
+			store, err := NewStore(tx, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron", GasTopUps: true})
 			if err != nil {
 				return err
 			}

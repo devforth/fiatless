@@ -383,7 +383,6 @@ func TestDatabaseRoleBoundaryKeepsPendingVerdictsToTheRuntime(t *testing.T) {
 			`INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 			 SELECT gen_random_uuid(), '` + n.stranger2 + `', meta_id, 80, 'm/44h/0h/0h/0/80' FROM wallets
 			  WHERE id = '` + n.walletID.String() + `'`,
-			`DELETE FROM wallets WHERE id = '` + n.hotWalletID.String() + `'`,
 		} {
 			if err := as.Exec(statement).Error; err != nil {
 				t.Fatalf("the runtime: %s: %v", statement, err)
@@ -392,9 +391,11 @@ func TestDatabaseRoleBoundaryKeepsPendingVerdictsToTheRuntime(t *testing.T) {
 		databaseRoleRequireSQLState(t, as.Exec(`UPDATE pending_own_spend_verdicts SET verdicts = '{}'`).Error, "42501",
 			"the runtime editing a kept verdict")
 	})
+	// Only a network's start-over deletes a wallet, as the schema owner.
+	testutil.MustExec(t, n.db, `DELETE FROM wallets WHERE id = ?`, n.hotWalletID)
 	for name, payment := range map[string]uuid.UUID{"P": h.p, "Q": h.q, "H": h.h} {
 		if keptVerdicts(t, n.db, payment) != "" {
-			t.Errorf("the runtime's changes left %s's verdicts kept", name)
+			t.Errorf("the changes left %s's verdicts kept", name)
 		}
 	}
 	testutil.WithPostgresRole(t, n.db, testutil.PostgresAdminRole, func(admin *gorm.DB) {

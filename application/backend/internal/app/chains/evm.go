@@ -454,21 +454,10 @@ func (c *evmChain) buildSweepLane(
 			skip(chainID, cmp.Or(c.unpriced[chainID], errNoFeePolicy))
 			continue
 		}
-		keys, ok := c.dynamicDepositKeys[chainID]
-		if !ok {
-			mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
-			if mnemonic == "" {
-				skip(chainID, errors.New("no configured signer mnemonic"))
-				continue
-			}
-			built, err := evmoutbound.NewDepositKeys(
-				manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), coinType,
-			)
-			if err != nil {
-				skip(chainID, fmt.Errorf("compose sweep signer: %w", err))
-				continue
-			}
-			keys = built
+		keys, err := c.depositKeys(chainID, manager)
+		if err != nil {
+			skip(chainID, err)
+			continue
 		}
 		opStack := c.opStackNetworks[blockchainID]
 		networks[blockchainID] = evmoutbound.Network{
@@ -513,6 +502,22 @@ func (c *evmChain) buildSweepLane(
 	return worker, planner, composed, nil
 }
 
+// The sweep lane signs with them; the payout lane checks a gas top-up's destination by them.
+func (c *evmChain) depositKeys(chainID int64, manager registry.EVMWalletManager) (*evmoutbound.DepositKeys, error) {
+	if keys, ok := c.dynamicDepositKeys[chainID]; ok {
+		return keys, nil
+	}
+	mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
+	if mnemonic == "" {
+		return nil, errors.New("no configured signer mnemonic")
+	}
+	keys, err := evmoutbound.NewDepositKeys(manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), coinType)
+	if err != nil {
+		return nil, fmt.Errorf("compose sweep signer: %w", err)
+	}
+	return keys, nil
+}
+
 func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
 	switch chainID {
 	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
@@ -547,12 +552,15 @@ func (c *evmChain) buildWithdrawalWorker(
 		if err != nil {
 			return nil, fmt.Errorf("canonical EVM chain %d treasury signer: %w", chainID, err)
 		}
+		// Without keys the sweep lane skips the network, named there, so nothing plans a top-up and one is refused.
+		keys, _ := c.depositKeys(chainID, manager)
 		networks[manager.GetBlockchainID()] = evmoutbound.Network{
-			Provider: c.canonicalProviderName(chainID),
-			Node:     node,
-			Signer:   mainWallet,
-			Policy:   policy,
-			OPStack:  c.opStackNetworks[manager.GetBlockchainID()],
+			Provider:    c.canonicalProviderName(chainID),
+			Node:        node,
+			Signer:      mainWallet,
+			DepositKeys: keys,
+			Policy:      policy,
+			OPStack:     c.opStackNetworks[manager.GetBlockchainID()],
 		}
 	}
 	if len(networks) == 0 {

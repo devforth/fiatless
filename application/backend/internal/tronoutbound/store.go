@@ -47,7 +47,7 @@ func NewStore(db *gorm.DB) (*Store, error) {
 		return nil, ErrInvalidStore
 	}
 	lane, err := outbound.NewStore(db, outbound.Lane{
-		Name: "Tron", Namespace: "tron", Protocol: "tron",
+		Name: "Tron", Namespace: "tron", Protocol: "tron", GasTopUps: true,
 	})
 	if err != nil {
 		return nil, err

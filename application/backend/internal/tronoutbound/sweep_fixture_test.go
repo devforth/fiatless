@@ -30,7 +30,6 @@ const (
 type sweepFixture struct {
 	adoptionFixture
 	generator *keywallet.BIPKeyGenerator
-	keys      *DepositKeys
 }
 
 func newSweepFixture(t *testing.T) sweepFixture {
@@ -42,7 +41,8 @@ func newSweepFixture(t *testing.T) sweepFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sweeps := sweepFixture{adoptionFixture: f, generator: generator, keys: keys}
+	f.keys = keys
+	sweeps := sweepFixture{adoptionFixture: f, generator: generator}
 	sweeps.sweepable(t, f.assetID)
 	return sweeps
 }

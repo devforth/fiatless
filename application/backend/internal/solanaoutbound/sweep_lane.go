@@ -149,7 +149,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	execution, err := w.store.claimSweep(ctx, w.config, payer)
 	if errors.Is(err, ErrNoWork) {
 		return w.store.markWaiting(ctx, w.config.NetworkIDs, payer.heldBackReason(),
-			outbound.ClaimedKinds("candidate", true))
+			outbound.ClaimedKinds("candidate", true, false))
 	}
 	if err != nil {
 		return err

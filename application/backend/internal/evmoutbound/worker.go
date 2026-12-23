@@ -68,7 +68,8 @@ type Network struct {
 	Node     NodeRPC
 	// The treasury's key: the treasury instance's alone.
 	Signer withdrawal.TransactionSigner
-	// The network's deposit keys: the sweep instance's alone.
+	// The network's deposit keys: the sweep instance signs with them, the treasury's only checks a gas top-up's
+	// destination, and without them sends none.
 	DepositKeys *DepositKeys
 	Policy      NetworkPolicy
 	// Its GasPriceOracle predeploy has code: every send also pays an L1 data fee.
@@ -122,12 +123,13 @@ func NewWorkerWithConfig(store *Store, config WorkerConfig, networks map[uuid.UU
 	networkIDs := make([]uuid.UUID, 0, len(networks))
 	episodes := new(NonceTooLowEpisodes)
 	for id, network := range networks {
-		// Each instance holds one kind of key: the treasury's, or the network's deposit keys.
-		keyed := network.Signer != nil && network.DepositKeys == nil
+		// Each instance signs with one kind of key: the treasury's, or the network's deposit keys.
+		keyed := network.Signer != nil
 		if config.Sweeps {
-			keyed = network.Signer == nil && network.DepositKeys != nil && network.DepositKeys.BlockchainID() == id
+			keyed = network.Signer == nil && network.DepositKeys != nil
 		}
 		if id == uuid.Nil || network.Node == nil || !keyed ||
+			(network.DepositKeys != nil && network.DepositKeys.BlockchainID() != id) ||
 			!providerIDPattern.MatchString(network.Provider) || network.Policy.Validate() != nil {
 			return nil, errors.New("invalid EVM withdrawal worker network binding")
 		}
@@ -225,6 +227,9 @@ func (w *Worker) processFundable(
 		return w.store.FailPreBroadcast(ctx, execution.Lease, "network_not_wired", "no outbound RPC worker is wired for this network")
 	}
 	if execution.Kind == models.WithdrawalKindGasTopUp {
+		if ended, err := w.refuseUnderivedTopUp(ctx, network, execution); ended {
+			return err
+		}
 		there, err := w.gasAlreadyThere(ctx, network, execution)
 		if err != nil || there {
 			cleanupContext, cancel := w.persistenceContext(ctx)
@@ -272,6 +277,26 @@ func (w *Worker) processFundable(
 		}
 	}
 	return w.signAndSend(ctx, deadline, network, execution, network.Signer, estimate)
+}
+
+// A gas top-up needs no approval, so the deposit key itself vouches for its destination: a row alone, which the api's
+// database password can write, does not. True once the claim is ended or deferred.
+func (w *Worker) refuseUnderivedTopUp(ctx context.Context, network Network, execution *Execution) (bool, error) {
+	deposit, sweptAssetID, err := outbound.ToppedUpDeposit(ctx, w.store.db, execution.Lease.WithdrawalID)
+	if err == nil {
+		deposit.Address = strings.ToLower(execution.DestinationAddress)
+		_, err = network.DepositKeys.Signer(ctx, deposit)
+	}
+	if err == nil {
+		return false, nil
+	}
+	cleanupContext, cancel := w.persistenceContext(ctx)
+	defer cancel()
+	if errors.Is(err, outbound.ErrDepositKeyMismatch) {
+		return true, w.refuseDepositKey(cleanupContext, execution, deposit.WalletID, sweptAssetID)
+	}
+	return true, errors.Join(err, w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay,
+		outbound.SigningInterruptedCode))
 }
 
 // The deposit a gas top-up pays already holds its waiting sweep's fee cap at the confirmed block: a twin that landed

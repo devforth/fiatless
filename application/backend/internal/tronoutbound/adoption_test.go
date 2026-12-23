@@ -43,6 +43,8 @@ type adoptionFixture struct {
 	blockchainID uuid.UUID
 	assetID      uuid.UUID
 	withdrawalID uuid.UUID
+	// The deposit keys a gas top-up's destination is checked by; a fixture without deposits has none.
+	keys *DepositKeys
 }
 
 type adoptionSigner struct {

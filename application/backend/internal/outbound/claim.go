@@ -63,10 +63,14 @@ func ExecutionSource(assetPredicate string) string {
 }
 
 // The kinds an instance claims by the key it holds (alias withdrawal): a deposit key signs sweeps, the treasury's
-// everything else. A sweep of a token the treasury cannot send waits: what it moved in would be stranded there.
-func ClaimedKinds(withdrawal string, sweeps bool) string {
-	if !sweeps {
+// payouts, and gas top-ups only where its lane checks their destination (Lane.GasTopUps). A sweep of a token the
+// treasury cannot send waits: what it moved in would be stranded there.
+func ClaimedKinds(withdrawal string, sweeps, gasTopUps bool) string {
+	switch {
+	case !sweeps && gasTopUps:
 		return ` AND ` + withdrawal + `.kind IN ('payout', 'gas_top_up')`
+	case !sweeps:
+		return ` AND ` + withdrawal + `.kind = 'payout'`
 	}
 	return ` AND ` + withdrawal + `.kind = 'sweep'
 		   AND NOT EXISTS (
@@ -138,7 +142,7 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 		       bool_or(candidate.repeats) AS repeats,
 		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery, NOT `+sqlfrag.NoPayoutSendHold+` AS sends
 		  FROM (SELECT candidate.blockchain_id, bool_or(NOT `+NoRepeatHold("candidate")+`) AS repeats
-		          FROM `+claimDue+ClaimedKinds("candidate", sweeps)+`
+		          FROM `+claimDue+ClaimedKinds("candidate", sweeps, s.lane.GasTopUps)+`
 		         GROUP BY candidate.blockchain_id) AS candidate
 		 GROUP BY candidate.blockchain_id
 		 ORDER BY candidate.blockchain_id`, s.lane.Namespace, networkIDs).Scan(&held).Error; err != nil {
@@ -236,7 +240,7 @@ func (s *Store) Claim(
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
 			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+NoRepeatHold("candidate")+`
 			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
-			   AND NOT `+AccountFrozen+ClaimedKinds("candidate", options.Sweeps)+options.CandidateFilter+`
+			   AND NOT `+AccountFrozen+ClaimedKinds("candidate", options.Sweeps, s.lane.GasTopUps)+options.CandidateFilter+`
 			 ORDER BY candidate.created_at, candidate.id
 			 FOR UPDATE SKIP LOCKED
 			 LIMIT 1

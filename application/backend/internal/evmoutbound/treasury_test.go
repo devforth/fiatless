@@ -40,10 +40,14 @@ func asRuntime(
 		}
 		networks := make(map[uuid.UUID]Network, len(nodes))
 		for networkID, node := range nodes {
-			networks[networkID] = Network{
+			network := Network{
 				Provider: preparationProviderID, Node: node,
 				Signer: testWallet(t, strings.Repeat("1", 64)), Policy: testOutboundPolicy(),
 			}
+			if networkID == fixture.blockchainID {
+				network.DepositKeys = fixture.keys
+			}
+			networks[networkID] = network
 		}
 		worker, err := newWorker(store, "evm-treasury-worker", 2*time.Minute, time.Second, networks)
 		if err != nil {

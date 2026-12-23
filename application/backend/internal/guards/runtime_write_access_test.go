@@ -180,6 +180,21 @@ func deleteWithheld() map[string]string {
 	} {
 		withheld[table] = evidence
 	}
+	// An approval, a proof or a posting names its row by id: a row that could be erased could be written again for
+	// another address or amount. A network's start-over removes some, as the schema owner.
+	for _, table := range []string{
+		"asset_allowlist_revisions", "blockchains", "chain_assets", "chain_effects", "chain_event_observations",
+		"chain_events", "chain_runtime_identities", "chain_signer_bindings", "chain_sweep_policies",
+		"chain_sync_checkpoints", "chain_transactions", "chains", "coins", "confirmation_policies",
+		"confirmation_policy_heads", "deposit_wallet_requested_assets", "deposit_wallets", "evm_account_nonce_states",
+		"evm_nonce_allocations", "history_backfill_job_assets", "history_backfill_jobs", "ledger_account_balances",
+		"ledger_accounts", "ledger_chain_transaction_roles", "ledger_postings", "outbound_broadcast_attempts",
+		"outbound_canonical_reorg_account_fences", "outbound_canonical_reorg_cases",
+		"outbound_canonical_reorg_posting_links", "outbound_reconciliation_cases", "outbox_events",
+		"wallet_meta", "wallets", "withdrawal_reservations", "withdrawals",
+	} {
+		withheld[table] = "no code of the api deletes from it"
+	}
 	withheld["own_spend_verdicts"] = "the worker restates a verdict, never erases one"
 	// A person's switch is turned off or on, never erased; no row reads as on.
 	withheld["chain_sweep_switches"] = "a person's auto sweep switch; the door turns it, nothing erases it"

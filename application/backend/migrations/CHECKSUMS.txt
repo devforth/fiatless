@@ -11,7 +11,7 @@
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
-# The NEXT repair starts at version 217.
+# The NEXT repair starts at version 218.
 #
 # A new versioned migration takes that version with its .up.sql and .down.sql, adds both lines below and moves the
 # line above, in one commit:
@@ -37,3 +37,5 @@ af132c8ecd6451871d7b219a3e2483c7598723042e05d2a7f20a5b3a516e0987  214_a_treasury
 dac89b7b905d8c2c61697f3dffb4ac3c633388c322ac941876d6c6cbecce65dd  215_a_network_keeps_where_its_block_prune_stopped.up.sql
 cf54fce9001a49941118f89290c5c5eba448acfbe4706ddec551a5508a0eb1dd  216_a_payout_to_an_address_the_install_has_not_paid_waits_past_a_daily_budget.down.sql
 bc5a5d14224bd7a6d223fea3a5ebe358505eafbdeb51b337e32e29bd6631d5ab  216_a_payout_to_an_address_the_install_has_not_paid_waits_past_a_daily_budget.up.sql
+387655dc2fc9bdf603f296cf5006e704daaa78e4ed4708df90a137322c3637de  217_the_api_deletes_only_where_its_code_does.down.sql
+0130946e1e40fbd5493df1564d6ef18703ea98c85ad9759ad4c312f9bc3ed663  217_the_api_deletes_only_where_its_code_does.up.sql

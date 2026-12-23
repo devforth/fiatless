@@ -17,6 +17,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -81,7 +82,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	signer, err := w.signer(ctx, *execution)
 	switch {
 	case errors.Is(err, outbound.ErrDepositKeyMismatch):
-		return w.keyMismatch(ctx, *execution)
+		return w.store.refuseDepositKey(ctx, *execution, *execution.SourceWalletID, lease.ChainAssetID)
 	case err != nil && ctx.Err() != nil:
 		return errors.Join(err, w.deferClaim(ctx, lease, outbound.SigningInterruptedCode))
 	case err != nil:
@@ -286,21 +287,22 @@ func (w *SweepWorker) signer(ctx context.Context, execution Execution) (DepositS
 	})
 }
 
-// Signs nothing: the sweep ends unsigned and its asset is set aside at once; other wallets go on.
-func (w *SweepWorker) keyMismatch(ctx context.Context, execution Execution) error {
+// Signs nothing: the sweep, or its gas top-up, ends unsigned and the swept asset is set aside at once; other wallets go
+// on.
+func (s *Store) refuseDepositKey(ctx context.Context, execution Execution, walletID, sweptAssetID uuid.UUID) error {
 	lease := execution.Lease
-	applog.L().Error("a deposit wallet's key derives another address than the one recorded: its sweep is not signed "+
-		"and its asset is set aside for an operator", "network_id", lease.BlockchainID,
-		"deposit_wallet_id", *execution.SourceWalletID, "asset_id", lease.ChainAssetID)
-	if err := w.store.FailUnsignedClaim(ctx, lease, DepositKeyMismatchCode,
+	applog.L().Error("a deposit wallet's key derives another address than the one recorded: its withdrawal is not "+
+		"signed and its asset is set aside for an operator", "network_id", lease.BlockchainID,
+		"withdrawal_id", lease.WithdrawalID, "kind", execution.Kind, "deposit_wallet_id", walletID,
+		"asset_id", sweptAssetID)
+	if err := s.FailUnsignedClaim(ctx, lease, DepositKeyMismatchCode,
 		"the deposit wallet's key does not derive its recorded address"); err != nil {
 		return err
 	}
 	ctx, cancel := outbound.RecordContext(ctx)
 	defer cancel()
-	return quarantine.SetAside(w.store.db.WithContext(ctx), quarantine.Item{
-		Lane: quarantine.SweepItem, ID: *execution.SourceWalletID, BlockchainID: lease.BlockchainID,
-		ChainAssetID: &lease.ChainAssetID,
+	return quarantine.SetAside(s.db.WithContext(ctx), quarantine.Item{
+		Lane: quarantine.SweepItem, ID: walletID, BlockchainID: lease.BlockchainID, ChainAssetID: &sweptAssetID,
 	}, DepositKeyMismatchCode)
 }
 

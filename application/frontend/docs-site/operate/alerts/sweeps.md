@@ -395,7 +395,9 @@ A customer address's key, at the derivation path its wallet recorded, derives
 another address than the recorded one, so nothing can sign for that address's
 money. The sweep lane signs nothing: the sweep ends unsigned and uncharged as
 `deposit_key_mismatch`, and the wallet's asset is set aside at once under
-`sweep_item`, not after five failures. Other wallets keep
+`sweep_item`, not after five failures. On EVM and Tron the treasury checks the
+same key before it signs a gas top-up: the top-up ends unsigned under the same
+code, and the sweep waiting on it as `gas_top_up_failed`. Other wallets keep
 sweeping. The network's page says which asset is not swept, and
 `fiatless_deposit_keys_set_aside{network_id}` counts the wallet assets set
 aside this way; [LaneItemSetAside](payouts.md#laneitemsetaside) does not count them. The money stays at
@@ -413,7 +415,9 @@ SELECT quarantine.blockchain_id, deposit.address, wallet.derivation_path, quaran
 ```
 
 The seed this api runs is not the one that issued the address, or the path was
-edited. Restore the seed (and passphrase) that issued it, recreate the `api`
+edited. An address your install never issued was written with the api's database
+password: [the database is compromised](../incidents/compromise.md#database).
+Otherwise restore the seed (and passphrase) that issued it, recreate the `api`
 (`docker compose --env-file /path/to/operator.env -f compose.yml up -d
 --force-recreate api`), then press **Retry** beside the item under Needs
 attention on the console's Home page (door `lane_items.return`): the next pass

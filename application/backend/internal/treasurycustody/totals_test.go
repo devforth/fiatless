@@ -281,7 +281,7 @@ func (n *totalsNetwork) retimeEvents(t *testing.T, db *gorm.DB) {
 }
 
 // A wallet of ours comes at the stranger's address, whose history it then holds from the history before, moves away and
-// back, and goes; then comes again, now over that history.
+// back, and goes; then comes again, now over that history. It goes as the owner: only a start-over removes one.
 func (n *totalsNetwork) churnWallet(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	n.churns++
@@ -295,7 +295,7 @@ func (n *totalsNetwork) churnWallet(t *testing.T, db *gorm.DB) {
 			UPDATE wallets SET address = CASE WHEN address = ? THEN ? ELSE ? END WHERE meta_id = ? AND derivation_index = 1000`,
 			n.stranger, n.stranger[:len(n.stranger)-1]+"9", n.stranger, n.meta)
 	default:
-		testutil.MustExec(t, db, `DELETE FROM wallets WHERE meta_id = ? AND derivation_index = 1000`, n.meta)
+		testutil.MustExec(t, n.db, `DELETE FROM wallets WHERE meta_id = ? AND derivation_index = 1000`, n.meta)
 	}
 }
 
@@ -456,7 +456,7 @@ func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 	n.posted = append(n.posted, posting)
 }
 
-// An effect a writer moved to another address, or one deleted before anything posted it.
+// An effect a writer moved to another address, or one deleted, as the owner, before anything posted it.
 func (n *totalsNetwork) rewriteEffect(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	if n.rng.IntN(2) == 0 {
@@ -466,7 +466,7 @@ func (n *totalsNetwork) rewriteEffect(t *testing.T, db *gorm.DB) {
 			n.spelled(n.pick(n.ours...)), n.network)
 		return
 	}
-	testutil.MustExec(t, db, `
+	testutil.MustExec(t, n.db, `
 		DELETE FROM chain_effects
 		 WHERE id = (SELECT effect.id FROM chain_effects AS effect
 		              WHERE effect.blockchain_id = ?

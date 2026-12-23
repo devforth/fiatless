@@ -248,30 +248,11 @@ func (s *Store) claim(
 					chain.code IN ('ethereum', 'bsc') OR
 					(chain.code = 'evm-' || runtime.reference AND chain.code ~ '^evm-[1-9][0-9]*$')
 				   )
-				   -- One transaction at a time per sending address: the treasury's lane, or a deposit address's.
-				   AND NOT EXISTS (
-					SELECT 1
-					  FROM withdrawals AS signing_withdrawal
-					 WHERE signing_withdrawal.blockchain_id = withdrawal.blockchain_id
-					   AND signing_withdrawal.status = 'signing'
-					   AND `+laneAddress("signing_withdrawal")+` = `+laneAddress("withdrawal")+`
-				   )
-				   AND NOT EXISTS (
-					SELECT 1
-					  FROM evm_account_nonce_states AS nonce_state
-					  JOIN evm_nonce_allocations AS allocation
-					    ON allocation.nonce_state_id = nonce_state.id
-					 WHERE nonce_state.blockchain_id = withdrawal.blockchain_id
-					   AND nonce_state.address = `+laneAddress("withdrawal")+`
-					   AND allocation.status IN (
-						'allocated', 'signed', 'broadcast', 'reconciliation_required'
-					   )
-				   )
-				   AND NOT EXISTS (
-					SELECT 1
-					  FROM active_address_lanes AS lane
-					 WHERE lane.blockchain_id = withdrawal.blockchain_id
-					   AND lane.address = `+laneAddress("withdrawal")+`
+				   -- One transaction at a time per sending address: the treasury's lane, or a deposit address's. The held
+				   -- lanes are read once for the statement: asked per candidate, no statistics read the queue for each.
+				   AND (withdrawal.blockchain_id, `+laneAddress("withdrawal")+`) NOT IN (
+					SELECT lane.blockchain_id, lane.address FROM active_address_lanes AS lane
+					 WHERE lane.blockchain_id IN ?
 				   )
 				   -- Each by key alone (OFFSET 0): anti-joins on live statistics read a whole table per candidate.
 				   AND NOT EXISTS (
@@ -296,7 +277,7 @@ func (s *Store) claim(
 				   )
 				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
 				   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
-				   AND `+outbound.NoRepeatHold("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps)+
+				   AND `+outbound.NoRepeatHold("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps, true)+
 			toppedUp+filter+`
 				 -- A due payout goes before a gas top-up: each holds the treasury's lane until it confirms.
 				 ORDER BY withdrawal.kind = 'gas_top_up', withdrawal.next_attempt_at, withdrawal.created_at,
@@ -306,7 +287,7 @@ func (s *Store) claim(
 				 LIMIT 1
 			)
 			SELECT withdrawal_id, blockchain_id, lane_address FROM candidate
-		`, append([]any{networkIDs}, args...)...).Scan(&candidate)
+		`, append([]any{networkIDs, networkIDs}, args...)...).Scan(&candidate)
 		if result.Error != nil {
 			return fmt.Errorf("select EVM withdrawal claim candidate: %w", result.Error)
 		}

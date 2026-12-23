@@ -27,6 +27,8 @@ const preparationProviderID = "evm-json-rpc-primary"
 type preparationFixture struct {
 	storeFixture
 	signerAddress string
+	// The deposit keys a gas top-up's destination is checked by; a fixture without deposits has none.
+	keys *DepositKeys
 }
 
 func seedPreparationFixture(t *testing.T) preparationFixture {

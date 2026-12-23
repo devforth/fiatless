@@ -42,7 +42,6 @@ func (m *sweepWallets) GetBlockchainID() uuid.UUID { return m.blockchainID }
 // keys derived from the test mnemonic.
 type sweepFixture struct {
 	preparationFixture
-	keys      *DepositKeys
 	wallets   *sweepWallets
 	generator *keywallet.BIPKeyGenerator
 	// The bound treasury, EIP-55 as bound.

@@ -59,7 +59,9 @@ database password alone cannot queue a payout under All manual, one with no USD 
 value it is written with. That value is the one the api writes, so against that password only the counts of payouts an
 hour and in 24 hours are sure to bind. Only a person's **Approve** queues a held payout, and only a person's save on this
 page changes the mode or the limits: the database looks for the console's audit row of that decision, which only the
-console can write.
+console can write. An approval counts only for the payout it was given to: that password cannot put another payout in its
+place. A gas top-up waits for no approval, so the treasury signs one only to a customer address your seed derives
+([DepositKeyDerivesAnotherAddress](../alerts/sweeps.md#depositkeyderivesanotheraddress)).
 
 A held payout shows **To approve** on the Payouts page and in the Payouts badge, and its page says which limit held it.
 **Approve** sends it like any other payout; **Reject** fails it with `rejected_by_operator`. Nothing is reserved or sent

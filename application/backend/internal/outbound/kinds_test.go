@@ -660,7 +660,7 @@ func TestTheKindAwareCoreRunsAsTheRoleItActuallyHas(t *testing.T) {
 	f.sweep(t, f.native, wallet, address, "3")
 	var prepared Prepared
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		store, err := NewStore(runtime, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron"})
+		store, err := NewStore(runtime, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron", GasTopUps: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -672,7 +672,7 @@ func TestTheKindAwareCoreRunsAsTheRoleItActuallyHas(t *testing.T) {
 	})
 	f.postFee(t, f.land(t, prepared.TxHash, address, "0.5", true))
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		store, err := NewStore(runtime, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron"})
+		store, err := NewStore(runtime, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron", GasTopUps: true})
 		if err != nil {
 			t.Fatal(err)
 		}

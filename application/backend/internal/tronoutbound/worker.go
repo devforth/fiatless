@@ -49,6 +49,8 @@ type WorkerConfig struct {
 	ProviderID       string
 	// Asked before an expired payout is signed again or failed: the node alone may hide a landing.
 	Absence AbsenceWitness
+	// The treasury instance only checks a gas top-up's destination with them, and without them sends none.
+	DepositKeys *DepositKeys
 }
 
 type Worker struct {
@@ -149,6 +151,9 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 		return err
 	}
 	if execution.Kind == models.WithdrawalKindGasTopUp {
+		if ended, err := w.refuseUnderivedTopUp(ctx, *execution); ended {
+			return err
+		}
 		there, err := w.gasAlreadyThere(ctx, *execution)
 		if err != nil {
 			return errors.Join(err, w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
@@ -198,6 +203,23 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 
 	_, err = w.store.Broadcast(ctx, prepared, sendThrough(w.node))
 	return err
+}
+
+// A gas top-up needs no approval, so the deposit key itself vouches for its destination: a row alone, which the api's
+// database password can write, does not. True once the claim is ended or deferred.
+func (w *Worker) refuseUnderivedTopUp(ctx context.Context, execution Execution) (bool, error) {
+	deposit, sweptAssetID, err := outbound.ToppedUpDeposit(ctx, w.store.db, execution.Lease.WithdrawalID)
+	if err == nil {
+		deposit.Address = execution.DestinationAddress
+		_, err = w.config.DepositKeys.Signer(ctx, deposit)
+	}
+	switch {
+	case err == nil:
+		return false, nil
+	case errors.Is(err, outbound.ErrDepositKeyMismatch):
+		return true, w.store.refuseDepositKey(ctx, execution, deposit.WalletID, sweptAssetID)
+	}
+	return true, errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.SigningInterruptedCode))
 }
 
 // The deposit a gas top-up pays already holds its waiting sweep's fee cap at the head (Tron serves no other state): a

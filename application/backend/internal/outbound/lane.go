@@ -46,6 +46,8 @@ type Lane struct {
 	// Namespace confines claims to networks the ledger is scanning.
 	Namespace string
 	Protocol  string
+	// Its treasury signs gas top-ups, each only to an address its deposit key derives.
+	GasTopUps bool
 }
 
 type Store struct {

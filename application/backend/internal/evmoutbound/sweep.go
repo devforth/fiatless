@@ -99,7 +99,7 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		       SELECT 1 FROM active_address_lanes AS lane
 		        WHERE lane.blockchain_id = withdrawal.blockchain_id
 		          AND lane.address = lower(withdrawal.source_address))`+
-		outbound.ClaimedKinds("withdrawal", true)+toppedUp+sweepFeeHoldable+`
+		outbound.ClaimedKinds("withdrawal", true, false)+toppedUp+sweepFeeHoldable+`
 		 ORDER BY withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 		 LIMIT ?`, int64(reorgDepth), networkIDs, sweepReadBatch).Scan(&due).Error; err != nil { //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		return nil, fmt.Errorf("look for a due EVM sweep: %w", err)
@@ -262,7 +262,7 @@ func (w *Worker) sendSweep(ctx context.Context, execution *Execution, nonce trea
 		Address: execution.SourceAddress,
 	})
 	if errors.Is(err, outbound.ErrDepositKeyMismatch) {
-		return w.refuseDepositKey(cleanupContext, execution)
+		return w.refuseDepositKey(cleanupContext, execution, execution.SourceWalletID, execution.ChainAssetID)
 	}
 	if err != nil {
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, outbound.SigningInterruptedCode)
@@ -334,15 +334,15 @@ func (w *Worker) refusedAtTheDeposit(ctx, cleanupContext context.Context, networ
 	})
 }
 
-// The recorded path derives another address on every retry: the sweep ends unsigned, its asset set aside at once.
-func (w *Worker) refuseDepositKey(ctx context.Context, execution *Execution) error {
-	applog.L().Error("an EVM deposit key derives another address than its wallet's: its sweep ends unsigned",
-		"withdrawal_id", execution.Lease.WithdrawalID, "deposit_wallet_id", execution.SourceWalletID,
+// The recorded path derives another address on every retry: the sweep, or its gas top-up, ends unsigned, the swept asset
+// set aside at once.
+func (w *Worker) refuseDepositKey(ctx context.Context, execution *Execution, walletID, sweptAssetID uuid.UUID) error {
+	applog.L().Error("an EVM deposit key derives another address than its wallet's: its withdrawal ends unsigned",
+		"withdrawal_id", execution.Lease.WithdrawalID, "kind", execution.Kind, "deposit_wallet_id", walletID,
 		"next_step", "compare the wallet's derivation path and address with the network's seed")
 	return errors.Join(w.store.FailPreBroadcast(ctx, execution.Lease, depositKeyMismatchCode,
 		"the deposit key does not derive the deposit address"),
 		quarantine.SetAside(w.store.db.WithContext(ctx), quarantine.Item{
-			Lane: quarantine.SweepItem, ID: execution.SourceWalletID, BlockchainID: execution.BlockchainID,
-			ChainAssetID: &execution.ChainAssetID,
+			Lane: quarantine.SweepItem, ID: walletID, BlockchainID: execution.BlockchainID, ChainAssetID: &sweptAssetID,
 		}, depositKeyMismatchCode))
 }

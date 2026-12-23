@@ -3,6 +3,7 @@ package chains
 import (
 	"context"
 	"math/big"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -59,6 +60,12 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 		t.Fatalf("real composition left no deposit keys for chain %d; "+
 			"the publish loop dropped the signer the lane derives from",
 			dynamicProvisionChainID)
+	}
+
+	// The payout lane checks a gas top-up's destination by the same keys: without them it refuses every top-up.
+	payouts := reflect.ValueOf(chain.withdrawalWorker).Elem().FieldByName("networks").MapIndex(reflect.ValueOf(blockchainID))
+	if payouts.FieldByName("DepositKeys").Pointer() != reflect.ValueOf(keys).Pointer() {
+		t.Fatal("the composed payout lane holds no deposit keys of its network")
 	}
 
 	worker, _, composed, err := chain.buildSweepLane(

@@ -102,3 +102,42 @@ func TestTheEVMClaimProbesEachCandidatesSendsByKeyOnLiveStatistics(t *testing.T)
 			"candidate", large-small, grown)
 	}
 }
+
+// The claim reads the addresses that are sending now once, not once per payout it passes over: with no statistics it
+// read the whole queue again for each payout the treasury cannot fund.
+func TestTheEVMClaimReadsTheHeldLanesOnceWithNoStatistics(t *testing.T) {
+	t.Parallel()
+	const small, large = 20, 2000
+	fixture := seedPreparationFixture(t)
+	template := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1000")
+	unfunded := treasuryReading{fixture.nativeAssetID: treasuryBalance{
+		blockchainID: fixture.blockchainID, atomic: big.NewInt(oneEther / 2), maximumFee: big.NewInt(feeCeilingWei),
+	}}
+	copiesOf(t, fixture.db, template, 200, "0.000001")
+	copiesOf(t, fixture.db, template, small-1, "")
+	reads := func(queued int) int64 {
+		testutil.MustExec(t, fixture.db, clearStatistics)
+		var read int64
+		_ = fixture.db.Transaction(func(tx *gorm.DB) error {
+			store, err := NewStore(tx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := testutil.RowsRead(t, tx, "withdrawals")
+			if _, err := store.claimFundable(context.Background(), "plan-probe", time.Minute,
+				[]uuid.UUID{fixture.blockchainID}, unfunded); !errors.Is(err, ErrNoWithdrawal) {
+				t.Fatalf("the claim behind %d payouts the treasury cannot fund = %v, want none", queued, err)
+			}
+			read = testutil.RowsRead(t, tx, "withdrawals") - before
+			return errors.New("rolled back")
+		})
+		t.Logf("the claim behind %d payouts read %d rows of withdrawals", queued, read)
+		return read
+	}
+	behindSmall := reads(small)
+	copiesOf(t, fixture.db, template, large-small, "")
+	if grown := reads(large) - behindSmall; grown >= (large-small)*large/2 {
+		t.Fatalf("%d more payouts read %d more rows: the claim reads the queue again for each payout", large-small, grown)
+	}
+}

@@ -89,7 +89,7 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 			scanner_lag
 		) VALUES (?, ?, 'live:tron:canonical:v1', 2, ?, ?, 1, 1, 1, ?, now(), now(), false, 0)`,
 		uuid.New(), f.network, block, kindsHash(1), kindsHash(1))
-	store, err := NewStore(db, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron"})
+	store, err := NewStore(db, Lane{Name: "kinds", Namespace: "tron", Protocol: "tron", GasTopUps: true})
 	if err != nil {
 		t.Fatal(err)
 	}
