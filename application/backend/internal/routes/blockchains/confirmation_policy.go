@@ -52,7 +52,8 @@ type SetConfirmationPolicyResponse struct {
 }
 
 // Versions are immutable: insert the next one and move the head in one transaction.
-// Existing transactions keep the version they captured; the new bar governs later detections.
+// A higher count also governs every transaction still confirming, and one that lands again (the writer's); a confirmed
+// one keeps the version it captured, and so does every one when the count is lowered.
 func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) error {
 	blockchainID, err := uuid.Parse(r.PathValue("network_id"))
 	if err != nil {
@@ -138,6 +139,9 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 			Where("blockchain_id = ?", blockchainID).
 			Updates(map[string]any{"policy_id": policyID, "policy_version": version}).Error; err != nil {
 			return apperr.E(apperr.Internal, "could not activate the new confirmation policy", err)
+		}
+		if err := ops.RaiseConfirmingCount(tx, policy); err != nil {
+			return apperr.E(apperr.Internal, "could not raise the count of the transactions still confirming", err)
 		}
 		if _, err := ops.RecordConsoleDoorAudit(tx, door, person, confirmationPolicyAction, "blockchain",
 			blockchainID.String(),

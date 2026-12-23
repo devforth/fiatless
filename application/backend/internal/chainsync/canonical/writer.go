@@ -1131,7 +1131,7 @@ func (w *Writer) ensureTransaction(
 		if err := reconcileTransactionFee(tx, &incumbent, incoming, now); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
-		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, reincluded, false, now); err != nil {
+		if err := w.reconcileTransactionInclusion(tx, batch, policy, &incumbent, incoming, reincluded, false, now); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
 		return incumbent, false, nil, nil
@@ -1140,7 +1140,7 @@ func (w *Writer) ensureTransaction(
 	if reincluded && incumbent.State == models.ChainTransactionStateReverted &&
 		optionalStringEqual(incumbent.SenderAddress, incoming.SenderAddress) &&
 		optionalStringEqual(incumbent.RecipientAddress, incoming.RecipientAddress) {
-		if err := w.reconcileTransactionInclusion(tx, batch, &incumbent, incoming, true, true, now); err != nil {
+		if err := w.reconcileTransactionInclusion(tx, batch, policy, &incumbent, incoming, true, true, now); err != nil {
 			return models.ChainTransaction{}, false, nil, err
 		}
 		return incumbent, false, nil, nil
@@ -1248,10 +1248,12 @@ func reinclusion(tx *gorm.DB, batch preparedBatch, incumbent *models.ChainTransa
 	return orphanedEvents > 0, nil
 }
 
-// replaceEnvelope takes the incoming fee and outcome: the re-inclusion's block charged them.
+// replaceEnvelope takes the incoming fee and outcome: the re-inclusion's block charged them. A re-inclusion waits for
+// the policy in force when that asks for more than the count it was detected under.
 func (w *Writer) reconcileTransactionInclusion(
 	tx *gorm.DB,
 	batch preparedBatch,
+	policy PolicySnapshot,
 	incumbent *models.ChainTransaction,
 	incoming *Transaction,
 	reincluded, replaceEnvelope bool,
@@ -1291,11 +1293,18 @@ func (w *Writer) reconcileTransactionInclusion(
 	if replaceEnvelope && incoming.Succeeded != nil {
 		updates["succeeded"] = *incoming.Succeeded
 	}
-	if incumbent.RequiredConfirmationCount == nil || *incumbent.RequiredConfirmationCount <= 0 ||
-		incoming.Block.Position > math.MaxInt64-*incumbent.RequiredConfirmationCount+1 {
+	if incumbent.RequiredConfirmationCount == nil || *incumbent.RequiredConfirmationCount <= 0 {
 		return fmt.Errorf("%w: invalid incumbent count confirmation snapshot", ErrInvalidBatch)
 	}
 	remaining := *incumbent.RequiredConfirmationCount
+	if policy.RequiredConfirmationCount != nil && *policy.RequiredConfirmationCount > remaining {
+		remaining = *policy.RequiredConfirmationCount
+		updates["effective_policy_id"], updates["effective_policy_version"] = policy.ID, policy.Version
+		updates["required_confirmation_count"] = remaining
+	}
+	if incoming.Block.Position > math.MaxInt64-remaining+1 {
+		return fmt.Errorf("%w: invalid incumbent count confirmation snapshot", ErrInvalidBatch)
+	}
 	updates["current_confirmation_count"] = int64(0)
 	updates["remaining_confirmation_count"] = remaining
 	updates["progress_percent"] = int16(0)

@@ -256,6 +256,7 @@ func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
+	testutil.NextVersionOfThePolicy(t, db, network.BlockchainID, 13)
 	reincluded := network.TransferBatch(t, "90", 1, from, to, "4000000000000000000")
 	reincluded.Transactions[0].Block = canonical.BlockReference{ID: &newBlockID, Position: 101, Hash: newBlockHash}
 	reincluded.Transactions[0].Events[0].ObservationKey = newBlockHash + ":" + reincluded.Transactions[0].Events[0].EventKey
@@ -274,6 +275,10 @@ func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
 		*transaction.InclusionBlockID != newBlockID || transaction.InclusionPosition == nil || *transaction.InclusionPosition != 101 ||
 		transaction.InclusionBlockHash == nil || *transaction.InclusionBlockHash != newBlockHash || transaction.RevertedAt != nil {
 		t.Fatalf("resurrected transaction = %#v", transaction)
+	}
+	if transaction.EffectivePolicyVersion != 1 || *transaction.RequiredConfirmationCount != 14 {
+		t.Fatalf("the re-inclusion took version %d's count %d, want its own 14 over a lowered 13",
+			transaction.EffectivePolicyVersion, *transaction.RequiredConfirmationCount)
 	}
 	if err := db.First(&event, "id = ?", event.ID).Error; err != nil {
 		t.Fatal(err)

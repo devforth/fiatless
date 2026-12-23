@@ -207,6 +207,17 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 	if err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("transaction policy rewrite error = %v, want immutable snapshot error", err)
 	}
+
+	// The count itself moves up alone: 19 to version 2's 20, never back to version 1's.
+	moveTo := func(version, required int64) error {
+		return db.Exec(`UPDATE chain_transactions SET effective_policy_version = ?, required_confirmation_count = ?,
+			remaining_confirmation_count = ?, required_position = inclusion_position + ? - 1 WHERE id = ?`,
+			version, required, required, required, tx.ID).Error
+	}
+	if err := moveTo(2, 20); err != nil {
+		t.Fatalf("raise a detected transaction's count: %v", err)
+	}
+	testutil.RequireRefusal(t, moveTo(1, 19), "55000", "immutable", "a transaction's count lowered")
 }
 
 func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testing.T) {

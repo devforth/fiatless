@@ -19,6 +19,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -69,6 +70,61 @@ func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.
 	}
 	if before.ReorgCases != 0 {
 		t.Fatalf("a reorg case was opened for a Bitcoin withdrawal: %+v", before)
+	}
+}
+
+// Once a person raised the count and the depth past the fork, the same reorg takes the settled payout back into a case:
+// its postings and its spent coin stay, and the network runs on, through a restart too.
+func TestARaisedDepthTakesASettledBitcoinPayoutBackIntoItsCase(t *testing.T) {
+	t.Parallel()
+	lane := seedSettledBitcoinLane(t)
+	db := lane.db
+	compose := func(depth uint64) *bitcoinruntime.Bundle {
+		t.Helper()
+		config := bitcoinLaneConfig("bitcoin-runtime-reorg")
+		config.MaxReorgDepth = depth
+		bundle, err := bitcoinruntime.New(db, lane.node, bitcoinruntime.Network{
+			BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		}, config)
+		if err != nil {
+			t.Fatalf("compose at depth %d: %v", depth, err)
+		}
+		if err := bundle.Provision(t.Context()); err != nil {
+			t.Fatalf("provision at depth %d: %v", depth, err)
+		}
+		return bundle
+	}
+	inclusion := readInclusion(t, db, lane.transactionID)
+	armTheBitcoinStreamAboveTheWithdrawal(t, db, lane.node, inclusion)
+	// The fork's common ancestor.
+	confirmationworker.MustExec(t, db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (gen_random_uuid(), ?, ?, ?, ?, now(), 'canonical')`, lane.blockchainID, inclusion.Position-1,
+		lane.node.hashAt(inclusion.Position-1), lane.node.hashAt(inclusion.Position-2))
+	bundle := compose(bitcoinLaneReorgDepth)
+	before := bitcoinLedgerSnapshot(t, db, lane.withdrawalID, lane.transactionID)
+	lane.node.fork(inclusion.Position, bitcoinLaneReorgDepth+2)
+	if err := runLiveTaskExpectingFailure(t, bundle.Tasks(), "canonical-bitcoin-live"); err == nil {
+		t.Fatal("a fork deeper than the depth did not halt")
+	}
+	assertBitcoinLaneHalted(t, db, lane.blockchainID)
+
+	testutil.NextVersionOfThePolicy(t, db, lane.blockchainID, 5)
+	bundle = compose(4)
+	if _, err := ops.ClearHalt(t.Context(), db, ops.ClearHaltRequest{NetworkID: lane.blockchainID,
+		ConsoleDoor: clearHaltDoor(t, db, lane.blockchainID, "the replaced blocks were counted")}); err != nil {
+		t.Fatalf("clear the halt: %v", err)
+	}
+	for range 2 {
+		if err := runLiveTaskExpectingFailure(t, bundle.Tasks(), "canonical-bitcoin-live"); err != nil {
+			t.Fatalf("the scanner at the raised depth: %v", err)
+		}
+		bundle = compose(4)
+	}
+	want := before
+	want.TransactionState, want.ReorgCases, want.FrozenAccounts = "reverted", 1, 1
+	if after := bitcoinLedgerSnapshot(t, db, lane.withdrawalID, lane.transactionID); after != want {
+		t.Fatalf("after the repair %+v, want %+v", after, want)
 	}
 }
 

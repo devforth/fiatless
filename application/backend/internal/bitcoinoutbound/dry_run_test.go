@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -328,6 +329,33 @@ func TestABitcoinCoinTheNodeStillCallsMissingSixBlocksAfterItFirstDidIsRefused(t
 				t.Fatalf("payout %s after %d dry run(s) and %d send(s), want %s", got, len(node.dryRuns),
 					len(node.sends), want)
 			}
+		})
+	}
+}
+
+// A head the node lied about starts no wait, which would end only when the scanner passed it: the next answer does.
+func TestAMissingAnswerUnderALyingHeadStartsNoWait(t *testing.T) {
+	t.Parallel()
+	for name, head := range map[string]int64{"far ahead": 1 << 40, "the largest": math.MaxInt64} {
+		t.Run(name, func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
+			f.scannerAt(t, 12)
+			mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET observed_position = ?`, head)
+			f.asRuntime(t, &dryRunNode{reason: "missing-inputs"}, &stubFees{rate: 10}, func(worker *Worker) {
+				f.cycles(t, worker, 1)
+				for _, at := range []struct {
+					next int64
+					want string
+				}{{13, dryRunLater}, {19, dryRunRefused}} {
+					f.scannerAt(t, at.next)
+					f.due(t)
+					f.cycles(t, worker, 1)
+					if got := f.outcome(t); got != at.want {
+						t.Fatalf("with the scanner at %d the payout is %s, want %s", at.next, got, at.want)
+					}
+				}
+			})
 		})
 	}
 }

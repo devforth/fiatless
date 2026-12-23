@@ -2210,9 +2210,11 @@ paths:
       summary: Set confirmation count
       description: |
         Sets how many confirmations the network needs, with an audit event, as
-        a new version of its confirmation policy. Transactions already seen
-        keep the version they captured. The count runs from 1 to 1,000; a
-        Bitcoin network needs more than its configured reorg depth.
+        a new version of its confirmation policy. A higher count also applies
+        to transactions still confirming; a confirmed one stays confirmed, and
+        a lower count applies only to later transactions. The count runs from
+        1 to 1,000; a Bitcoin network needs more than its configured reorg
+        depth.
 
         Refused with `409` when the network already needs that count.
       x-required-scopes: [admin:chains]

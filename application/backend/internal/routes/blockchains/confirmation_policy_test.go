@@ -108,6 +108,70 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 	}
 }
 
+// Raised, the count reaches every transaction still confirming on that network and nothing else: a confirmed payment
+// never goes back to pending. Lowered, it reaches none.
+func TestARaisedCountReachesTheTransactionsStillConfirming(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	tron := seedPolicyNetwork(t, db, "tron", "0x2b6653dc", string(models.TronTestnetNile), 19)
+	other := seedPolicyNetwork(t, db, "bip122", "00000008819873e925422c1f", string(models.BitcoinSignet), 19)
+	for _, network := range []uuid.UUID{tron, other} {
+		testutil.MustExec(t, db, `
+			INSERT INTO chain_transactions (id, blockchain_id, tx_hash, state, inclusion_position, inclusion_block_hash,
+				effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
+				remaining_confirmation_count, progress_percent, required_position, confirmation_calculated_at,
+				confirmed_at, reverted_at)
+			SELECT gen_random_uuid(), head.blockchain_id, row.state, row.state, row.inclusion, 'block-' || row.inclusion,
+			       head.policy_id, head.policy_version, 19, row.current, GREATEST(19 - row.current, 0),
+			       LEAST(100, row.current * 100 / 19), row.inclusion + 18, now(),
+			       CASE row.state WHEN 'confirmed' THEN now() END, CASE row.state WHEN 'reverted' THEN now() END
+			  FROM confirmation_policy_heads AS head,
+			       (VALUES ('detected', 100, 0), ('confirming', 90, 10), ('confirmed', 80, 20), ('reverted', NULL, 0))
+			           AS row(state, inclusion, current)
+			 WHERE head.blockchain_id = ?`, network)
+	}
+	rows := func(network uuid.UUID) string {
+		t.Helper()
+		var state string
+		if err := db.Raw(`SELECT string_agg(state || ' ' || current_confirmation_count || '/' || required_confirmation_count ||
+			' ' || remaining_confirmation_count || ' left ' || progress_percent || '% at ' || COALESCE(required_position::text, '-')
+			|| ' v' || effective_policy_version, ', ' ORDER BY tx_hash) FROM chain_transactions WHERE blockchain_id = ?`,
+			network).Scan(&state).Error; err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	handler := NewHandler(repositories.NewRepositories(testutil.RuntimeRoleDB(t, db)), nil, 0, config.ModeMainnet)
+	set := func(count int64) {
+		t.Helper()
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
+			strings.NewReader(testutil.ConsoleBoundBody(t, db, "admin_console.confirmation_policy.configure", "blockchain",
+				tron.String(), fmt.Sprintf(`{"required_confirmation_count":%d,"change_reason":"count test"}`, count))))
+		request.Header.Set("Content-Type", "application/json")
+		request.SetPathValue("network_id", tron.String())
+		if err := handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(t, request, "console")); err != nil {
+			t.Fatalf("set the count to %d: %v", count, err)
+		}
+	}
+	const at19 = "confirmed 20/19 0 left 100% at 98 v1, confirming 10/19 9 left 52% at 108 v1, " +
+		"detected 0/19 19 left 0% at 118 v1, reverted 0/19 19 left 0% at - v1"
+	if got := rows(tron); got != at19 {
+		t.Fatalf("premise: %s, want %s", got, at19)
+	}
+	set(30)
+	const at30 = "confirmed 20/19 0 left 100% at 98 v1, confirming 10/30 20 left 33% at 119 v2, " +
+		"detected 0/30 30 left 0% at 129 v2, reverted 0/19 19 left 0% at - v1"
+	if got := rows(tron); got != at30 {
+		t.Errorf("raised to 30: %s, want %s", got, at30)
+	}
+	set(25)
+	if got := rows(tron); got != at30 {
+		t.Errorf("lowered to 25: %s, want %s", got, at30)
+	}
+	if got := rows(other); got != at19 {
+		t.Errorf("the other network's: %s, want %s", got, at19)
+	}
+}
+
 // A CHECK holds activated_at at or after the server-defaulted created_at: a host behind the database is refused.
 func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	db := testutil.NewPostgresDB(t)

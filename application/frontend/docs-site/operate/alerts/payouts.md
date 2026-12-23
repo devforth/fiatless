@@ -61,7 +61,9 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    open another token account the treasury owns and pay into it, and the
    scanner credits that to the treasury. Move it into the associated account
    as [DepositsNotSwept](sweeps.md#depositsnotswept) item 9 does, with the treasury's keypair as
-   `--owner`; nothing is credited or debited.
+   `--owner`; nothing is credited or debited. The associated account frozen by the token's issuer reads as
+   holding nothing, so the token's payouts wait by the same name until it thaws: settle it with the issuer
+   ([DepositsNotSwept](sweeps.md#depositsnotswept), items 6 and 11).
 3. Are they exhausted rather than queued? A withdrawal that spent every attempt
    is closed by the chain-neutral exhaustion lane; if that lane is down,
    nothing owns those rows. A Tron payout whose worker died mid-send is signed
@@ -297,8 +299,8 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    withholds it (rippled before 2.4, an HTTP 403 from a proxy or from Bitcoin
    Core's `rpcwhitelist`), or one that will not take the request (on Bitcoin a
    parameter of the wrong value or type), leaves the payout to the checks above
-   and the send, unchecked: Solana and Bitcoin log a warning, and such a payout
-   clears no refusal. Allow the method on the node (add `testmempoolaccept` to
+   and the send, unchecked: the lane logs a warning, and such a payout clears no
+   refusal. Allow the method on the node (add `testmempoolaccept` to
    the RPC user's `rpcwhitelist`) to restore the check. A Bitcoin dry run
    unanswered within 20 seconds is no answer (item 5).
 10. Can the payout never be paid? One its lane set aside ([LaneItemSetAside](#laneitemsetaside)),

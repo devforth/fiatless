@@ -33,7 +33,9 @@ func (f *fixture) heldState(t *testing.T, withdrawalID uuid.UUID) string {
 		SELECT status || ' ' || COALESCE(failure_code, '-') || ' holds=' ||
 		       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id AND status = 'active') ||
 		       ' cases=' || COALESCE((
-		           SELECT string_agg(status || ':' || reason_code, ',' ORDER BY created_at)
+		           SELECT string_agg(status || ':' || reason_code ||
+		                             COALESCE(NULLIF(' asks:' || attention_reason_code, ' asks:' || reason_code), ''),
+		                             ',' ORDER BY created_at)
 		             FROM outbound_reconciliation_cases WHERE withdrawal_id = w.id), 'none')
 		  FROM withdrawals AS w WHERE id = ?`, withdrawalID)
 }

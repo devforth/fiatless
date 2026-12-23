@@ -48,7 +48,7 @@ type outboundCanonicalReorgReservation struct {
 	BlockchainID    uuid.UUID                           `gorm:"column:blockchain_id"`
 	ChainAssetID    uuid.UUID                           `gorm:"column:chain_asset_id"`
 	Purpose         models.WithdrawalReservationPurpose `gorm:"column:purpose"`
-	Status          models.WithdrawalReservationStatus  `gorm:"column:status"`
+	Charged         bool                                `gorm:"column:charged"`
 }
 
 // Runs inside the scanner's reorg transaction. Terminal rows stay immutable; only accounts and reversal evidence change.
@@ -277,7 +277,9 @@ func loadOutboundCanonicalReorgReservations(
 		       reservation.blockchain_id,
 		       reservation.chain_asset_id,
 		       reservation.purpose,
-		       reservation.status
+		       EXISTS (SELECT 1 FROM withdrawal_reservations charged
+		                WHERE charged.withdrawal_id = reservation.withdrawal_id
+		                  AND charged.purpose = reservation.purpose AND charged.status = 'consumed') AS charged
 		  FROM withdrawal_reservations reservation
 		 WHERE reservation.withdrawal_id = ?
 		   AND reservation.blockchain_id = ?
@@ -304,11 +306,12 @@ func loadOutboundCanonicalReorgReservations(
 	return rows, nil
 }
 
-// A fee hold is consumed by the posting that charged it; a free transaction released it instead.
+// A fee hold is consumed by the posting that charged it, the last version's whichever version landed; a free transaction
+// released it instead.
 func feeWasCharged(reservations []outboundCanonicalReorgReservation) bool {
 	for _, reservation := range reservations {
 		if reservation.Purpose == models.WithdrawalReservationPurposeNetworkFee {
-			return reservation.Status == models.WithdrawalReservationStatusConsumed
+			return reservation.Charged
 		}
 	}
 	return false

@@ -197,6 +197,29 @@ func TestAPassingXRPLDryRunLiftsOnlyARefusalRecordedBeforeIt(t *testing.T) {
 	}
 }
 
+// A dry run the node did not run checked nothing: the payout goes out as before, and the refusal stays.
+func TestAnXRPLDryRunTheNodeDidNotRunLiftsNoRefusal(t *testing.T) {
+	t.Parallel()
+	for _, answer := range []string{"error:unknownCmd", "error:notImpl"} {
+		t.Run(answer, func(t *testing.T) {
+			f := newFixture(t)
+			if err := treasurycustody.RecordTransferRefusal(context.Background(), f.db, f.blockchainID,
+				f.assetID); err != nil {
+				t.Fatal(err)
+			}
+			fake, node := startPagedRippled(t)
+			fake.simulateResult = answer
+			if err := f.runOnce(t, node); err != nil || fake.sent() != 1 {
+				t.Fatalf("%d submit(s), the cycle answered %v; want the payout sent unchecked", fake.sent(), err)
+			}
+			if refused := f.scalar(t, `SELECT EXISTS (SELECT 1 FROM treasury_transfer_refusals
+				 WHERE blockchain_id = ? AND chain_asset_id = ?)::text`, f.blockchainID, f.assetID); refused != "true" {
+				t.Fatal("a node without simulate lifted XRP's refusal")
+			}
+		})
+	}
+}
+
 // The node runs the payment the lane signs, less what a dry run must leave to the node.
 func TestTheNodeRunsThePaymentTheLaneSigns(t *testing.T) {
 	t.Parallel()

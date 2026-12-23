@@ -95,16 +95,9 @@ keeps the old environment file), or raise the count above the depth on the
 console's Confirmation Policies page (which refuses a Bitcoin count at or
 below the depth): the next composition attempt then composes Bitcoin. A
 depth lowered below the reorgs the network makes halts the scanner at the next
-deeper one ([Halted scanner](../incidents/halted-scanner.md)): prefer raising the count. A
-transaction keeps the count it was detected under, so Bitcoin is left out too
-while one detected under a count at or below the depth is unconfirmed,
-reverted (it can land again under that count), or confirmed within that many
-blocks of the node's head; that refusal names the count, and a depth below it
-composes. To raise both, raise the count first, and the depth only once those
-transactions are confirmed deeper than the new depth; a reverted one that never
-lands again keeps the depth below its count for good. A count of 1, which the
-door accepted before it compared counts with the depth, never refuses: no depth
-is below it.
+deeper one ([Halted scanner](../incidents/halted-scanner.md)): prefer raising the count.
+A raise reaches the transactions still confirming too, so the depth can follow
+it at once.
 
 The endpoint is unauthenticated, so every other check carries only facts the
 process composed itself — check names, counts, lane names — and never echoes a

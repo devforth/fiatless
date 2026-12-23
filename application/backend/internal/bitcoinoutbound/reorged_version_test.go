@@ -110,6 +110,33 @@ func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) 
 	}
 }
 
+// The settlement consumes the last version's holds, whichever version landed: a reorg takes either one back into a case.
+func TestAReorgTakesBackAPayoutSettledByEitherVersion(t *testing.T) {
+	t.Parallel()
+	for name, landed := range map[string]int{"the cheaper first": 0, "the dearer second": 1} {
+		t.Run(name, func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
+			first, second := f.twoVersions(t)
+			txID := []PreparedTransaction{first, second}[landed].TxID
+			f.observeSpend(t, txID, []string{nonPalindromicTxID + ":0"})
+			f.settleAsRuntime(t)
+			balance := func() string {
+				return f.scalar(t, `SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))::text
+					  FROM ledger_postings`)
+			}
+			if err := f.rewind(t, uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`,
+				txID))); err != nil {
+				t.Fatalf("reverting the settled version failed, which halts the chain: %v", err)
+			}
+			if got, want := f.reorgState(t)+" ledger="+balance(),
+				"confirmed tx="+txID+" cases=open:"+txID+" account=frozen ledger=1"; got != want {
+				t.Fatalf("after the rewind the payout is %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 // A reorg took the payout's block and another transaction took its coin: each door that ends the payout on that proof ends
 // its reorg case too, lifts the case's freeze and ends the items its lanes set aside.
 func TestEachSpentCoinsDoorEndsTheReorgAndSetAsideCasesOfItsPayout(t *testing.T) {

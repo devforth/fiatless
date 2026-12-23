@@ -279,16 +279,7 @@ func (w *Worker) checkPayment(ctx context.Context, execution Execution) (bool, e
 			"the issuer set NoRipple on both the treasury's and the destination's trust line, "+
 				"so the payment cannot pass through it"))
 	}
-	seen, clockErr := dbclock.Wall(db)
-	passed, err := w.simulate(ctx, execution)
-	if passed {
-		_, err := treasurycustody.LiftTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
-			execution.Lease.ChainAssetID, seen)
-		if err := cmp.Or(clockErr, err); err != nil {
-			applog.L().Warn("the XRPL asset's cleared refusal was not recorded; payouts continue", "error", err)
-		}
-	}
-	return passed, err
+	return w.simulate(ctx, execution)
 }
 
 func (w *Worker) observeIssued(ctx context.Context, execution Execution) ([]TrustLine, error) {
@@ -313,12 +304,22 @@ func (w *Worker) simulate(ctx context.Context, execution Execution) (bool, error
 	// The node fills the sequence, and no ledger bounds a dry run.
 	delete(payment, "Sequence")
 	delete(payment, "LastLedgerSequence")
+	seen, clockErr := dbclock.Wall(w.store.db.WithContext(ctx))
 	result, err := w.node.Simulate(ctx, payment)
 	switch {
 	case err != nil:
 		return false, errors.Join(fmt.Errorf("simulate the XRPL payment: %w", err),
 			w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
-	case result == "", result == "tesSUCCESS":
+	case result == "":
+		applog.L().Warn("the XRPL node will not run simulate; the payout is signed unchecked",
+			"withdrawal_id", execution.Lease.WithdrawalID, "network_id", execution.Lease.BlockchainID)
+		return true, nil
+	case result == "tesSUCCESS":
+		_, err := treasurycustody.LiftTransferRefusal(ctx, w.store.db, execution.Lease.BlockchainID,
+			execution.Lease.ChainAssetID, seen)
+		if err := cmp.Or(clockErr, err); err != nil {
+			applog.L().Warn("the XRPL asset's cleared refusal was not recorded; payouts continue", "error", err)
+		}
 		return true, nil
 	// Not now: a retry, a local refusal such as the fee under load, or a sequence the open ledger moved past.
 	case strings.HasPrefix(result, "ter"), strings.HasPrefix(result, "tel"), result == "tefPAST_SEQ":

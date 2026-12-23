@@ -206,6 +206,22 @@ func TestATronPayoutWhoseOutcomeChangedIsReorganisedAgainExactly(t *testing.T) {
 			if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != test.charged {
 				t.Fatalf("after the second re-inclusion the payout charges %s, want %s", charged, test.charged)
 			}
+			// The first outcome again: announced under the reorg's own key, dated when the payout took it.
+			dated, want := "", "none"
+			if test.third == test.succeeded {
+				want = "true"
+			}
+			if err := f.db.Raw(`
+				SELECT COALESCE(string_agg((event.occurred_at = withdrawal.updated_at)::text, ','), 'none')
+				  FROM withdrawals AS withdrawal
+				  JOIN outbox_events AS event ON event.aggregate_id = withdrawal.id::text
+				   AND event.deduplication_key LIKE '%:withdrawal.' || withdrawal.status || ':reorg:%'
+				 WHERE withdrawal.id = ?`, f.withdrawalID).Row().Scan(&dated); err != nil {
+				t.Fatal(err)
+			}
+			if dated != want {
+				t.Fatalf("the outcome announced again is dated when the payout took it: %s, want %s", dated, want)
+			}
 		})
 	}
 }

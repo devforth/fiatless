@@ -1,7 +1,9 @@
--- Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is its network's effective
---   policy version, and a confirming or confirmed one points at a canonical inclusion block of its network.
+-- Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is a version of its network's
+--   policy and moves only to a higher count; a confirming or confirmed one points at a canonical inclusion block of
+--   its network.
 -- Mechanism: re-check only, before the insert or update.
--- Without it: a transaction could confirm under another network's policy, or by a block that is not canonical.
+-- Without it: a transaction could confirm under another network's policy or a lowered count, or by a block that is not
+--   canonical.
 CREATE OR REPLACE FUNCTION public.validate_chain_transaction_snapshot() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -16,10 +18,10 @@ BEGIN
         NEW.id IS DISTINCT FROM OLD.id OR
         NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
         NEW.tx_hash IS DISTINCT FROM OLD.tx_hash OR
-        NEW.effective_policy_id IS DISTINCT FROM OLD.effective_policy_id OR
-        NEW.effective_policy_version IS DISTINCT FROM OLD.effective_policy_version OR
-        NEW.required_confirmation_count IS DISTINCT FROM OLD.required_confirmation_count OR
-        NEW.created_at IS DISTINCT FROM OLD.created_at
+        NEW.created_at IS DISTINCT FROM OLD.created_at OR
+        (NEW.effective_policy_id, NEW.effective_policy_version, NEW.required_confirmation_count) IS DISTINCT FROM
+            (OLD.effective_policy_id, OLD.effective_policy_version, OLD.required_confirmation_count)
+        AND NEW.required_confirmation_count <= OLD.required_confirmation_count
     ) THEN
         RAISE EXCEPTION 'chain transaction identity and confirmation policy snapshot are immutable'
             USING ERRCODE = '55000';
@@ -69,22 +71,24 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.validate_chain_transaction_snapshot() IS
-    'Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is its network''s '
-    'effective policy version, and a confirming or confirmed one points at a canonical inclusion block of its '
-    'network. Mechanism: re-check only, before the insert or update. Without it: a transaction could confirm under '
-    'another network''s policy, or by a block that is not canonical.';
+    'Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is a version of its '
+    'network''s policy and moves only to a higher count; a confirming or confirmed one points at a canonical '
+    'inclusion block of its network. Mechanism: re-check only, before the insert or update. Without it: a transaction '
+    'could confirm under another network''s policy or a lowered count, or by a block that is not canonical.';
 
 REVOKE ALL ON FUNCTION public.validate_chain_transaction_snapshot() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_chain_transaction_snapshot() TO fiatless_runtime;
 
--- Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is its network's effective
---   policy version, and a confirming or confirmed one points at a canonical inclusion block of its network.
+-- Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is a version of its network's
+--   policy and moves only to a higher count; a confirming or confirmed one points at a canonical inclusion block of
+--   its network.
 -- Mechanism: re-check only: BEFORE INSERT or UPDATE row trigger running validate_chain_transaction_snapshot.
--- Without it: a transaction could confirm under another network's policy, or by a block that is not canonical.
+-- Without it: a transaction could confirm under another network's policy or a lowered count, or by a block that is not
+--   canonical.
 CREATE OR REPLACE TRIGGER chain_transactions_snapshot_guard BEFORE INSERT OR UPDATE ON public.chain_transactions FOR EACH ROW EXECUTE FUNCTION public.validate_chain_transaction_snapshot();
 COMMENT ON TRIGGER chain_transactions_snapshot_guard ON public.chain_transactions IS
-    'Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is its network''s '
-    'effective policy version, and a confirming or confirmed one points at a canonical inclusion block of its '
-    'network. Mechanism: re-check only: BEFORE INSERT or UPDATE row trigger running '
-    'validate_chain_transaction_snapshot. Without it: a transaction could confirm under another network''s policy, '
-    'or by a block that is not canonical.';
+    'Rule: a chain transaction keeps its identity and confirmation policy snapshot, which is a version of its '
+    'network''s policy and moves only to a higher count; a confirming or confirmed one points at a canonical '
+    'inclusion block of its network. Mechanism: re-check only: BEFORE INSERT or UPDATE row trigger running '
+    'validate_chain_transaction_snapshot. Without it: a transaction could confirm under another network''s policy or '
+    'a lowered count, or by a block that is not canonical.';

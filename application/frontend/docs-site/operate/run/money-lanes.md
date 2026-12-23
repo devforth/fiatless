@@ -209,23 +209,28 @@ top-ups together, however many replicas run.
 
 ## Payouts that may have reached the network {#signed-payouts}
 
-A signed payout or sweep is recovered only from the exact bytes kept when it was signed; nothing rebuilds or re-signs
-it.
+A signed payout or sweep is recovered from the exact bytes kept when it was signed. It is signed again only where the
+new bytes cannot be paid beside the old ones.
 
 - **It lands.** When the scanner records its exact transaction, it settles as usual, even if its case already waits
   for an operator.
-- **The node lost it.** A payout the scanner has not seen after the retry delay is looked up on the node. If the node
-  lost it, its nonce is still free and its fee still covers the network's base fee, the same bytes are sent again,
+- **On EVM, the node lost it.** A payout the scanner has not seen after the retry delay is looked up on the node. If the
+  node lost it, its nonce is still free and its fee still covers the network's base fee, the same bytes are sent again,
   unchanged. No attempt is spent and nothing changes state.
-- **The fee spiked.** Bytes whose fee is below the base fee are not sent again until the base fee falls back within
-  their cap; the wait spends no attempt.
-- **Its nonce was taken.** Another transaction took the payout's nonce, so its own bytes can never land. That is our
-  key signing something Fiatless did not send: treat it as an incident. Once the chain has confirmed the taking, a
+- **On EVM, the fee spiked.** Bytes whose fee is below the base fee are not sent again until the base fee falls back
+  within their cap; the wait spends no attempt.
+- **On EVM, its nonce was taken.** Another transaction took the payout's nonce, so its own bytes can never land. That is
+  our key signing something Fiatless did not send: treat it as an incident. Once the chain has confirmed the taking, a
   person fails the payout from Cases, attesting that the other transaction is not this payout; the merchant gets
   `payout.failed` with `nonce_consumed_elsewhere` and its holds go back.
-- **The treasury's nonce runs ahead.** A treasury transaction Fiatless did not sign holds the network's payouts as
-  `treasury_nonce_drift`, unsigned and spending no attempt, until it is mined or dropped
+- **On EVM, the treasury's nonce runs ahead.** A treasury transaction Fiatless did not sign holds the network's payouts
+  as `treasury_nonce_drift`, unsigned and spending no attempt, until it is mined or dropped
   ([TreasuryNonceDrift](../alerts/payouts.md#treasurynoncedrift)).
+- **On Tron, Solana and XRPL, it expired.** Once its window has closed and the scanner has read every block that could
+  hold it, the payout is signed again, or fails once its attempts are spent.
+- **On Bitcoin, the node dropped it.** Nothing sends an accepted payout again: a person sends its bytes by hand
+  ([PayoutNotOnChain](../alerts/payouts.md#payoutnotonchain)). Every version spends the same coins, so at most one
+  confirms.
 
 A case moves no money: the holds stay, settlement never waits on it, and it closes itself when the exact bytes land.
 What each alert means and what to do is under [Payouts](../alerts/payouts.md) and [Sweeps](../alerts/sweeps.md).

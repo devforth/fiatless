@@ -109,20 +109,21 @@ SELECT position, block_hash FROM chain_blocks
 1. Raise the network's confirmation count above that number
    ([Changing a depth](../run/confirmation-depths.md#rotate-a-policy)): a
    network that replaces so many blocks takes back payments confirmed at fewer.
+   The payments still confirming wait for the new count too.
 2. Set the depth to at least that number and below the count, in
    `BITCOIN_CANONICAL_MAX_REORG_DEPTH` or `EVM_MAX_REORG_DEPTH`, and recreate
    the api:
    `docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`.
 3. Clear the halt. The scanner takes the replaced blocks back and reads the
-   ones that stand. A payout failed on a proof from the replaced blocks may
-   land after all: watch
-   [FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded).
+   ones that stand: a payment they carry confirms again at the new count, and
+   one they lost is taken back.
 
-A start leaves Bitcoin out while the depth reaches the count, or a count that a
-transaction still waiting was detected under
-([Before anything else](../alerts/index.md#before-anything-else)). A halted
-scanner confirms nothing, so that second refusal does not clear by itself: set
-the depth back, leave the halt and report it.
+A settled payout they lost keeps its status and opens a case
+([OutboundReorgCasesOpen](../alerts/payouts.md#outboundreorgcasesopen)); one
+failed on a proof from the replaced blocks may land after all
+([FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded)). Bitcoin needs
+step 1 first: a start leaves it out while the depth reaches the count
+([Before anything else](../alerts/index.md#before-anything-else)).
 
 Tron and Solana take no depth above their defaults (64 and 32), and XRPL has no
 setting. Point such a network at another node and clear. If that node agrees

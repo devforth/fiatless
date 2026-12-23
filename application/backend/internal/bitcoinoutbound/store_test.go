@@ -426,6 +426,43 @@ func TestAnUnknownSendAlsoRequeues(t *testing.T) {
 	}
 }
 
+// A worker whose claim lapsed and was taken again records nothing over the new claim, whatever its node answered.
+func TestABitcoinSendUnderAPassedFenceMovesNothing(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	prepared, err := f.store.PrepareSignedTransaction(context.Background(), f.claim(t).Lease, f.signer, f.request())
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	state := func() string {
+		t.Helper()
+		return f.scalar(t, `
+			SELECT withdrawal.status || '/' || withdrawal.attempt_count || '/' || COALESCE(withdrawal.lease_owner, '-')
+			    || '/' || (SELECT string_agg(status, ',') FROM outbound_broadcast_attempts)
+			  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?`, f.withdrawalID)
+	}
+	const claimed = "signing/1/worker-1/started"
+	send := func(prepared PreparedTransaction, outcome SendOutcome, answer error) error {
+		_, err := f.store.Broadcast(context.Background(), prepared, 0,
+			func(context.Context, []byte) (SendOutcome, string, error) { return outcome, prepared.TxID, answer })
+		return err
+	}
+	passed := prepared
+	passed.WithdrawalFencingToken--
+	for outcome, answer := range map[SendOutcome]error{
+		SendAccepted: nil, SendRejected: errors.New("bad-txns"), SendAmbiguous: errors.New("no answer"),
+	} {
+		if err := send(passed, outcome, answer); !errors.Is(err, ErrStateConflict) || state() != claimed {
+			t.Fatalf("a send %s under a passed fence = %v and the payout %s, want ErrStateConflict and %s",
+				outcome, err, state(), claimed)
+		}
+	}
+	if err := send(prepared, SendAccepted, nil); err != nil || state() != "broadcast/1/-/accepted" {
+		t.Fatalf("the claim's own send = %v and the payout %s, want it broadcast", err, state())
+	}
+}
+
 func TestACrashAfterSendingIsRecovered(t *testing.T) {
 	f := newOutboundFixture(t)
 	f.fund(t, nonPalindromicTxID, 0, 900_000)

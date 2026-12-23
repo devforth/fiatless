@@ -301,6 +301,9 @@ func (s *Store) coinsGone(ctx context.Context, reservationID uuid.UUID) (bool, e
 		  FROM chain_sync_checkpoints AS checkpoint
 		 WHERE checkpoint.blockchain_id = coin.blockchain_id AND checkpoint.stream = ?
 		   AND coin.reserved_by_reservation_id = ? AND coin.status = 'reserved'
+		   -- A head further off than a payout is claimed under may be the node's lie, which no scan would ever pass.
+		   AND public.scanner_lag_within_confirmations(checkpoint.blockchain_id,
+		       checkpoint.observed_position - checkpoint.next_position + 1)
 		   -- An answer twice the wait old is an earlier episode: the coin may have come back since.
 		   AND (coin.node_missing_since_position IS NULL
 		        OR checkpoint.next_position - coin.node_missing_since_position >= 2 * ?)`,

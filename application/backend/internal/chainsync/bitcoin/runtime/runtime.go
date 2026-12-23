@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -145,7 +144,9 @@ func ConfiguredMaxReorgDepth(ctx context.Context) (uint64, error) {
 }
 
 // A reorg as deep as the count takes back a confirmed coin, which may be spent by then; the stored policy governs,
-// and BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's.
+// and BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's. A raise reaches every transaction still confirming
+// and one that lands again; one confirmed under a lower count holds no depth back, since the reorg that reaches it halts
+// the scanner until this same depth is set.
 func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) error {
 	policy, err := canonical.LoadActivePolicy(db, blockchainID)
 	if err != nil {
@@ -167,27 +168,6 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 				"policy requires (BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's policy): lower the depth, "+
 				"or raise the count above it on the console's Confirmation Policies page",
 			config.MaxReorgDepth, stored)
-	}
-	// A transaction keeps the count it was detected under, and lands again under it once reverted. Depth is from the
-	// node's head, which a rewind does not lower. A count of 1 has no depth below it, so it never refuses.
-	var captured sql.NullInt64
-	if err := db.Raw(`
-		SELECT min(ct.required_confirmation_count)
-		  FROM chain_transactions AS ct
-		  JOIN chain_sync_checkpoints AS checkpoint
-		    ON checkpoint.blockchain_id = ct.blockchain_id AND checkpoint.stream = ?
-		 WHERE ct.blockchain_id = ? AND ct.required_confirmation_count BETWEEN 2 AND ?
-		   AND (ct.state IN ('detected', 'confirming', 'reverted')
-		     OR (ct.state = 'confirmed'
-		         AND ct.inclusion_position > GREATEST(checkpoint.next_position - 1, checkpoint.observed_position) - ?))`,
-		bitcoin.Stream, blockchainID, config.MaxReorgDepth, config.MaxReorgDepth).Row().Scan(&captured); err != nil {
-		return fmt.Errorf("read the counts the Bitcoin network's transactions were detected under: %w", err)
-	}
-	if captured.Valid {
-		return fmt.Errorf(
-			"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d reaches transactions detected under an earlier count of %d: "+
-				"lower the depth below %d until they are confirmed deeper than the depth you want",
-			config.MaxReorgDepth, captured.Int64, captured.Int64)
 	}
 	return nil
 }
