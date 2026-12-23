@@ -70,7 +70,7 @@ it controls instead (as the lane bursts' `tasks.BurstNow` does) and stays in the
 ESLint), `npm run typecheck`, `npm test` and `npm run bundle`. CI's `console-e2e` job runs its four end-to-end scripts
 (`npm run e2e:database`, `npm run e2e:assistant`) and fails on a skip; the console's
 [README](application/frontend/admin-app/README.md#end-to-end-scripts) says what each needs. `make docs` does the same
-for the docs site, and fails when a generated page is stale. `make contract` runs the release contract and proves each of its checks can fail.
+for the docs site. `make contract` runs the release contract and proves each of its checks can fail.
 
 ## Generated files
 
@@ -81,9 +81,12 @@ one is stale; regenerate it and commit the result.
 |---|---|
 | `application/backend/api/facts.json` | `go test ./internal/repositories -run '^TestDocsFactsMatchTheCode$' -update` |
 | `application/backend/api/operator.json` | `go test ./internal/ops -run '^TestOperatorReferenceMatchesTheCode$' -update` |
-| The docs site's `api/`, `webhooks/events/`, `operate/reference/{alerts,cli,http,settings}.md` and `openapi.yaml` | `npm run gen` in `application/frontend/docs-site`, after a change to `application/backend/api/*`, `application/deploy/alert-rules.yml` or `application/deploy/production/production.env.reference` |
 | `application/frontend/docs-site/operate/reference/metrics.md` | `go test ./internal/server -run '^TestTheMetricsPageListsEveryMetric$' -update` |
 | `application/backend/internal/proto/tron` | `make proto`, from the submodule `application/backend/proto/tron` |
+
+The docs site's `api/` and `webhooks/events/` pages, its `openapi.yaml` and
+`operate/reference/{alerts,cli,http,settings}.md` are written at build time by `npm run gen` and are not in git: a link
+to one opens on the site, not on GitHub.
 
 Every 2xx answer of every operation in `fiatless-v1.yaml` and `fiatless-operator.yaml`, and every event in
 `fiatless-v1-webhooks.yaml`, carries an example its schema takes, taken from a real answer with its random ids
@@ -98,15 +101,14 @@ as its migrate job, and the suite's template is built by it too. Like the api, i
 and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); the baseline's own check still says
 18, as it was applied. The directory has two layers.
 
-- **Versioned migrations** hold the tables, columns, indexes, constraints, grants and data:
-  `<version>_<name>.up.sql` and its `.down.sql`. Version 208 is the v1 baseline. An applied version never
-  changes, so a change is a new migration at the version `CHECKSUMS.txt` names, with both files' lines added
-  there and the NEXT line moved in the same commit; `TestMigrationChecksumsAreFrozen` and the release contract
-  fail otherwise. A down keeps the baseline's evidence guard, so a rollback refuses while the database holds
-  money evidence. A string column is `text`, with a `ck_<table>_<column>_length` CHECK where a person types it,
-  and a time is `timestamptz`; a CHECK is named `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`, so
-  a refusal says which rule it broke. `internal/guards` fails on a varchar, a naive or sized time, or a name
-  PostgreSQL chose.
+- **Versioned migrations** hold the tables, columns, indexes, constraints, grants and data, one file each,
+  `<version>_<name>.up.sql`. Version 208 is the baseline. An applied version never changes, so a change is a new
+  migration at the version `CHECKSUMS.txt` names, with its line added there and the NEXT line moved in the same
+  commit; `TestMigrationChecksumsAreFrozen` and the release contract fail otherwise. The schema only moves forward:
+  a migration has no down, and going back means restoring a backup. A string column is `text`, with a
+  `ck_<table>_<column>_length` CHECK where a person types it, and a time is `timestamptz`; a CHECK is named
+  `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`, so a refusal says which rule it broke.
+  `internal/guards` fails on a varchar, a naive or sized time, or a name PostgreSQL chose.
 - **Definitions** hold every function and view, one file each, named for the object in lower case:
   `definitions/functions/<name>.sql` (every overload of the name, then every trigger that runs it) and
   `definitions/views/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose file
@@ -138,12 +140,7 @@ must still serve it: a column lands in a migration before a definition reads it,
 changes drops its old signature in its own file, since `CREATE OR REPLACE` with new arguments makes a second
 function.
 
-`scripts/migrations/prove-reversible.sh application/backend/migrations` proves the versioned layer: a fresh up,
-a full down, an up again and a down and up of the last version, each compared by `pg_dump`. Given the previous
-release's directory (`git archive <tag> application/backend/migrations`) as a second argument and its `fiatless`
-binary as a third, it also rolls back to that release, applies its definitions with its binary, as a rollback runs
-its image's, and compares with a fresh install of it. Answer a question about the schema from `pg_catalog` on a
-database `fiatless migrate` built, never from the files.
+Answer a question about the schema from `pg_catalog` on a database `fiatless migrate` built, never from the files.
 
 ## Family rules in shared money code
 
@@ -193,7 +190,7 @@ These tests and scripts hold rules no single package can. Each fails with what t
 
 | Check | What it holds | When you change it |
 |---|---|---|
-| `internal/guards/checksums_test.go` | An applied migration never changes, and `CHECKSUMS.txt` names the next version | Add a migration's two lines and move NEXT, in the same commit |
+| `internal/guards/checksums_test.go` | An applied migration never changes, and `CHECKSUMS.txt` names the next version | Add a migration's line and move NEXT, in the same commit |
 | `internal/guards/family_literal_ratchet_test.go` | A family rule enters shared code only through a dispatch point | Pin a new literal with its dispatch point; lower a pin that fell |
 | `internal/guards/withdrawal_kinds_test.go` | Every statement on `withdrawals` decides its kind | Pin the statement and how it decides |
 | `internal/guards/refusal_pin_test.go`, `refusal_budget.txt` | A test of a refusal names what refused, not just that something did | Assert the constraint name or SQLSTATE; the budget file only shrinks |
@@ -206,7 +203,7 @@ These tests and scripts hold rules no single package can. Each fails with what t
 | `internal/guards/package_layout_test.go` | Each package's comment opens with its name; a route parses, calls one step and answers, with no new SQL and no key derivation; every tool names the module path `go.mod` declares | Write the package comment; move the query or the key into the `ops` or provisioning step; change the module path everywhere at once |
 | `internal/guards/race_manifest_test.go`, `ci_workflows_test.go` | Every concurrent package runs in a CI race step, and each test a race step's `-run` names is in a package the step runs; the advisory scans stay in `security.yml`; in `release.yml` only jobs of the `release` environment read Docker Hub's secrets, and the tag comes before the version on Docker Hub | Add the package to a race step in `ci.yml`; rename or move a raced test there too; keep the release's order and environment ([Releases](#releases)) |
 | `internal/guards/console_*_test.go`, `sweep_code_words_test.go` | The console's SQL plans as its role and names real columns; every sweep code has the console's words | Change the console's query or words with the schema |
-| `internal/guards/operator_docs_test.go`, `operator_docs_audience_test.go`, `release_notes_test.go` | The operator pages name real settings, commands and schema names, speak to operators, and the releases page names every migration; no tracked file names the old internal rollout | Fix the page, or add another program's name to its `external:` list; name the launch networks or the release |
+| `internal/guards/operator_docs_test.go`, `operator_docs_audience_test.go` | The operator pages name real settings, commands and schema names, and speak to operators; no tracked file names the old internal rollout | Fix the page, or add another program's name to its `external:` list; name the launch networks or the release |
 | `internal/guards/docs_links_test.go`, `private_references_test.go` | Every docs site link in the code, the console, the deploy files and the release config opens a page and its section, and none names a repository doc the site replaced; no file cites a review round, a reviewer, the test bench or a path on someone's machine | Fix the link or its anchor; keep the rule a comment states and drop the reference |
 | `internal/guards/gitignore_test.go` | Git ignores every file the docs have you fill with seeds: `.env`, the local stack's and each quick start's `--env-file` | Cover a new seed file in `.gitignore` |
 | The generated files above | The committed contracts and pages match the code | Regenerate and commit |
@@ -229,8 +226,8 @@ These tests and scripts hold rules no single package can. Each fails with what t
 - `.github/workflows/dependency-review.yml` runs on every pull request and fails only when the pull request itself
   adds a runtime dependency with a high or critical advisory.
 - `.github/workflows/budget.yml` runs the budget tests nightly, by hand and from a release.
-- `.github/workflows/release.yml` runs on every push to `main` and `rc` and by hand, and releases as
-  [Releases](#releases) says: every job of `ci.yml`, `security.yml` and `budget.yml`, then the image built for
+- `.github/workflows/release.yml` runs on every push to `main` and by hand, and releases as [Releases](#releases)
+  says: every job of `ci.yml`, `security.yml` and `budget.yml`, then the image built for
   linux/amd64 and linux/arm64, each started and scanned on a runner of its own platform, published on Docker Hub with
   each platform's SBOM and provenance and an attestation of the index. A push with nothing to release runs nothing
   else, and a run by hand builds and checks the same and publishes nothing. What an operator checks before real money
@@ -253,27 +250,30 @@ it back on gets the mails from then on.
 3. Write each commit message as one line in the Conventional Commits form, `type(scope): what changes`, in lower case
    with no period: `fix(payouts): a payout held for approval reserves nothing`. Types: feat, fix, perf, refactor, test,
    docs, build, ci, chore. The type decides the release ([Releases](#releases)): feat, fix and perf release, the others
-   do not. A dependency bump for a security advisory is a fix, `fix(deps): ...`, so it releases. After v1 a breaking
-   change is written `type!:`, as in `feat(api)!: a payout names its network by code`: a one-line commit carries no
-   `BREAKING CHANGE:` footer, so the `!` alone makes it a major version.
+   do not. A dependency bump for a security advisory is a fix, `fix(deps): ...`, so it releases. A breaking change is
+   written `type!:`, as in `feat(api)!: a payout names its network by code`, and releases like a feat.
 4. Open a pull request. Every job of `ci.yml` must pass before it merges.
 
 ## Releases
 
-A push to `main` releases when its commits since the last release hold a feat (a minor version), a fix or a perf (a
-patch version), or any `type!:` (a major version); docs, chore, test, refactor, build and ci commits release nothing.
-A push to `rc` releases a pre-release on the same rules, `1.0.0-rc.1` first. semantic-release decides it from
-`.releaserc.json`, at the versions `.github/release/package-lock.json` pins, and commits nothing back. For a release,
-`.github/workflows/release.yml` runs, in this order:
+Every version is a pre-release for now, `1.0.0-pre.N`: it may change anything. A push to `main` releases the next one
+when its commits since the last release hold a feat, a fix, a perf or any `type!:`; docs, chore, test, refactor, build
+and ci commits release nothing. A breaking change moves `pre.N` like any other. semantic-release decides it from
+`.releaserc.json`, at the versions `.github/release/package-lock.json` pins, and commits nothing back.
+
+The branch `stable` must exist on GitHub, since semantic-release needs one release branch. It gets no commits, and joins
+`release.yml`'s trigger only on the day a full release, `1.0.0`, is wanted.
+
+For a release, `.github/workflows/release.yml` runs, in this order:
 
 1. a dry run of semantic-release, which names the version, or ends the run green when nothing is to release;
 2. CI, Security and Budget on the commit;
 3. the image for each platform, built, started and scanned, and pushed to Docker Hub by digest: no version names it
    yet;
-4. semantic-release, which tags the commit `vMAJOR.MINOR.PATCH` and writes its GitHub release, and tags only the
-   version the run built;
-5. the image named by the version without its `v`, and by `latest` when it is the highest release that is no
-   pre-release, then attested.
+4. semantic-release, which tags the commit `v1.0.0-pre.N` and writes its GitHub release, and tags only the version the
+   run built;
+5. the image named by the version without its `v`, and by `latest` when it is the newest pre-release (the highest full
+   release, once there is one), then attested.
 
 A tag is never moved or deleted (a repository rule), and a version on Docker Hub is never moved, so a tag and its
 image always name the same commit and a later push cannot take a version that is published. A failed run is repaired
@@ -284,6 +284,6 @@ A tag left without its GitHub release gets a warning in the run; write that rele
 next run releases its commits.
 
 Publishing needs Docker Hub's namespace in the repository variable `DOCKERHUB_NAMESPACE`, and its user and token in
-the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` of the `release` environment, which admits `main` and `rc`
-alone; the jobs that read them never run semantic-release or its npm packages. A release due before they are set
-ends after its plan, green, with nothing built or tagged.
+the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` of the `release` environment, which admits `main` alone; the
+jobs that read them never run semantic-release or its npm packages. A release due before they are set ends after its
+plan, green, with nothing built or tagged.

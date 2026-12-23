@@ -13,7 +13,7 @@ has the detail behind each rule below; [ARCHITECTURE.md](ARCHITECTURE.md) maps t
 | `application/frontend/admin-app` | The operators' console (AdminForth: Node and Vue) |
 | `application/frontend/docs-site` | The docs site (VitePress); `operate/` is the operators' part |
 | `application/deploy` | The Dockerfile of the one image, the compose files, the alert rules |
-| `scripts`, `.github/ci` | The shared test server, the migration proof, the release contract, CI's helpers |
+| `scripts`, `.github/ci` | The shared test server, the release contract, CI's helpers |
 
 ## Money rules
 
@@ -39,17 +39,14 @@ has the detail behind each rule below; [ARCHITECTURE.md](ARCHITECTURE.md) maps t
 
 ## The schema
 
-- An applied migration never changes. A change is a new migration at the version `CHECKSUMS.txt` names, with both
-  files' lines added there and the NEXT line moved in the same commit, and its down proven by
-  `scripts/migrations/prove-reversible.sh`.
+- An applied migration never changes. A change is a new migration, one `.up.sql` at the version `CHECKSUMS.txt` names,
+  with its line added there and the NEXT line moved in the same commit. There is no down: to go back, restore a backup.
 - Functions, views and triggers live in `migrations/definitions/`, one file per function with its triggers, each
   headed by its rule, mechanism and what breaks without it.
 - Answer a schema question from `pg_catalog` on a database `fiatless migrate` built, not from the files.
 
 ## What moves with the code
 
-- A change to `application/backend/api/*`, the alert rules or `production.env.reference`: run `npm run gen` in the docs
-  site and commit the pages it writes.
 - A change to a setting, a CLI command, a metric or a fact the docs cite: regenerate its file as CONTRIBUTING.md's
   "Generated files" says.
 - A new or changed webhook event: its example in the catalog, and a test that emits it (docscoverage).

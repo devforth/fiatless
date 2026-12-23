@@ -45,7 +45,7 @@ export const DOWNLOADS = {
 }
 export const downloadOf = Object.fromEntries(Object.entries(DOWNLOADS).map(([name, path]) => [path, `operate/downloads/${name}`]))
 
-// A link from a site page to a repository file, relative, so it resolves on GitHub too.
+// A link from a generated page to a repository file, relative: markdown.mjs turns it into the file's download.
 export const repoLink = (page, path) => posix.relative(posix.dirname(posix.join(SITE_DIR, page)), path)
 
 // A missing file fails the build: the site is made from the code's contracts or not at all.
@@ -230,7 +230,7 @@ function success(doc, op) {
   }
 }
 
-// Relative and to the .md file, as the hand-written pages link: the site resolves it, and so does GitHub.
+// Relative and to the .md file, as the hand-written pages link.
 const apiLink = (page, op) => `${page.slug}.md#${anchorOf(op.operationId)}`
 
 // A schema that a GET on `/{id}` returns is documented there and linked from everywhere else.
@@ -567,7 +567,7 @@ export function render(inputs) {
   const { spec, catalog } = inputs
   const pages = apiPages(spec)
   const ctx = { base: spec.servers?.[0]?.url ?? '', resources: resources(spec, pages) }
-  // Committed like the pages, so the index's link to it resolves on GitHub as on the site.
+  // Written beside the pages, so the index's link to it is no dead link.
   const files = { 'api/index.md': indexPage(pages, ctx), 'openapi.yaml': mergedSpec(spec, catalog) }
   for (const page of pages) {
     files[`api/${page.slug}.md`] = [frontmatter(page.tag), `# ${page.tag}`, '', ...page.ops.map((op) => operation(spec, op, ctx))].join('\n')

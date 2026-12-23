@@ -2,8 +2,24 @@ node_modules/
 /.vitepress/dist/
 /.vitepress/cache/
 /.vitepress/.temp/
-# Written by .vitepress/gen.mjs and only included by pages. The pages it writes (api/, webhooks/events/,
-# operate/reference/) and openapi.yaml are committed, so GitHub serves what the site does; generated.test.mjs keeps
-# them current.
+# Written by .vitepress/gen.mjs at build time, never committed. The pages are named one by one, as database.md and
+# metrics.md beside them are tracked: a new generated page gets its line here.
 /.generated/
+/openapi.yaml
+/api/balances.md
+/api/catalog.md
+/api/index.md
+/api/keys.md
+/api/payouts.md
+/api/transactions.md
+/api/wallets.md
+/api/webhooks.md
+/operate/reference/alerts.md
+/operate/reference/cli.md
+/operate/reference/http.md
+/operate/reference/settings.md
+/webhooks/events/endpoint.md
+/webhooks/events/payout.md
+/webhooks/events/transaction.md
+/webhooks/events/wallet.md
 __pycache__/

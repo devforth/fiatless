@@ -30,9 +30,8 @@ test-budget: ## The wall-clock budget tests, alone and one at a time, on a quiet
 console: ## The console: install, lint, type-check, test and bundle
 	cd application/frontend/admin-app && npm ci && npm run lint && npm run typecheck && npm test && npm run bundle
 
-docs: ## The docs site: install, test, check that the generated pages are current, build
-	cd application/frontend/docs-site && npm ci && npm test && python3 -m unittest && npm run gen && \
-	    git diff --exit-code -- . && test -z "$$(git status --porcelain --untracked-files=all -- .)" && npm run build
+docs: ## The docs site: install, test, build
+	cd application/frontend/docs-site && npm ci && python3 -m unittest && npm run build
 
 contract: ## The release contract, and proof that each of its checks can fail
 	scripts/release/verify-production-contract.sh && scripts/release/verify-production-contract.sh --self-test

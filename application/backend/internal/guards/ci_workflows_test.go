@@ -266,8 +266,8 @@ func textOf(t *testing.T, value any) string {
 	return string(text)
 }
 
-// Docker Hub's secrets live in the release environment, which admits main and rc alone. A job that reads one declares
-// it, and none runs semantic-release, whose npm packages could read every secret their job holds.
+// Docker Hub's secrets live in the release environment, which admits main alone. A job that reads one declares it, and
+// none runs semantic-release, whose npm packages could read every secret their job holds.
 func TestReleaseJobsReadDockerHubSecretsOnlyInTheReleaseEnvironment(t *testing.T) {
 	jobs, rest := releaseWorkflow(t)
 	if strings.Contains(textOf(t, rest), "secrets.DOCKERHUB_") {

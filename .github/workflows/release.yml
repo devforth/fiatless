@@ -1,14 +1,16 @@
 name: Release
 
-# A push to main or rc releases when its commits since the last release hold a feat, fix or perf (.releaserc.json);
-# rc's versions are pre-releases, 1.0.0-rc.1 first. A dry run of semantic-release decides it first: a push with nothing
-# to release, or one made before the repository variable DOCKERHUB_NAMESPACE and the release environment's secrets
+# A push to main releases the next pre-release, 1.0.0-pre.1 first, when its commits since the last release hold a feat,
+# fix, perf or breaking change (.releaserc.json). A dry run of semantic-release decides it first: a push with nothing to
+# release, or one made before the repository variable DOCKERHUB_NAMESPACE and the release environment's secrets
 # DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are set, runs nothing else and stays green. A release passes CI, Security and
 # Budget on its commit; the image is built for linux/amd64 and linux/arm64, each started and scanned on a runner of its
-# own platform and pushed by digest with its SBOM and provenance; semantic-release tags the commit vMAJOR.MINOR.PATCH and
-# writes its GitHub release; then the image is published under the version and, for the highest release that is no
-# pre-release, latest, and the published index is attested (gh attestation verify). Run by hand, it builds and checks
-# the same and publishes nothing.
+# own platform and pushed by digest with its SBOM and provenance; semantic-release tags the commit v1.0.0-pre.N and
+# writes its GitHub release; then the image is published under the version and, for the newest release, latest, and the
+# published index is attested (gh attestation verify). Run by hand, it builds and checks the same and publishes nothing.
+#
+# The branch stable only gives semantic-release the release branch it requires, and gets no commits. It is not in the
+# trigger below: a push there would release a full 1.0.0.
 #
 # A run that fails is repaired by re-running it, its failed jobs or all of them: a tag is made once and never moved, a
 # tag with no image on Docker Hub yet is built and published again, and a version on Docker Hub is never moved, so a
@@ -16,7 +18,7 @@ name: Release
 # run releases its commits.
 on:
   push:
-    branches: [main, rc]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -302,8 +304,10 @@ jobs:
               exit 0 ;;
             *) echo "::error::$RELEASE_TAG names $tagged, not this run's commit $GITHUB_SHA"; exit 1 ;;
           esac
-          # latest names the highest release, so a re-run of an older one leaves it.
+          # latest names the highest full release, or the newest pre-release until there is one; a re-run of an older
+          # release leaves it.
           highest=$(git tag --list 'v*' | awk '!/-/' | sort -V | tail -n 1)
+          [[ -n $highest ]] || highest=$(git tag --list 'v*-pre.*' | sort -V | tail -n 1)
           [[ $highest != "$RELEASE_TAG" ]] || echo "latest=true" >> "$GITHUB_OUTPUT"
           gh release view "$RELEASE_TAG" --json tagName > /dev/null ||
             echo "::warning::$RELEASE_TAG has no GitHub release: write it by hand (gh release create $RELEASE_TAG --verify-tag)"
@@ -341,7 +345,7 @@ jobs:
         run: docker login docker.io --username "$USERNAME" --password-stdin <<<"$TOKEN"
 
       # One image for both platforms under the version without its v; a version Docker Hub already holds is never
-      # moved, so a re-run keeps what an earlier attempt published. latest follows the highest release.
+      # moved, so a re-run keeps what an earlier attempt published. The tag job decided whether latest follows.
       - name: Tag both platforms as one image
         id: index
         run: |

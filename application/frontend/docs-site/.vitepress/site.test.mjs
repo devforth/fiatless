@@ -131,7 +131,7 @@ test('operator facts join the merchant facts, and a name in both files fails', a
   assert.throws(() => allFacts(both), /^Error: facts\.json and operator\.json both define webhook_timeout_s$/)
 })
 
-test('the generated pages link the contract files relatively, so GitHub resolves them as the site does', () => {
+test('the generated pages link the contract files relatively, as the site turns such a link into a download', () => {
   const files = render(inputs())
   assert.match(files['operate/reference/alerts.md'], /\[alert-rules\.yml\]\(\.\.\/\.\.\/\.\.\/\.\.\/deploy\/alert-rules\.yml\)/)
   assert.match(files['operate/reference/settings.md'],
@@ -143,7 +143,6 @@ test('the generated pages link the contract files relatively, so GitHub resolves
 
 test('every alert group needs its page, and a summary shows its labels by name', () => {
   const page = render(inputs())['operate/reference/alerts.md']
-  // Relative, to the page's .md: the site and GitHub both resolve it.
   assert.match(page, /\[FiatlessTargetDown\]\(\.\.\/alerts\/readiness\.md#fiatlesstargetdown\)/)
   assert.match(page, /the replica `<instance>`\./)
   assert.match(page, /`<value>` is always one/)

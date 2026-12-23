@@ -1,5 +1,5 @@
 {
-  "branches": ["main", { "name": "rc", "prerelease": true }],
+  "branches": ["stable", { "name": "main", "prerelease": "pre" }],
   "tagFormat": "v${version}",
   "preset": "conventionalcommits",
   "plugins": [
