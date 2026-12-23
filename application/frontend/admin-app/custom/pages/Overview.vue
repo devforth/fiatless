@@ -339,7 +339,7 @@ const loaded = ref(false);
 const now = ref(Date.now());
 const openNetwork = ref<string | null>(null);
 const tab = ref("all");
-// The payout approval's quiet line, for whoever may change it: what holds every payout, or the unreviewed defaults.
+// The payout approval's quiet line, for whoever may change it: what holds payouts, or the unreviewed defaults.
 const approvalLine = ref("");
 
 async function readApproval() {

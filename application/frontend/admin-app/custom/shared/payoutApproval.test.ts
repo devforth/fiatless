@@ -112,7 +112,7 @@ test("a decision names a payout and carries a reason; refusals read as what to d
   assert.match(payoutDecisionRefusal(409, { error: { code: "recovery_open", message: "m" } }), /recovery is open/);
 });
 
-test("Home's quiet line names what holds every payout first, then unreviewed defaults, else nothing", () => {
+test("Home's quiet line names what holds payouts first, then unreviewed defaults, else nothing", () => {
   assert.equal(limitsText(shipped), "10,000 USD an hour, 25,000 USD in 24 hours, 5,000 USD to one address in 24 hours");
   assert.equal(
     approvalHomeLine(shipped),
@@ -121,7 +121,7 @@ test("Home's quiet line names what holds every payout first, then unreviewed def
   assert.equal(approvalHomeLine({ ...shipped, defaults: false }), "");
   assert.equal(
     approvalHomeLine({ ...shipped, defaults: false, rates_enabled: false }),
-    "Every payout waits for approval: prices are off.",
+    "Prices are off: payouts wait for approval, except USDT and USDC.",
   );
   assert.equal(approvalHomeLine({ ...shipped, mode: "off", rates_enabled: false, defaults: false }), "");
   assert.equal(approvalHomeLine(null), "");

@@ -10,6 +10,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/devforth/fiatless/application/backend/internal/assets"
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
@@ -17,6 +19,49 @@ import (
 // A coin's fresh USD price on the create's transaction, nil without one; the composition root passes
 // rates.FreshUSDPrices, as this package may not import rates.
 type USDPrice func(ctx context.Context, tx *gorm.DB, coinCode string) (*decimal.Decimal, error)
+
+type networkToken struct {
+	network uuid.UUID
+	key     assets.AssetKey
+}
+
+// The tokens the limits count as 1 USD: the real USDT and USDC, by network and contract, never by coin code, as an
+// operator may list any contract as usdt. An EVM network added by settings is not on the list: its tokens use the
+// market price or wait for a person until a line is added.
+var oneUSDTokens = func() map[networkToken]bool {
+	spl := func(mint string) (assets.CanonicalAsset, error) {
+		return assets.NewSolanaFungible(string(assets.SolanaOriginalTokenProgram), mint)
+	}
+	tokens := map[networkToken]bool{}
+	for _, token := range []struct {
+		network  string
+		asset    func(contract string) (assets.CanonicalAsset, error)
+		contract string
+	}{
+		{chainids.TronMainnetBlockchainID, assets.NewTronTRC20, "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"},            // USDT
+		{chainids.TronNileBlockchainID, assets.NewTronTRC20, "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"},               // USDT
+		{chainids.EthereumMainnetBlockchainID, assets.NewEVMERC20, "0xdac17f958d2ee523a2206206994597c13d831ec7"}, // USDT
+		{chainids.EthereumMainnetBlockchainID, assets.NewEVMERC20, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"}, // USDC
+		{chainids.EthereumSepoliaBlockchainID, assets.NewEVMERC20, "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238"}, // USDC
+		{chainids.BSCMainnetBlockchainID, assets.NewEVMERC20, "0x55d398326f99059ff775485246999027b3197955"},      // Binance-Peg USDT
+		{chainids.BSCMainnetBlockchainID, assets.NewEVMERC20, "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d"},      // Binance-Peg USDC
+		{chainids.SolanaMainnetBlockchainID, spl, "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"},                // USDT
+		{chainids.SolanaMainnetBlockchainID, spl, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"},                // USDC
+		{chainids.SolanaDevnetBlockchainID, spl, "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"},                 // USDC
+	} {
+		asset, err := token.asset(token.contract)
+		if err != nil {
+			panic(fmt.Sprintf("the token %s that counts as 1 USD: %v", token.contract, err))
+		}
+		tokens[networkToken{uuid.MustParse(token.network), asset.Key()}] = true
+	}
+	return tokens
+}()
+
+func oneUSD(context.Context, *gorm.DB, string) (*decimal.Decimal, error) {
+	one := decimal.NewFromInt(1)
+	return &one, nil
+}
 
 // One lock for the whole install, held to the create's commit: two payouts under Auto never pass a limit together.
 const PayoutApprovalLock = `SELECT pg_advisory_xact_lock(hashtextextended('fiatless:payout-approval', 0))`
@@ -54,13 +99,17 @@ type payoutApproval struct {
 
 // How the install starts a payout: queued, or held as needs_approval with the first limit it passes. Nothing refuses it.
 func decidePayoutApproval(
-	ctx context.Context, tx *gorm.DB, price USDPrice, coinCode string, network uuid.UUID, destination string,
+	ctx context.Context, tx *gorm.DB, price USDPrice, coinCode string, token networkToken, destination string,
 	tag *int64, amount ledger.ExactAmount,
 ) (payoutApproval, error) {
 	var settings models.PayoutApprovalSettings
 	// Shared to the commit: the approval guard reads the same settings at the insert.
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Take(&settings).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("read the payout approval settings: %w", err)
+	}
+	countsAsOneUSD := oneUSDTokens[token]
+	if countsAsOneUSD {
+		price = oneUSD
 	}
 	rate, usd, err := payoutUSDValue(ctx, tx, price, coinCode, amount)
 	if err != nil {
@@ -79,22 +128,24 @@ func decidePayoutApproval(
 	case usd == nil:
 		return hold("no fresh USD rate for " + coinCode)
 	}
-	// A price source decides what the limits count, so a new one, or a price far below its recent ones, waits for a
-	// person.
-	var guard struct {
-		SourcesChanged bool             `gorm:"column:sources_changed"`
-		HighestRate    *decimal.Decimal `gorm:"column:highest_rate"`
-	}
-	if err := tx.Raw(payoutPriceGuardSQL, map[string]any{"code": coinCode}).Scan(&guard).Error; err != nil {
-		return payoutApproval{}, fmt.Errorf("read the recent prices of %s: %w", coinCode, err)
-	}
-	switch {
-	case guard.SourcesChanged:
-		return hold("the price sources of " + coinCode + " changed in the last 24 hours")
-	case guard.HighestRate != nil && rate.Mul(decimal.NewFromInt(100)).LessThan(
-		guard.HighestRate.Mul(decimal.NewFromInt(100-priceDropBound))):
-		return hold(fmt.Sprintf("the %s USD rate %s is more than %d%% below %s, its highest in 24 hours", coinCode,
-			rate.String(), priceDropBound, guard.HighestRate.Round(8).String()))
+	if !countsAsOneUSD {
+		// A price source decides what the limits count, so a new one, or a price far below its recent ones, waits for a
+		// person.
+		var guard struct {
+			SourcesChanged bool             `gorm:"column:sources_changed"`
+			HighestRate    *decimal.Decimal `gorm:"column:highest_rate"`
+		}
+		if err := tx.Raw(payoutPriceGuardSQL, map[string]any{"code": coinCode}).Scan(&guard).Error; err != nil {
+			return payoutApproval{}, fmt.Errorf("read the recent prices of %s: %w", coinCode, err)
+		}
+		switch {
+		case guard.SourcesChanged:
+			return hold("the price sources of " + coinCode + " changed in the last 24 hours")
+		case guard.HighestRate != nil && rate.Mul(decimal.NewFromInt(100)).LessThan(
+			guard.HighestRate.Mul(decimal.NewFromInt(100-priceDropBound))):
+			return hold(fmt.Sprintf("the %s USD rate %s is more than %d%% below %s, its highest in 24 hours", coinCode,
+				rate.String(), priceDropBound, guard.HighestRate.Round(8).String()))
+		}
 	}
 	if err := tx.Exec(PayoutApprovalLock).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("serialize the payout limits: %w", err)
@@ -108,7 +159,7 @@ func decidePayoutApproval(
 		NewDestinationsUSD decimal.Decimal `gorm:"column:new_destinations_24h_usd"`
 		DestinationKnown   bool            `gorm:"column:destination_known"`
 	}
-	if err := tx.Raw(payoutLimitWindowSQL, map[string]any{"network": network, "destination": destination, "tag": tag}).
+	if err := tx.Raw(payoutLimitWindowSQL, map[string]any{"network": token.network, "destination": destination, "tag": tag}).
 		Scan(&held).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("read what the payout limits hold: %w", err)
 	}

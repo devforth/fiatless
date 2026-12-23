@@ -3,16 +3,20 @@ package repositories_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
@@ -273,6 +277,164 @@ func TestAPriceFarBelowItsRecentPayoutsWaits(t *testing.T) {
 	priceAsset(t, f.DB, f.asset, "2249.99")
 	f.pay(t, "1", approvalDestination).want(t, "more than 25% below", "needs_approval",
 		"the "+code+" USD rate 2249.99 is more than 25% below 3000, its highest in 24 hours")
+}
+
+// The catalog's networks under their own ids, with each asset's payouts on, priced by price.
+func seedListedTokens(
+	t *testing.T, price repositories.USDPrice, tokens map[string]catalogAsset,
+) (approvalFixture, map[string]uuid.UUID) {
+	t.Helper()
+	db := seededCatalog(t)
+	ids := seedCatalogAssets(t, db, tokens)
+	testutil.MustExec(t, db, `UPDATE chain_assets SET withdraw_enabled = true`)
+	networks := map[uuid.UUID]bool{}
+	for _, token := range tokens {
+		networks[token.network] = true
+	}
+	store := repositoriestest.NewExternalStore(t, db, slices.Collect(maps.Keys(networks))...).PriceWith(price)
+	return approvalFixture{DB: db, store: store}, ids
+}
+
+func evmToken(network, coin, contract string) catalogAsset {
+	return catalogAsset{uuid.MustParse(network), coin, "evm:erc20:" + contract, models.AssetStandardEVMERC20,
+		`{"contract_address":"` + contract + `"}`}
+}
+
+func tronToken(network, coin, contract string) catalogAsset {
+	return catalogAsset{uuid.MustParse(network), coin, "tron:trc20:" + contract, models.AssetStandardTronTRC20,
+		`{"contract_address":"` + contract + `"}`}
+}
+
+func solanaToken(network, coin, mint string) catalogAsset {
+	const program = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+	return catalogAsset{uuid.MustParse(network), coin, "solana:" + program + ":" + mint, models.AssetStandardSolanaSPL,
+		`{"token_program_id":"` + program + `","mint":"` + mint + `"}`}
+}
+
+const (
+	approvalTronDestination   = "TSKvjhQNDANJveNSCZKTrUPDYKQEN8WYR4"
+	approvalSolanaDestination = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+)
+
+func approvalDestinationOn(token catalogAsset) string {
+	switch token.standard {
+	case models.AssetStandardTronTRC20:
+		return approvalTronDestination
+	case models.AssetStandardSolanaSPL:
+		return approvalSolanaDestination
+	}
+	return approvalDestination
+}
+
+// Under Auto with no price source, a payout of the real USDT or USDC goes at its amount in USD, to the cent, and the
+// limits hold it as any other. Another contract listed as usdt or usdc waits for a price, and so does a real contract's
+// address on a network it is not on.
+func TestTheRealUSDTAndUSDCCountAsOneUSDByContract(t *testing.T) {
+	t.Parallel()
+	const (
+		tronUSDT   = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+		ethUSDT    = "0xdac17f958d2ee523a2206206994597c13d831ec7"
+		ethUSDC    = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+		solanaUSDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	)
+	counted := map[string]catalogAsset{
+		"tron usdt":     tronToken(chainids.TronMainnetBlockchainID, "usdt", tronUSDT),
+		"nile usdt":     tronToken(chainids.TronNileBlockchainID, "usdt", "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"),
+		"ethereum usdt": evmToken(chainids.EthereumMainnetBlockchainID, "usdt", ethUSDT),
+		"ethereum usdc": evmToken(chainids.EthereumMainnetBlockchainID, "usdc", ethUSDC),
+		"sepolia usdc":  evmToken(chainids.EthereumSepoliaBlockchainID, "usdc", "0x1c7d4b196cb0c7b01d743fbc6116a902379c7238"),
+		"bsc usdt":      evmToken(chainids.BSCMainnetBlockchainID, "usdt", "0x55d398326f99059ff775485246999027b3197955"),
+		"bsc usdc":      evmToken(chainids.BSCMainnetBlockchainID, "usdc", "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d"),
+		"solana usdt":   solanaToken(chainids.SolanaMainnetBlockchainID, "usdt", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"),
+		"solana usdc":   solanaToken(chainids.SolanaMainnetBlockchainID, "usdc", solanaUSDC),
+		"devnet usdc":   solanaToken(chainids.SolanaDevnetBlockchainID, "usdc", "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"),
+	}
+	other := map[string]catalogAsset{
+		"another contract listed as usdt on tron": tronToken(chainids.TronMainnetBlockchainID, "usdt", "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"),
+		"another contract listed as usdc on ethereum": evmToken(chainids.EthereumMainnetBlockchainID, "usdc",
+			"0x00000000000000000000000000000000000000c1"),
+		"tron's usdt contract on nile":        tronToken(chainids.TronNileBlockchainID, "usdt", tronUSDT),
+		"ethereum's usdt contract on bsc":     evmToken(chainids.BSCMainnetBlockchainID, "usdt", ethUSDT),
+		"ethereum's usdc contract on sepolia": evmToken(chainids.EthereumSepoliaBlockchainID, "usdc", ethUSDC),
+		"solana's usdc mint on devnet":        solanaToken(chainids.SolanaDevnetBlockchainID, "usdc", solanaUSDC),
+	}
+	tokens := maps.Clone(counted)
+	maps.Copy(tokens, other)
+	var asked []string
+	f, ids := seedListedTokens(t, func(_ context.Context, _ *gorm.DB, code string) (*decimal.Decimal, error) {
+		asked = append(asked, code)
+		return nil, nil
+	}, tokens)
+	const wide = "1000000"
+	setPayoutApproval(t, f.DB, "auto", wide, wide, wide, 1000, 1000)
+	for name, token := range counted {
+		f.asset = ids[name]
+		paid := f.pay(t, "12.345", approvalDestinationOn(token))
+		paid.want(t, name, "queued", "")
+		if paid.USDValue == nil || *paid.USDValue != "12.35" {
+			t.Fatalf("%s: a payout of 12.345 counts %v USD, want 12.35", name, paid.USDValue)
+		}
+	}
+	if len(asked) != 0 {
+		t.Fatalf("the price of %v was asked for a token that counts as 1 USD", asked)
+	}
+	for name, token := range other {
+		f.asset = ids[name]
+		held := f.pay(t, "1", approvalDestinationOn(token))
+		held.want(t, name, "needs_approval", "no fresh USD rate for "+token.coin)
+		if held.USDValue != nil {
+			t.Fatalf("%s counts %s USD with no price", name, *held.USDValue)
+		}
+	}
+
+	f.asset = ids["nile usdt"]
+	// The Tron mainnet and Nile payouts above went to this destination: 24.70 USD.
+	setPayoutApproval(t, f.DB, "auto", "5024.70", wide, wide, 1000, 1000)
+	f.pay(t, "5000.01", approvalTronDestination).want(t, "a cent over the limit", "needs_approval",
+		"over the 5,024.70 USD limit for one destination (5,024.71 USD to it in 24 hours)")
+	f.pay(t, "5000", approvalTronDestination).want(t, "the limit itself", "queued", "")
+	setPayoutApproval(t, f.DB, "manual", wide, wide, wide, 1000, 1000)
+	f.pay(t, "1", approvalTronDestination).want(t, "the real USDT under Manual", "needs_approval",
+		"every payout needs an operator's approval")
+}
+
+// A coin's price down 30% and its price sources changed hold its payouts, but not those of the real USDT, whose value
+// no price source decides.
+func TestAPriceChangeHoldsNoPayoutOfTheRealUSDT(t *testing.T) {
+	t.Parallel()
+	f, ids := seedListedTokens(t, rates.FreshUSDPrices(rates.DefaultPolicy()), map[string]catalogAsset{
+		"usdt": tronToken(chainids.TronNileBlockchainID, "usdt", "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf"),
+		"trx": {uuid.MustParse(chainids.TronNileBlockchainID), "trx", "native", models.AssetStandardNative,
+			`{"kind":"native"}`},
+	})
+	setPayoutApproval(t, f.DB, "auto", "5000", "10000", "25000", 60, 500)
+	pay := func(coin, price string) approvalOutcome {
+		t.Helper()
+		f.asset = ids[coin]
+		priceAsset(t, f.DB, f.asset, price)
+		return f.pay(t, "10", approvalTronDestination)
+	}
+	for coin := range ids {
+		pay(coin, "1").want(t, coin+" at 1 USD", "queued", "")
+	}
+	pay("trx", "0.7").want(t, "trx 30% down", "needs_approval",
+		"the trx USD rate 0.7 is more than 25% below 1, its highest in 24 hours")
+	pay("usdt", "0.7").want(t, "the real USDT 30% down", "queued", "")
+
+	for coin := range ids {
+		sources, reason := map[string]string{"gemini": coin + "nusd"}, "the venue renamed its pair"
+		id := chainids.DeriveCoinID(coin)
+		if _, err := ops.SetCoinRateSources(context.Background(), f.DB, ops.SetCoinRateSourcesRequest{
+			CoinID: id, RateSources: sources, Operator: "operator:console", Reason: reason,
+			ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, f.DB, "admin_console.coins.price_sources", "coin", id.String(),
+				map[string]any{"rate_sources": sources, "reason": reason}),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pay("trx", "1").want(t, "trx with new price sources", "needs_approval",
+		"the price sources of trx changed in the last 24 hours")
+	pay("usdt", "1").want(t, "the real USDT with new price sources", "queued", "")
 }
 
 // Sweeps and gas top-ups share the table, and none of them counts toward a payout limit.

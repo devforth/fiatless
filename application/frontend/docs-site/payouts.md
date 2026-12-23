@@ -73,7 +73,7 @@ A waiting payout cannot be cancelled, so a second payout sent as a retry can pay
 
 ## When a payout waits for approval
 
-The install's operator may hold payouts for a person's approval ([Payout approval](./operate/run/money-lanes.md#payout-approval) for operators). With the shipped setting, a payout that would take the install past one of its USD limits, or whose asset has no fresh USD price, is held; the operator can also hold every payout, or none. So is one of a coin whose price sources changed in the last 24 hours, or whose price is more than 25% below the highest its payouts had in that time. Nothing is refused for it.
+The install's operator may hold payouts for a person's approval ([Payout approval](./operate/run/money-lanes.md#payout-approval) for operators). With the shipped setting, a payout that would take the install past one of its USD limits is held; the operator can also hold every payout, or none. USDT and USDC count as 1 USD. Another coin's payout is also held when the coin has no fresh USD price, when its price sources changed in the last 24 hours, or when its price is more than 25% below the highest its payouts had in that time. Nothing is refused for it.
 
 A held payout answers `202` with `status: "needs_approval"`, and `approval_reason` says which limit held it, such as `over the 25,000 USD limit for 24 hours (25,400 USD in the last 24 hours)`. `payout.needs_approval` tells you the same. Nothing is reserved or sent while it waits. The operator then:
 

@@ -211,7 +211,8 @@ type Withdrawal struct {
 	CreatedAt          time.Time
 	UpdatedAt          time.Time
 
-	// Set at its create only: why the approval held it, and its USD value at a fresh rate.
+	// Set at its create only: why the approval held it, and its USD value: 1 USD each for USDT and USDC, others
+	// at a fresh rate.
 	ApprovalReason *string
 	USDValue       *decimal.Decimal `gorm:"column:usd_value;type:numeric"`
 }

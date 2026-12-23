@@ -16,7 +16,7 @@ import (
 // The operator's payout approval: the install's mode and limits, and approving or rejecting a payout that waits.
 type PayoutApprovalHandler struct {
 	db *gorm.DB
-	// RATES_ENABLED: without the collector no USD rate is fresh, so Auto holds every payout.
+	// RATES_ENABLED: without the collector no USD rate is fresh, so Auto holds every payout but USDT's and USDC's.
 	ratesEnabled bool
 }
 

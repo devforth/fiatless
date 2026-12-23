@@ -13,7 +13,7 @@ export const APPROVAL_MODES: readonly { value: ApprovalMode; label: string; hint
   {
     value: "auto",
     label: "Auto within limits",
-    hint: "A payout over a limit, to a new address past its budget, or one whose coin's USD price is missing, newly sourced or 25% below its recent payouts, waits for approval.",
+    hint: "A payout over a limit, or to a new address past its budget, waits for approval. USDT and USDC count as 1 USD. Another coin's payout also waits when its USD price is missing, newly sourced or 25% below its recent payouts.",
   },
   { value: "manual", label: "All manual", hint: "Every payout waits for approval." },
   { value: "off", label: "Off", hint: "Every payout goes out at once; the limits only feed the alerts." },
@@ -167,11 +167,11 @@ export function modeLabel(mode: unknown): string {
   return APPROVAL_MODES.find((option) => option.value === mode)?.label ?? String(mode ?? "");
 }
 
-/** Home's quiet line, before its Review link: what holds every payout, or the shipped limits nobody has reviewed. */
+/** Home's quiet line, before its Review link: what holds payouts, or the shipped limits nobody has reviewed. */
 export function approvalHomeLine(settings: ApprovalSettings | null): string {
   if (!settings) return "";
   if (settings.mode === "auto" && !settings.rates_enabled) {
-    return "Every payout waits for approval: prices are off.";
+    return "Prices are off: payouts wait for approval, except USDT and USDC.";
   }
   if (!settings.defaults) return "";
   return `Payout limits: defaults (${modeLabel(settings.mode)}; ${limitsText(settings)}).`;

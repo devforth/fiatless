@@ -112,7 +112,7 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 	return []metricsSample{{
 		name: "fiatless_payouts_without_approval_usd_24h", kind: "gauge", value: sent.AutoUSD24h,
 		help: "USD of the payouts created in the last 24 hours that the approval never held, at the rates they were " +
-			"created with; a payout with no fresh rate counts nothing.",
+			"created with, USDT and USDC at 1 USD; another coin's payout with no fresh rate counts nothing.",
 	}, {
 		name: "fiatless_payouts_without_approval_last_hour", kind: "gauge", value: sent.AutoLastHour,
 		help: "Payouts created in the last hour that the approval never held.",

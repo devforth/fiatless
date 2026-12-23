@@ -5,7 +5,8 @@ title: "Rates"
 # Rates
 
 Where USD prices come from, and what a stale price changes. Under the shipped
-[payout approval](../run/money-lanes.md#payout-approval), a payout of a coin with no fresh price waits for a person.
+[payout approval](../run/money-lanes.md#payout-approval), USDT and USDC count as 1 USD; a payout of another coin with no
+fresh price waits for a person.
 
 A price is a market reference, never a quote: it values balances in the console, sizes the approval limits, and is
 kept beside each confirmed payment as its USD value then. It changes no balance, deposit or payout.
@@ -17,7 +18,7 @@ counted apart as without a price ([Rare cases](#late-usd-rate)).
 ## Turn it on {#turn-it-on}
 
 Collection is off until you set `RATES_ENABLED=true`; with it off no price is fresh, so under the shipped approval mode
-every payout waits for a person, and Home says so.
+every payout but those of USDT and USDC waits for a person, and Home says so.
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -26,7 +27,8 @@ every payout waits for a person, and Home says so.
 | `RATES_MAX_DEVIATION_BPS` | 200 | How far sources may disagree and still make a price, from 1 to 1000 basis points; 200 is 2%. |
 
 Turning it off keeps what was collected; those prices go stale on their own. A provider outage never holds deposits or
-sweeps; under the shipped approval mode, a payout of a coin it leaves without a fresh price waits for a person.
+sweeps; under the shipped approval mode, a payout of a coin it leaves without a fresh price waits for a person, unless
+it is USDT or USDC.
 
 ## The five providers {#providers}
 
@@ -98,17 +100,20 @@ Price sources, select **Edit price sources**, change the markets, give a reason 
 - Only the price sources change. The coin's code, name, symbol and its networks stay as they are.
 
 Map only a direct USD market: the collector never takes a USDT pair for USD, and never assumes a stablecoin is worth one
-dollar. The change is recorded in the audit log with your name, the reason, and the mappings before and after. Saving
-asks for a code from your authenticator app. Under the shipped approval mode the coin's payouts then wait for approval
-for 24 hours, and SecurityControlChanged pages. It needs the `custom:coins.price_sources` permission, which only
-security_admin holds until a role is granted it; so does creating a coin with price sources. The API route,
-`POST /api/v1/coins/{id}/rate-sources` (`admin:chains`), takes a change only with the console's audit row of it, so a
-key alone cannot change a price source.
+dollar. Only the payout limits count [USDT and USDC](../run/money-lanes.md#one-usd-tokens) as 1 USD.
+
+The change is recorded in the audit log with your name, the reason, and the mappings before and after. Saving asks for a
+code from your authenticator app. Under the shipped approval mode the coin's payouts then wait for approval for 24
+hours, unless it is USDT or USDC, and SecurityControlChanged pages. It needs the `custom:coins.price_sources`
+permission, which only security_admin holds until a role is granted it; so does creating a coin with price sources. The
+API route, `POST /api/v1/coins/{id}/rate-sources` (`admin:chains`), takes a change only with the console's audit row of
+it, so a key alone cannot change a price source.
 
 ## On a test network {#testnet}
 
 The prices are mainnet market prices, whatever the network: a test coin has no USD value. The console labels them so,
-and a coin with no price sources, such as a test token, always waits for approval under the shipped mode.
+and a coin with no price sources, such as a test token, always waits for approval under the shipped mode, unless it is a
+[test USDT or USDC the limits count as 1 USD](../run/money-lanes.md#one-usd-tokens).
 
 ## Rare cases {#rare-cases}
 

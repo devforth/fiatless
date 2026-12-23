@@ -1206,8 +1206,8 @@ The payouts of the last 24 hours that left without approval passed 85% of the
 install's daily USD limit. Nothing is held yet: under **Auto within limits** the
 payout that would pass the limit waits for approval, and the alert warns before
 that happens. A merchant's payouts alone count, at the USD rate each was created
-with; a sweep or a gas top-up never counts, and a payout with no fresh rate
-already waited for approval.
+with, USDT and USDC at 1 USD; a sweep or a gas top-up never counts, and another
+coin's payout with no fresh rate already waited for approval.
 
 ```sql
 SELECT date_trunc('hour', created_at) AS hour, count(*), sum(usd_value)

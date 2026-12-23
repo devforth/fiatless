@@ -10,7 +10,8 @@
       </template>
     </dl>
     <p v-else class="text-sm text-consoleTextDim">
-      No price sources. With no USD price, every payout of this coin waits for approval under Auto within limits.
+      No price sources. With no USD price, payouts of this coin wait for approval under Auto within limits. USDT and
+      USDC do not: they count as 1 USD.
     </p>
     <p v-if="notice" role="status" class="s-good m-0">{{ notice }}</p>
     <button v-if="mayEdit && !editing" type="button" class="s-btn" @click="open">Edit price sources</button>

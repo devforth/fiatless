@@ -33,12 +33,12 @@ Whether a payout waits for a person before its lane may send it. Set it on the c
 
 | Mode | What waits |
 |---|---|
-| Auto within limits | A payout that would pass a limit below, whose asset has no fresh USD price, or whose coin's price sources changed in the last 24 hours or price is more than 25% below the highest its payouts had in that time. The shipped mode. |
+| Auto within limits | A payout that would pass a limit below. For a coin other than USDT and USDC, also one with no fresh USD price, one whose price sources changed in the last 24 hours, and one whose price is more than 25% below the highest its payouts had in that time. The shipped mode. |
 | All manual | Every payout. |
 | Off | Nothing. |
 
-The limits are in USD, at the price the install's rate collector reads when the payout is created, and count only the
-payouts that went out without approval. Sweeps and gas top-ups never count.
+The limits are in USD and count only the payouts that went out without approval. USDT and USDC count as 1 USD
+([Rare cases](#one-usd-tokens)). Other coins need a fresh price, or the payout waits. Sweeps and gas top-ups never count.
 
 | Limit | Shipped |
 |---|---|
@@ -66,16 +66,16 @@ place. A gas top-up waits for no approval, so the treasury signs one only to a c
 A held payout shows **To approve** on the Payouts page and in the Payouts badge, and its page says which limit held it.
 **Approve** sends it like any other payout; **Reject** fails it with `rejected_by_operator`. Nothing is reserved or sent
 while it waits, and the merchant hears `payout.needs_approval`, then `payout.queued` or `payout.failed`. Both doors need
-the `custom:withdrawals.approve` permission and the page needs `custom:payout_limits.configure`; only security_admin
-holds them until a role is granted them. Each approval and save asks for a code from your authenticator app, and for
+the `custom:withdrawals.approve` permission, which security_admin and approver hold. The page needs
+`custom:payout_limits.configure`, which only security_admin holds. Each approval and save asks for a code from your authenticator app, and for
 an approval the code's dialog names the amount, the asset and the address
 ([A code for each change](access.md#a-code-for-each-change)); a rejection asks none, since it sends nothing. Every
 change is in the audit log with the person and the reason. While a restored database's recovery is open, no payout is
 approved or rejected.
 
 USD prices come from the rate collector (`RATES_ENABLED`, see [Rates](../connect/rates.md)). With it off no price is
-fresh, so under Auto every payout waits for approval; Home says so. A coin with no price sources, such as a test token,
-always waits under Auto.
+fresh, so under Auto only USDT and USDC payouts go out without a person; Home says so. Another coin with no price
+sources, such as a test token, always waits under Auto.
 
 The alerts below the limits are under [Payouts](../alerts/payouts.md#payoutsnearthedailylimit): the last 24 hours'
 payouts past 85% of the daily limit, more than 40 payouts in an hour, more than 200 destinations in a day, approvals
@@ -236,3 +236,20 @@ new bytes cannot be paid beside the old ones.
 
 A case moves no money: the holds stay, settlement never waits on it, and it closes itself when the exact bytes land.
 What each alert means and what to do is under [Payouts](../alerts/payouts.md) and [Sweeps](../alerts/sweeps.md).
+
+## Rare cases {#rare-cases}
+
+### Which USDT and USDC count as 1 USD {#one-usd-tokens}
+
+The payout limits know them by contract, never by the coin's name:
+
+| Network | Counted as 1 USD |
+|---|---|
+| Ethereum, BSC, Solana | USDT and USDC (on BSC, the Binance-Peg tokens) |
+| Tron | USDT |
+| Sepolia, Solana devnet | Circle's test USDC |
+| Nile | The test USDT `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` |
+
+Any other contract listed as USDT or USDC needs a fresh price, or its payouts wait. So do USDT and USDC on a network you
+added from the console. If one of them loses its peg, the limits still count it as 1 USD: choose **All manual** until it
+is back.

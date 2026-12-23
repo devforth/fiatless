@@ -10,7 +10,7 @@ import (
 const WithdrawalStatusNeedsApproval WithdrawalStatus = "needs_approval"
 
 // How the install starts a payout: Off queues every one, Auto holds one over a limit (a new address's among them) or
-// with no fresh USD rate, Manual holds every one.
+// with no fresh USD rate (USDT and USDC count as 1 USD), Manual holds every one.
 type PayoutApprovalMode string
 
 const (

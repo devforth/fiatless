@@ -974,11 +974,12 @@ paths:
         The install's operator may hold payouts for approval: in `auto`, the
         default, a payout over one of the install's USD limits, to an address
         the install has not paid before once the last 24 hours' payouts to
-        such addresses pass the operator's budget for them, of an asset with
-        no fresh USD rate, or of a coin whose price sources changed in the
-        last 24 hours or whose rate is more than 25% below the highest its
-        payouts had in that time, answers `202` with `status` `needs_approval`
-        and the reason in `approval_reason`; in `manual` every payout does.
+        such addresses pass the operator's budget for them, or of a coin with
+        no fresh USD rate, whose price sources changed in the last 24 hours or
+        whose rate is more than 25% below the highest its payouts had in that
+        time, answers `202` with `status` `needs_approval` and the reason in
+        `approval_reason`; in `manual` every payout does. USDT and USDC count
+        as 1 USD and need no rate.
         Nothing is refused for it and nothing is sent until the operator
         approves it, which queues it (`payout.queued`), or rejects it, which
         fails it with `rejected_by_operator` (`payout.failed`).

@@ -18,7 +18,8 @@
       >
         <h2 id="approval-title" class="m-0 text-base font-semibold">When a payout waits for a person</h2>
         <p v-if="settings.mode === 'auto' && !settings.rates_enabled" class="s-warn m-0">
-          USD prices are off on this install (RATES_ENABLED), so under Auto every payout waits for approval.
+          USD prices are off on this install (RATES_ENABLED), so under Auto payouts wait for approval. USDT and USDC do
+          not: they count as 1 USD.
         </p>
         <p class="s-muted m-0">
           {{ settings.defaults ? "The shipped mode and limits: nobody has saved them yet." : changed }}

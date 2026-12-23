@@ -214,7 +214,7 @@ const IN_FLIGHT = new Set(["needs_approval", "queued", "signing", "broadcast", "
 
 // A payout the install's approval held (needs_approval): its reason names the limit it would pass.
 const APPROVAL_WHY =
-  "The install holds a payout over its limits, or of an asset with no fresh USD price, until an " +
+  "The install holds a payout over its limits, or one that needs a fresh USD price and has none, until an " +
   "operator approves it. Nothing is reserved or sent until then; a rejection fails it and tells the merchant.";
 
 // The merchant API's effective_status (repositories/external_api.go GetWithdrawal): an open reorg case overrides the column.

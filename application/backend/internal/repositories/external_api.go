@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/devforth/fiatless/application/backend/internal/assets"
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
@@ -1855,7 +1856,7 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 		// Last before the insert: under Auto it holds the install's lock to the commit.
-		approval, err := decidePayoutApproval(ctx, tx, s.usdPrice, asset.AssetCode, asset.NetworkID,
+		approval, err := decidePayoutApproval(ctx, tx, s.usdPrice, asset.AssetCode, networkToken{asset.NetworkID, asset.AssetKey},
 			params.DestinationAddress, params.DestinationTag, params.Amount)
 		if err != nil {
 			return err
@@ -2059,6 +2060,7 @@ type withdrawalAsset struct {
 	NetworkID       uuid.UUID
 	ChainCode       string
 	AssetCode       string
+	AssetKey        assets.AssetKey
 	Network         models.BlockchainNetwork
 	Standard        models.AssetStandard
 	AmountModel     ledger.AmountModel
@@ -2070,7 +2072,7 @@ func loadWithdrawalAsset(tx *gorm.DB, assetID uuid.UUID, enabledNetworkIDs []uui
 	var asset withdrawalAsset
 	result := tx.Table("chain_assets AS asset").
 		Select(`asset.blockchain_id AS network_id, chain.code AS chain_code, coin.code AS asset_code,
-			blockchain.network, asset.standard, asset.amount_model, asset.decimals, asset.withdraw_enabled`).
+			asset.asset_key, blockchain.network, asset.standard, asset.amount_model, asset.decimals, asset.withdraw_enabled`).
 		Joins("JOIN blockchains AS blockchain ON blockchain.id = asset.blockchain_id").
 		Joins("JOIN chains AS chain ON chain.id = blockchain.chain_id").
 		Joins("JOIN coins AS coin ON coin.id = asset.coin_id").

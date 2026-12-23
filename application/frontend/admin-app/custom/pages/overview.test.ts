@@ -125,12 +125,12 @@ test("Home's approval line follows what needs a person, and only once Home has r
       },
     });
     const html = () => page.html();
-    assert.doesNotMatch(html(), /Every payout waits for approval/, "the line showed before Home read what waits");
+    assert.doesNotMatch(html(), /Prices are off/, "the line showed before Home read what waits");
 
     release();
     await settle();
     assert.match(html(), /Could not read payouts\./);
-    const line = html().indexOf("Every payout waits for approval: prices are off.");
+    const line = html().indexOf("Prices are off: payouts wait for approval, except USDT and USDC.");
     assert.ok(line > 0, "no approval line once Home has read");
     assert.ok(line > html().indexOf('id="home-attention"'), "the approval line comes before what needs a person");
   } finally {

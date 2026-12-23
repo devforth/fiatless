@@ -251,9 +251,9 @@ release gates; and who approved going live, when.
 Fiatless leaves these to you. Decide each before real money arrives.
 
 - **Payout approval and limits.** By default a payout past any of the install's limits waits for a person to approve
-  it, and so does every payout of an asset with no fresh price. Set the mode and the limits on **Payout approval**
-  ([Payout approval](../run/money-lanes.md#payout-approval)). Keep in each treasury only what you are prepared to see
-  paid out.
+  it. USDT and USDC count as 1 USD; a payout of another coin with no fresh price waits too. Set the mode and the
+  limits on **Payout approval** ([Payout approval](../run/money-lanes.md#payout-approval)). Keep in each treasury only
+  what you are prepared to see paid out.
 - **A rate limit.** The API limits no request rate of its own. Decide the limits per key and per address and enforce
   them in front of it, at the TLS terminator or a proxy.
 - **Dust at addresses that did not ask for it.** Every arrival of a listed asset at an address that did not request it
