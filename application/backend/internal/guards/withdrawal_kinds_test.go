@@ -77,7 +77,7 @@ var (
 		"internal/evmoutbound/prepare.go":                       3,
 		"internal/evmoutbound/reconciliation.go":                2,
 		"internal/evmoutbound/reconciliation_observed.go":       1,
-		"internal/evmoutbound/reconciliation_rebroadcast.go":    2,
+		"internal/evmoutbound/reconciliation_rebroadcast.go":    1,
 		"internal/evmoutbound/recovery.go":                      1,
 		"internal/evmoutbound/settlement.go":                    3,
 		"internal/evmoutbound/unsigned_recovery.go":             2,

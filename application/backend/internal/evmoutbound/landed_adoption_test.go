@@ -271,8 +271,10 @@ func TestALandedEVMWithdrawalIsAdoptedWithoutAskingTheNode(t *testing.T) {
 	}
 	state := loadAdoptedPayout(t, fixture)
 	if state.CaseStatus != "resolved" || state.Withdrawal != "broadcast" ||
-		state.Allocation != "broadcast" || state.ActiveHolds != 2 || state.AuditActor != nil {
-		t.Fatalf("the landed payout is %+v, want broadcast with its case resolved unaudited", state)
+		state.Allocation != "broadcast" || state.ActiveHolds != 2 || state.AuditActor != nil ||
+		state.Resolution == nil || *state.Resolution != observedReconciliationResolutionCode ||
+		state.ResolutionActor == nil || *state.ResolutionActor != "evm-recovery-worker" {
+		t.Fatalf("the landed payout is %+v, want broadcast with its case resolved by the lane as observed, unaudited", state)
 	}
 	if len(node.lookups) != 0 || len(node.sent) != 0 {
 		t.Fatal("a landed payout was looked up or sent")

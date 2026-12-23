@@ -72,10 +72,16 @@ func applyObservedReconciliation(
 	if err != nil {
 		return err
 	}
-	if err := markObservedReconciliationNonce(tx, state, now); err != nil {
+	nonce := markReconciledNonceBroadcast(tx, state.lifecycle.NonceAllocationID, state.evidence.WithdrawalID,
+		state.evidence.BlockchainID, state.evidence.WithdrawalFencingToken, now)
+	if err := requireObservedReconciliationRow(nonce, "mark observed EVM nonce broadcast", false); err != nil {
 		return err
 	}
-	if err := markObservedReconciliationWithdrawal(tx, state, now); err != nil {
+	withdrawal := markReconciledWithdrawalBroadcast(tx, state.evidence.WithdrawalID, state.evidence.BlockchainID,
+		state.lifecycle.ChainAssetID, state.evidence.WithdrawalFencingToken, state.evidence.TxHash, now)
+	if err := requireObservedReconciliationRow(
+		withdrawal, "mark observed EVM withdrawal broadcast", false,
+	); err != nil {
 		return err
 	}
 	// The lifecycle trigger announces payout.broadcast in this transaction.
@@ -126,12 +132,13 @@ func readyObservedReconciliation(state observedReconciliationState) bool {
 		state.lifecycle.WithdrawalTxHash == nil && state.lifecycle.WithdrawalBroadcast == nil
 }
 
-func markObservedReconciliationNonce(
+func markReconciledNonceBroadcast(
 	tx *gorm.DB,
-	state observedReconciliationState,
+	allocationID, withdrawalID, blockchainID uuid.UUID,
+	withdrawalFence int64,
 	now time.Time,
-) error {
-	result := tx.Exec(`
+) *gorm.DB {
+	return tx.Exec(`
 		UPDATE evm_nonce_allocations
 		   SET status = 'broadcast', broadcast_at = COALESCE(broadcast_at, ?), updated_at = ?
 		 WHERE id = ?
@@ -139,17 +146,17 @@ func markObservedReconciliationNonce(
 		   AND blockchain_id = ?
 		   AND withdrawal_fencing_token = ?
 		   AND status = 'reconciliation_required'
-	`, now, now, state.lifecycle.NonceAllocationID, state.evidence.WithdrawalID,
-		state.evidence.BlockchainID, state.evidence.WithdrawalFencingToken)
-	return requireObservedReconciliationRow(result, "mark observed EVM nonce broadcast", false)
+	`, now, now, allocationID, withdrawalID, blockchainID, withdrawalFence)
 }
 
-func markObservedReconciliationWithdrawal(
+func markReconciledWithdrawalBroadcast(
 	tx *gorm.DB,
-	state observedReconciliationState,
+	withdrawalID, blockchainID, chainAssetID uuid.UUID,
+	fence int64,
+	txHash string,
 	now time.Time,
-) error {
-	result := tx.Exec(`
+) *gorm.DB {
+	return tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'broadcast', tx_hash = ?, broadcast_at = ?,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
@@ -161,10 +168,7 @@ func markObservedReconciliationWithdrawal(
 		   AND lease_fencing_token = ?
 		   AND tx_hash IS NULL
 		   AND broadcast_at IS NULL
-	`, state.evidence.TxHash, now, now, state.evidence.WithdrawalID,
-		state.evidence.BlockchainID, state.lifecycle.ChainAssetID,
-		state.evidence.WithdrawalFencingToken)
-	return requireObservedReconciliationRow(result, "mark observed EVM withdrawal broadcast", false)
+	`, txHash, now, now, withdrawalID, blockchainID, chainAssetID, fence)
 }
 
 func resolveObservedReconciliationCase(
@@ -172,18 +176,8 @@ func resolveObservedReconciliationCase(
 	lease ReconciliationLease,
 	now time.Time,
 ) error {
-	result := tx.Exec(`
-		UPDATE outbound_reconciliation_cases
-		   SET status = 'resolved', next_attempt_at = NULL,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       resolution_code = ?, resolution_actor_id = ?, resolved_at = ?, updated_at = ?
-		 WHERE id = ?
-		   AND status = 'running'
-		   AND lease_owner = ?
-		   AND lease_fencing_token = ?
-		   AND lease_expires_at > clock_timestamp()
-	`, observedReconciliationResolutionCode, lease.Owner, now, now,
-		lease.CaseID, lease.Owner, lease.FencingToken)
+	result := resolveRunningReconciliationCase(tx, lease.CaseID, lease.Owner, lease.FencingToken,
+		observedReconciliationResolutionCode, now)
 	return requireObservedReconciliationRow(result, "resolve observed EVM reconciliation", true)
 }
 

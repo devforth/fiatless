@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
@@ -300,36 +301,21 @@ func (s *Store) RetryReconciliation(
 		if state.Status != "running" || state.Owner == nil || *state.Owner != lease.Owner || !state.Live {
 			return ErrReconciliationLeaseLost
 		}
+		now, err := dbclock.Wall(tx)
+		if err != nil {
+			return err
+		}
 		refund := 0
 		if refundedReconciliationCodes[safeErrorCode] {
 			refund = 1
 		} else if state.AttemptCount >= state.MaxAttempts {
-			return escalateRunningReconciliation(tx, state, safeErrorCode)
+			escalated := escalateRunningReconciliation(tx, lease.CaseID, lease.Owner, lease.FencingToken,
+				safeErrorCode, reconciliationExhaustedCode, now)
+			return requireReconciliationRebroadcastRow(escalated, "escalate exhausted EVM reconciliation", true)
 		}
-		result := tx.Exec(`
-			UPDATE outbound_reconciliation_cases
-			   SET status = 'retry',
-			       attempt_count = attempt_count - ?,
-			       next_attempt_at = clock_timestamp() + (? * INTERVAL '1 microsecond'),
-			       lease_owner = NULL,
-			       lease_acquired_at = NULL,
-			       lease_expires_at = NULL,
-			       last_safe_error_code = ?,
-			       last_error_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ?
-			   AND status = 'running'
-			   AND lease_owner = ?
-			   AND lease_fencing_token = ?
-			   AND lease_expires_at > clock_timestamp()
-		`, refund, delay.Microseconds(), safeErrorCode, lease.CaseID, lease.Owner, lease.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("retry EVM reconciliation safely: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrReconciliationLeaseLost
-		}
-		return nil
+		retried := retryRunningReconciliation(tx, lease.CaseID, lease.Owner, lease.FencingToken, refund, delay,
+			safeErrorCode, now)
+		return requireReconciliationRebroadcastRow(retried, "retry EVM reconciliation safely", true)
 	})
 }
 
@@ -616,36 +602,76 @@ func retryReplayMatches(state lockedReconciliationState, safeCode string) bool {
 		*state.AttentionReason == reconciliationExhaustedCode
 }
 
-func escalateRunningReconciliation(
+// refund is the attempts given back: 1 for a claim that sent nothing. A replay compares the times it stamps with the
+// attempt's completed_at.
+func retryRunningReconciliation(
 	tx *gorm.DB,
-	state lockedReconciliationState,
+	caseID uuid.UUID,
+	owner string,
+	fence int64,
+	refund int,
+	delay time.Duration,
 	safeErrorCode string,
-) error {
-	result := tx.Exec(`
+	now time.Time,
+) *gorm.DB {
+	return tx.Exec(`
 		UPDATE outbound_reconciliation_cases
-		   SET status = 'operator_attention',
-		       next_attempt_at = NULL,
-		       lease_owner = NULL,
-		       lease_acquired_at = NULL,
-		       lease_expires_at = NULL,
-		       last_safe_error_code = ?,
-		       last_error_at = clock_timestamp(),
-		       attention_reason_code = ?,
-		       attention_requested_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
+		   SET status = 'retry',
+		       attempt_count = attempt_count - ?,
+		       next_attempt_at = CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond'),
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_safe_error_code = ?, last_error_at = ?, updated_at = ?
 		 WHERE id = ?
 		   AND status = 'running'
 		   AND lease_owner = ?
 		   AND lease_fencing_token = ?
 		   AND lease_expires_at > clock_timestamp()
-	`, safeErrorCode, reconciliationExhaustedCode, state.CaseID, state.Owner, state.Fence)
-	if result.Error != nil {
-		return fmt.Errorf("escalate exhausted EVM reconciliation: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrReconciliationLeaseLost
-	}
-	return nil
+	`, refund, now, delay.Microseconds(), safeErrorCode, now, now, caseID, owner, fence)
+}
+
+// A replay compares these times with the attempt's completed_at, which the caller stamped with the same now.
+func escalateRunningReconciliation(
+	tx *gorm.DB,
+	caseID uuid.UUID,
+	owner string,
+	fence int64,
+	safeErrorCode, attentionCode string,
+	now time.Time,
+) *gorm.DB {
+	return tx.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET status = 'operator_attention', next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_safe_error_code = ?, last_error_at = ?,
+		       attention_reason_code = ?, attention_requested_at = ?, updated_at = ?
+		 WHERE id = ?
+		   AND status = 'running'
+		   AND lease_owner = ?
+		   AND lease_fencing_token = ?
+		   AND lease_expires_at > clock_timestamp()
+	`, safeErrorCode, now, attentionCode, now, now, caseID, owner, fence)
+}
+
+// A replay compares resolved_at with the broadcast time the caller stamped with the same now.
+func resolveRunningReconciliationCase(
+	tx *gorm.DB,
+	caseID uuid.UUID,
+	owner string,
+	fence int64,
+	resolutionCode string,
+	now time.Time,
+) *gorm.DB {
+	return tx.Exec(`
+		UPDATE outbound_reconciliation_cases
+		   SET status = 'resolved', next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       resolution_code = ?, resolution_actor_id = ?, resolved_at = ?, updated_at = ?
+		 WHERE id = ?
+		   AND status = 'running'
+		   AND lease_owner = ?
+		   AND lease_fencing_token = ?
+		   AND lease_expires_at > clock_timestamp()
+	`, resolutionCode, owner, now, now, caseID, owner, fence)
 }
 
 func reconciliationLease(

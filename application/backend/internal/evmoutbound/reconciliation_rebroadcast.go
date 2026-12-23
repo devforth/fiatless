@@ -285,17 +285,27 @@ func (s *Store) AcceptReconciliationRebroadcast(
 		if err != nil {
 			return err
 		}
-		if err := acceptReconciliationRebroadcastAttempt(tx, prepared, state, now); err != nil {
+		attempt := finishReconciliationRebroadcastAttempt(tx, prepared, "accepted", &state.evidence.TxHash, nil,
+			reconciliationRebroadcastAcceptedContext, now)
+		if err := requireReconciliationRebroadcastRow(attempt, "accept EVM reconciliation rebroadcast", true); err != nil {
 			return err
 		}
-		if err := broadcastReconciliationNonce(tx, prepared, state, now); err != nil {
+		nonce := markReconciledNonceBroadcast(tx, state.lifecycle.NonceAllocationID, prepared.WithdrawalID,
+			prepared.BlockchainID, prepared.WithdrawalFencingToken, now)
+		if err := requireReconciliationRebroadcastRow(nonce, "mark reconciled EVM nonce broadcast", false); err != nil {
 			return err
 		}
-		if err := broadcastReconciliationWithdrawal(tx, prepared, state, now); err != nil {
+		withdrawal := markReconciledWithdrawalBroadcast(tx, prepared.WithdrawalID, prepared.BlockchainID,
+			state.lifecycle.ChainAssetID, prepared.WithdrawalFencingToken, state.evidence.TxHash, now)
+		if err := requireReconciliationRebroadcastRow(
+			withdrawal, "mark reconciled EVM withdrawal broadcast", false,
+		); err != nil {
 			return err
 		}
 		// The lifecycle trigger announces payout.broadcast in this transaction.
-		return resolveAcceptedReconciliationCase(tx, prepared, now)
+		resolved := resolveRunningReconciliationCase(tx, prepared.CaseID, prepared.Owner,
+			prepared.ReconciliationFencingToken, reconciliationRebroadcastResolutionCode, now)
+		return requireReconciliationRebroadcastRow(resolved, "resolve accepted EVM reconciliation", true)
 	})
 	return normalizeReconciliationRebroadcastError(err)
 }
@@ -335,8 +345,10 @@ func (s *Store) MarkReconciliationRebroadcastAmbiguous(
 		if err != nil {
 			return err
 		}
-		if err := markReconciliationRebroadcastAttemptAmbiguous(
-			tx, prepared, safeErrorCode, now,
+		attempt := finishReconciliationRebroadcastAttempt(tx, prepared, "ambiguous", nil, &safeErrorCode,
+			reconciliationRebroadcastAmbiguousContext, now)
+		if err := requireReconciliationRebroadcastRow(
+			attempt, "mark EVM reconciliation rebroadcast ambiguous", true,
 		); err != nil {
 			return err
 		}
@@ -388,19 +400,8 @@ func (s *Store) DeferReconciliationRebroadcast(
 		if err != nil {
 			return err
 		}
-		result := tx.Exec(`
-			UPDATE outbound_broadcast_attempts
-			   SET status = 'rejected', safe_error_code = ?, safe_context = ?::jsonb,
-			       completed_at = ?, updated_at = ?
-			 WHERE id = ? AND attempt_token = ?
-			   AND signed_transaction_intent_id = ?
-			   AND reconciliation_case_id = ?
-			   AND reconciliation_fencing_token = ?
-			   AND status = 'started'
-		`, code, broadcastAttemptDeferredSafeContext, now, now,
-			prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
-			prepared.SignedTransactionIntentID, prepared.CaseID,
-			prepared.ReconciliationFencingToken)
+		result := finishReconciliationRebroadcastAttempt(tx, prepared, "rejected", nil, &code,
+			broadcastAttemptDeferredSafeContext, now)
 		if err := requireReconciliationRebroadcastRow(
 			result, "defer unauthorized EVM reconciliation send", true,
 		); err != nil {
@@ -421,35 +422,12 @@ func (s *Store) DeferReconciliationRebroadcast(
 			}
 		}
 		if park {
-			result = tx.Exec(`
-				UPDATE outbound_reconciliation_cases
-				   SET status = 'operator_attention', next_attempt_at = NULL,
-				       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-				       last_safe_error_code = ?, last_error_at = ?,
-				       attention_reason_code = ?, attention_requested_at = ?, updated_at = ?
-				 WHERE id = ?
-				   AND status = 'running'
-				   AND lease_owner = ?
-				   AND lease_fencing_token = ?
-				   AND lease_expires_at > clock_timestamp()
-			`, code, now, code, now, now,
-				prepared.CaseID, prepared.Owner, prepared.ReconciliationFencingToken)
+			result = escalateRunningReconciliation(tx, prepared.CaseID, prepared.Owner,
+				prepared.ReconciliationFencingToken, code, code, now)
 			return requireReconciliationRebroadcastRow(result, "park refused EVM reconciliation case", true)
 		}
-		result = tx.Exec(`
-			UPDATE outbound_reconciliation_cases
-			   SET status = 'retry',
-			       attempt_count = GREATEST(attempt_count - 1, 0),
-			       next_attempt_at = CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond'),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       last_safe_error_code = ?, last_error_at = ?, updated_at = ?
-			 WHERE id = ?
-			   AND status = 'running'
-			   AND lease_owner = ?
-			   AND lease_fencing_token = ?
-			   AND lease_expires_at > clock_timestamp()
-		`, now, delay.Microseconds(), code, now, now,
-			prepared.CaseID, prepared.Owner, prepared.ReconciliationFencingToken)
+		result = retryRunningReconciliation(tx, prepared.CaseID, prepared.Owner,
+			prepared.ReconciliationFencingToken, 1, delay, code, now)
 		return requireReconciliationRebroadcastRow(
 			result, "defer canonical EVM reconciliation case", true,
 		)
@@ -747,15 +725,18 @@ func insertReconciliationRebroadcastAttempt(
 	return nil
 }
 
-func acceptReconciliationRebroadcastAttempt(
+// Closes the resend's attempt only while this worker still holds its running case.
+func finishReconciliationRebroadcastAttempt(
 	tx *gorm.DB,
 	prepared PreparedReconciliationRebroadcast,
-	state reconciliationRebroadcastTransition,
+	status string,
+	providerReference, safeErrorCode *string,
+	safeContext string,
 	now time.Time,
-) error {
-	result := tx.Exec(`
+) *gorm.DB {
+	return tx.Exec(`
 		UPDATE outbound_broadcast_attempts AS attempt
-		   SET status = 'accepted', provider_reference = ?, safe_context = ?::jsonb,
+		   SET status = ?, provider_reference = ?, safe_error_code = ?, safe_context = ?::jsonb,
 		       completed_at = ?, updated_at = ?
 		 WHERE attempt.id = ?
 		   AND attempt.attempt_token = ?
@@ -771,105 +752,10 @@ func acceptReconciliationRebroadcastAttempt(
 		          AND reconciliation.lease_fencing_token = attempt.reconciliation_fencing_token
 		          AND reconciliation.lease_expires_at > clock_timestamp()
 		   )
-	`, state.evidence.TxHash, reconciliationRebroadcastAcceptedContext,
-		now, now, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
-		prepared.SignedTransactionIntentID, prepared.CaseID,
-		prepared.ReconciliationFencingToken)
-	return requireReconciliationRebroadcastRow(result, "accept EVM reconciliation rebroadcast", true)
-}
-
-func broadcastReconciliationNonce(
-	tx *gorm.DB,
-	prepared PreparedReconciliationRebroadcast,
-	state reconciliationRebroadcastTransition,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE evm_nonce_allocations
-		   SET status = 'broadcast', broadcast_at = COALESCE(broadcast_at, ?), updated_at = ?
-		 WHERE id = ?
-		   AND withdrawal_id = ?
-		   AND blockchain_id = ?
-		   AND withdrawal_fencing_token = ?
-		   AND status = 'reconciliation_required'
-	`, now, now, state.lifecycle.NonceAllocationID, prepared.WithdrawalID,
-		prepared.BlockchainID, prepared.WithdrawalFencingToken)
-	return requireReconciliationRebroadcastRow(result, "mark reconciled EVM nonce broadcast", false)
-}
-
-func broadcastReconciliationWithdrawal(
-	tx *gorm.DB,
-	prepared PreparedReconciliationRebroadcast,
-	state reconciliationRebroadcastTransition,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'broadcast', tx_hash = ?, broadcast_at = ?,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       updated_at = ?
-		 WHERE id = ?
-		   AND blockchain_id = ?
-		   AND chain_asset_id = ?
-		   AND status = 'signing'
-		   AND lease_fencing_token = ?
-		   AND tx_hash IS NULL
-		   AND broadcast_at IS NULL
-	`, state.evidence.TxHash, now, now, prepared.WithdrawalID,
-		prepared.BlockchainID, state.lifecycle.ChainAssetID,
-		prepared.WithdrawalFencingToken)
-	return requireReconciliationRebroadcastRow(result, "mark reconciled EVM withdrawal broadcast", false)
-}
-
-func resolveAcceptedReconciliationCase(
-	tx *gorm.DB,
-	prepared PreparedReconciliationRebroadcast,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE outbound_reconciliation_cases
-		   SET status = 'resolved', next_attempt_at = NULL,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       resolution_code = ?, resolution_actor_id = ?, resolved_at = ?, updated_at = ?
-		 WHERE id = ?
-		   AND status = 'running'
-		   AND lease_owner = ?
-		   AND lease_fencing_token = ?
-		   AND lease_expires_at > clock_timestamp()
-	`, reconciliationRebroadcastResolutionCode, prepared.Owner, now, now,
-		prepared.CaseID, prepared.Owner, prepared.ReconciliationFencingToken)
-	return requireReconciliationRebroadcastRow(result, "resolve accepted EVM reconciliation", true)
-}
-
-func markReconciliationRebroadcastAttemptAmbiguous(
-	tx *gorm.DB,
-	prepared PreparedReconciliationRebroadcast,
-	safeErrorCode string,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE outbound_broadcast_attempts AS attempt
-		   SET status = 'ambiguous', safe_error_code = ?, safe_context = ?::jsonb,
-		       completed_at = ?, updated_at = ?
-		 WHERE attempt.id = ?
-		   AND attempt.attempt_token = ?
-		   AND attempt.signed_transaction_intent_id = ?
-		   AND attempt.reconciliation_case_id = ?
-		   AND attempt.reconciliation_fencing_token = ?
-		   AND attempt.status = 'started'
-		   AND EXISTS (
-		       SELECT 1 FROM outbound_reconciliation_cases AS reconciliation
-		        WHERE reconciliation.id = attempt.reconciliation_case_id
-		          AND reconciliation.status = 'running'
-		          AND reconciliation.lease_owner = attempt.worker_id
-		          AND reconciliation.lease_fencing_token = attempt.reconciliation_fencing_token
-		          AND reconciliation.lease_expires_at > clock_timestamp()
-		   )
-	`, safeErrorCode, reconciliationRebroadcastAmbiguousContext, now, now,
+	`, status, providerReference, safeErrorCode, safeContext, now, now,
 		prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
 		prepared.SignedTransactionIntentID, prepared.CaseID,
 		prepared.ReconciliationFencingToken)
-	return requireReconciliationRebroadcastRow(result, "mark EVM reconciliation rebroadcast ambiguous", true)
 }
 
 func finishAmbiguousReconciliationCase(
@@ -881,35 +767,13 @@ func finishAmbiguousReconciliationCase(
 	now time.Time,
 ) error {
 	if caseRow.AttemptCount >= caseRow.MaxAttempts {
-		result := tx.Exec(`
-			UPDATE outbound_reconciliation_cases
-			   SET status = 'operator_attention', next_attempt_at = NULL,
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       last_safe_error_code = ?, last_error_at = ?,
-			       attention_reason_code = ?, attention_requested_at = ?, updated_at = ?
-			 WHERE id = ?
-			   AND status = 'running'
-			   AND lease_owner = ?
-			   AND lease_fencing_token = ?
-			   AND lease_expires_at > clock_timestamp()
-		`, safeErrorCode, now, reconciliationExhaustedCode, now, now,
-			prepared.CaseID, prepared.Owner, prepared.ReconciliationFencingToken)
+		result := escalateRunningReconciliation(tx, prepared.CaseID, prepared.Owner,
+			prepared.ReconciliationFencingToken, safeErrorCode, reconciliationExhaustedCode, now)
 		return requireReconciliationRebroadcastRow(result, "escalate ambiguous EVM rebroadcast", true)
 	}
 
-	result := tx.Exec(`
-		UPDATE outbound_reconciliation_cases
-		   SET status = 'retry',
-		       next_attempt_at = CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond'),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_safe_error_code = ?, last_error_at = ?, updated_at = ?
-		 WHERE id = ?
-		   AND status = 'running'
-		   AND lease_owner = ?
-		   AND lease_fencing_token = ?
-		   AND lease_expires_at > clock_timestamp()
-	`, now, delay.Microseconds(), safeErrorCode, now, now,
-		prepared.CaseID, prepared.Owner, prepared.ReconciliationFencingToken)
+	result := retryRunningReconciliation(tx, prepared.CaseID, prepared.Owner,
+		prepared.ReconciliationFencingToken, 0, delay, safeErrorCode, now)
 	return requireReconciliationRebroadcastRow(result, "retry ambiguous EVM rebroadcast", true)
 }
 

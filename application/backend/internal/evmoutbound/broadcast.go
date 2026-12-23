@@ -65,7 +65,9 @@ func (s *Store) AcceptBroadcast(
 		if err != nil {
 			return err
 		}
-		if err := markBroadcastAttemptAccepted(tx, prepared, state, now); err != nil {
+		attempt := closeInitialBroadcastAttempt(tx, prepared, "accepted", &state.IntentTxHash, nil,
+			broadcastAttemptAcceptedSafeContext, now)
+		if err := requireBroadcastTransitionRow(attempt, "accept EVM broadcast attempt"); err != nil {
 			return err
 		}
 		if err := markBroadcastAllocationAccepted(tx, prepared, state, now); err != nil {
@@ -107,13 +109,24 @@ func (s *Store) MarkBroadcastAmbiguous(
 		if err != nil {
 			return err
 		}
-		if err := markBroadcastAttemptAmbiguous(tx, prepared, safeErrorCode, now); err != nil {
+		attempt := closeInitialBroadcastAttempt(tx, prepared, "ambiguous", nil, &safeErrorCode,
+			broadcastAttemptAmbiguousSafeContext, now)
+		if err := requireBroadcastTransitionRow(attempt, "mark EVM broadcast attempt ambiguous"); err != nil {
 			return err
 		}
-		if err := markBroadcastAllocationAmbiguous(tx, prepared, state, now); err != nil {
+		nonce := requireNonceReconciliation(tx, prepared.NonceAllocationID, prepared.NonceStateID,
+			prepared.WithdrawalID, state.AllocationFence, now)
+		if err := requireBroadcastTransitionRow(nonce, "require EVM nonce reconciliation"); err != nil {
 			return err
 		}
-		return appendBroadcastReconciliationCase(tx, prepared, state, safeErrorCode, now)
+		safeContext, err := broadcastReconciliationContext(prepared, state)
+		if err != nil {
+			return err
+		}
+		_, appended := insertAttemptReconciliationCase(tx, prepared.BroadcastAttemptID,
+			prepared.SignedTransactionIntentID, prepared.WithdrawalID, state.IntentBlockchainID,
+			"ambiguous_broadcast", 0, safeErrorCode, string(safeContext), state.AttemptWorker, now)
+		return requireBroadcastTransitionRow(appended, "append EVM broadcast reconciliation case")
 	})
 }
 
@@ -143,13 +156,20 @@ func (s *Store) DeferInitialBroadcast(
 		if err != nil {
 			return err
 		}
-		if err := markInitialBroadcastDeferred(tx, prepared, code, now); err != nil {
+		attempt := closeInitialBroadcastAttempt(tx, prepared, "rejected", nil, &code,
+			broadcastAttemptDeferredSafeContext, now)
+		if err := requireBroadcastTransitionRow(attempt, "defer unauthorized EVM broadcast attempt"); err != nil {
 			return err
 		}
-		if err := markBroadcastAllocationAmbiguous(tx, prepared, state, now); err != nil {
+		nonce := requireNonceReconciliation(tx, prepared.NonceAllocationID, prepared.NonceStateID,
+			prepared.WithdrawalID, state.AllocationFence, now)
+		if err := requireBroadcastTransitionRow(nonce, "require EVM nonce reconciliation"); err != nil {
 			return err
 		}
-		return appendDeferredBroadcastReconciliationCase(tx, prepared, state, delay, code, now)
+		_, appended := insertAttemptReconciliationCase(tx, prepared.BroadcastAttemptID,
+			prepared.SignedTransactionIntentID, prepared.WithdrawalID, state.IntentBlockchainID,
+			"canonical_admission_deferred", delay, code, broadcastAttemptDeferredSafeContext, state.AttemptWorker, now)
+		return requireBroadcastTransitionRow(appended, "append deferred EVM broadcast reconciliation case")
 	})
 }
 
@@ -458,28 +478,26 @@ func (state broadcastTransitionState) principalHeld() bool {
 	return state.PrincipalReservationID == uuid.Nil || state.PrincipalReservationStatus == "active"
 }
 
-func markBroadcastAttemptAccepted(
+func closeInitialBroadcastAttempt(
 	tx *gorm.DB,
 	prepared PreparedSignedAttempt,
-	state broadcastTransitionState,
+	status string,
+	providerReference, safeErrorCode *string,
+	safeContext string,
 	now time.Time,
-) error {
-	result := tx.Exec(`
+) *gorm.DB {
+	return tx.Exec(`
 		UPDATE outbound_broadcast_attempts
-		   SET status = 'accepted',
-		       provider_reference = ?,
-		       safe_context = ?::jsonb,
-		       completed_at = ?,
-		       updated_at = ?
+		   SET status = ?, provider_reference = ?, safe_error_code = ?, safe_context = ?::jsonb,
+		       completed_at = ?, updated_at = ?
 		 WHERE id = ?
 		   AND signed_transaction_intent_id = ?
 		   AND withdrawal_id = ?
 		   AND attempt_token = ?
 		   AND status = 'started'
-	`, state.IntentTxHash, broadcastAttemptAcceptedSafeContext, now, now,
+	`, status, providerReference, safeErrorCode, safeContext, now, now,
 		prepared.BroadcastAttemptID, prepared.SignedTransactionIntentID,
 		prepared.WithdrawalID, prepared.BroadcastAttemptToken)
-	return requireBroadcastTransitionRow(result, "accept EVM broadcast attempt")
 }
 
 func markBroadcastAllocationAccepted(
@@ -525,37 +543,13 @@ func markWithdrawalBroadcast(
 	return requireBroadcastTransitionRow(result, "mark EVM withdrawal broadcast")
 }
 
-func markBroadcastAttemptAmbiguous(
+func requireNonceReconciliation(
 	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	safeErrorCode string,
+	allocationID, nonceStateID, withdrawalID uuid.UUID,
+	allocationFence int64,
 	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE outbound_broadcast_attempts
-		   SET status = 'ambiguous',
-		       safe_error_code = ?,
-		       safe_context = ?::jsonb,
-		       completed_at = ?,
-		       updated_at = ?
-		 WHERE id = ?
-		   AND signed_transaction_intent_id = ?
-		   AND withdrawal_id = ?
-		   AND attempt_token = ?
-		   AND status = 'started'
-	`, safeErrorCode, broadcastAttemptAmbiguousSafeContext, now, now,
-		prepared.BroadcastAttemptID, prepared.SignedTransactionIntentID,
-		prepared.WithdrawalID, prepared.BroadcastAttemptToken)
-	return requireBroadcastTransitionRow(result, "mark EVM broadcast attempt ambiguous")
-}
-
-func markBroadcastAllocationAmbiguous(
-	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	state broadcastTransitionState,
-	now time.Time,
-) error {
-	result := tx.Exec(`
+) *gorm.DB {
+	return tx.Exec(`
 		UPDATE evm_nonce_allocations
 		   SET status = 'reconciliation_required', updated_at = ?
 		 WHERE id = ?
@@ -563,42 +557,20 @@ func markBroadcastAllocationAmbiguous(
 		   AND withdrawal_id = ?
 		   AND allocation_fencing_token = ?
 		   AND status = 'signed'
-	`, now, prepared.NonceAllocationID, prepared.NonceStateID,
-		prepared.WithdrawalID, state.AllocationFence)
-	return requireBroadcastTransitionRow(result, "require EVM nonce reconciliation")
+	`, now, allocationID, nonceStateID, withdrawalID, allocationFence)
 }
 
-func markInitialBroadcastDeferred(
+// The case's id comes from its attempt's, so an unanswered send and a crash recovery of one attempt never open two.
+func insertAttemptReconciliationCase(
 	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	code string,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE outbound_broadcast_attempts
-		   SET status = 'rejected', safe_error_code = ?, safe_context = ?::jsonb,
-		       completed_at = ?, updated_at = ?
-		 WHERE id = ?
-		   AND signed_transaction_intent_id = ?
-		   AND withdrawal_id = ?
-		   AND attempt_token = ?
-		   AND status = 'started'
-	`, code, broadcastAttemptDeferredSafeContext, now, now,
-		prepared.BroadcastAttemptID, prepared.SignedTransactionIntentID,
-		prepared.WithdrawalID, prepared.BroadcastAttemptToken)
-	return requireBroadcastTransitionRow(result, "defer unauthorized EVM broadcast attempt")
-}
-
-func appendDeferredBroadcastReconciliationCase(
-	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	state broadcastTransitionState,
+	attemptID, intentID, withdrawalID, blockchainID uuid.UUID,
+	reason string,
 	delay time.Duration,
-	code string,
+	safeErrorCode, safeContext, createdBy string,
 	now time.Time,
-) error {
-	caseID := deterministicBroadcastUUID("reconciliation", prepared.BroadcastAttemptID)
-	result := tx.Exec(`
+) (uuid.UUID, *gorm.DB) {
+	caseID := deterministicBroadcastUUID("reconciliation", attemptID)
+	return caseID, tx.Exec(`
 		INSERT INTO outbound_reconciliation_cases (
 			id, blockchain_id, withdrawal_id,
 			signed_transaction_intent_id, broadcast_attempt_id,
@@ -606,55 +578,11 @@ func appendDeferredBroadcastReconciliationCase(
 			next_attempt_at, lease_fencing_token,
 			last_safe_error_code, last_error_at, safe_context,
 			created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 1, 'canonical_admission_deferred',
-		          'pending', 0, 20, CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond'), 0,
+		) VALUES (?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20,
+		          CAST(? AS timestamptz) + (? * INTERVAL '1 microsecond'), 0,
 		          ?, ?, ?::jsonb, ?, ?, ?)
-	`, caseID, state.IntentBlockchainID,
-		prepared.WithdrawalID, prepared.SignedTransactionIntentID,
-		prepared.BroadcastAttemptID, now, delay.Microseconds(), code,
-		now, broadcastAttemptDeferredSafeContext, state.AttemptWorker, now, now)
-	if result.Error != nil {
-		return fmt.Errorf("append deferred EVM broadcast reconciliation case: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrBroadcastConflict
-	}
-	return nil
-}
-
-func appendBroadcastReconciliationCase(
-	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	state broadcastTransitionState,
-	safeErrorCode string,
-	now time.Time,
-) error {
-	caseID := deterministicBroadcastUUID("reconciliation", prepared.BroadcastAttemptID)
-	context, err := broadcastReconciliationContext(prepared, state)
-	if err != nil {
-		return errors.New("encode safe EVM reconciliation context")
-	}
-	result := tx.Exec(`
-		INSERT INTO outbound_reconciliation_cases (
-			id, blockchain_id, withdrawal_id,
-			signed_transaction_intent_id, broadcast_attempt_id,
-			generation, reason_code, status, attempt_count, max_attempts,
-			next_attempt_at, lease_fencing_token,
-			last_safe_error_code, last_error_at, safe_context,
-			created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 1, 'ambiguous_broadcast', 'pending', 0, 20,
-		          ?, 0, ?, ?, ?::jsonb, ?, ?, ?)
-	`, caseID, state.IntentBlockchainID,
-		prepared.WithdrawalID, prepared.SignedTransactionIntentID,
-		prepared.BroadcastAttemptID, now, safeErrorCode, now,
-		string(context), state.AttemptWorker, now, now)
-	if result.Error != nil {
-		return fmt.Errorf("append EVM broadcast reconciliation case: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrBroadcastConflict
-	}
-	return nil
+	`, caseID, blockchainID, withdrawalID, intentID, attemptID, reason, now, delay.Microseconds(),
+		safeErrorCode, now, safeContext, createdBy, now, now)
 }
 
 func acceptedBroadcastReplay(state broadcastTransitionState) error {

@@ -126,8 +126,10 @@ func (s *Store) recoverExpiredPreparedAttempt(
 		if err := recoveryMarkAttemptAmbiguous(tx, candidate, evidenceValid, now); err != nil {
 			return err
 		}
-		if err := recoveryMarkAllocationRequired(tx, candidate, allocation, now); err != nil {
-			return err
+		nonce := requireNonceReconciliation(tx, allocation.ID, allocation.NonceStateID, candidate.WithdrawalID,
+			allocation.AllocationFence, now)
+		if nonce.Error != nil || nonce.RowsAffected != 1 {
+			return ErrPreparedRecoveryFailed
 		}
 		caseID, err := recoveryInsertCase(tx, candidate, recoveredBy, evidenceValid, now)
 		if err != nil {
@@ -472,24 +474,6 @@ func recoveryMarkAttemptAmbiguous(
 	return nil
 }
 
-func recoveryMarkAllocationRequired(
-	tx *gorm.DB,
-	candidate recoveryCandidate,
-	allocation recoveryAllocation,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE evm_nonce_allocations
-		   SET status = 'reconciliation_required', updated_at = ?
-		 WHERE id = ? AND withdrawal_id = ? AND allocation_fencing_token = ?
-		   AND status = 'signed'
-	`, now, allocation.ID, candidate.WithdrawalID, allocation.AllocationFence)
-	if result.Error != nil || result.RowsAffected != 1 {
-		return ErrPreparedRecoveryFailed
-	}
-	return nil
-}
-
 func recoveryInsertCase(
 	tx *gorm.DB,
 	candidate recoveryCandidate,
@@ -501,23 +485,8 @@ func recoveryInsertCase(
 	if !evidenceValid {
 		code, reason, safeContext = recoveryInvalidSafeCode, "invalid_prepared_evidence", recoveryInvalidCaseContext
 	}
-	caseID := uuid.NewSHA1(
-		uuid.NameSpaceOID,
-		[]byte("fiatless:evm:reconciliation:"+candidate.AttemptID.String()),
-	)
-	result := tx.Exec(`
-		INSERT INTO outbound_reconciliation_cases (
-			id, blockchain_id, withdrawal_id,
-			signed_transaction_intent_id, broadcast_attempt_id,
-			generation, reason_code, status, attempt_count, max_attempts,
-			next_attempt_at, lease_fencing_token,
-			last_safe_error_code, last_error_at, safe_context,
-			created_by, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, 1, ?, 'pending', 0, 20,
-		          ?, 0, ?, ?, ?::jsonb, ?, ?, ?)
-	`, caseID, candidate.IntentBlockchainID,
-		candidate.WithdrawalID, candidate.IntentID, candidate.AttemptID,
-		reason, now, code, now, safeContext, recoveredBy, now, now)
+	caseID, result := insertAttemptReconciliationCase(tx, candidate.AttemptID, candidate.IntentID,
+		candidate.WithdrawalID, candidate.IntentBlockchainID, reason, 0, code, safeContext, recoveredBy, now)
 	if result.Error != nil || result.RowsAffected != 1 {
 		return uuid.Nil, ErrPreparedRecoveryFailed
 	}
