@@ -19,7 +19,7 @@ var ErrStateConflict = outbound.ErrStateConflict
 const resendBackoff = 10 * time.Minute
 
 // Rejected or unknown requeues: the retry spends the same outpoints, so at most one tx can confirm.
-// Sends outside the transaction so a hanging node holds no row locks.
+// Sends outside the transaction so a hanging node holds no row locks; the outcome is recorded after a cut cycle too.
 func (s *Store) Broadcast(
 	ctx context.Context,
 	prepared PreparedTransaction,
@@ -47,7 +47,9 @@ func (s *Store) Broadcast(
 	default:
 		outcome, code = SendAmbiguous, codeSendOutcomeUnknown
 	}
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	recordCtx, cancel := outbound.RecordContext(ctx)
+	defer cancel()
+	err := s.db.WithContext(recordCtx).Transaction(func(tx *gorm.DB) error {
 		if err := outbound.RecordBroadcastOutcome(tx, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
 			outcome, reference, code); err != nil {
 			return fmt.Errorf("record the Bitcoin broadcast outcome: %w", err)

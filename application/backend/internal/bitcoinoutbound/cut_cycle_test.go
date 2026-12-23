@@ -162,3 +162,65 @@ func TestACycleCutByItsDeadlineStillReleasesItsClaim(t *testing.T) {
 		}
 	})
 }
+
+// A deadline or a stop right after the send still records what the node answered: on the cycle's own context the
+// attempt stayed `started` over an acceptance. The send itself goes out under the cycle's context.
+func TestASendsOutcomeIsRecordedAfterItsCycleIsOver(t *testing.T) {
+	cutBySend := func(t *testing.T) (context.Context, func(context.Context, []byte) (SendOutcome, string, error)) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		return ctx, func(sent context.Context, _ []byte) (SendOutcome, string, error) {
+			cancel()
+			if sent.Err() == nil {
+				t.Error("the send outlives its cycle")
+			}
+			return SendAccepted, "", nil
+		}
+	}
+
+	t.Run("a payout", func(t *testing.T) {
+		f := newOutboundFixture(t)
+		f.fund(t, nonPalindromicTxID, 0, 900_000)
+		prepared, err := f.store.PrepareSignedTransaction(context.Background(), f.claim(t).Lease, f.signer, f.request())
+		if err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+		ctx, send := cutBySend(t)
+		if outcome, err := f.store.Broadcast(ctx, prepared, time.Second, send); err != nil || outcome != SendAccepted {
+			t.Fatalf("the send whose cycle ended with it = %s, %v, want accepted", outcome, err)
+		}
+		if got := f.scalar(t, `SELECT withdrawal.status || '/' || attempt.status
+			  FROM withdrawals AS withdrawal JOIN outbound_broadcast_attempts AS attempt ON attempt.withdrawal_id = withdrawal.id
+			 WHERE withdrawal.id = ?`, f.withdrawalID); got != "broadcast/accepted" {
+			t.Fatalf("the payout and its send are %s, want broadcast/accepted", got)
+		}
+	})
+
+	t.Run("a consolidation", func(t *testing.T) {
+		f := newOutboundFixture(t)
+		f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+		worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 1})
+		if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), f.sweepSettings()); err != nil {
+			t.Fatalf("open a run: %v", err)
+		}
+		run, err := f.store.ClaimSweep(context.Background(), "sweep-worker", []uuid.UUID{f.blockchainID}, time.Minute)
+		if err != nil {
+			t.Fatalf("claim the run: %v", err)
+		}
+		prepared, err := f.store.PrepareSweep(context.Background(), *run, f.sweepSigner(t), 10, SweepPolicy{
+			MinimumSweepSat: 10_000, CoinLeaseDuration: time.Hour, ProviderID: "bitcoin-core",
+		})
+		if err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+		ctx, send := cutBySend(t)
+		if outcome, err := f.store.SendSweep(ctx, prepared, send); err != nil || outcome != SendAccepted {
+			t.Fatalf("the send whose cycle ended with it = %s, %v, want accepted", outcome, err)
+		}
+		if got := f.scalar(t, `SELECT run.status || '/' || attempt.status
+			  FROM bitcoin_sweep_runs AS run CROSS JOIN bitcoin_sweep_broadcast_attempts AS attempt`); got !=
+			"broadcast/accepted" {
+			t.Fatalf("the run and its send are %s, want broadcast/accepted", got)
+		}
+	})
+}

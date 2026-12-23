@@ -11,6 +11,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
 // Lets the confirmation worker attribute the treasury output. Idempotent per (transaction, address).
@@ -233,7 +234,9 @@ func (s *Store) SendSweep(
 		safeCode = "send_outcome_unknown"
 	}
 
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	recordCtx, cancel := outbound.RecordContext(ctx)
+	defer cancel()
+	err := s.db.WithContext(recordCtx).Transaction(func(tx *gorm.DB) error {
 		return recordSweepOutcome(tx, prepared.AttemptID, prepared.AttemptToken,
 			prepared.RunID, outcome, providerReference, safeCode)
 	})
