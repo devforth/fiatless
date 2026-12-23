@@ -309,7 +309,7 @@ export function roleColumn(row: RoleRow, catalog: readonly string[], risky: Read
 }
 
 // Seeded roles first, from the most access to the least, then the roles people added, oldest first.
-const SEEDED = ["security_admin", "operator", "merchant", "observer"];
+const SEEDED = ["security_admin", "operator", "merchant", "approver", "observer"];
 export function roleOrder<T extends RoleRow>(rows: readonly T[]): T[] {
   const rank = (row: T) => (SEEDED.includes(row.name) ? SEEDED.indexOf(row.name) : SEEDED.length);
   return [...rows].sort(

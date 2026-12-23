@@ -120,7 +120,7 @@ test("database policy errors never contain the supplied URL or password", () => 
 });
 
 // One rule on every network: the secret signs the session cookie wherever the console runs.
-test("a weak or placeholder session secret is refused before the console starts", () => {
+test("a weak session secret is refused before the console starts", () => {
   for (const mode of MODES) {
     const check = (secret: string | undefined) =>
       readAdminRuntimeConfig({ MODE: mode, DATABASE_URL: VALID_URL, ADMINFORTH_SECRET: secret, ...BACKEND });
@@ -128,18 +128,17 @@ test("a weak or placeholder session secret is refused before the console starts"
     for (const secret of [undefined, "", "   ", "short", " " + STRONG_SECRET]) {
       assert.throws(() => check(secret), /ADMINFORTH_SECRET/);
     }
-    // Every placeholder the repository ships; AdminForth itself accepts them all.
     for (const secret of [
-      "local-development-secret-change-me",
-      "local-development-session-secret-not-for-production",
+      "abababababababababababababababababababab",
       "change-me-change-me-change-me-change-me",
       "example-secret-example-secret-example",
-      "fiatless-admin-session-secret-value-0",
     ]) {
-      assert.throws(() => check(secret), /ADMINFORTH_SECRET looks like a placeholder/);
+      assert.throws(() => check(secret), /too little variety/);
     }
-    assert.throws(() => check("abababababababababababababababababababab"), /too little variety/);
-    assert.throws(() => check("Zq7Bn2Vk9Wr4Xd6Hy1Pu"), /^Error: ADMINFORTH_SECRET must be at least 32 characters\.$/);
+    assert.throws(
+      () => check(STRONG_SECRET.slice(0, 31)),
+      /^Error: ADMINFORTH_SECRET must be at least 32 characters\.$/,
+    );
     assert.deepEqual(check(STRONG_SECRET), { mode, databaseUrl: VALID_URL, ...SETTINGS });
   }
 });

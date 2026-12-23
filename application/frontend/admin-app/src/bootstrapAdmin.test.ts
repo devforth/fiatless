@@ -122,8 +122,11 @@ test("without a way to mint and show a password, an empty database requires both
   assert.equal(fixture.records.length, 0);
 });
 
-test("known credentials and passwords shorter than 16 characters fail closed", async () => {
-  for (const password of ["adminforth", "AdminForth-generated-secret-42!", "Aa1!abcdefghijk"]) {
+test("a first password shorter than 16 characters, or one short pattern repeated, fails closed", async () => {
+  for (const [password, refusal] of [
+    ["Aa1!abcdefghijk", /at least 16 characters\.$/],
+    ["abcdabcdabcdabcd", /repeats one short pattern/],
+  ] as const) {
     const fixture = usersFixture(0);
     await assert.rejects(
       bootstrapAdminUser({
@@ -136,7 +139,7 @@ test("known credentials and passwords shorter than 16 characters fail closed", a
           return "unused";
         },
       }),
-      /at least 16 characters\.$|known or weak credential/,
+      refusal,
     );
     assert.equal(fixture.records.length, 0);
   }

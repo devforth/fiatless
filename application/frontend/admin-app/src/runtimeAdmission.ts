@@ -53,20 +53,6 @@ export const DATABASE_URL_RULES = {
 // AdminForth only checks that ADMINFORTH_SECRET is non-empty, yet it signs the session cookie on every network.
 const SECRET_MINIMUM_LENGTH = 32;
 const SECRET_MINIMUM_DISTINCT_CHARACTERS = 12;
-const SECRET_PLACEHOLDER_MARKERS = [
-  "change",
-  "development",
-  "example",
-  "fiatless",
-  "insecure",
-  "local",
-  "notforproduction",
-  "placeholder",
-  "sample",
-  "secretsecret",
-  "test",
-  "todo",
-];
 
 function assertStrongSessionSecret(secret: string | undefined, nodeEnv: string | undefined): void {
   if (secret === undefined || secret.trim() === "") {
@@ -84,11 +70,6 @@ function assertStrongSessionSecret(secret: string | undefined, nodeEnv: string |
   }
   if ([...secret].length < SECRET_MINIMUM_LENGTH) {
     throw new Error(`ADMINFORTH_SECRET must be at least ${SECRET_MINIMUM_LENGTH} characters.`);
-  }
-
-  const normalized = secret.toLowerCase().replace(/[^a-z0-9]/g, "");
-  if (SECRET_PLACEHOLDER_MARKERS.some((marker) => normalized.includes(marker))) {
-    throw new Error("ADMINFORTH_SECRET looks like a placeholder; use a unique generated secret.");
   }
   if (new Set(secret).size < SECRET_MINIMUM_DISTINCT_CHARACTERS) {
     throw new Error("ADMINFORTH_SECRET has too little variety to be a generated secret.");

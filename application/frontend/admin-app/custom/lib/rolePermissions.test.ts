@@ -368,12 +368,13 @@ test("columns read from the most access to the least, then the roles people adde
     { name: "zeta", created_at: "2026-02-01T00:00:00Z" },
     { name: "observer", created_at: "2026-01-01T00:00:02Z" },
     { name: "alpha", created_at: "2026-03-01T00:00:00Z" },
+    { name: "approver", created_at: "2026-04-01T00:00:00Z" },
     { name: "operator", created_at: "2026-01-01T00:00:03Z" },
     { name: "security_admin", created_at: "2026-01-01T00:00:00Z" },
   ];
   assert.deepEqual(
     roleOrder(rows).map((row) => row.name),
-    ["security_admin", "operator", "merchant", "observer", "zeta", "alpha"],
+    ["security_admin", "operator", "merchant", "approver", "observer", "zeta", "alpha"],
   );
 });
 

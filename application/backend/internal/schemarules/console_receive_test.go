@@ -163,8 +163,8 @@ func TestTheReceiveDoorAnswersEachSeededRoleOverHTTP(t *testing.T) {
 	if err := json.Unmarshal([]byte(output), &result); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(result.Boot.Created, []string{"merchant", "observer", "operator"}) || len(result.Boot.Failed) != 0 {
-		t.Fatalf("premise: the start seeded %+v, want the three roles", result.Boot)
+	if !slices.Equal(result.Boot.Created, []string{"merchant", "observer", "operator", "approver"}) || len(result.Boot.Failed) != 0 {
+		t.Fatalf("premise: the start seeded %+v, want the four roles", result.Boot)
 	}
 	const denied = "Your role does not hold custom:treasury.receive"
 	for _, answer := range []reply{result.Observer.Options, result.Observer.Address} {

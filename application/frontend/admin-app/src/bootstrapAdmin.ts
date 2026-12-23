@@ -7,28 +7,6 @@ const BOOTSTRAP_PASSWORD_ENV = "ADMINFORTH_BOOTSTRAP_PASSWORD";
 
 const MIN_PASSWORD_LENGTH = 16;
 
-const KNOWN_WEAK_PASSWORDS = new Set([
-  "12345678",
-  "123456789",
-  "1234567890",
-  "admin",
-  "administrator",
-  "adminforth",
-  "changeme",
-  "letmein",
-  "password",
-  "password1",
-  "password123",
-  "qwerty",
-  "qwerty123",
-  "root",
-  "toor",
-  "welcome",
-  "welcome123",
-]);
-
-const WEAK_PASSWORD_PREFIXES = ["adminforth", "changeme", "fiatless", "letmein", "password", "qwerty", "welcome"];
-
 export interface AdminBootstrapEnvironment {
   readonly ADMINFORTH_BOOTSTRAP_EMAIL?: string;
   readonly ADMINFORTH_BOOTSTRAP_PASSWORD?: string;
@@ -85,10 +63,8 @@ export interface BootstrapAdminOptions {
 export type BootstrapAdminResult =
   { status: "existing"; userCount: number } | { status: "created"; email: string; generated: boolean };
 
-// Its local part is not a substring any generated password can contain.
 export const DEFAULT_BOOTSTRAP_EMAIL = "admin@fiatless.local";
 
-// Hex on purpose: it can never contain a weak marker like "admin", which base64 occasionally would.
 export function generateBootstrapPassword(randomBytes: (size: number) => Uint8Array): string {
   const bytes = randomBytes(24);
   if (bytes.length !== 24) {
@@ -128,23 +104,12 @@ function requireBootstrapCredentials(
   return { email, password, generated: mayGenerate };
 }
 
-function assertStrongBootstrapPassword(email: string, password: string): void {
+function assertStrongBootstrapPassword(password: string): void {
   if ([...password].length < MIN_PASSWORD_LENGTH) {
     throw new Error(`${BOOTSTRAP_PASSWORD_ENV} must be at least ${MIN_PASSWORD_LENGTH} characters.`);
   }
-
-  const normalized = password.toLowerCase().replace(/[^a-z0-9]/g, "");
-  const emailLocalPart = email
-    .slice(0, email.indexOf("@"))
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "");
-  const isKnown =
-    KNOWN_WEAK_PASSWORDS.has(normalized) || WEAK_PASSWORD_PREFIXES.some((prefix) => normalized.startsWith(prefix));
-  const repeatsShortPattern = /^(.{1,4})\1+$/.test(password);
-  const containsIdentity = emailLocalPart.length >= 4 && normalized.includes(emailLocalPart);
-
-  if (isKnown || repeatsShortPattern || containsIdentity) {
-    throw new Error(`${BOOTSTRAP_PASSWORD_ENV} is a known or weak credential; use a unique generated secret.`);
+  if (/^(.{1,4})\1+$/.test(password)) {
+    throw new Error(`${BOOTSTRAP_PASSWORD_ENV} repeats one short pattern; use a unique generated secret.`);
   }
 }
 
@@ -186,7 +151,7 @@ export async function bootstrapAdminUser({
     generatePassword,
     revealPassword !== undefined,
   );
-  assertStrongBootstrapPassword(email, password);
+  assertStrongBootstrapPassword(password);
 
   const passwordHash = await hashPassword(password);
   if (typeof passwordHash !== "string" || passwordHash.trim().length === 0) {

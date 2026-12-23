@@ -104,14 +104,14 @@ SELECT occurred_at, actor_id, action, target_type, target_id, source_ip, after_s
 
 ## Payout approval {#payout-approval}
 
-Under the shipped mode, **Auto within limits**, a payout that would pass a USD limit, or whose coin has no fresh
-price, waits as `needs_approval` until a person approves or rejects it on the console's **Payouts** page
-([Payout approval](../run/money-lanes.md#payout-approval)). What it does not do:
+Under the shipped mode, **Auto within limits**, a payout that would pass a USD limit, or whose coin has no fresh price,
+waits as `needs_approval` (USDT and USDC count as 1 USD and need no price) until a person approves or rejects it on the
+console's **Payouts** page ([Payout approval](../run/money-lanes.md#payout-approval)). What it does not do:
 
-- **One approval sends it.** There is no second approver, and nothing stops the person who requested a payout in the
-  console from approving it: as seeded, only `security_admin` holds `custom:withdrawals.approve`, and it holds
-  `custom:withdrawals.create` too. [OnePersonApprovesManyPayouts](../alerts/payouts.md#onepersonapprovesmanypayouts)
-  pages when one person approves five or more in ten minutes.
+- **One approval sends it.** There is no second approver. As seeded, `approver` approves payouts but cannot request one.
+  `security_admin` can do both, so nothing stops that person from approving a payout they requested.
+  [OnePersonApprovesManyPayouts](../alerts/payouts.md#onepersonapprovesmanypayouts) pages when one person approves five
+  or more in ten minutes.
 - **Under the limits nothing waits.** A key that leaks can send payouts up to the limits before anyone looks: the
   limits bound the loss, they do not prevent it. [ManyPayoutsWithoutApproval](../alerts/payouts.md#manypayoutswithoutapproval)
   and [ManyPayoutDestinationsToday](../alerts/payouts.md#manypayoutdestinationstoday) are how a leak shows. Set the

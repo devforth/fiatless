@@ -96,7 +96,7 @@ test("a seeded role saved empty through the roles edit hook stays empty after se
   const fake = fakeConsole(config, [{ name: "security_admin", label: "Security Admin", permissions: [WILDCARD] }]);
 
   const firstBoot = await seedConsoleRoles(fake.store, seeds);
-  assert.deepEqual(firstBoot, { created: ["merchant", "observer", "operator"], failed: [] });
+  assert.deepEqual(firstBoot, { created: ["merchant", "observer", "operator", "approver"], failed: [] });
   assert.ok(grantsOf(fake.roles.get("operator")).includes("custom:withdrawals.create"));
 
   for (const role of ["operator", "merchant"]) await saveThroughTheEditHook(fake, config, role, []);
@@ -131,14 +131,16 @@ test("a start never writes a seeded role that exists, whatever its label and gra
   ]);
 
   const boot = await seedConsoleRoles(fake.store, seeds);
-  assert.deepEqual(boot, { created: ["merchant"], failed: [] });
-  assert.deepEqual(fake.calls, ["audit merchant", "create merchant"]);
+  assert.deepEqual(boot, { created: ["merchant", "approver"], failed: [] });
+  assert.deepEqual(fake.calls, ["audit merchant", "create merchant", "audit approver", "create approver"]);
   assert.deepEqual(grantsOf(fake.roles.get("operator")), []);
   assert.deepEqual(grantsOf(fake.roles.get("observer")), ["wallets:list"]);
-  assert.equal(fake.audits.length, 1);
-  assert.equal(fake.audits[0].action, "admin_console.admin_roles.seed");
-  assert.equal(fake.audits[0].actor_id, CONSOLE_STARTUP_ACTOR);
-  assert.equal(fake.audits[0].before_state, null);
+  assert.equal(fake.audits.length, 2);
+  for (const audit of fake.audits) {
+    assert.equal(audit.action, "admin_console.admin_roles.seed");
+    assert.equal(audit.actor_id, CONSOLE_STARTUP_ACTOR);
+    assert.equal(audit.before_state, null);
+  }
 });
 
 test("a missing seeded role is created through the same validation and audit", async () => {

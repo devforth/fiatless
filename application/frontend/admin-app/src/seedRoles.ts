@@ -26,7 +26,8 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter((action)
 // confirmation_policy.configure is deliberately absent: it decides when deposits are final, so it stays with security_admin.
 // So is treasury.count: it credits the ledger, and an operator gets it only by an explicit grant.
 // So is webhooks.private_addresses: it opens this server's own network to any URL a key registers.
-// So are withdrawals.approve and payout_limits.configure: they decide what leaves the treasury without a limit.
+// So are withdrawals.approve, which approver holds too, and payout_limits.configure: they decide what leaves the treasury
+// without a limit.
 // So is coins.price_sources: a coin's price decides what its payouts count against those limits.
 // fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
 // to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
@@ -66,6 +67,18 @@ const MERCHANT_FIELDS = new Set([
   "withdrawals.destination_address",
   "withdrawals.destination_tag",
 ]);
+
+// Sees payouts and approves or rejects the ones that wait; it requests none. Literal, so no new key reaches it.
+const APPROVER_KEYS = [
+  "custom:reference.read",
+  "custom:withdrawals.approve",
+  "field:withdrawals.destination_address",
+  "field:withdrawals.destination_tag",
+  "page:/overview",
+  "withdrawals:filter",
+  "withdrawals:list",
+  "withdrawals:show",
+];
 
 // Empty on purpose. wallets is the HD derivation table, so field:wallets.address exposes every
 // customer deposit address, not just the treasury; a thin Wallets list is the price.
@@ -128,6 +141,11 @@ export function seedRoleGrants(input: CatalogInput): SeedRole[] {
       name: "operator",
       label: "Operator — treasury and network operations",
       permissions: [...operator].sort(),
+    },
+    {
+      name: "approver",
+      label: "Approver — approves or rejects payouts that wait",
+      permissions: [...APPROVER_KEYS],
     },
   ];
 }

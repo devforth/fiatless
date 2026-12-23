@@ -242,18 +242,32 @@ const SEEDED_MERCHANT = [
   "withdrawals:show",
 ];
 
+// Sees payouts and approves or rejects the ones that wait; nothing else that moves money.
+const SEEDED_APPROVER = [
+  "custom:reference.read",
+  "custom:withdrawals.approve",
+  "field:withdrawals.destination_address",
+  "field:withdrawals.destination_tag",
+  "page:/overview",
+  "withdrawals:filter",
+  "withdrawals:list",
+  "withdrawals:show",
+];
+
 test("the seeded roles grant exactly what the matrix says", async () => {
   const seeds = seedRoleGrants(catalogInputFromConfig(await liveConfig()));
   assert.deepEqual(
     seeds.map((role) => role.name),
-    ["merchant", "observer", "operator"],
+    ["merchant", "observer", "operator", "approver"],
   );
   assert.deepEqual(seeds[0].permissions, SEEDED_MERCHANT);
   assert.deepEqual(seeds[1].permissions, SEEDED_OBSERVER);
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
+  assert.deepEqual(seeds[3].permissions, SEEDED_APPROVER);
   assert.equal(SEEDED_MERCHANT.length, 21, "a merchant grant was added or removed without a decision");
   assert.equal(SEEDED_OBSERVER.length, 50, "an observer read was added or removed without a decision");
   assert.equal(SEEDED_OPERATOR.length, 74, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_APPROVER.length, 8, "an approver grant was added or removed without a decision");
 });
 
 async function menuFor(permissions: string[]): Promise<string[]> {
@@ -275,6 +289,10 @@ test("a merchant sees the Merchant section and Webhooks, nothing else", async ()
     "System",
     "Webhooks",
   ]);
+});
+
+test("an approver sees Home and Payouts, nothing else", async () => {
+  assert.deepEqual(await menuFor(SEEDED_APPROVER), ["Merchant", "Home", "Payouts"]);
 });
 
 test("the menu per seeded role: an observer has no Receive, only security_admin has Users and Roles", async () => {
@@ -423,6 +441,13 @@ test("duties stay separated: no seeded role administers identity", async () => {
   // Merchant and observer see the incidents (balances.read) but cannot close them.
   assert.equal(can(merchant, doorKey("treasury_incidents.acknowledge")), false);
 
+  // Whoever approves a payout neither requests one nor moves the limits that hold it.
+  const approver = byName("approver");
+  assert.equal(can(approver, doorKey("withdrawals.approve")), true);
+  for (const door of ["withdrawals.create", "payout_limits.configure"]) {
+    assert.equal(can(approver, doorKey(door)), false, `approver holds ${door}`);
+  }
+
   const observer = byName("observer");
   assert.equal(can(observer, doorKey("treasury_incidents.acknowledge")), false);
   assert.equal(can(observer, doorKey("fee_policy.configure")), false);
@@ -526,16 +551,42 @@ test("no list offers AdminForth's Delete checked, which deletes what its hooks p
   }
 });
 
-// Every route index.ts starts, started the same way: each sits under the cookie's path behind AdminForth's session, refuses
-// a session holding none of its keys before it reads, records or calls anything, and names keys the catalog contains.
+type Handler = (req: unknown, res: unknown) => Promise<void>;
+
+// Every route index.ts starts, started the same way.
+async function startedRoutes(admin: unknown) {
+  const { initConsoleApi } = await import("./api/routes.js");
+  const routes: { route: string; handler: Handler }[] = [];
+  const register = (method: string) => (route: string, handler: Handler) =>
+    routes.push({ route: `${method} ${route}`, handler });
+  initConsoleApi({ get: register("GET"), post: register("POST") } as never, admin as never, "testnet");
+  assert.ok(routes.length >= 60, `only ${routes.length} routes were started`);
+  return routes;
+}
+
+// What a route answers a session holding these keys that sends an empty request.
+async function answerTo(handler: Handler, permissions: string[]) {
+  const answer = { status: 200, body: {} as { error?: string } };
+  const res = {
+    status(code: number) {
+      answer.status = code;
+      return res;
+    },
+    json(value: never) {
+      answer.body = value;
+    },
+    setHeader() {},
+  };
+  await handler({ adminUser: { dbUser: { role: "operator" }, permissions }, params: {}, query: {}, body: {} }, res);
+  return answer;
+}
+
+// Each route sits under the cookie's path behind AdminForth's session, refuses a session holding none of its keys before
+// it reads, records or calls anything, and names keys the catalog contains.
 test("every console route is gated by keys the catalog contains, before anything else runs", async (t) => {
   const every = catalogKeys(catalogInputFromConfig(await liveConfig()));
-  const { initConsoleApi } = await import("./api/routes.js");
   const { CONSOLE_API_BASE } = await import("./api/route.js");
   const authorized = new Set<unknown>();
-  const routes: { route: string; handler: (req: unknown, res: unknown) => Promise<void> }[] = [];
-  const register = (method: string) => (route: string, handler: (req: unknown, res: unknown) => Promise<void>) =>
-    routes.push({ route: `${method} ${route}`, handler });
   const touched: string[] = [];
   const admin = {
     express: {
@@ -549,8 +600,7 @@ test("every console route is gated by keys the catalog contains, before anything
       throw new Error(`a refused request read ${id}`);
     },
   };
-  initConsoleApi({ get: register("GET"), post: register("POST") } as never, admin as never, "testnet");
-  assert.ok(routes.length >= 60, `only ${routes.length} routes were started`);
+  const routes = await startedRoutes(admin);
 
   const fetched = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("a refused request reached the backend");
@@ -558,22 +608,7 @@ test("every console route is gated by keys the catalog contains, before anything
   for (const { route, handler } of routes) {
     assert.ok(route.split(" ")[1].startsWith(`${CONSOLE_API_BASE}/`), `${route} is outside the session cookie's path`);
     assert.ok(authorized.has(handler), `${route} skips AdminForth's session check`);
-    let status = 200;
-    let body: { error?: string } = {};
-    const res = {
-      status(code: number) {
-        status = code;
-        return res;
-      },
-      json(value: never) {
-        body = value;
-      },
-      setHeader() {},
-    };
-    await handler(
-      { adminUser: { dbUser: { role: "operator" }, permissions: [] }, params: {}, query: {}, body: {} },
-      res,
-    );
+    const { status, body } = await answerTo(handler, []);
     assert.equal(status, 403, `${route} answered a session without keys`);
     const keys = /^Your role does not hold (?:any of )?(.+)$/.exec(body.error ?? "")?.[1].split(", ") ?? [];
     assert.ok(keys.length > 0, `${route} named no key: ${body.error}`);
@@ -581,6 +616,21 @@ test("every console route is gated by keys the catalog contains, before anything
   }
   assert.deepEqual(touched, [], "a refused request read the database");
   assert.equal(fetched.mock.callCount(), 0);
+});
+
+test("the only console changes an approver may make are Approve and Reject on a payout", async () => {
+  const seeds = seedRoleGrants(catalogInputFromConfig(await liveConfig()));
+  const approver = seeds.find((role) => role.name === "approver")!.permissions;
+  const routes = await startedRoutes({ express: { authorize: (handler: unknown) => handler } });
+  const opened: string[] = [];
+  for (const { route, handler } of routes.filter(({ route }) => route.startsWith("POST "))) {
+    const { body } = await answerTo(handler, approver);
+    if (!body.error?.startsWith("Your role does not hold")) opened.push(route);
+  }
+  assert.deepEqual(opened, [
+    "POST /admin/api/withdrawals/:withdrawalId/approve",
+    "POST /admin/api/withdrawals/:withdrawalId/reject",
+  ]);
 });
 
 // The gate lives in route() (api/route.ts), whose type needs a key: no module may register beside it.

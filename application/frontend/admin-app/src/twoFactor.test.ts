@@ -1319,7 +1319,9 @@ test("for any role, the secret never appears in a list, show, filter, sort or ag
   role("everything", everyKey);
   role("helpdesk", ["admin_users:list", "admin_users:show", "admin_users:filter", "admin_users:edit"]);
   const accounts = await Promise.all(
-    ["security_admin", "everything", "helpdesk", "merchant", "observer", "operator"].map((name) => account(name)),
+    ["security_admin", "everything", "helpdesk", "merchant", "observer", "operator", "approver"].map((name) =>
+      account(name),
+    ),
   );
   const secrets = rowsOf("admin_users")
     .map((candidate) => candidate[TWO_FACTOR_SECRET])

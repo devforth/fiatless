@@ -113,8 +113,8 @@ func TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(result.First.Created, []string{"merchant", "observer", "operator"}) || len(result.First.Failed) != 0 {
-		t.Fatalf("first boot = %+v, want the three seeded roles created", result.First)
+	if !slices.Equal(result.First.Created, []string{"merchant", "observer", "operator", "approver"}) || len(result.First.Failed) != 0 {
+		t.Fatalf("first boot = %+v, want the four seeded roles created", result.First)
 	}
 	if !slices.Contains(result.OperatorAfterFirst.Permissions, "custom:withdrawals.create") {
 		t.Fatalf("the created operator = %+v, want the seed's grants", result.OperatorAfterFirst)

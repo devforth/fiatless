@@ -42,7 +42,7 @@ and the next sign-in sets up an authenticator app. Unused, it stops working 24 h
 after that prints a new one. A copy of the log you ship elsewhere keeps it, which is one more reason to sign in at once.
 
 To choose it instead, set `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD` (at least 16 characters,
-and no common password or pattern), and remove both once you have signed in: on a new database the console would make
+not one short pattern repeated), and remove both once you have signed in: on a new database the console would make
 the account again from them.
 
 ## What you supply {#you-supply}

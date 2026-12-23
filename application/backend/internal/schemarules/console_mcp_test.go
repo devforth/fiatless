@@ -55,7 +55,7 @@ func TestAnAIClientAnswersEachRoleAsTheConsoleDoes(t *testing.T) {
 	}
 	slices.Sort(roles)
 	if !slices.Equal(roles, []string{"auditor", "merchant", "observer", "operator", "security_admin"}) {
-		t.Fatalf("compared roles %v, want the four seeded and the composed one", roles)
+		t.Fatalf("compared roles %v, want four seeded ones and the composed one", roles)
 	}
 	admin, observer := result.Roles["security_admin"], result.Roles["observer"]
 	if !slices.Contains(admin.Visible, "admin_users") || slices.Contains(observer.Visible, "admin_users") {

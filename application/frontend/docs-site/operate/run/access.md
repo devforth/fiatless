@@ -94,8 +94,8 @@ An account an administrator makes under Users works the same way: its first sign
 administrator chose, only sets its own, and the next sets up its authenticator app.
 
 To choose the first password yourself, set `ADMINFORTH_BOOTSTRAP_EMAIL` and `ADMINFORTH_BOOTSTRAP_PASSWORD` before
-the first start: at least 16 characters, with no weak pattern. Nothing is printed then, and that password too only
-sets your own.
+the first start: at least 16 characters, not one short pattern repeated. Nothing is printed then, and that password too
+only sets your own.
 
 **Remove both settings once you have signed in.** The console reads them whenever it starts on a database with no
 account: on a new database, such as a dump restored into a new install, it makes the account again from them, with a
@@ -104,18 +104,19 @@ one. A password left in the settings would open that account to whoever reads th
 
 ### Roles and permissions {#roles}
 
-Each account has one role. Four come seeded: `security_admin` (every permission, `*`, including those added later),
-`operator` (treasury and network operations), `observer` (read only) and `merchant` (payments, payouts and
-customers). Under Roles you can make others, ticking what each may do. The doors that move money or change the
-install each need their own permission, such as `custom:blockchains.configure` (networks and tokens),
+Each account has one role. Five come seeded: `security_admin` (every permission, `*`, including those added later),
+`operator` (treasury and network operations), `observer` (read only), `merchant` (payments, payouts and customers) and
+`approver` (sees payouts, and approves or rejects the ones that wait). An install that already has a role named
+`approver` keeps it as it is. Under Roles you can make others, ticking what each may do. The doors that move money or
+change the install each need their own permission, such as `custom:blockchains.configure` (networks and tokens),
 `custom:withdrawals.approve` (approving payouts), `custom:payout_limits.configure` (the payout limits),
-`custom:treasury.rebind` (starting a network over) and `custom:sessions.manage` (signing accounts out). Roles shows
-what each role holds. A seeded role you delete (only one no account holds can be) comes back at the next console start
-with its seed permissions; to retire one, empty it. Every change of a role, an account or a door is in the Audit log
-with the person and the reason. So is each completed sign-in, password and code, as **Signed in** with its address and
-browser, and the account the console makes at its first start, as **Created the first account**. The log names a person
-by e-mail and, in the row's details, by the account's id, which a new e-mail does not change. The console keeps every
-e-mail in lower case, so a sign-in ignores case.
+`custom:treasury.rebind` (starting a network over) and `custom:sessions.manage` (signing accounts out). Roles shows what
+each role holds. A seeded role you delete (only one no account holds can be) comes back at the next console start with
+its seed permissions; to retire one, empty it. Every change of a role, an account or a door is in the Audit log with the
+person and the reason. So is each completed sign-in, password and code, as **Signed in** with its address and browser,
+and the account the console makes at its first start, as **Created the first account**. The log names a person by e-mail
+and, in the row's details, by the account's id, which a new e-mail does not change. The console keeps every e-mail in
+lower case, so a sign-in ignores case.
 
 A list of linked records to choose from, a filter's or a form's, shows them only to a role that may list them.
 Networks, coins and chain families also show to a role that holds `custom:reference.read`. So a role that invites or
@@ -125,10 +126,11 @@ deposit gap, shows to any role that may read the row that links to it.
 
 Under Roles, **Sensitive fields** are the columns a role sees only with their own key: the addresses of customers,
 wallets, payments, payouts and transactions, a payout's destination tag, and what an audit row recorded. The seeded
-`operator` holds them all, `merchant` those of customers, payments and payouts, and `observer` none. Such a key hides a
-column and nothing more: a transaction's hash shows to every role that may read its row, and on a public chain the
-hash, like the amount and time beside it, leads to the transaction's addresses. A role that must not learn addresses
-gets no read that shows a transaction: none of payments, payouts, transactions or cases, and not **Balances**.
+`operator` holds them all, `merchant` those of customers, payments and payouts, `approver` a payout's address and tag,
+and `observer` none. Such a key hides a column and nothing more: a transaction's hash shows to every role that may read
+its row, and on a public chain the hash, like the amount and time beside it, leads to the transaction's addresses. A
+role that must not learn addresses gets no read that shows a transaction: none of payments, payouts, transactions or
+cases, and not **Balances**.
 
 Whatever the role, one read of a list returns at most 1000 rows, and its filters take at most 1000 values and 16384
 characters in all. The console's own pages stay well below that; a larger read, from a script or the assistant, is
