@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 )
 
 func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
@@ -123,6 +124,47 @@ func TestWebhookDeliveryGoneEndpointDeadLettersImmediately(t *testing.T) {
 	}
 	if len(fixture.Deliveries()) != 1 {
 		t.Fatalf("a dead-lettered delivery was retried: endpoint saw %d requests", len(fixture.Deliveries()))
+	}
+}
+
+// A worker whose claim another one took dead-letters nothing, out of attempts or refused for good; the claim that holds
+// the delivery does.
+func TestOnlyTheClaimThatHoldsADeliveryDeadLettersIt(t *testing.T) {
+	t.Parallel()
+	fixture := testutil.NewWebhookFixture(t, func() int { return http.StatusOK })
+	eventID := fixture.EmitEvent(t, "payout.confirmed", `{"ok":true}`)
+	if _, err := fixture.Store.FanOut(t.Context(), 10); err != nil {
+		t.Fatal(err)
+	}
+	claims, err := fixture.Store.ClaimDue(t.Context(), time.Minute, fixture.Endpoint.ID, 1)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claimed %d deliveries, %v; want one", len(claims), err)
+	}
+	last := claims[0]
+	last.AttemptCount = last.MaxAttempts
+	stale := last
+	stale.FencingToken--
+	for name, end := range map[string]func(webhooks.Claim) error{
+		"out of attempts": func(claim webhooks.Claim) error {
+			return fixture.Store.MarkAttemptFailed(t.Context(), claim, http.StatusBadGateway, "endpoint_rejected")
+		},
+		"refused for good": func(claim webhooks.Claim) error {
+			return fixture.Store.MarkPermanentlyFailed(t.Context(), claim, http.StatusBadGateway, "endpoint_rejected")
+		},
+	} {
+		if err := end(stale); !errors.Is(err, webhooks.ErrDeliveryLost) {
+			t.Fatalf("%s on a claim another worker took = %v, want %v", name, err, webhooks.ErrDeliveryLost)
+		}
+	}
+	if err := fixture.Store.MarkAttemptFailed(t.Context(), last, http.StatusBadGateway, "endpoint_rejected"); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.WebhookScalar(t, fixture.DB, `
+		SELECT count(*) FROM webhook_deliveries
+		 WHERE outbox_event_id = ? AND status = 'failed' AND last_status_code = 502
+		   AND last_error_code = 'endpoint_rejected' AND terminal_at IS NOT NULL AND lease_expires_at IS NULL`,
+		eventID); got != 1 {
+		t.Fatal("the last attempt of the claim that holds the delivery did not dead-letter it")
 	}
 }
 

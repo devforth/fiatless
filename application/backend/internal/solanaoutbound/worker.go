@@ -270,7 +270,7 @@ func (s *Store) RecoverExpired(
 		if candidate.Exhausted {
 			return outbound.FailExhausted(tx, candidate.WithdrawalID, candidate.Fence, owner)
 		}
-		if err := outbound.ReleaseHolds(
+		if _, err := outbound.ReleaseHolds(
 			tx, candidate.WithdrawalID, owner, "blockhash_expired_without_inclusion"); err != nil {
 			return err
 		}

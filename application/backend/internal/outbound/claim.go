@@ -474,7 +474,7 @@ func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bo
 		return false, s.releaseClaim(tx, lease, unprovenSendRetryDelay, code, 0)
 	}
 	if held.Holding {
-		if err := ReleaseHolds(tx, lease.WithdrawalID, lease.Owner, code); err != nil {
+		if _, err := ReleaseHolds(tx, lease.WithdrawalID, lease.Owner, code); err != nil {
 			return false, err
 		}
 	}

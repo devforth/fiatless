@@ -119,8 +119,7 @@ func (f *gapFixture) consoleAudit(t *testing.T, row consoleRow) uuid.UUID {
 	testutil.MustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 		VALUES (?, 'admin_user', 'owner@example.test', ?, 'deposit_gap_incident', ?,
-		        jsonb_strip_nulls(jsonb_build_object('expected_delta', ?::text, 'reason', ?::text,
-		                                             'transaction', NULLIF(?::text, ''))),
+		        jsonb_build_object('expected_delta', ?::text, 'reason', ?::text, 'transaction', NULLIF(?::text, '')),
 		        clock_timestamp() - ?::interval)`,
 		id, row.action, row.target, row.delta, row.reason, row.txHash, row.age)
 	return id

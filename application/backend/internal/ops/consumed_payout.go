@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,7 +10,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -79,7 +77,6 @@ type consumedPayoutAllocation struct {
 	Status       string    `gorm:"column:status"`
 	Address      string    `gorm:"column:address"`
 	Nonce        string    `gorm:"column:nonce"`
-	IntentID     uuid.UUID `gorm:"column:intent_id"`
 	TxHash       string    `gorm:"column:tx_hash"`
 }
 
@@ -104,19 +101,15 @@ func FailConsumedPayout(
 
 	var failed FailedConsumedPayout
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		person, err := consumedPayoutConsoleActor(tx, request.WithdrawalID, request.ConsoleAuditEventID, reason)
+		person, err := consoleDoorActor(tx, ErrInvalidConsumedPayout, "a console operator's decision on a consumed nonce",
+			request.ConsoleAuditEventID, consumedPayoutConsoleAction, request.WithdrawalID.String(),
+			map[string]any{"reason": reason, "consumer_is_not_this_payout": true}, consumedPayoutAuditAction)
 		if err != nil {
 			return err
 		}
-		// Cases first, then the payout: the order the reconciliation lane locks in.
-		var cases []struct {
-			ID     uuid.UUID `gorm:"column:id"`
-			Status string    `gorm:"column:status"`
-		}
-		if err := tx.Raw(`
-			SELECT id, status FROM outbound_reconciliation_cases WHERE withdrawal_id = ? ORDER BY id FOR UPDATE`,
-			request.WithdrawalID).Scan(&cases).Error; err != nil {
-			return fmt.Errorf("lock the payout's reconciliation cases: %w", err)
+		cases, err := lockPayoutCases(tx, request.WithdrawalID)
+		if err != nil {
+			return err
 		}
 		var withdrawal struct {
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
@@ -134,7 +127,7 @@ func FailConsumedPayout(
 		var signed []consumedPayoutAllocation
 		if err := tx.Raw(`
 			SELECT allocation.id AS allocation_id, allocation.status, allocation.address,
-			       allocation.nonce::text AS nonce, intent.id AS intent_id, intent.tx_hash
+			       allocation.nonce::text AS nonce, intent.tx_hash
 			  FROM evm_nonce_allocations AS allocation
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.evm_nonce_allocation_id = allocation.id
@@ -222,18 +215,11 @@ func FailConsumedPayout(
 			holds = 1
 		}
 		released, err := failConsumedPayoutRows(tx, request.WithdrawalID, withdrawal.Status, holds, allocation,
-			person, auditID, now)
+			person, now)
 		if err != nil {
 			return err
 		}
-		caseIDs := make([]uuid.UUID, 0, len(cases))
-		for _, open := range cases {
-			caseIDs = append(caseIDs, open.ID)
-		}
-		if err := quarantine.End(tx, quarantine.Reconciliation, caseIDs...); err != nil {
-			return err
-		}
-		if err := quarantine.End(tx, quarantine.Payout, request.WithdrawalID); err != nil {
+		if err := endPayoutCases(tx, request.WithdrawalID, cases, ConsumedPayoutCode, person, auditID, now); err != nil {
 			return err
 		}
 		failed = FailedConsumedPayout{
@@ -254,7 +240,7 @@ func FailConsumedPayout(
 // Write order matters: the allocation's guard checks the proof, and the holds' guard checks the allocation.
 func failConsumedPayoutRows(
 	tx *gorm.DB, withdrawalID uuid.UUID, withdrawalStatus string, holds int64, allocation consumedPayoutAllocation,
-	person string, auditID uuid.UUID, now time.Time,
+	person string, now time.Time,
 ) (int64, error) {
 	replaced := tx.Exec(`
 		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = ?
@@ -262,76 +248,27 @@ func failConsumedPayoutRows(
 	if replaced.Error != nil {
 		return 0, fmt.Errorf("mark the payout's nonce taken: %w", replaced.Error)
 	}
-	failed := tx.Exec(`
+	failed := failPayoutFrom(tx, withdrawalID, withdrawalStatus, ConsumedPayoutCode, consumedPayoutMessage, now)
+	if failed.Error != nil {
+		return 0, fmt.Errorf("fail the payout: %w", failed.Error)
+	}
+	released, err := outbound.ReleaseHolds(tx, withdrawalID, person, ConsumedPayoutCode)
+	if err != nil {
+		return 0, fmt.Errorf("release the payout's holds: %w", err)
+	}
+	if replaced.RowsAffected != 1 || failed.RowsAffected != 1 || released != holds {
+		return 0, fmt.Errorf("the payout changed while it was failed: %d allocation, %d withdrawal, %d holds",
+			replaced.RowsAffected, failed.RowsAffected, released)
+	}
+	return released, nil
+}
+
+// Fails the payout the caller locked in this status, its claim dropped with it; the caller checks that one row changed.
+func failPayoutFrom(tx *gorm.DB, withdrawalID uuid.UUID, status, code, message string, now time.Time) *gorm.DB {
+	return tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'failed', failure_code = ?, failure_message = ?,
 		       completed_at = ?, next_attempt_at = NULL,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = ?
-		 WHERE id = ? AND status = ?`, ConsumedPayoutCode, consumedPayoutMessage, now, now, withdrawalID,
-		withdrawalStatus)
-	if failed.Error != nil {
-		return 0, fmt.Errorf("fail the payout: %w", failed.Error)
-	}
-	released := tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'released', release_reason_code = ?, released_by = ?, terminal_at = ?, updated_at = ?
-		 WHERE withdrawal_id = ? AND status = 'active'`, ConsumedPayoutCode, person, now, now, withdrawalID)
-	if released.Error != nil {
-		return 0, fmt.Errorf("release the payout's holds: %w", released.Error)
-	}
-	if replaced.RowsAffected != 1 || failed.RowsAffected != 1 || released.RowsAffected != holds {
-		return 0, fmt.Errorf("the payout changed while it was failed: %d allocation, %d withdrawal, %d holds",
-			replaced.RowsAffected, failed.RowsAffected, released.RowsAffected)
-	}
-	if err := tx.Exec(`
-		UPDATE outbound_reconciliation_cases
-		   SET status = 'cancelled', next_attempt_at = NULL, resolution_code = ?, resolution_actor_id = ?,
-		       resolution_audit_event_id = ?, resolved_at = ?, updated_at = ?
-		 WHERE signed_transaction_intent_id = ? AND status IN ('pending','retry','operator_attention')`,
-		ConsumedPayoutCode, person, auditID, now, now, allocation.IntentID).Error; err != nil {
-		return 0, fmt.Errorf("cancel the payout's cases: %w", err)
-	}
-	// The nonce is taken, so the reorged bytes can never land: their case ends and its freeze lifts.
-	if _, err := outbound.SupersedeReorgCase(tx, withdrawalID, outbound.Supersession{
-		ActorType: models.AuditActorTypeAdminUser, Actor: person, Code: ConsumedPayoutCode,
-	}); err != nil {
-		return 0, err
-	}
-	return released.RowsAffected, nil
-}
-
-// The console writes this row as fiatless_admin right before it calls: it must record this very decision.
-func consumedPayoutConsoleActor(tx *gorm.DB, withdrawalID, eventID uuid.UUID, reason string) (string, error) {
-	var audit struct {
-		ActorType, ActorID, Action, TargetID string
-		Reason, Attested                     sql.NullString
-		Fresh                                bool
-	}
-	err := tx.Raw(`
-		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id,
-		       audit.after_state ->> 'reason', audit.after_state ->> 'consumer_is_not_this_payout',
-		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp()
-		  FROM audit_events AS audit WHERE audit.id = ?`, eventID).
-		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID, &audit.Reason,
-		&audit.Attested, &audit.Fresh)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidConsumedPayout, eventID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the console audit event: %w", err)
-	}
-	if audit.ActorType != "admin_user" || audit.Action != consumedPayoutConsoleAction {
-		return "", fmt.Errorf("%w: audit event %s is not a console operator's decision on a consumed nonce",
-			ErrInvalidConsumedPayout, eventID)
-	}
-	// Once the payout fails it is terminal, so an event naming it can succeed only once.
-	if !strings.EqualFold(audit.TargetID, withdrawalID.String()) || audit.Reason.String != reason ||
-		audit.Attested.String != "true" {
-		return "", fmt.Errorf("%w: console audit event %s records another decision", ErrInvalidConsumedPayout, eventID)
-	}
-	if !audit.Fresh {
-		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes",
-			ErrInvalidConsumedPayout, eventID)
-	}
-	return audit.ActorID, nil
+		 WHERE id = ? AND status = ?`, code, message, now, now, withdrawalID, status)
 }

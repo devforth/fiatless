@@ -123,7 +123,7 @@ func (s *Store) Prepare(
 			TxHash:           signed.TxHash, wire: signed.Wire,
 		}
 		if options.ReleasePriorHoldsReason != "" {
-			if err := s.releasePriorLedgerHolds(tx, lease, options.ReleasePriorHoldsReason); err != nil {
+			if _, err := ReleaseHolds(tx, lease.WithdrawalID, lease.Owner, options.ReleasePriorHoldsReason); err != nil {
 				return err
 			}
 		}
@@ -207,15 +207,6 @@ func HoldsFor(
 	}
 	return Hold{Purpose: "principal", AccountID: principalAccount, AssetID: lease.ChainAssetID, Amount: principal},
 		Hold{Purpose: "network_fee", AccountID: feeAccount, AssetID: nativeAssetID, Amount: fee}, nil
-}
-
-func (s *Store) releasePriorLedgerHolds(tx *gorm.DB, lease Lease, reason string) error {
-	return tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'released', release_reason_code = ?,
-		       released_by = ?, terminal_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE withdrawal_id = ? AND status = 'active'
-	`, reason, lease.Owner, lease.WithdrawalID).Error
 }
 
 func (s *Store) insertLedgerHold(tx *gorm.DB, lease Lease, id uuid.UUID, hold Hold) error {

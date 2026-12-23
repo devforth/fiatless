@@ -109,22 +109,36 @@ func (s *Store) claim(ctx context.Context, provider string) (pollClaim, bool, er
 	return claim, result.RowsAffected == 1, nil
 }
 
+type lockedPoll struct {
+	LastCoinCode *string
+	Now          time.Time
+}
+
+// The poll under its live lease, locked: once another worker took it, this one writes nothing.
+func lockPollLease(tx *gorm.DB, claim pollClaim) (lockedPoll, error) {
+	var poll lockedPoll
+	locked := tx.Raw(`
+		SELECT last_coin_code, clock_timestamp() AS now FROM market_rate_provider_polls
+		 WHERE provider = ? AND fence = ? AND lease_expires_at > clock_timestamp()
+		 FOR UPDATE
+	`, claim.Provider, claim.Fence).Scan(&poll)
+	if locked.Error != nil {
+		return lockedPoll{}, locked.Error
+	}
+	if locked.RowsAffected != 1 {
+		return lockedPoll{}, errPollLeaseLost
+	}
+	return poll, nil
+}
+
 // Advance the cursor before HTTP, so failing instruments cannot monopolize the first batch.
 // Limit: registry-wide JSON scans assume a small coin registry.
 func (s *Store) selectAssets(ctx context.Context, claim pollClaim) ([]Asset, error) {
 	assets := make([]Asset, 0)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var poll struct{ LastCoinCode *string }
-		locked := tx.Raw(`
-			SELECT last_coin_code FROM market_rate_provider_polls
-			 WHERE provider = ? AND fence = ? AND lease_expires_at > clock_timestamp()
-			 FOR UPDATE
-		`, claim.Provider, claim.Fence).Scan(&poll)
-		if locked.Error != nil {
-			return locked.Error
-		}
-		if locked.RowsAffected != 1 {
-			return errPollLeaseLost
+		poll, err := lockPollLease(tx, claim)
+		if err != nil {
+			return err
 		}
 		if err := tx.Raw(`
 			SELECT coin.code AS coin_code, coin.symbol,
@@ -213,17 +227,9 @@ func (s *Store) Collect(ctx context.Context, providers []Provider, policy Policy
 func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Observation, fetchErr error, policy Policy) error {
 	outcome := safeProviderError(fetchErr)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var clock struct{ Now time.Time }
-		locked := tx.Raw(`
-			SELECT clock_timestamp() AS now FROM market_rate_provider_polls
-			 WHERE provider = ? AND fence = ? AND lease_expires_at > clock_timestamp()
-			 FOR UPDATE
-		`, claim.Provider, claim.Fence).Scan(&clock)
-		if locked.Error != nil {
-			return locked.Error
-		}
-		if locked.RowsAffected != 1 {
-			return errPollLeaseLost
+		poll, err := lockPollLease(tx, claim)
+		if err != nil {
+			return err
 		}
 		hostNow := time.Now()
 		var coins []struct {
@@ -263,11 +269,11 @@ func (s *Store) finish(ctx context.Context, claim pollClaim, observations []Obse
 		for _, observation := range observations {
 			// The provider stamped the receipt with this host's clock; keep its age, on the database's clock.
 			if !observation.ReceivedAt.IsZero() {
-				observation.ReceivedAt = clock.Now.Add(observation.ReceivedAt.Sub(hostNow))
+				observation.ReceivedAt = poll.Now.Add(observation.ReceivedAt.Sub(hostNow))
 			}
 			if observation.Provider != claim.Provider || coinIDs[observation.CoinCode] == uuid.Nil ||
 				observation.Instrument != instruments[observation.CoinCode] ||
-				ValidateObservation(observation, clock.Now) != nil || seen[observation.CoinCode] {
+				ValidateObservation(observation, poll.Now) != nil || seen[observation.CoinCode] {
 				if seen[observation.CoinCode] {
 					delete(valid, observation.CoinCode)
 				}

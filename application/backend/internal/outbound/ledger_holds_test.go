@@ -179,3 +179,51 @@ func (f *kindsFixture) holding(t *testing.T, withdrawal uuid.UUID, principal, fe
 			 WHERE payout.id = ?`, principal, fee, f.native, withdrawal)
 	})
 }
+
+// It answers how many holds went back: every active one of this withdrawal, or under a fence those its claim took.
+func TestReleasingHoldsCountsThemAndKeepsToTheFence(t *testing.T) {
+	t.Parallel()
+	f := newKindsFixture(t)
+	first, second := f.payout(t, f.token, "0.5"), f.payout(t, f.token, "0.5")
+	f.copies(t, first, 1, "0.01")
+	held := f.text(t, `SELECT id::text FROM withdrawals WHERE requested_by = 'kinds-in-flight'`)
+	testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawal_reservations (id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id,
+			       purpose, amount, status, withdrawal_fencing_token, reservation_token, reserved_by)
+			SELECT gen_random_uuid(), other.id, hold.ledger_account_id, hold.blockchain_id, hold.chain_asset_id,
+			       hold.purpose, hold.amount, 'active', CASE hold.purpose WHEN 'principal' THEN 1 ELSE 2 END,
+			       gen_random_uuid(), 'kinds-in-flight'
+			  FROM withdrawal_reservations AS hold
+			 CROSS JOIN (VALUES (?::uuid), (?::uuid)) AS other (id) WHERE hold.withdrawal_id = ?::uuid`,
+			first, second, held)
+	})
+	state := func(id string) string {
+		return f.text(t, `SELECT string_agg(purpose || ':' || status || ':' || COALESCE(release_reason_code || ':' ||
+			released_by, '-'), ' ' ORDER BY purpose) FROM withdrawal_reservations WHERE withdrawal_id = ?::uuid`, id)
+	}
+	for _, step := range []struct {
+		name  string
+		fence []int64
+		count int64
+		want  string
+	}{
+		{"another claim's fence", []int64{3}, 0, "network_fee:active:- principal:active:-"},
+		{"the claim that took the principal", []int64{1}, 1,
+			"network_fee:active:- principal:released:nothing_sent:kinds-owner"},
+		{"no fence", nil, 1, "network_fee:released:nothing_sent:kinds-owner principal:released:nothing_sent:kinds-owner"},
+		{"nothing left", nil, 0,
+			"network_fee:released:nothing_sent:kinds-owner principal:released:nothing_sent:kinds-owner"},
+	} {
+		if released, err := ReleaseHolds(f.db, first, "kinds-owner", "nothing_sent", step.fence...); err != nil ||
+			released != step.count {
+			t.Fatalf("%s: released %d, %v; want %d", step.name, released, err, step.count)
+		}
+		if got := state(first.String()); got != step.want {
+			t.Fatalf("%s: the holds read %s, want %s", step.name, got, step.want)
+		}
+	}
+	if got, want := state(second.String()), "network_fee:active:- principal:active:-"; got != want {
+		t.Fatalf("another withdrawal's holds read %s, want %s", got, want)
+	}
+}

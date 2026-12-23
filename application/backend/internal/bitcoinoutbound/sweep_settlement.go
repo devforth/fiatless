@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 )
 
@@ -445,25 +446,8 @@ func (s *Store) RetireUnlandableSweep(
 			code = sweepCoinsSpentElsewhere
 		}
 
-		// The coins go back first: a released reservation may hold none.
-		if err := tx.Exec(`
-			UPDATE bitcoin_utxos
-			   SET status = 'available', reserved_by_reservation_id = NULL,
-			       updated_at = clock_timestamp()
-			 WHERE reserved_by_reservation_id = ? AND status = 'reserved'
-		`, row.ReservationID).Error; err != nil {
-			return fmt.Errorf("return the Bitcoin consolidation's coins: %w", err)
-		}
-		// Already consumed when every coin went elsewhere; then there is nothing to release.
-		if err := tx.Exec(`
-			UPDATE bitcoin_utxo_reservations
-			   SET status = 'released', release_reason_code = ?, released_by = ?,
-			       terminal_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'active'
-		`, code, owner, row.ReservationID).Error; err != nil {
-			return fmt.Errorf("release the Bitcoin consolidation's reservation: %w", err)
+		if _, err := bitcoinutxo.ReleaseTx(tx, row.ReservationID, owner, code); err != nil {
+			return fmt.Errorf("release the Bitcoin consolidation: %w", err)
 		}
 		failed := tx.Exec(`
 			UPDATE bitcoin_sweep_runs

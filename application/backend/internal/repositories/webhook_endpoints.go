@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
@@ -458,28 +457,8 @@ func auditWebhookEndpoint(
 
 // A door's audit row, written in its own transaction; operator is "operator:" and the calling key.
 func RecordOperatorAudit(tx *gorm.DB, operator, action, targetType, targetID string, before, after map[string]any) error {
-	var states [2]any
-	for index, state := range [2]map[string]any{before, after} {
-		if state == nil {
-			continue
-		}
-		encoded, err := json.Marshal(state)
-		if err != nil {
-			return fmt.Errorf("encode the audit row of %s: %w", action, err)
-		}
-		states[index] = string(encoded)
-	}
-	requestID, sourceIP, userAgent := reqctx.AuditSource(tx.Statement.Context)
-	if err := tx.Exec(`
-		INSERT INTO audit_events (
-			id, actor_type, actor_id, action, target_type, target_id, before_state, after_state,
-			request_id, source_ip, user_agent, occurred_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?::jsonb, ?, ?::inet, ?, clock_timestamp())
-	`, uuid.New(), models.AuditActorTypeAdminUser, operator, action, targetType, targetID,
-		states[0], states[1], requestID, sourceIP, userAgent).Error; err != nil {
-		return fmt.Errorf("record the audit row of %s: %w", action, err)
-	}
-	return nil
+	_, _, err := RecordAudit(tx, models.AuditActorTypeAdminUser, operator, action, targetType, targetID, before, after, nil)
+	return err
 }
 
 const webhookEndpointColumns = `id, url, description, secret_version,

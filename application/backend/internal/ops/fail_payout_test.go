@@ -300,6 +300,17 @@ func TestThePayoutDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
 		metadata != "owner@example.test "+event.String()+" operator:console" {
 		t.Fatalf("the door's audit row says %q (%v)", metadata, err)
 	}
+
+	// The change named the console's row, which so backs nothing more; a fresh row meets the payout's own refusal.
+	if _, err := failPayoutAsRuntime(t, db, viaConsole(event)); !errors.Is(err, ErrInvalidFailPayout) ||
+		!strings.Contains(err.Error(), "was already used") {
+		t.Fatalf("the door on a spent console row = %v, want it refused as already used", err)
+	}
+	_, err = failPayoutAsRuntime(t, db, viaConsole(consoleRow(failPayoutConsoleAction, payout, failPayoutReason, 0)))
+	var refusal *FailPayoutRefusal
+	if !errors.As(err, &refusal) || refusal.Code != FailPayoutNotQueued {
+		t.Fatalf("the door on a failed payout = %v, want the %s refusal", err, FailPayoutNotQueued)
+	}
 }
 
 func TestThePayoutDoorValidatesItsRequest(t *testing.T) {

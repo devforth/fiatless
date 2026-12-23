@@ -366,6 +366,9 @@ func (s *Store) MarkAttemptFailed(
 	statusCode int,
 	safeErrorCode string,
 ) error {
+	if claim.AttemptCount >= claim.MaxAttempts {
+		return s.MarkPermanentlyFailed(ctx, claim, statusCode, safeErrorCode)
+	}
 	if s == nil || s.db == nil || ctx == nil || !validSafeCode(safeErrorCode) {
 		return ErrInvalidDelivery
 	}
@@ -373,24 +376,6 @@ func (s *Store) MarkAttemptFailed(
 	if statusCode >= 100 && statusCode <= 599 {
 		code = &statusCode
 	}
-	if claim.AttemptCount >= claim.MaxAttempts {
-		result := s.db.WithContext(ctx).Exec(`
-			UPDATE webhook_deliveries
-			   SET status = 'failed', last_status_code = ?, last_error_code = ?,
-			       terminal_at = clock_timestamp(),
-			       lease_expires_at = NULL, updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'delivering'
-			   AND lease_fencing_token = ?
-		`, code, safeErrorCode, claim.DeliveryID, claim.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("dead-letter webhook delivery: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrDeliveryLost
-		}
-		return nil
-	}
-
 	result := s.db.WithContext(ctx).Exec(`
 		UPDATE webhook_deliveries
 		   SET status = 'pending', last_status_code = ?, last_error_code = ?,

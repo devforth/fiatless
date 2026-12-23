@@ -49,8 +49,7 @@ func creditAgain(t *testing.T, f evmCustomers, incident uuid.UUID, amount, txHas
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 		VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.deposit_gaps.credit', 'deposit_gap_incident', ?,
-		        jsonb_strip_nulls(jsonb_build_object('expected_delta', ?::text, 'reason', ?::text,
-		                                             'transaction', NULLIF(?::text, ''))), clock_timestamp())`,
+		        jsonb_build_object('expected_delta', ?::text, 'reason', ?::text, 'transaction', NULLIF(?::text, '')), clock_timestamp())`,
 		audit, incident.String(), amount, reason, txHash)
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		if _, credited, err := ops.CreditDepositGap(context.Background(), runtime, ops.CreditDepositGapRequest{

@@ -72,7 +72,7 @@ func TestTheSchemaRequeuesABroadcastPayoutOnlyOnceTheBlockPastItsExpiryIsBelowTh
 	f.recordIngestedHeight(t, 100_100+rewindMargin)
 	assertPostgresRefusal(t, requeue(), "23514", "invalid withdrawal status transition broadcast -> queued")
 	f.recordIngestedHeight(t, 100_101+rewindMargin)
-	if err := outbound.ReleaseHolds(f.db, f.withdrawalID, "test", "blockhash_expired_without_inclusion"); err != nil {
+	if _, err := outbound.ReleaseHolds(f.db, f.withdrawalID, "test", "blockhash_expired_without_inclusion"); err != nil {
 		t.Fatalf("release the holds: %v", err)
 	}
 	if err := requeue(); err != nil {

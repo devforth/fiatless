@@ -551,7 +551,7 @@ func TestTheConsoleDecidesAPaymentsArrivalsAsThePersonItAudited(t *testing.T) {
 			mustExec(t, writer, `
 				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 				VALUES (?, ?, 'owner@example.test', ?, 'chain_transaction', ?,
-				        jsonb_build_object('chain_asset_id', ?::text, 'decision', ?::text, 'incidents', ?::text,
+				        jsonb_build_object('chain_asset_id', ?::text, 'decision', ?::text, 'incidents', ?::text::int,
 				                           'amount', ?::text, 'review', ?::text, 'reason', ?::text),
 				        clock_timestamp() - make_interval(secs => ?))`, id, row.actor, row.action, row.target, row.asset,
 				row.decision, row.incidents, row.amount, row.review, row.reason, row.age.Seconds())
@@ -592,14 +592,19 @@ func TestTheConsoleDecidesAPaymentsArrivalsAsThePersonItAudited(t *testing.T) {
 	event := write(this)
 	accepted, decided, err := f.decidePayment(t, seen, ops.ArrivalAccept, event)
 	if err != nil || !decided || accepted.DecidedBy != "owner@example.test" || accepted.ConsoleAuditEventID == nil ||
-		*accepted.ConsoleAuditEventID != event || accepted.DecidedAt.IsZero() {
+		*accepted.ConsoleAuditEventID != event || accepted.DecidedAt.IsZero() ||
+		accepted.DecidedAt.Location() != time.UTC {
 		t.Fatalf("the console's door = %+v, decided %t, %v; want the person its audit row names", accepted, decided, err)
 	}
-	// A second click writes its own row and answers the first decision whole, that row's id included.
-	again, decided, err := f.decidePayment(t, seen, ops.ArrivalAccept, write(this))
-	if err != nil || decided || again.ConsoleAuditEventID == nil || *again.ConsoleAuditEventID != event ||
-		again.AuditEventID != accepted.AuditEventID || !again.DecidedAt.Equal(accepted.DecidedAt) {
-		t.Fatalf("the repeat = %+v, decided %t, %v; want the first decision %+v", again, decided, err, accepted)
+	// A second click writes its own row and answers the first decision whole, that row's id included; so does the first
+	// call sent again.
+	for _, console := range []uuid.UUID{write(this), event} {
+		again, decided, err := f.decidePayment(t, seen, ops.ArrivalAccept, console)
+		if err != nil || decided || again.ConsoleAuditEventID == nil || *again.ConsoleAuditEventID != event ||
+			again.AuditEventID != accepted.AuditEventID || !again.DecidedAt.Equal(accepted.DecidedAt) ||
+			again.DecidedAt.Location() != time.UTC {
+			t.Fatalf("the repeat = %+v, decided %t, %v; want the first decision %+v", again, decided, err, accepted)
+		}
 	}
 	if audited := f.scalar(t, `
 		SELECT actor_id || ' ' || (metadata ->> 'console_audit_event_id') || ' ' || (metadata ->> 'api_key')
@@ -628,7 +633,7 @@ func TestTheConsolesAcceptNamesNoMoreArrivalsThanItsBound(t *testing.T) {
 				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 				VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.unrequested_arrivals.decide',
 				        'chain_transaction', ?,
-				        jsonb_build_object('chain_asset_id', ?::text, 'decision', ?::text, 'incidents', ?::text,
+				        jsonb_build_object('chain_asset_id', ?::text, 'decision', ?::text, 'incidents', ?::text::int,
 				                           'amount', ?::text, 'review', ?::text, 'reason', ?::text),
 				        clock_timestamp())`, id, paid.String(), f.second.String(), ops.ArrivalAccept,
 				strconv.Itoa(seen.Incidents), seen.Amount, seen.Review, paymentReason)

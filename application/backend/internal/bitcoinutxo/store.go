@@ -338,28 +338,9 @@ func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 		return nil, ErrReservationNotFound
 	}
 
-	var coinRows []struct {
-		ID           uuid.UUID `gorm:"column:id"`
-		TxID         string    `gorm:"column:txid"`
-		Vout         uint32    `gorm:"column:vout"`
-		Address      string    `gorm:"column:address"`
-		ScriptPubKey []byte    `gorm:"column:script_pubkey"`
-		AmountSat    int64     `gorm:"column:amount_sat"`
-	}
-	if err := tx.Raw(`
-		SELECT id, txid, vout, address, script_pubkey, amount_sat
-		  FROM bitcoin_utxos
-		 WHERE reserved_by_reservation_id = ?
-		 ORDER BY amount_sat DESC, id
-	`, reservationID).Scan(&coinRows).Error; err != nil {
-		return nil, fmt.Errorf("load bitcoin reservation coins: %w", err)
-	}
-	coins := make([]Candidate, 0, len(coinRows))
-	for _, coin := range coinRows {
-		coins = append(coins, Candidate{
-			ID: coin.ID, TxID: coin.TxID, Vout: coin.Vout, Address: coin.Address,
-			ScriptPubKey: coin.ScriptPubKey, AmountSat: coin.AmountSat,
-		})
+	coins, err := loadReservedCoins(tx, reservationID)
+	if err != nil {
+		return nil, err
 	}
 	reservation := &Reservation{
 		ID: row.ID, BlockchainID: row.BlockchainID, WithdrawalID: row.WithdrawalID, Purpose: Purpose(row.Purpose),
@@ -446,6 +427,25 @@ func ActiveForWithdrawalTx(
 		Coins: coins, ReservedSat: row.ReservedSat,
 		FencingToken: row.FencingToken, LeaseOwner: row.LeaseOwner,
 	}, nil
+}
+
+// The coins still reserved go back to the treasury, before the reservation: a released one may hold none. One whose
+// coins were all spent is consumed already, and stays so. It answers how many coins went back.
+func ReleaseTx(tx *gorm.DB, reservationID uuid.UUID, owner, code string) (int64, error) {
+	coins := tx.Exec(`
+		UPDATE bitcoin_utxos SET status = 'available', reserved_by_reservation_id = NULL, updated_at = clock_timestamp()
+		 WHERE reserved_by_reservation_id = ? AND status = 'reserved'`, reservationID)
+	if coins.Error != nil {
+		return 0, fmt.Errorf("return the unspent coins: %w", coins.Error)
+	}
+	if err := tx.Exec(`
+		UPDATE bitcoin_utxo_reservations
+		   SET status = 'released', lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       release_reason_code = ?, released_by = ?, terminal_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'active'`, code, owner, reservationID).Error; err != nil {
+		return 0, fmt.Errorf("release the coin reservation: %w", err)
+	}
+	return coins.RowsAffected, nil
 }
 
 func loadReservedCoins(tx *gorm.DB, reservationID uuid.UUID) ([]Candidate, error) {

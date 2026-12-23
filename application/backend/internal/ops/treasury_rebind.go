@@ -2,7 +2,6 @@ package ops
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,7 +144,9 @@ func StartNetworkOver(
 		if network.Name == "" {
 			return ErrRebindNotFound
 		}
-		person, err := rebindConsoleActor(tx, request.NetworkID, request.ConsoleAuditEventID, typed, reason)
+		person, err := consoleDoorActor(tx, ErrInvalidRebind, "a console decision to start a network over",
+			request.ConsoleAuditEventID, rebindConsoleAction, request.NetworkID.String(),
+			map[string]any{"typed_name": typed, "reason": reason}, rebindAuditAction)
 		if err != nil {
 			return err
 		}
@@ -187,7 +188,7 @@ func StartNetworkOver(
 				"main_derivation_path": derived.MainDerivationPath,
 			}, StartOverSeedChanged
 		}
-		auditID, err := recordAuditTx(tx, auditEntry{
+		auditID, at, err := recordAuditAt(tx, auditEntry{
 			Operator: person, Action: rebindAuditAction, TargetType: "blockchain", TargetID: request.NetworkID.String(),
 			Before: map[string]any{"main_address": network.Bound}, After: after,
 			Metadata: map[string]any{
@@ -198,12 +199,8 @@ func StartNetworkOver(
 		if err != nil {
 			return err
 		}
-		rebound.NetworkID, rebound.Status, rebound.AuditEventID, rebound.ConsoleAuditEventID, rebound.By =
-			request.NetworkID, "pending_restart", auditID, request.ConsoleAuditEventID, person
-		if err := tx.Raw(`SELECT occurred_at FROM audit_events WHERE id = ?`, auditID).Scan(&rebound.At).Error; err != nil {
-			return fmt.Errorf("read when the network started over: %w", err)
-		}
-		rebound.At = rebound.At.UTC()
+		rebound.NetworkID, rebound.Status, rebound.AuditEventID, rebound.ConsoleAuditEventID, rebound.By, rebound.At =
+			request.NetworkID, "pending_restart", auditID, request.ConsoleAuditEventID, person, at
 		if !reseeded {
 			rebound.PreviousAddress, rebound.Address, rebound.LeftBehind = network.Bound, network.Bound, []LeftBehind{}
 			return nil
@@ -252,41 +249,4 @@ func databaseRefusal(step string, err error) error {
 		}
 	}
 	return fmt.Errorf("%s: %w", step, err)
-}
-
-// The console writes this row as fiatless_admin right before it calls: it must record this very decision, once.
-func rebindConsoleActor(tx *gorm.DB, networkID, eventID uuid.UUID, typed, reason string) (string, error) {
-	var audit struct {
-		ActorType, ActorID, Action, TargetID string
-		Typed, Reason                        sql.NullString
-		Fresh, Used                          bool
-	}
-	err := tx.Raw(`
-		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id,
-		       audit.after_state ->> 'typed_name', audit.after_state ->> 'reason',
-		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp(),
-		       EXISTS (SELECT 1 FROM audit_events AS used
-		                WHERE used.action = ? AND used.metadata ->> 'console_audit_event_id' = audit.id::text)
-		  FROM audit_events AS audit WHERE audit.id = ?`, rebindAuditAction, eventID).
-		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID, &audit.Typed, &audit.Reason,
-		&audit.Fresh, &audit.Used)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidRebind, eventID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the console audit event: %w", err)
-	}
-	switch {
-	case audit.ActorType != "admin_user" || audit.Action != rebindConsoleAction:
-		return "", fmt.Errorf("%w: audit event %s is not a console decision to start a network over", ErrInvalidRebind,
-			eventID)
-	case !strings.EqualFold(audit.TargetID, networkID.String()) || audit.Typed.String != typed ||
-		audit.Reason.String != reason:
-		return "", fmt.Errorf("%w: console audit event %s records another decision", ErrInvalidRebind, eventID)
-	case !audit.Fresh:
-		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes", ErrInvalidRebind, eventID)
-	case audit.Used:
-		return "", fmt.Errorf("%w: console audit event %s was already used", ErrInvalidRebind, eventID)
-	}
-	return audit.ActorID, nil
 }

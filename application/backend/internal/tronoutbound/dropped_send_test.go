@@ -9,8 +9,10 @@ import (
 	"time"
 
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 )
 
 // Acceptance is the node's promise to forward, not the chain's to include.
@@ -226,6 +228,23 @@ func TestADroppedTronSendWithAttemptsLeftIsRequeuedOnceProvablyDead(t *testing.T
 	}
 	if got := fixture.activeHolds(t); got != 0 {
 		t.Fatalf("active holds = %d after the requeue, want none", got)
+	}
+}
+
+// The proof is about the send one claim signed: holds another claim took are not its to give back.
+func TestADeadTronSendGivesBackOnlyItsOwnClaimsHolds(t *testing.T) {
+	fixture := newAdoptionFixture(t)
+	prepared := fixture.signAccepted(t, 2*time.Second)
+	testutil.WithTriggersDisabled(t, fixture.db, "withdrawal_reservations", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE withdrawal_reservations SET withdrawal_fencing_token = withdrawal_fencing_token + 1
+			WHERE withdrawal_id = ?`, fixture.withdrawalID)
+	})
+	fixture.waitForExpiry(t, prepared.Expiration)
+	if err := fixture.worker(t).RecoverExpired(context.Background()); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("recovery over another claim's holds = %v, want %v", err, ErrStateConflict)
+	}
+	if got := fixture.activeHolds(t); got != 2 {
+		t.Fatalf("active holds = %d, want both of the other claim's kept", got)
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -105,6 +107,60 @@ func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) 
 	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
 		later); got != "broadcast/1" {
 		t.Fatalf("a later payout is %s, want broadcast/1", got)
+	}
+}
+
+// A reorg took the payout's block and another transaction took its coin: each door that ends the payout on that proof ends
+// its reorg case too, lifts the case's freeze and ends the items its lanes set aside.
+func TestEachSpentCoinsDoorEndsTheReorgAndSetAsideCasesOfItsPayout(t *testing.T) {
+	t.Parallel()
+	for name, code := range map[string]string{"failed": ops.SpentPayoutCode, "confirmed": ops.PaidPayoutCode} {
+		t.Run(name, func(t *testing.T) {
+			f := newOutboundFixture(t)
+			f.broadcastSigned(t, nonPalindromicTxID)
+			version := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`, f.withdrawalID)
+			if err := f.rewind(t, f.detectedIn(t, 20, version)); err != nil {
+				t.Fatalf("revert the payout's transaction: %v", err)
+			}
+			if got, want := f.reorgState(t), "broadcast tx="+version+" cases=open:"+version+" account=frozen"; got != want {
+				t.Fatalf("after the reorg the payout is %q, want %q", got, want)
+			}
+			spender, door := foreignSpend, func() error { _, err := f.failSpent(t, true); return err }
+			if name == "confirmed" {
+				spender, door = paidElsewhere, func() error { _, err := f.settleSpent(t, true); return err }
+				f.paidBy(t, spender, []consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury,
+					sats: 900_000}}, 398_000)
+			} else {
+				f.observeSpend(t, spender, []string{nonPalindromicTxID + ":0"})
+			}
+			if _, err := f.store.ParkUnresolvableSigning(context.Background(), []uuid.UUID{f.blockchainID},
+				"bitcoin-gate"); err != nil {
+				t.Fatalf("park the payout: %v", err)
+			}
+			items := []quarantine.Item{
+				{Lane: quarantine.Payout, ID: f.withdrawalID, BlockchainID: f.blockchainID},
+				{Lane: quarantine.Reconciliation, BlockchainID: f.blockchainID, ID: uuid.MustParse(f.scalar(t,
+					`SELECT id::text FROM outbound_reconciliation_cases WHERE withdrawal_id = ?`, f.withdrawalID))},
+			}
+			for _, item := range items {
+				if err := quarantine.SetAside(f.db, item, "claim_refused SQLSTATE 23514"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := door(); err != nil {
+				t.Fatalf("end the payout whose coin was taken: %v", err)
+			}
+			want := name + " tx=" + map[bool]string{true: spender, false: version}[name == "confirmed"] +
+				" cases=resolved:" + code + ":" + version + " account=active"
+			if got := f.reorgState(t); got != want {
+				t.Fatalf("after the door the payout is %q, want %q", got, want)
+			}
+			for _, item := range items {
+				if got := testutil.SetAsideState(t, f.db, item.Lane, item.ID); got != "none" {
+					t.Errorf("the ended payout's %s item is still %s", item.Lane, got)
+				}
+			}
+		})
 	}
 }
 

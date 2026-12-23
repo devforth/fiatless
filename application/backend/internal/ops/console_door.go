@@ -52,16 +52,24 @@ func (door ConsoleDoor) checked() (ConsoleDoor, error) {
 	return door, nil
 }
 
-// The console writes this row as fiatless_admin right before it calls: it must record this very decision, fresh, and
-// back one change only (the backend's own row of the change names it).
 func ConsoleDoorActor(
 	tx *gorm.DB, consoleAction, targetID string, door ConsoleDoor, after map[string]any, doneAction string,
+) (string, error) {
+	return consoleDoorActor(tx, ErrInvalidConsoleDoor, "this console decision", door.ConsoleAuditEventID, consoleAction,
+		targetID, after, doneAction)
+}
+
+// The console writes this row as fiatless_admin right before it calls: it must record this very decision, whole and
+// fresh. doneAction is the backend's own row of the change, which names the console's and so spends it; empty where the
+// record's own state answers a repeat. invalid and decision word a door's refusals.
+func consoleDoorActor(
+	tx *gorm.DB, invalid error, decision string, id uuid.UUID, consoleAction, targetID string, after map[string]any,
+	doneAction string,
 ) (string, error) {
 	recorded, err := json.Marshal(after)
 	if err != nil {
 		return "", fmt.Errorf("encode the decision: %w", err)
 	}
-	id := door.ConsoleAuditEventID
 	var audit struct {
 		ActorType, ActorID, Action, TargetID string
 		Same, Fresh, Used                    bool
@@ -77,17 +85,17 @@ func ConsoleDoorActor(
 		&audit.Used)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidConsoleDoor, id)
+		return "", fmt.Errorf("%w: console audit event %s does not exist", invalid, id)
 	case err != nil:
 		return "", fmt.Errorf("read the console audit event: %w", err)
 	case audit.ActorType != "admin_user" || audit.Action != consoleAction:
-		return "", fmt.Errorf("%w: audit event %s is not this console decision", ErrInvalidConsoleDoor, id)
+		return "", fmt.Errorf("%w: audit event %s is not %s", invalid, id, decision)
 	case !strings.EqualFold(audit.TargetID, targetID) || !audit.Same:
-		return "", fmt.Errorf("%w: console audit event %s records another decision", ErrInvalidConsoleDoor, id)
+		return "", fmt.Errorf("%w: console audit event %s records another decision", invalid, id)
 	case !audit.Fresh:
-		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes", ErrInvalidConsoleDoor, id)
+		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes", invalid, id)
 	case audit.Used:
-		return "", fmt.Errorf("%w: console audit event %s was already used", ErrInvalidConsoleDoor, id)
+		return "", fmt.Errorf("%w: console audit event %s was already used", invalid, id)
 	}
 	return audit.ActorID, nil
 }
@@ -110,14 +118,9 @@ func recordDoorAudit(tx *gorm.DB, door ConsoleDoor, person string, entry auditEn
 	entry.Metadata["reason"] = door.Reason
 	entry.Metadata["console_audit_event_id"] = door.ConsoleAuditEventID.String()
 	entry.Metadata["api_key"] = door.Operator
-	id, err := recordAuditTx(tx, entry)
+	id, at, err := recordAuditAt(tx, entry)
 	if err != nil {
 		return DoorAnswer{}, err
 	}
-	answer := DoorAnswer{AuditEventID: id, ConsoleAuditEventID: door.ConsoleAuditEventID, By: person}
-	if err := tx.Raw(`SELECT occurred_at FROM audit_events WHERE id = ?`, id).Scan(&answer.At).Error; err != nil {
-		return DoorAnswer{}, fmt.Errorf("read the audit event's time: %w", err)
-	}
-	answer.At = answer.At.UTC()
-	return answer, nil
+	return DoorAnswer{AuditEventID: id, ConsoleAuditEventID: door.ConsoleAuditEventID, By: person, At: at}, nil
 }

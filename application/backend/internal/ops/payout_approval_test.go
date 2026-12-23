@@ -144,9 +144,12 @@ func TestApprovingQueuesAHeldPayoutAndKeepsWhoApprovedIt(t *testing.T) {
 	if got := heldPayoutState(t, db, payout); got != want {
 		t.Fatalf("the approved payout reads %s, want %s", got, want)
 	}
+	// The payout's status refuses a repeat by its own code, on a fresh console row and on the first one's alike.
 	again := approvalConsoleRow(t, db, approvePayoutConsoleAction, payout.String(), reason, 0)
-	_, err = decideAsRuntime(t, db, viaConsole(again))
-	requireApprovalRefusal(t, err, PayoutNotAwaitingApproval)
+	for _, console := range []uuid.UUID{again, event} {
+		_, err = decideAsRuntime(t, db, viaConsole(console))
+		requireApprovalRefusal(t, err, PayoutNotAwaitingApproval)
+	}
 }
 
 // Rejecting fails the held payout with rejected_by_operator; it never signed, so nothing else changes.

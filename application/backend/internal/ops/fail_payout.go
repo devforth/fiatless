@@ -2,12 +2,12 @@ package ops
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
@@ -103,8 +103,9 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 		person := operator
 		if request.ConsoleAuditEventID != uuid.Nil {
 			var err error
-			if person, err = failPayoutConsoleActor(tx, request.WithdrawalID, request.ConsoleAuditEventID,
-				reason); err != nil {
+			if person, err = consoleDoorActor(tx, ErrInvalidFailPayout, "a console operator's decision to fail a payout",
+				request.ConsoleAuditEventID, failPayoutConsoleAction, request.WithdrawalID.String(),
+				map[string]any{"reason": reason}, failPayoutAuditAction); err != nil {
 				return err
 			}
 		}
@@ -172,13 +173,9 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 		if err != nil {
 			return err
 		}
-		released := tx.Exec(`
-			UPDATE withdrawal_reservations
-			   SET status = 'released', release_reason_code = ?, released_by = ?,
-			       terminal_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE withdrawal_id = ? AND status = 'active'`, OperatorFailedCode, person, request.WithdrawalID)
-		if released.Error != nil {
-			return fmt.Errorf("release the payout's holds: %w", released.Error)
+		released, err := outbound.ReleaseHolds(tx, request.WithdrawalID, person, OperatorFailedCode)
+		if err != nil {
+			return fmt.Errorf("release the payout's holds: %w", err)
 		}
 		var failedAt time.Time
 		closed := tx.Raw(`
@@ -199,7 +196,7 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 		failed = FailedPayout{
 			WithdrawalID: request.WithdrawalID, NetworkID: payout.BlockchainID, Status: "failed",
 			FailureCode: OperatorFailedCode, SetAside: payout.SetAside, QueuedSince: payout.CreatedAt.UTC(),
-			ReleasedHolds: released.RowsAffected, AuditEventID: auditID,
+			ReleasedHolds: released, AuditEventID: auditID,
 			ConsoleAuditEventID: request.ConsoleAuditEventID, FailedBy: person, FailedAt: failedAt,
 		}
 		return nil
@@ -208,37 +205,4 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 		return FailedPayout{}, err
 	}
 	return failed, nil
-}
-
-// The console writes this row as fiatless_admin right before it calls: it must record this very decision.
-func failPayoutConsoleActor(tx *gorm.DB, withdrawalID, eventID uuid.UUID, reason string) (string, error) {
-	var audit struct {
-		ActorType, ActorID, Action, TargetID string
-		Reason                               sql.NullString
-		Fresh                                bool
-	}
-	err := tx.Raw(`
-		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id, audit.after_state ->> 'reason',
-		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp()
-		  FROM audit_events AS audit WHERE audit.id = ?`, eventID).
-		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID, &audit.Reason, &audit.Fresh)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidFailPayout, eventID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the console audit event: %w", err)
-	}
-	if audit.ActorType != "admin_user" || audit.Action != failPayoutConsoleAction {
-		return "", fmt.Errorf("%w: audit event %s is not a console operator's decision to fail a payout",
-			ErrInvalidFailPayout, eventID)
-	}
-	// Once the payout fails it is terminal, so an event naming it can succeed only once.
-	if !strings.EqualFold(audit.TargetID, withdrawalID.String()) || audit.Reason.String != reason {
-		return "", fmt.Errorf("%w: console audit event %s records another decision", ErrInvalidFailPayout, eventID)
-	}
-	if !audit.Fresh {
-		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes", ErrInvalidFailPayout,
-			eventID)
-	}
-	return audit.ActorID, nil
 }

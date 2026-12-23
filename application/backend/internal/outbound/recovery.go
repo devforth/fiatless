@@ -14,23 +14,29 @@ import (
 // Spent attempts, one spelling for the reaper and the lanes alike: payout.failed carries it as failure.code.
 const AttemptsExhaustedCode = "attempts_exhausted"
 
-// Safe only on proof that nothing the withdrawal signed can pay anyone.
-func ReleaseHolds(tx *gorm.DB, withdrawalID uuid.UUID, owner, reason string) error {
+// Safe only on proof that nothing the withdrawal signed can pay anyone. It answers how many holds went back; a fence
+// leaves those another claim took.
+func ReleaseHolds(tx *gorm.DB, withdrawalID uuid.UUID, owner, reason string, fence ...int64) (int64, error) {
+	var claim *int64
+	if len(fence) > 0 {
+		claim = &fence[0]
+	}
 	released := tx.Exec(`
 		UPDATE withdrawal_reservations
 		   SET status = 'released', release_reason_code = ?,
 		       released_by = ?, terminal_at = clock_timestamp(), updated_at = clock_timestamp()
 		 WHERE withdrawal_id = ? AND status = 'active'
-	`, reason, owner, withdrawalID)
+		   AND withdrawal_fencing_token = COALESCE(?::bigint, withdrawal_fencing_token)
+	`, reason, owner, withdrawalID, claim)
 	if released.Error != nil {
-		return fmt.Errorf("release the stranded holds: %w", released.Error)
+		return 0, fmt.Errorf("release the stranded holds: %w", released.Error)
 	}
-	return nil
+	return released.RowsAffected, nil
 }
 
 // Only with proof nothing landed: the generic reaper skips signed withdrawals, so the lane with the proof closes it.
 func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner string) error {
-	if err := ReleaseHolds(tx, withdrawalID, owner, AttemptsExhaustedCode); err != nil {
+	if _, err := ReleaseHolds(tx, withdrawalID, owner, AttemptsExhaustedCode); err != nil {
 		return err
 	}
 	failed := tx.Exec(`

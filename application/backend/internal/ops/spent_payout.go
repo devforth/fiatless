@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
@@ -81,16 +82,29 @@ type spentPayout struct {
 	LeaseLapsed  bool           `gorm:"column:lease_lapsed"`
 	Bitcoin      bool           `gorm:"column:bitcoin"`
 	Network      string         `gorm:"column:network"`
-	cases        []uuid.UUID
+	cases        []payoutCase
 }
 
-// Cases first, then the payout: the order the lanes lock in. Queued between sends, broadcast, or signing under a
-// claim whose lease lapsed: no live claim sends its bytes.
+type payoutCase struct {
+	ID     uuid.UUID `gorm:"column:id"`
+	Status string    `gorm:"column:status"`
+}
+
+// Called before the payout is locked: cases first is the order the lanes lock in.
+func lockPayoutCases(tx *gorm.DB, withdrawalID uuid.UUID) (cases []payoutCase, err error) {
+	if err := tx.Raw(`SELECT id, status FROM outbound_reconciliation_cases WHERE withdrawal_id = ? ORDER BY id FOR UPDATE`,
+		withdrawalID).Scan(&cases).Error; err != nil {
+		return nil, fmt.Errorf("lock the payout's reconciliation cases: %w", err)
+	}
+	return cases, nil
+}
+
+// Queued between sends, broadcast, or signing under a claim whose lease lapsed: no live claim sends its bytes.
 func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 	var payout spentPayout
-	if err := tx.Raw(`SELECT id FROM outbound_reconciliation_cases WHERE withdrawal_id = ? ORDER BY id FOR UPDATE`,
-		withdrawalID).Scan(&payout.cases).Error; err != nil {
-		return spentPayout{}, fmt.Errorf("lock the payout's reconciliation cases: %w", err)
+	cases, err := lockPayoutCases(tx, withdrawalID)
+	if err != nil {
+		return spentPayout{}, err
 	}
 	// Every version spends the one reservation.
 	found := tx.Raw(`
@@ -112,6 +126,7 @@ func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 	if found.RowsAffected != 1 {
 		return spentPayout{}, ErrSpentPayoutNotFound
 	}
+	payout.cases = cases // after the scan, which zeroes the struct
 	if !payout.Bitcoin {
 		return spentPayout{}, &SpentPayoutRefusal{Code: SpentPayoutNotBitcoin, Message: fmt.Sprintf(
 			"settle-spent-payout and fail-spent-payout end Bitcoin payouts, and this one is on %s: follow its own "+
@@ -178,26 +193,20 @@ func FailSpentPayout(ctx context.Context, db *gorm.DB, request FailSpentPayoutRe
 		if err != nil {
 			return err
 		}
-		if failed.ReleasedCoins, err = releaseSpentPayoutCoins(tx, *payout.Reservation, operator, SpentPayoutCode); err != nil {
-			return err
+		if failed.ReleasedCoins, err = bitcoinutxo.ReleaseTx(tx, *payout.Reservation, operator, SpentPayoutCode); err != nil {
+			return fmt.Errorf("release the payout's coins: %w", err)
 		}
-		closed := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'failed', failure_code = ?, failure_message = ?,
-			       completed_at = ?, next_attempt_at = NULL,
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = ?
-			 WHERE id = ? AND status = ?`, SpentPayoutCode, spentPayoutMessage, now, now, request.WithdrawalID,
-			payout.Status)
+		closed := failPayoutFrom(tx, request.WithdrawalID, payout.Status, SpentPayoutCode, spentPayoutMessage, now)
 		if closed.Error != nil {
 			return fmt.Errorf("fail the payout: %w", closed.Error)
 		}
 		if closed.RowsAffected != 1 {
 			return fmt.Errorf("the payout changed while it was failed: %d withdrawal", closed.RowsAffected)
 		}
-		if failed.ReleasedHolds, err = releaseSpentPayoutHolds(tx, request.WithdrawalID, SpentPayoutCode, operator, now); err != nil {
+		if failed.ReleasedHolds, err = releaseSpentPayoutHolds(tx, request.WithdrawalID, SpentPayoutCode, operator); err != nil {
 			return err
 		}
-		return endSpentPayoutCases(tx, request.WithdrawalID, payout.cases, SpentPayoutCode, operator, auditID, now)
+		return endPayoutCases(tx, request.WithdrawalID, payout.cases, SpentPayoutCode, operator, auditID, now)
 	})
 	if err != nil {
 		return FailedSpentPayout{}, err
@@ -287,13 +296,13 @@ func SettleSpentPayout(ctx context.Context, db *gorm.DB, request SettleSpentPayo
 		if settled.PostedEffects, err = postSpenderTreasuryMovement(tx, spender, operator); err != nil {
 			return err
 		}
-		if settled.ReleasedHolds, err = releaseSpentPayoutHolds(tx, request.WithdrawalID, PaidPayoutCode, operator, now); err != nil {
+		if settled.ReleasedHolds, err = releaseSpentPayoutHolds(tx, request.WithdrawalID, PaidPayoutCode, operator); err != nil {
 			return err
 		}
-		if settled.ReleasedCoins, err = releaseSpentPayoutCoins(tx, *payout.Reservation, operator, PaidPayoutCode); err != nil {
-			return err
+		if settled.ReleasedCoins, err = bitcoinutxo.ReleaseTx(tx, *payout.Reservation, operator, PaidPayoutCode); err != nil {
+			return fmt.Errorf("release the payout's coins: %w", err)
 		}
-		return endSpentPayoutCases(tx, request.WithdrawalID, payout.cases, PaidPayoutCode, operator, auditID, now)
+		return endPayoutCases(tx, request.WithdrawalID, payout.cases, PaidPayoutCode, operator, auditID, now)
 	})
 	if err != nil {
 		return SettledSpentPayout{}, err
@@ -366,23 +375,21 @@ func postSpenderTreasuryMovement(tx *gorm.DB, spender uuid.UUID, operator string
 	return posted.RowsAffected, nil
 }
 
-func releaseSpentPayoutHolds(tx *gorm.DB, withdrawalID uuid.UUID, code, operator string, now time.Time) (int64, error) {
-	released := tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'released', release_reason_code = ?, released_by = ?, terminal_at = ?, updated_at = ?
-		 WHERE withdrawal_id = ? AND status = 'active'`, code, operator, now, now, withdrawalID)
-	if released.Error != nil {
-		return 0, fmt.Errorf("release the payout's holds: %w", released.Error)
+func releaseSpentPayoutHolds(tx *gorm.DB, withdrawalID uuid.UUID, code, operator string) (int64, error) {
+	released, err := outbound.ReleaseHolds(tx, withdrawalID, operator, code)
+	if err != nil {
+		return 0, fmt.Errorf("release the payout's holds: %w", err)
 	}
-	if released.RowsAffected != 2 {
-		return 0, fmt.Errorf("the payout changed while its holds went back: %d holds", released.RowsAffected)
+	if released != 2 {
+		return 0, fmt.Errorf("the payout changed while its holds went back: %d holds", released)
 	}
-	return released.RowsAffected, nil
+	return released, nil
 }
 
-// Cancels its cases; its coins are spent, so reorged bytes can never land: their case ends and its freeze lifts.
-func endSpentPayoutCases(
-	tx *gorm.DB, withdrawalID uuid.UUID, cases []uuid.UUID, code, operator string, auditID uuid.UUID, now time.Time,
+// Cancels the payout's open cases, once what its bytes spend is proven taken: its nonce or a coin. Reorged bytes can so
+// never land: their case ends too, and its freeze lifts.
+func endPayoutCases(
+	tx *gorm.DB, withdrawalID uuid.UUID, cases []payoutCase, code, operator string, auditID uuid.UUID, now time.Time,
 ) error {
 	if err := tx.Exec(`
 		UPDATE outbound_reconciliation_cases
@@ -397,26 +404,12 @@ func endSpentPayoutCases(
 	}); err != nil {
 		return err
 	}
-	if err := quarantine.End(tx, quarantine.Reconciliation, cases...); err != nil {
+	ids := make([]uuid.UUID, 0, len(cases))
+	for _, open := range cases {
+		ids = append(ids, open.ID)
+	}
+	if err := quarantine.End(tx, quarantine.Reconciliation, ids...); err != nil {
 		return err
 	}
 	return quarantine.End(tx, quarantine.Payout, withdrawalID)
-}
-
-// The coins still reserved go back to the treasury; a reservation whose coins were all spent is consumed already.
-func releaseSpentPayoutCoins(tx *gorm.DB, reservationID uuid.UUID, operator, code string) (int64, error) {
-	coins := tx.Exec(`
-		UPDATE bitcoin_utxos SET status = 'available', reserved_by_reservation_id = NULL, updated_at = clock_timestamp()
-		 WHERE reserved_by_reservation_id = ? AND status = 'reserved'`, reservationID)
-	if coins.Error != nil {
-		return 0, fmt.Errorf("return the payout's unspent coins: %w", coins.Error)
-	}
-	if err := tx.Exec(`
-		UPDATE bitcoin_utxo_reservations
-		   SET status = 'released', lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       release_reason_code = ?, released_by = ?, terminal_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'active'`, code, operator, reservationID).Error; err != nil {
-		return 0, fmt.Errorf("release the payout's coin reservation: %w", err)
-	}
-	return coins.RowsAffected, nil
 }

@@ -123,7 +123,11 @@ func TestTheSpentCoinsDoorGivesBackTheCoinsNoTransactionSpent(t *testing.T) {
 		f.withdrawalID); got != codeSignedCoinsSpentElsewhere {
 		t.Fatalf("parked as %s, want %s", got, codeSignedCoinsSpentElsewhere)
 	}
-	failed, err := f.failSpent(t, true)
+	var failed ops.FailedSpentPayout
+	err := testutil.DoorBehindALockedPayoutCase(t, f.db, f.withdrawalID, func() (err error) {
+		failed, err = f.failSpent(t, true)
+		return err
+	})
 	if err != nil || failed.ReleasedCoins != 1 || failed.ReleasedHolds != 2 {
 		t.Fatalf("door = %+v, %v; want one coin and two holds back", failed, err)
 	}

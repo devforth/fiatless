@@ -366,19 +366,11 @@ func (s *Store) endDead(
 		}
 
 		// Safe only on the proof above: the money never left.
-		released := tx.Exec(`
-			UPDATE withdrawal_reservations
-			   SET status = 'released',
-			       release_reason_code = 'expired_without_inclusion',
-			       released_by = ?, terminal_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE withdrawal_id = ? AND status = 'active'
-			   AND withdrawal_fencing_token = ?
-		`, actor, row.WithdrawalID, row.Fence)
-		if released.Error != nil {
-			return fmt.Errorf("release expired Tron reservations: %w", released.Error)
+		released, err := outbound.ReleaseHolds(tx, row.WithdrawalID, actor, "expired_without_inclusion", row.Fence)
+		if err != nil {
+			return fmt.Errorf("release expired Tron reservations: %w", err)
 		}
-		if released.RowsAffected == 0 {
+		if released == 0 {
 			return ErrStateConflict
 		}
 		return outbound.RequeueSigning(

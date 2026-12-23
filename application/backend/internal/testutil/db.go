@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -526,6 +527,36 @@ func WaitForLockWait(t *testing.T, db *gorm.DB, queryFragment string) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("sweep reservation query containing %q did not wait on a lock", queryFragment)
+}
+
+// Runs the door while a lane holds the payout's case: it must wait there with the payout still free, or it and a lane
+// that goes from the case to the payout deadlock. Answers the door's own result once the lane lets go.
+func DoorBehindALockedPayoutCase(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, door func() error) error {
+	t.Helper()
+	lane := db.Begin()
+	defer lane.Rollback()
+	var held []uuid.UUID
+	if err := lane.Raw(`SELECT id FROM outbound_reconciliation_cases WHERE withdrawal_id = ? FOR UPDATE`,
+		withdrawalID).Scan(&held).Error; err != nil || len(held) == 0 {
+		t.Fatalf("lock the payout's cases: %d held, %v", len(held), err)
+	}
+	answer := make(chan error, 1)
+	go func() { answer <- door() }()
+	// pg_locks: the runtime role's queries are hidden from this session, its waits are not.
+	for deadline, waiting := time.Now().Add(5*time.Second), int64(0); waiting == 0; time.Sleep(10 * time.Millisecond) {
+		if err := db.Raw(`SELECT count(*) FROM pg_locks WHERE NOT granted AND pid IN (
+			SELECT pid FROM pg_stat_activity WHERE datname = current_database())`).Scan(&waiting).Error; err != nil ||
+			waiting == 0 && time.Now().After(deadline) {
+			t.Fatalf("the door did not wait for the payout's case: %v", err)
+		}
+	}
+	if err := lane.Exec(`SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE NOWAIT`, withdrawalID).Error; err != nil {
+		t.Fatalf("the door locked the payout before its cases: %v", err)
+	}
+	if err := lane.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	return <-answer
 }
 
 // A pool logged in as the runtime role, the only role the binary connects as.

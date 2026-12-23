@@ -582,8 +582,8 @@ func TestTheUnreadableCheckReadsAnAttackerSizedTransaction(t *testing.T) {
 		if !errors.Is(err, c.want) || result.Tracked != tracked+1 || result.Operations != operations {
 			t.Fatalf("%d tracked, %d operations, %v; want %v", result.Tracked, result.Operations, err, c.want)
 		}
-		// Well inside one call's minute, so the operator waits seconds.
-		if elapsed > 20*time.Second {
+		// Well inside one call's minute, so the operator waits seconds. The race detector slows the decoding several times.
+		if elapsed > 20*time.Second && !raceDetector {
 			t.Errorf("the check took %s", elapsed)
 		}
 	}

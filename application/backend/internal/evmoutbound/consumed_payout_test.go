@@ -439,8 +439,12 @@ func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
 			sinkProofs(t, stuck.fixture.db, stuck.fixture.blockchainID)
 
 			request := consumedPayoutRequest(t, stuck.fixture.db, stuck.prepared.WithdrawalID)
-			failed, err := failConsumedPayoutAsRuntime(t, stuck.fixture.db, request)
-			if err != nil {
+			var failed ops.FailedConsumedPayout
+			if err := testutil.DoorBehindALockedPayoutCase(t, stuck.fixture.db, stuck.prepared.WithdrawalID,
+				func() (err error) {
+					failed, err = failConsumedPayoutAsRuntime(t, stuck.fixture.db, request)
+					return err
+				}); err != nil {
 				t.Fatalf("fail the proven payout: %v", err)
 			}
 			if failed.Status != "failed" || failed.FailureCode != ops.ConsumedPayoutCode ||
@@ -660,10 +664,19 @@ func TestTheDoorNeedsThePersonsOwnAttestation(t *testing.T) {
 		})
 	}
 	requirePayoutUntouched(t, fixture.db, stuckPayout{prepared: fixture.prepared}, before)
-	// Control: the same payout, with the person's own decision, fails.
-	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		withdrawalID)); err != nil {
+	// Control: the same payout, with the person's own decision, fails; that decision then backs nothing more.
+	request := consumedPayoutRequest(t, fixture.db, withdrawalID)
+	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, request); err != nil {
 		t.Fatalf("the attested door refused: %v", err)
+	}
+	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, request); !errors.Is(err, ops.ErrInvalidConsumedPayout) ||
+		!strings.Contains(err.Error(), "was already used") {
+		t.Fatalf("the door on a spent console row = %v, want it refused as already used", err)
+	}
+	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db, withdrawalID))
+	var refusal *ops.ConsumedPayoutRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedPayoutNotStuck {
+		t.Fatalf("the door on a failed payout = %v, want the %s refusal", err, ops.ConsumedPayoutNotStuck)
 	}
 }
 

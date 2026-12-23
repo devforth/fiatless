@@ -288,6 +288,11 @@ func TestTheSweepIntervalDoorSetsClearsAndRefuses(t *testing.T) {
 	if _, err := set(db, 30, " "); !errors.Is(err, ErrInvalidSweepPolicy) {
 		t.Fatalf("a blank reason returned %v", err)
 	}
+	if _, err := SetSweepInterval(context.Background(), db, SetSweepIntervalRequest{
+		NetworkID: uuid.New(), Minutes: 30, Operator: "operator:test", Reason: "pace the fees",
+	}); !errors.Is(err, ErrSweepNetworkNotFound) {
+		t.Fatalf("an unknown network returned %v", err)
+	}
 	stored := func() (bool, *int64) {
 		t.Helper()
 		var row struct {

@@ -307,7 +307,7 @@ func requeueStranded(
 			reason = unsignedClaimCode
 		}
 	}
-	if err := outbound.ReleaseHolds(tx, candidate.WithdrawalID, owner, reason); err != nil {
+	if _, err := outbound.ReleaseHolds(tx, candidate.WithdrawalID, owner, reason); err != nil {
 		return err
 	}
 	return outbound.RequeueSigning(tx, candidate.WithdrawalID, candidate.Fence, retryDelay, owner, reason)

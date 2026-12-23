@@ -2,8 +2,6 @@ package ops
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -89,9 +87,9 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(` + recoveryLock + `)`).Error; err != nil {
 			return fmt.Errorf("serialize with the recovery: %w", err)
 		}
-		after := map[string]any{"reason": reason}
-		person, err := approvalConsoleActor(tx, consoleAction, request.WithdrawalID.String(), request.ConsoleAuditEventID,
-			after, false)
+		// A payout decided once waits for no approval, which refuses a repeat by its own code.
+		person, err := consoleDoorActor(tx, ErrInvalidPayoutApproval, "this console decision", request.ConsoleAuditEventID,
+			consoleAction, request.WithdrawalID.String(), map[string]any{"reason": reason}, "")
 		if err != nil {
 			return err
 		}
@@ -240,14 +238,14 @@ func SetPayoutApprovalSettings(
 	}
 	var saved models.PayoutApprovalSettings
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		person, err := approvalConsoleActor(tx, payoutApprovalConsoleAction, "install", request.ConsoleAuditEventID,
-			map[string]any{
+		person, err := consoleDoorActor(tx, ErrInvalidPayoutApproval, "this console decision", request.ConsoleAuditEventID,
+			payoutApprovalConsoleAction, "install", map[string]any{
 				"mode": request.Mode, "destination_24h_usd": request.Destination24hUSD,
 				"install_hour_usd": request.InstallHourUSD, "install_day_usd": request.InstallDayUSD,
 				"install_hour_payouts": request.InstallHourPayouts, "install_day_payouts": request.InstallDayPayouts,
 				"new_destinations_24h_usd": request.NewDestinations24hUSD, "known_after_days": request.KnownAfterDays,
 				"reason": reason,
-			}, true)
+			}, payoutApprovalAuditAction)
 		if err != nil {
 			return err
 		}
@@ -293,46 +291,4 @@ func settingsAudit(settings models.PayoutApprovalSettings) map[string]any {
 		"install_hour_payouts": settings.InstallHourPayouts, "install_day_payouts": settings.InstallDayPayouts,
 		"new_destinations_24h_usd": settings.NewDestinations24hUSD.String(), "known_after_days": settings.KnownAfterDays,
 	}
-}
-
-// The console writes this row as fiatless_admin right before it calls: it must record this very decision, fresh, and
-// a repeatable one (the settings) only once.
-func approvalConsoleActor(
-	tx *gorm.DB, action, targetID string, eventID uuid.UUID, after map[string]any, once bool,
-) (string, error) {
-	recorded, err := json.Marshal(after)
-	if err != nil {
-		return "", fmt.Errorf("encode the decision: %w", err)
-	}
-	var audit struct {
-		ActorType, ActorID, Action, TargetID string
-		Same, Fresh, Used                    bool
-	}
-	err = tx.Raw(`
-		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id,
-		       audit.after_state IS NOT DISTINCT FROM ?::jsonb,
-		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp(),
-		       EXISTS (SELECT 1 FROM audit_events AS used
-		                WHERE used.action = ? AND used.metadata ->> 'console_audit_event_id' = audit.id::text)
-		  FROM audit_events AS audit WHERE audit.id = ?`, string(recorded), payoutApprovalAuditAction, eventID).
-		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID, &audit.Same, &audit.Fresh,
-		&audit.Used)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidPayoutApproval, eventID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the console audit event: %w", err)
-	}
-	switch {
-	case audit.ActorType != "admin_user" || audit.Action != action:
-		return "", fmt.Errorf("%w: audit event %s is not this console decision", ErrInvalidPayoutApproval, eventID)
-	case !strings.EqualFold(audit.TargetID, targetID) || !audit.Same:
-		return "", fmt.Errorf("%w: console audit event %s records another decision", ErrInvalidPayoutApproval, eventID)
-	case !audit.Fresh:
-		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes", ErrInvalidPayoutApproval,
-			eventID)
-	case once && audit.Used:
-		return "", fmt.Errorf("%w: console audit event %s was already used", ErrInvalidPayoutApproval, eventID)
-	}
-	return audit.ActorID, nil
 }

@@ -202,7 +202,16 @@ func CreditDepositGap(
 					"they brought in, so crediting the gap would count that money as held; do not credit the gap: see "+
 					"https://devforth.github.io/fiatless/operate/alerts/deposits#ledgerabovechain", beforeFloor.Abs())}
 		}
-		person, err := depositGapConsoleActor(tx, request, expected, reason, txHash)
+		// The hash sits under "transaction", null without one: the console redacts any key naming a hash. A repeat was
+		// answered above.
+		recorded := map[string]any{
+			"expected_delta": strings.TrimSpace(request.ExpectedDelta), "reason": reason, "transaction": nil,
+		}
+		if txHash != "" {
+			recorded["transaction"] = txHash
+		}
+		person, err := consoleDoorActor(tx, ErrInvalidDepositGapCredit, "a console operator's deposit gap credit",
+			request.ConsoleAuditEventID, depositGapConsoleAction, request.IncidentID.String(), recorded, "")
 		if err != nil {
 			return err
 		}
@@ -278,47 +287,4 @@ func requestCreditedAsset(tx *gorm.DB, depositWalletID, networkID, assetID uuid.
 		return fmt.Errorf("request the credited asset for the address: %w", err)
 	}
 	return nil
-}
-
-// The console writes this row as fiatless_admin right before it calls: it must record this very credit. The hash sits
-// under "transaction": the console redacts any key naming a hash.
-func depositGapConsoleActor(
-	tx *gorm.DB, request CreditDepositGapRequest, expected ledger.ExactAmount, reason, txHash string,
-) (string, error) {
-	var audit struct {
-		ActorType, ActorID, Action, TargetID string
-		Delta, Reason, TxHash                sql.NullString
-		Fresh                                bool
-	}
-	err := tx.Raw(`
-		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id,
-		       audit.after_state ->> 'expected_delta', audit.after_state ->> 'reason',
-		       audit.after_state ->> 'transaction',
-		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp()
-		  FROM audit_events AS audit WHERE audit.id = ?`, request.ConsoleAuditEventID).
-		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID, &audit.Delta, &audit.Reason,
-		&audit.TxHash, &audit.Fresh)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidDepositGapCredit,
-			request.ConsoleAuditEventID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the console audit event: %w", err)
-	}
-	if audit.ActorType != "admin_user" || audit.Action != depositGapConsoleAction {
-		return "", fmt.Errorf("%w: audit event %s is not a console operator's deposit gap credit",
-			ErrInvalidDepositGapCredit, request.ConsoleAuditEventID)
-	}
-	delta, deltaErr := ledger.ParseExactAmount(audit.Delta.String)
-	// The incident is credited once, so an event naming it backs one credit at most.
-	if !strings.EqualFold(audit.TargetID, request.IncidentID.String()) || deltaErr != nil ||
-		delta.Cmp(expected) != 0 || audit.Reason.String != reason || audit.TxHash.String != txHash {
-		return "", fmt.Errorf("%w: console audit event %s records another credit", ErrInvalidDepositGapCredit,
-			request.ConsoleAuditEventID)
-	}
-	if !audit.Fresh {
-		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes",
-			ErrInvalidDepositGapCredit, request.ConsoleAuditEventID)
-	}
-	return audit.ActorID, nil
 }

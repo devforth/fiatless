@@ -43,7 +43,7 @@ var (
 		"internal/bitcoinoutbound/gate.go":       4,
 		"internal/bitcoinoutbound/settlement.go": 1,
 		"internal/bitcoinoutbound/store.go":      1,
-		"internal/ops/spent_payout.go":           4,
+		"internal/ops/spent_payout.go":           3,
 
 		// By kind: an instance's claim (ClaimedKinds), the treasury's gates, the links, the planner and their reads.
 		"internal/confirmationworker/outbound_link.go":      2,
@@ -122,6 +122,7 @@ var (
 
 		// Test support.
 		"internal/testutil/custody_totals.go":   2,
+		"internal/testutil/db.go":               1, // the lock a lane takes after a payout's case
 		"internal/testutil/outbound.go":         5,
 		"internal/testutil/payout_transfer.go":  1,
 		"internal/testutil/webhook_order.go":    2,

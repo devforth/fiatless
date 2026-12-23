@@ -195,11 +195,8 @@ func ReplayFrom(tx *gorm.DB, blockchainID uuid.UUID, position int64) error {
 			"bitcoin UTXO replay requires a transaction, a blockchain ID and a non-negative position")
 	}
 	// History can arrive before the first cycle; a fresh 0/0 cursor owes nothing until the UPDATE lowers it.
-	if err := tx.Exec(`
-		INSERT INTO bitcoin_utxo_ingestion_cursors (blockchain_id)
-		VALUES (?) ON CONFLICT (blockchain_id) DO NOTHING
-	`, blockchainID).Error; err != nil {
-		return fmt.Errorf("create bitcoin UTXO cursor: %w", err)
+	if err := ensureCursor(tx, blockchainID); err != nil {
+		return err
 	}
 	if err := tx.Exec(`
 		UPDATE bitcoin_utxo_ingestion_cursors
@@ -216,12 +213,19 @@ type cursorPositions struct {
 	Replay int64 `gorm:"column:replay_position"`
 }
 
-func (i *Ingester) lockCursor(tx *gorm.DB) (cursorPositions, error) {
+func ensureCursor(tx *gorm.DB, blockchainID uuid.UUID) error {
 	if err := tx.Exec(`
 		INSERT INTO bitcoin_utxo_ingestion_cursors (blockchain_id)
 		VALUES (?) ON CONFLICT (blockchain_id) DO NOTHING
-	`, i.blockchainID).Error; err != nil {
-		return cursorPositions{}, fmt.Errorf("create bitcoin UTXO cursor: %w", err)
+	`, blockchainID).Error; err != nil {
+		return fmt.Errorf("create bitcoin UTXO cursor: %w", err)
+	}
+	return nil
+}
+
+func (i *Ingester) lockCursor(tx *gorm.DB) (cursorPositions, error) {
+	if err := ensureCursor(tx, i.blockchainID); err != nil {
+		return cursorPositions{}, err
 	}
 	var row cursorPositions
 	result := tx.Raw(`
@@ -237,15 +241,16 @@ func (i *Ingester) lockCursor(tx *gorm.DB) (cursorPositions, error) {
 	return row, nil
 }
 
+// The first position still unconfirmed, from a network and a position: no window reads past it.
+const unconfirmedBarrier = `(SELECT min(inclusion_position) FROM chain_transactions
+			  WHERE blockchain_id = ? AND state IN ('detected', 'confirming')
+			    AND inclusion_position >= ?)`
+
 func (i *Ingester) replayEnd(tx *gorm.DB, from, ceiling int64) (int64, error) {
 	var bounds struct {
 		Barrier *int64 `gorm:"column:barrier"`
 	}
-	if err := tx.Raw(`
-		SELECT min(inclusion_position) AS barrier FROM chain_transactions
-		 WHERE blockchain_id = ? AND state IN ('detected', 'confirming')
-		   AND inclusion_position >= ?
-	`, i.blockchainID, from).Scan(&bounds).Error; err != nil {
+	if err := tx.Raw(`SELECT `+unconfirmedBarrier+` AS barrier`, i.blockchainID, from).Scan(&bounds).Error; err != nil {
 		return 0, fmt.Errorf("bound the bitcoin UTXO replay window: %w", err)
 	}
 	if bounds.Barrier != nil && *bounds.Barrier < ceiling {
@@ -279,9 +284,7 @@ func (i *Ingester) windowStart(tx *gorm.DB, next int64) (int64, error) {
 			(SELECT min(inclusion_position) FROM chain_transactions
 			  WHERE blockchain_id = ? AND state = 'confirmed'
 			    AND inclusion_position >= ?) AS resume,
-			(SELECT min(inclusion_position) FROM chain_transactions
-			  WHERE blockchain_id = ? AND state IN ('detected', 'confirming')
-			    AND inclusion_position >= ?) AS barrier
+			`+unconfirmedBarrier+` AS barrier
 	`, i.blockchainID, next, i.blockchainID, next).Scan(&bounds).Error; err != nil {
 		return 0, fmt.Errorf("find the next bitcoin UTXO position: %w", err)
 	}
@@ -305,9 +308,7 @@ func (i *Ingester) windowEnd(tx *gorm.DB, next int64) (int64, error) {
 		SELECT
 			(SELECT max(inclusion_position) FROM chain_transactions
 			  WHERE blockchain_id = ? AND state = 'confirmed') AS frontier,
-			(SELECT min(inclusion_position) FROM chain_transactions
-			  WHERE blockchain_id = ? AND state IN ('detected', 'confirming')
-			    AND inclusion_position >= ?) AS barrier
+			`+unconfirmedBarrier+` AS barrier
 	`, i.blockchainID, i.blockchainID, next).Scan(&bounds).Error; err != nil {
 		return 0, fmt.Errorf("bound the bitcoin UTXO ingestion window: %w", err)
 	}

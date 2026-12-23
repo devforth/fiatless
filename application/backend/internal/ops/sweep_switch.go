@@ -60,12 +60,9 @@ func SetSweepSwitch(
 	}
 	result := SweepSwitch{NetworkID: request.NetworkID, Enabled: request.Enabled}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var found int64
-		if err := tx.Raw(`SELECT count(*) FROM blockchains WHERE id = ?`, request.NetworkID).
-			Scan(&found).Error; err != nil {
+		if found, err := NetworkExists(ctx, tx, request.NetworkID); err != nil {
 			return fmt.Errorf("read the network: %w", err)
-		}
-		if found != 1 {
+		} else if !found {
 			return fmt.Errorf("%w: %s", ErrSweepNetworkNotFound, request.NetworkID)
 		}
 		var before []bool
@@ -158,12 +155,9 @@ func SetSweepInterval(ctx context.Context, db *gorm.DB, request SetSweepInterval
 	}
 	result := SweepSwitch{NetworkID: request.NetworkID, Enabled: true, IntervalMinutes: minutes}
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var found int64
-		if err := tx.Raw(`SELECT count(*) FROM blockchains WHERE id = ?`, request.NetworkID).
-			Scan(&found).Error; err != nil {
+		if found, err := NetworkExists(ctx, tx, request.NetworkID); err != nil {
 			return fmt.Errorf("read the network: %w", err)
-		}
-		if found != 1 {
+		} else if !found {
 			return fmt.Errorf("%w: %s", ErrSweepNetworkNotFound, request.NetworkID)
 		}
 		var before []struct {

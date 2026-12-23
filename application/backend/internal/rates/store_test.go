@@ -403,6 +403,9 @@ func TestStoreRejectsExpiredPollAndAllowsItsReplacement(t *testing.T) {
 	if err := store.finish(ctx, old, []Observation{rateObservation("kraken", "1")}, nil, DefaultPolicy()); !errors.Is(err, errPollLeaseLost) {
 		t.Fatalf("expired lease can publish before replacement: %v", err)
 	}
+	if assets, err := store.selectAssets(ctx, old); !errors.Is(err, errPollLeaseLost) || len(assets) != 0 {
+		t.Fatalf("expired lease can still take assets: %v, %v", assets, err)
+	}
 	var count int64
 	if err := owner.Table("market_rate_observations").Count(&count).Error; err != nil || count != 0 {
 		t.Fatalf("expired worker published observations: %d, %v", count, err)

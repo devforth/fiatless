@@ -173,7 +173,14 @@ func ResolvePaymentArrivals(
 		person := operator
 		if request.ConsoleAuditEventID != uuid.Nil {
 			var err error
-			if person, err = paymentArrivalsConsoleActor(tx, request, expected, review, reason); err != nil {
+			// A repeat is answered below with the first decision, as the contract says.
+			if person, err = consoleDoorActor(tx, ErrInvalidUnrequestedArrival,
+				"a console operator's decision of a payment's arrivals", request.ConsoleAuditEventID,
+				paymentArrivalsConsoleAction, request.TransactionID.String(), map[string]any{
+					"chain_asset_id": request.ChainAssetID.String(), "decision": request.Outcome,
+					"incidents": request.ExpectedIncidents, "amount": strings.TrimSpace(request.ExpectedAmount),
+					"review": review, "reason": reason,
+				}, ""); err != nil {
 				return err
 			}
 		}
@@ -281,7 +288,7 @@ func ResolvePaymentArrivals(
 		if request.ConsoleAuditEventID != uuid.Nil {
 			metadata["console_audit_event_id"], metadata["api_key"] = request.ConsoleAuditEventID.String(), operator
 		}
-		auditID, err := recordAuditTx(tx, auditEntry{
+		auditID, at, err := recordAuditAt(tx, auditEntry{
 			Operator: person, Action: "unrequested_arrival.payment_" + status,
 			TargetType: "chain_transaction", TargetID: request.TransactionID.String(),
 			Before: map[string]any{"status": "open"}, After: map[string]any{"status": status},
@@ -308,9 +315,9 @@ func ResolvePaymentArrivals(
 			return fmt.Errorf("closed %d of the payment's %d unrequested arrivals", closed.RowsAffected, len(incidents))
 		}
 		resolved.Status, resolved.Incidents, resolved.Amount = status, len(incidents), amount.String()
-		resolved.DecidedBy, resolved.Reason, resolved.AuditEventID = person, reason, auditID
+		resolved.DecidedBy, resolved.Reason, resolved.AuditEventID, resolved.DecidedAt = person, reason, auditID, at
 		decided = true
-		return tx.Raw(`SELECT occurred_at FROM audit_events WHERE id = ?`, auditID).Row().Scan(&resolved.DecidedAt)
+		return nil
 	})
 	var databaseError *pgconn.PgError
 	if errors.As(err, &databaseError) && databaseError.Code == "53200" {
@@ -836,56 +843,11 @@ func repeatPaymentDecision(tx *gorm.DB, resolved *ResolvedPaymentArrivals, statu
 	resolved.Status, resolved.DecidedBy, resolved.Reason, resolved.AuditEventID = status, earlier.ActorID,
 		earlier.Reason.String, earlier.ID
 	// The first decision's, never this request's: the repeat writes nothing.
-	resolved.DecidedAt, resolved.ConsoleAuditEventID = earlier.OccurredAt, earlier.Console
+	resolved.DecidedAt, resolved.ConsoleAuditEventID = earlier.OccurredAt.UTC(), earlier.Console
 	resolved.Amount = earlier.Amount.String
 	resolved.Incidents, _ = strconv.Atoi(earlier.Incidents.String)
 	resolved.Transactions, _ = strconv.Atoi(earlier.Transactions.String)
 	return nil
-}
-
-// The console writes this row as fiatless_admin right before it calls: it must record this very decision.
-func paymentArrivalsConsoleActor(
-	tx *gorm.DB, request ResolvePaymentArrivalsRequest, expected ledger.ExactAmount, review, reason string,
-) (string, error) {
-	var audit struct {
-		ActorType, ActorID, Action, TargetID                    string
-		Asset, Decision, Incidents, Amount, Review, AuditReason sql.NullString
-		Fresh                                                   bool
-	}
-	err := tx.Raw(`
-		SELECT audit.actor_type, audit.actor_id, audit.action, audit.target_id,
-		       audit.after_state ->> 'chain_asset_id', audit.after_state ->> 'decision',
-		       audit.after_state ->> 'incidents', audit.after_state ->> 'amount', audit.after_state ->> 'review',
-		       audit.after_state ->> 'reason',
-		       audit.occurred_at BETWEEN clock_timestamp() - interval '5 minutes' AND clock_timestamp()
-		  FROM audit_events AS audit WHERE audit.id = ?`, request.ConsoleAuditEventID).
-		Row().Scan(&audit.ActorType, &audit.ActorID, &audit.Action, &audit.TargetID, &audit.Asset, &audit.Decision,
-		&audit.Incidents, &audit.Amount, &audit.Review, &audit.AuditReason, &audit.Fresh)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: console audit event %s does not exist", ErrInvalidUnrequestedArrival,
-			request.ConsoleAuditEventID)
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the console audit event: %w", err)
-	}
-	if audit.ActorType != "admin_user" || audit.Action != paymentArrivalsConsoleAction {
-		return "", fmt.Errorf("%w: audit event %s is not a console operator's decision of a payment's arrivals",
-			ErrInvalidUnrequestedArrival, request.ConsoleAuditEventID)
-	}
-	amount, amountErr := ledger.ParseExactAmount(audit.Amount.String)
-	if !strings.EqualFold(audit.TargetID, request.TransactionID.String()) ||
-		!strings.EqualFold(audit.Asset.String, request.ChainAssetID.String()) ||
-		audit.Decision.String != request.Outcome || audit.Incidents.String != strconv.Itoa(request.ExpectedIncidents) ||
-		amountErr != nil || amount.Cmp(expected) != 0 || audit.Review.String != review ||
-		audit.AuditReason.String != reason {
-		return "", fmt.Errorf("%w: console audit event %s records another decision", ErrInvalidUnrequestedArrival,
-			request.ConsoleAuditEventID)
-	}
-	if !audit.Fresh {
-		return "", fmt.Errorf("%w: console audit event %s is not from the last few minutes",
-			ErrInvalidUnrequestedArrival, request.ConsoleAuditEventID)
-	}
-	return audit.ActorID, nil
 }
 
 // A uuid[] literal: GORM expands a slice argument into a list.
