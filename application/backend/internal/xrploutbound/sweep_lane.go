@@ -31,9 +31,7 @@ const depositNotFoundCode = "deposit_account_not_found"
 const insufficientBalanceCode = "insufficient_balance"
 
 // Only a due sweep is named waiting on the treasury: a deferred or spent one keeps why its last attempt ended.
-const dueSweep = `
-			   AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= clock_timestamp())
-			   AND candidate.attempt_count < candidate.max_attempts`
+var dueSweep = ` AND ` + outbound.Due("candidate")
 
 // The treasury's AccountRoot flags a sweep, which carries no destination tag and no preauthorization, cannot pass.
 const (
@@ -294,9 +292,7 @@ func (s *Store) dueSweepTreasury(ctx context.Context, networkID uuid.UUID) (stri
 		SELECT signer.main_address FROM chain_signer_bindings AS signer
 		 WHERE signer.blockchain_id = ? AND EXISTS (
 		       SELECT 1 FROM withdrawals AS due
-		        WHERE due.blockchain_id = signer.blockchain_id AND due.status = 'queued'
-		          AND (due.next_attempt_at IS NULL OR due.next_attempt_at <= clock_timestamp())
-		          AND due.attempt_count < due.max_attempts`+s.ownKinds("due")+unparked("due")+`)`,
+		        WHERE due.blockchain_id = signer.blockchain_id AND `+outbound.Due("due")+s.ownKinds("due")+unparked("due")+`)`,
 		networkID).Scan(&treasury).Error; err != nil {
 		return "", fmt.Errorf("look for a due XRPL sweep: %w", err)
 	}

@@ -3,7 +3,6 @@ package confirmationworker
 import (
 	"errors"
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
@@ -79,7 +78,7 @@ func (p *Processor) settleChangedOutcome(
 			return err
 		}
 	}
-	return announceChangedOutcome(tx, reorgCase, status, now)
+	return outbound.ReannounceOutcome(tx, reorgCase.WithdrawalID, status, reorgCase.Generation)
 }
 
 // What a failure released and no root charges yet: the principal always, the rent as far as the re-inclusion paid it.
@@ -150,33 +149,6 @@ func chargeReleasedHolds(
 	}
 	if !charged[models.LedgerPostingRolePrincipal] {
 		return errors.New("a payout that succeeded on re-inclusion has no principal to charge")
-	}
-	return nil
-}
-
-// The lifecycle outbox keys an event by status alone, so a payout back at an outcome it had before is announced here.
-func announceChangedOutcome(
-	tx *gorm.DB, reorgCase models.OutboundCanonicalReorgCase, status models.WithdrawalStatus, now time.Time,
-) error {
-	key := "withdrawal:" + reorgCase.WithdrawalID.String() + ":withdrawal." + string(status)
-	var announced bool
-	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM outbox_events WHERE deduplication_key = ?)`, key).
-		Scan(&announced).Error; err != nil {
-		return fmt.Errorf("look for the payout's earlier %s: %w", status, err)
-	}
-	if !announced {
-		return nil
-	}
-	if err := tx.Exec(`
-		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, created_at)
-		SELECT gen_random_uuid(), ?, ?, 'withdrawal', withdrawal.id::text, public.withdrawal_event_payload(withdrawal),
-		       ?, clock_timestamp()
-		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
-		ON CONFLICT (deduplication_key) DO NOTHING`,
-		key+":reorg:"+strconv.FormatInt(reorgCase.Generation, 10), "payout."+string(status),
-		now, reorgCase.WithdrawalID).Error; err != nil {
-		return fmt.Errorf("announce the payout's %s again: %w", status, err)
 	}
 	return nil
 }

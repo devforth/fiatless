@@ -160,9 +160,7 @@ func (s *Store) hasDueWithdrawal(ctx context.Context, networkIDs []uuid.UUID, sw
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (
 		    SELECT 1 FROM withdrawals AS withdrawal
-		     WHERE withdrawal.blockchain_id IN ? AND withdrawal.status = 'queued'
-		       AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
-		       AND withdrawal.attempt_count < withdrawal.max_attempts`+outbound.ClaimedKinds("withdrawal", sweeps)+`)
+		     WHERE withdrawal.blockchain_id IN ? AND `+outbound.Due("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps)+`)
 	`, networkIDs).Row().Scan(&due); err != nil {
 		return false, fmt.Errorf("look for a due Solana withdrawal: %w", err)
 	}
@@ -181,9 +179,7 @@ func (s *Store) dueSPLAssets(ctx context.Context, networkIDs []uuid.UUID, sweeps
 		  FROM withdrawals AS withdrawal
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id AND asset.standard = 'solana_spl'
-		 WHERE withdrawal.blockchain_id IN ? AND withdrawal.status = 'queued'
-		   AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
-		   AND withdrawal.attempt_count < withdrawal.max_attempts`+outbound.ClaimedKinds("withdrawal", sweeps)+`
+		 WHERE withdrawal.blockchain_id IN ? AND `+outbound.Due("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps)+`
 		   AND asset.identity ->> 'mint' IS NOT NULL
 	`, networkIDs).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("list the Solana token withdrawals that are due: %w", err)

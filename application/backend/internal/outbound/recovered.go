@@ -85,21 +85,12 @@ func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 			return err
 		}
 	}
+	if err := s.MarkBroadcast(tx, lease.WithdrawalID, lease.FencingToken, landed.TxHash); err != nil {
+		return fmt.Errorf("record the recovered payout's transaction: %w", err)
+	}
 	now, err := DatabaseTime(tx)
 	if err != nil {
 		return err
-	}
-	broadcast := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'broadcast', tx_hash = ?, broadcast_at = ?,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = ?
-		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?`,
-		landed.TxHash, now, now, lease.WithdrawalID, lease.FencingToken)
-	if broadcast.Error != nil {
-		return fmt.Errorf("record the recovered payout's transaction: %w", broadcast.Error)
-	}
-	if broadcast.RowsAffected != 1 {
-		return ErrStateConflict
 	}
 	// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
 	if err := LinkWithdrawalLedgerRole(tx, s.lane.Name, lease.WithdrawalID, transactionID, lease.BlockchainID,

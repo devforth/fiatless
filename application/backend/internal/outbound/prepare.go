@@ -159,7 +159,8 @@ func (s *Store) Prepare(
 	return prepared, nil
 }
 
-// Locks whatever the status, so a freeze that landed after the ledger check still reads as a freeze.
+// Locks whatever the status, so a freeze that landed after the ledger check still reads as a freeze. By id, as the EVM
+// send gate locks them: a sweep prepares beside a payout's send on the same accounts.
 func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -218,7 +219,14 @@ func (s *Store) releasePriorLedgerHolds(tx *gorm.DB, lease Lease, reason string)
 }
 
 func (s *Store) insertLedgerHold(tx *gorm.DB, lease Lease, id uuid.UUID, hold Hold) error {
-	result := tx.Exec(`
+	if err := InsertHold(tx, lease, id, uuid.New(), hold); err != nil {
+		return fmt.Errorf("persist %s %s reservation: %w", s.lane.Name, hold.Purpose, err)
+	}
+	return nil
+}
+
+func InsertHold(tx *gorm.DB, lease Lease, id, token uuid.UUID, hold Hold) error {
+	inserted := tx.Exec(`
 		INSERT INTO withdrawal_reservations (
 			id, withdrawal_id, ledger_account_id,
 			blockchain_id, chain_asset_id, purpose, generation,
@@ -228,12 +236,12 @@ func (s *Store) insertLedgerHold(tx *gorm.DB, lease Lease, id uuid.UUID, hold Ho
 	`, id, lease.WithdrawalID, hold.AccountID,
 		lease.BlockchainID, hold.AssetID, hold.Purpose, lease.AttemptCount,
 		hold.Amount.String(), lease.FencingToken,
-		uuid.New(), lease.Owner)
-	if result.Error != nil {
-		return fmt.Errorf("persist %s %s reservation: %w", s.lane.Name, hold.Purpose, result.Error)
+		token, lease.Owner)
+	if inserted.Error != nil {
+		return inserted.Error
 	}
-	if result.RowsAffected != 1 {
-		return fmt.Errorf("persist %s %s reservation: no row inserted", s.lane.Name, hold.Purpose)
+	if inserted.RowsAffected != 1 {
+		return errors.New("no row inserted")
 	}
 	return nil
 }

@@ -188,18 +188,9 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			if err != nil {
 				return err
 			}
-			// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
-			linked := tx.Exec(`
-				UPDATE withdrawals
-				   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
-				       updated_at = ?
-				 WHERE id = ? AND status IN ('broadcast', 'confirming')
-			`, candidate.TransactionID, candidate.TxHash, now, candidate.WithdrawalID)
-			if linked.Error != nil {
-				return fmt.Errorf("link the %s withdrawal: %w", s.lane.Name, linked.Error)
-			}
-			if linked.RowsAffected != 1 {
-				return ErrStateConflict
+			if err := LinkConfirming(tx, candidate.WithdrawalID, candidate.TransactionID, candidate.TxHash,
+				now); err != nil {
+				return fmt.Errorf("link the %s withdrawal: %w", s.lane.Name, err)
 			}
 			// Before any wait: the role is what lets the scanner post an internal move's legs and fee.
 			if err := LinkWithdrawalLedgerRole(tx, s.lane.Name, candidate.WithdrawalID,
@@ -225,6 +216,24 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 		return err
 	}
 	return refused
+}
+
+// Before posting: the posting validator reads the transaction through withdrawal.chain_transaction_id. The hash becomes
+// the landed one's: validate_withdrawal_confirmation_ledger_link requires a match.
+func LinkConfirming(tx *gorm.DB, withdrawalID, transactionID uuid.UUID, txHash string, now time.Time) error {
+	linked := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
+		       updated_at = ?
+		 WHERE id = ? AND status IN ('broadcast', 'confirming')
+	`, transactionID, txHash, now, withdrawalID)
+	if linked.Error != nil {
+		return linked.Error
+	}
+	if linked.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
 }
 
 // For a lane whose blocks are not final: a withdrawal says confirming once a block holds what it signed, and
@@ -414,6 +423,27 @@ const FeePosted = `EXISTS (
 	         WHERE fee_effect.event_id = fee_event.id AND fee_effect.kind = 'fee' OFFSET 0) AS fee_effect
 	 WHERE EXISTS (SELECT 1 FROM ledger_postings AS fee_posting WHERE fee_posting.chain_effect_id = fee_effect.id))`
 
+type ActiveHold struct {
+	ID              uuid.UUID `gorm:"column:id"`
+	LedgerAccountID uuid.UUID `gorm:"column:ledger_account_id"`
+	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
+	Purpose         string    `gorm:"column:purpose"`
+	Amount          string    `gorm:"column:amount"`
+}
+
+// The withdrawal's holds, locked for its settlement in one order, whichever lane settles it.
+func LockActiveHolds(tx *gorm.DB, withdrawalID uuid.UUID) ([]ActiveHold, error) {
+	var holds []ActiveHold
+	err := tx.Raw(`
+		SELECT id, ledger_account_id, chain_asset_id, purpose, amount::text AS amount
+		  FROM withdrawal_reservations
+		 WHERE withdrawal_id = ? AND status = 'active'
+		 ORDER BY purpose
+		   FOR UPDATE
+	`, withdrawalID).Scan(&holds).Error
+	return holds, err
+}
+
 // An internal move (a sweep or a gas top-up) posts nothing: its legs and fee post from chain effects. False while a
 // charged fee waits for its posting; then a fee past its hold is named and every hold released.
 func ReleaseInternalMoveHolds(
@@ -431,17 +461,8 @@ func ReleaseInternalMoveHolds(
 	if !charged.IsZero() && !posted {
 		return false, nil
 	}
-	var holds []struct {
-		AssetID uuid.UUID `gorm:"column:chain_asset_id"`
-		Purpose string    `gorm:"column:purpose"`
-		Amount  string    `gorm:"column:amount"`
-	}
-	if err := tx.Raw(`
-		SELECT chain_asset_id, purpose, amount::text AS amount
-		  FROM withdrawal_reservations
-		 WHERE withdrawal_id = ? AND status = 'active'
-		 ORDER BY purpose
-		   FOR UPDATE`, withdrawalID).Scan(&holds).Error; err != nil {
+	holds, err := LockActiveHolds(tx, withdrawalID)
+	if err != nil {
 		return false, fmt.Errorf("lock the internal move's holds: %w", err)
 	}
 	if len(holds) == 0 {
@@ -449,7 +470,7 @@ func ReleaseInternalMoveHolds(
 	}
 	for _, hold := range holds {
 		if hold.Purpose == "network_fee" && !charged.IsZero() {
-			if err := RaiseFeeHoldOverrun(tx, transactionID, hold.AssetID, hold.Amount, charged.String()); err != nil {
+			if err := RaiseFeeHoldOverrun(tx, transactionID, hold.ChainAssetID, hold.Amount, charged.String()); err != nil {
 				return false, err
 			}
 		}
@@ -470,33 +491,43 @@ func ReleaseInternalMoveHolds(
 	return true, nil
 }
 
-// A failed inclusion is terminal: it consumed the sequence, window or fee, so a retry would be a new payment.
 func (s *Store) finishWithdrawal(
 	tx *gorm.DB, candidate settlementCandidate, failureMessage string, now time.Time,
+) error {
+	if candidate.ReceiptSucceeded {
+		failureMessage = UndeliveredMessage(candidate.Ruled)
+	}
+	if err := FinishWithdrawal(tx, candidate.WithdrawalID, candidate.Succeeded, failureMessage, now); err != nil {
+		return fmt.Errorf("finish the %s withdrawal: %w", s.lane.Name, err)
+	}
+	return nil
+}
+
+// A failed inclusion is terminal: it consumed the sequence, window or fee, so a retry would be a new payment.
+// failureMessage is read only for a failed one.
+func FinishWithdrawal(
+	tx *gorm.DB, withdrawalID uuid.UUID, succeeded bool, failureMessage string, now time.Time,
 ) error {
 	statement := `
 		UPDATE withdrawals
 		   SET status = 'confirmed', completed_at = ?, updated_at = ?
 		 WHERE id = ? AND status = 'confirming'
 	`
-	arguments := []any{now, now, candidate.WithdrawalID}
-	if !candidate.Succeeded {
-		if candidate.ReceiptSucceeded {
-			failureMessage = UndeliveredMessage(candidate.Ruled)
-		}
+	arguments := []any{now, now, withdrawalID}
+	if !succeeded {
 		statement = `
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = ?, failure_message = ?,
 			       completed_at = ?, updated_at = ?
 			 WHERE id = ? AND status = 'confirming'
 		`
-		arguments = []any{ProtocolExecutionFailed, failureMessage, now, now, candidate.WithdrawalID}
+		arguments = []any{ProtocolExecutionFailed, failureMessage, now, now, withdrawalID}
 	}
-	result := tx.Exec(statement, arguments...)
-	if result.Error != nil {
-		return fmt.Errorf("finish the %s withdrawal: %w", s.lane.Name, result.Error)
+	finished := tx.Exec(statement, arguments...)
+	if finished.Error != nil {
+		return finished.Error
 	}
-	if result.RowsAffected != 1 {
+	if finished.RowsAffected != 1 {
 		return ErrStateConflict
 	}
 	return nil
@@ -506,21 +537,8 @@ func (s *Store) finishWithdrawal(
 func (s *Store) settleHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {
-	var holds []struct {
-		ID              uuid.UUID `gorm:"column:id"`
-		LedgerAccountID uuid.UUID `gorm:"column:ledger_account_id"`
-		ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
-		Purpose         string    `gorm:"column:purpose"`
-		Amount          string    `gorm:"column:amount"`
-	}
-	if err := tx.Raw(`
-		SELECT id, ledger_account_id, chain_asset_id, purpose,
-		       amount::text AS amount
-		  FROM withdrawal_reservations
-		 WHERE withdrawal_id = ? AND status = 'active'
-		 ORDER BY purpose
-		   FOR UPDATE
-	`, candidate.WithdrawalID).Scan(&holds).Error; err != nil {
+	holds, err := LockActiveHolds(tx, candidate.WithdrawalID)
+	if err != nil {
 		return fmt.Errorf("lock the %s withdrawal holds: %w", s.lane.Name, err)
 	}
 	if len(holds) == 0 {

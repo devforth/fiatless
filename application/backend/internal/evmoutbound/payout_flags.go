@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -39,15 +40,8 @@ func (s *Store) flagPayout(ctx context.Context, payout broadcastPayoutCheck, own
 		if opened.RowsAffected != 1 {
 			return nil
 		}
-		flagged := tx.Exec(`
-			UPDATE outbound_reconciliation_cases
-			   SET status = 'operator_attention', next_attempt_at = NULL,
-			       attention_reason_code = ?, attention_requested_at = clock_timestamp(),
-			       last_safe_error_code = ?, last_error_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'pending'
-		`, reason, reason, caseID)
-		return requireObservedReconciliationRow(flagged, "flag the EVM withdrawal", false)
+		return requireObservedReconciliationRow(outbound.ParkNewCase(tx, caseID, reason),
+			"flag the EVM withdrawal", false)
 	})
 }
 

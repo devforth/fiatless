@@ -186,7 +186,10 @@ func (s *Store) recover(
 			return ErrNothingToRecover
 		}
 		if candidate.LandedHash != "" {
-			return adoptLandedTransaction(tx, candidate)
+			if err := outbound.AdoptLanded(tx, candidate.WithdrawalID, candidate.LandedHash); err != nil {
+				return fmt.Errorf("adopt the landed XRPL transaction: %w", err)
+			}
+			return nil
 		}
 		stranded, err := stillStranded(tx, candidate.WithdrawalID)
 		if err != nil {
@@ -251,13 +254,7 @@ func holdForOperator(tx *gorm.DB, withdrawalID, blockchainID, intentID uuid.UUID
 	`, caseID, blockchainID, withdrawalID, intentID, sequenceUsedUnseenCode, owner).Error; err != nil {
 		return fmt.Errorf("open the XRPL operator case: %w", err)
 	}
-	parked := tx.Exec(`
-		UPDATE outbound_reconciliation_cases
-		   SET status = 'operator_attention', next_attempt_at = NULL,
-		       attention_reason_code = ?, attention_requested_at = clock_timestamp(),
-		       last_safe_error_code = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'pending'
-	`, sequenceUsedUnseenCode, sequenceUsedUnseenCode, caseID)
+	parked := outbound.ParkNewCase(tx, caseID, sequenceUsedUnseenCode)
 	if parked.Error != nil {
 		return fmt.Errorf("fence the XRPL operator case: %w", parked.Error)
 	}
@@ -293,25 +290,6 @@ func (s *Store) holdIfSequenceUsed(ctx context.Context, lease Lease, account Acc
 	return check, err
 }
 
-// attempt_count is untouched: adopting evidence is not a delivery attempt.
-func adoptLandedTransaction(tx *gorm.DB, candidate strandedWithdrawal) error {
-	adopted := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
-		       next_attempt_at = NULL,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status IN ('queued', 'signing')
-	`, candidate.LandedHash, candidate.WithdrawalID)
-	if adopted.Error != nil {
-		return fmt.Errorf("adopt the landed XRPL transaction: %w", adopted.Error)
-	}
-	if adopted.RowsAffected != 1 {
-		return ErrStateConflict
-	}
-	return nil
-}
-
 // A closed window alone is no proof: it says the transaction cannot land again, not that it never did.
 func requeueStranded(
 	tx *gorm.DB, candidate strandedWithdrawal, owner string, retryDelay time.Duration,
@@ -332,24 +310,7 @@ func requeueStranded(
 	if err := outbound.ReleaseHolds(tx, candidate.WithdrawalID, owner, reason); err != nil {
 		return err
 	}
-	// ck_withdrawals_prebroadcast refuses a queued row that keeps tx_hash or broadcast_at.
-	requeued := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'queued',
-		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-		       tx_hash = NULL, broadcast_at = NULL,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_error = ?, last_error_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status IN ('signing', 'broadcast')
-	`, retryDelay.Microseconds(), reason, candidate.WithdrawalID)
-	if requeued.Error != nil {
-		return fmt.Errorf("requeue the unsent XRPL withdrawal: %w", requeued.Error)
-	}
-	if requeued.RowsAffected != 1 {
-		return ErrStateConflict
-	}
-	return outbound.SupersedeByProof(tx, candidate.WithdrawalID, owner, reason)
+	return outbound.RequeueSigning(tx, candidate.WithdrawalID, candidate.Fence, retryDelay, owner, reason)
 }
 
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {

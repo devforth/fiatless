@@ -98,15 +98,20 @@ func ExecutionArgs(lease Lease) []any {
 		lease.Owner, lease.FencingToken}
 }
 
+// The withdrawal (alias) is due for a claim. An idle check stricter than this would skip claimable work in silence.
+func Due(withdrawal string) string {
+	return withdrawal + `.status = 'queued'
+	   AND (` + withdrawal + `.next_attempt_at IS NULL OR ` + withdrawal + `.next_attempt_at <= clock_timestamp())
+	   AND ` + withdrawal + `.attempt_count < ` + withdrawal + `.max_attempts`
+}
+
 // A queued payout due for a claim on the lane's networks; binds the lane's namespace, then the networks.
-const claimDue = `withdrawals AS candidate
+var claimDue = `withdrawals AS candidate
 	  JOIN chain_runtime_identities AS runtime
 	    ON runtime.blockchain_id = candidate.blockchain_id
 	   AND runtime.namespace = ?
 	 WHERE candidate.blockchain_id IN ?
-	   AND candidate.status = 'queued'
-	   AND (candidate.next_attempt_at IS NULL OR candidate.next_attempt_at <= clock_timestamp())
-	   AND candidate.attempt_count < candidate.max_attempts`
+	   AND ` + Due("candidate")
 
 // The claim's scanner gate (see Claim).
 const claimScannerReady = `EXISTS (
@@ -289,8 +294,9 @@ func (s *Store) Claim(
 			if !options.ParkUnloadable {
 				return err
 			}
-			if parkErr := s.parkUnloadableClaim(tx, lease, leaseDuration); parkErr != nil {
-				return parkErr
+			if parkErr := RequeueClaim(tx, lease.WithdrawalID, lease.FencingToken, leaseDuration, unloadableClaimCode,
+				0); parkErr != nil {
+				return fmt.Errorf("park the unloadable %s claim: %w", s.lane.Name, parkErr)
 			}
 			// Committed; see ClaimOptions.ParkUnloadable.
 			unloadable = err
@@ -330,24 +336,6 @@ func payoutClaimCode(err error) string {
 		return unloadableClaimCode
 	}
 	return quarantine.Code("payout_claim_refused", err)
-}
-
-func (s *Store) parkUnloadableClaim(tx *gorm.DB, lease Lease, leaseDuration time.Duration) error {
-	result := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'queued',
-		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, leaseDuration.Microseconds(), unloadableClaimCode, lease.WithdrawalID, lease.FencingToken)
-	if result.Error != nil {
-		return fmt.Errorf("park the unloadable %s claim: %w", s.lane.Name, result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrStateConflict
-	}
-	return nil
 }
 
 // Claim matches only `queued`, so a cycle that signed nothing must release or the row strands.
@@ -408,18 +396,25 @@ func (s *Store) releaseUnsigned(
 	ctx, cancel := RecordContext(ctx)
 	defer cancel()
 	return s.transaction(ctx, func(tx *gorm.DB) error {
-		var intents int64
-		if err := tx.Raw(`
-			SELECT count(*) FROM signed_transaction_intents
-			 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
-		`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
-			return fmt.Errorf("count this claim's signed %s intents: %w", s.lane.Name, err)
-		}
-		if intents > 0 {
+		if signed, err := s.signedUnderFence(tx, lease); err != nil {
+			return err
+		} else if signed {
 			return ErrClaimSigned
 		}
 		return s.releaseClaim(tx, lease, retryDelay, code, refund)
 	})
+}
+
+// This claim signed something, which may be out: only its lane's proof frees the row.
+func (s *Store) signedUnderFence(tx *gorm.DB, lease Lease) (bool, error) {
+	var intents int64
+	if err := tx.Raw(`
+		SELECT count(*) FROM signed_transaction_intents
+		 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
+	`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
+		return false, fmt.Errorf("count this claim's signed %s intents: %w", s.lane.Name, err)
+	}
+	return intents > 0, nil
 }
 
 // Each family's proof that nothing a withdrawal signed can land; Bitcoin has none, so its holds wait for an operator.
@@ -454,14 +449,9 @@ func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, messag
 
 // false: an earlier fence's send may still land, so the claim went back to wait for its proof instead.
 func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bool, error) {
-	var intents int64
-	if err := tx.Raw(`
-		SELECT count(*) FROM signed_transaction_intents
-		 WHERE withdrawal_id = ? AND withdrawal_fencing_token = ?
-	`, lease.WithdrawalID, lease.FencingToken).Scan(&intents).Error; err != nil {
-		return false, fmt.Errorf("count this claim's signed %s intents: %w", s.lane.Name, err)
-	}
-	if intents > 0 {
+	if signed, err := s.signedUnderFence(tx, lease); err != nil {
+		return false, err
+	} else if signed {
 		return false, ErrClaimSigned
 	}
 	proof := "false"
@@ -507,8 +497,18 @@ func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bo
 }
 
 func (s *Store) releaseClaim(tx *gorm.DB, lease Lease, retryDelay time.Duration, code string, refund int) error {
-	// last_error carries the code, never a raw error: the column is surfaced.
-	result := tx.Exec(`
+	if err := RequeueClaim(tx, lease.WithdrawalID, lease.FencingToken, retryDelay, code, refund); err != nil {
+		return fmt.Errorf("release the %s withdrawal claim: %w", s.lane.Name, err)
+	}
+	return nil
+}
+
+// Ends the claim at this fence back in the queue; a wait refunds the attempt it took. The code replaces whatever the row
+// named before and is never a raw error: the column is surfaced.
+func RequeueClaim(
+	tx *gorm.DB, withdrawalID uuid.UUID, fence int64, retryDelay time.Duration, code string, refund int,
+) error {
+	requeued := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'queued',
 		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
@@ -517,11 +517,11 @@ func (s *Store) releaseClaim(tx *gorm.DB, lease Lease, retryDelay time.Duration,
 		       last_error = ?, last_error_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, retryDelay.Microseconds(), refund, code, lease.WithdrawalID, lease.FencingToken)
-	if result.Error != nil {
-		return fmt.Errorf("release the %s withdrawal claim: %w", s.lane.Name, result.Error)
+	`, retryDelay.Microseconds(), refund, code, withdrawalID, fence)
+	if requeued.Error != nil {
+		return requeued.Error
 	}
-	if result.RowsAffected != 1 {
+	if requeued.RowsAffected != 1 {
 		return ErrStateConflict
 	}
 	return nil

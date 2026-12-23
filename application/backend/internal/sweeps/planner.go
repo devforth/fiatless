@@ -665,12 +665,8 @@ func (p *Planner) write(
 				return err
 			}
 			queued = ids
-		} else if err := tx.Exec(`
-			INSERT INTO sweep_verdicts AS verdict (deposit_wallet_id, chain_asset_id, verdict, decided_at)
-			VALUES (?, ?, ?, clock_timestamp())
-			ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
-			   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at`,
-			wallet.DepositWalletID, asset.ID, string(plan.Verdict)).Error; err != nil {
+		} else if err := outbound.RecordSweepVerdict(tx, wallet.DepositWalletID, asset.ID,
+			string(plan.Verdict)); err != nil {
 			return fmt.Errorf("record the sweep verdict: %w", err)
 		}
 		return quarantine.Clear(tx, quarantine.SweepItem, &asset.ID, wallet.DepositWalletID)

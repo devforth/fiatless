@@ -107,6 +107,31 @@ func TestAPayoutUnderTheNodesFeeFloorWaitsUnclaimed(t *testing.T) {
 	}
 }
 
+// The wait is a due payout's: one with no attempt left waits for no node, so it keeps why its last attempt ended.
+func TestAWaitIsNamedOnlyOnAPayoutWithAnAttemptLeft(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx, networks := context.Background(), []uuid.UUID{f.blockchainID}
+	lease, err := f.store.Claim(ctx, "worker-1", networks, time.Minute)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if err := f.store.ReleaseClaim(ctx, lease.Lease, 0, "signing_failed"); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count WHERE id = ?`, f.withdrawalID)
+	due := f.seedPayout(t, "1")
+	if err := f.store.markWaiting(ctx, networks, feeFloorHeldBackCode); err != nil {
+		t.Fatal(err)
+	}
+	const named = `SELECT COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`
+	if spent, waiting := f.scalar(t, named, f.withdrawalID), f.scalar(t, named, due); spent != "signing_failed" ||
+		waiting != feeFloorHeldBackCode {
+		t.Fatalf("the spent payout names %s and the due one %s, want signing_failed and %s", spent, waiting,
+			feeFloorHeldBackCode)
+	}
+}
+
 func TestTheFeeFloorIsTheBaseFeeScaledByTheLoadTheNodeEnforces(t *testing.T) {
 	t.Parallel()
 	for state, want := range map[string]uint64{

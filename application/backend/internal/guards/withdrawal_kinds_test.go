@@ -39,9 +39,9 @@ var (
 	withdrawalsStatements = map[string]int{
 		// Bitcoin's: the planner plans no Bitcoin sweep, as its consolidation is a run.
 		"internal/bitcoinoutbound/attention.go":  2,
-		"internal/bitcoinoutbound/broadcast.go":  4,
+		"internal/bitcoinoutbound/broadcast.go":  2,
 		"internal/bitcoinoutbound/gate.go":       4,
-		"internal/bitcoinoutbound/settlement.go": 4,
+		"internal/bitcoinoutbound/settlement.go": 1,
 		"internal/bitcoinoutbound/store.go":      1,
 		"internal/ops/spent_payout.go":           4,
 
@@ -55,22 +55,21 @@ var (
 		"internal/evmoutbound/sweep.go":                     3,
 		"internal/evmoutbound/treasury.go":                  4,
 		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
-		"internal/outbound/claim.go":                        6,
+		"internal/outbound/claim.go":                        5,
 		"internal/outbound/gas_top_up.go":                   2, // a sweep's own top-up, and the sweep that waits on one
 		"internal/outbound/prepare.go":                      2,
-		"internal/outbound/recovered.go":                    3,
+		"internal/outbound/recovered.go":                    2,
 		"internal/outbound/settlement.go":                   9, // and the inclusion link: every kind its lane signed
 		"internal/solanaoutbound/treasury.go":               5,
 		"internal/sqlfrag/sqlfrag.go":                       4, // a hold's own row; any kind is ours; the gauge's sweeps
 		"internal/sweeps/enrol.go":                          2,
 		"internal/sweeps/planner.go":                        3,
-		"internal/tronoutbound/sweep.go":                    1,
 		"internal/tronoutbound/treasury.go":                 3,
 		"internal/treasurycustody/overview.go":              1, // the holds the treasury pays, by payer (treasuryPaysHold)
 		"internal/xrploutbound/sweep_lane.go":               1, // a due sweep of the instance's own kinds
 
 		// Every kind its lane signs, by its lease, intent or case: recovery, reconciliation, adoption, settlement.
-		"internal/confirmationworker/outbound_reorg_outcome.go": 2, // announced again only once announced
+		"internal/confirmationworker/outbound_reorg_outcome.go": 1,
 		"internal/evmoutbound/broadcast.go":                     2,
 		"internal/evmoutbound/consumed_payout.go":               1,
 		"internal/evmoutbound/evicted_broadcast.go":             2,
@@ -84,19 +83,20 @@ var (
 		"internal/evmoutbound/unsigned_recovery.go":             2,
 		"internal/outbound/broadcast.go":                        2,
 		"internal/outbound/recovery.go":                         2,
+		"internal/outbound/reorg_case.go":                       1, // announced again only once announced
 		"internal/outbound/stranded_claim.go":                   2,
 		"internal/solanaoutbound/worker.go":                     2,
 		"internal/tronoutbound/broadcast.go":                    2,
 		"internal/withdrawalreaper/reaper.go":                   1,
 		"internal/xrploutbound/reserve.go":                      7,
-		"internal/xrploutbound/worker.go":                       5,
+		"internal/xrploutbound/worker.go":                       3,
 
 		// An operator's door on the row it names.
 		"internal/ops/consumed_payout.go": 2,
 		"internal/ops/fail_payout.go":     2,
 		"internal/ops/payout_approval.go": 3, // a payout that waits for approval: the lock names kind = 'payout'
 		"internal/ops/nonce_gap_fill.go":  1,
-		"internal/ops/reorg_case.go":      2, // a failure announced again only once announced
+		"internal/ops/reorg_case.go":      1,
 		"internal/ops/repeated_payout.go": 1,
 		"internal/ops/settle_payout.go":   1,
 		// Payouts off waits for every send of the asset being signed but a sweep: a gas top-up re-reads it too.
@@ -153,13 +153,12 @@ var (
 
 	// Outbox rows written from production Go, per file: the aggregate, and what keeps an internal move's out.
 	outboxWriters = map[string]int{
-		"internal/confirmationworker/outbound_reorg.go":         2, // payout.reorg_*: the caller returns first
-		"internal/confirmationworker/outbound_reorg_outcome.go": 1, // payout.*: the caller returns first
-		"internal/confirmationworker/processor.go":              1, // transaction.*: a payment's alone, by its credits
-		"internal/depositrecon/recon.go":                        1, // wallet.deposit_credited and wallet.deposit_credit_reversed
-		"internal/ops/reorg_case.go":                            1, // payout.failed again only once announced
-		"internal/repositories/webhook_deliveries.go":           1, // an endpoint's test event
-		"internal/testutil/webhook_fixture.go":                  1, // test support: an event over a random aggregate
+		"internal/confirmationworker/outbound_reorg.go": 2, // payout.reorg_*: the caller returns first
+		"internal/confirmationworker/processor.go":      1, // transaction.*: a payment's alone, by its credits
+		"internal/depositrecon/recon.go":                1, // wallet.deposit_credited and wallet.deposit_credit_reversed
+		"internal/outbound/reorg_case.go":               1, // payout.* again only once announced, never a move's
+		"internal/repositories/webhook_deliveries.go":   1, // an endpoint's test event
+		"internal/testutil/webhook_fixture.go":          1, // test support: an event over a random aggregate
 	}
 
 	// The console's statements per source file, an AdminForth resource over the table counted as one.

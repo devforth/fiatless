@@ -245,23 +245,22 @@ func (w *SweepWorker) treasuryRefuses(ctx context.Context, contract, treasury st
 	return true, nil
 }
 
-// Unsigned and uncharged, the refusal ends in its wallet's sweep verdict alone, never a treasury refusal.
+// Unsigned and uncharged, the refusal ends in its wallet's sweep verdict alone, never a treasury refusal; both commit
+// or neither.
 func (w *SweepWorker) endRefused(ctx context.Context, execution Execution, code, message, verdict string) error {
-	if err := w.store.FailUnsignedClaim(ctx, execution.Lease, code, message); err != nil {
-		return err
-	}
 	ctx, cancel := outbound.RecordContext(ctx)
 	defer cancel()
-	if err := w.store.db.WithContext(ctx).Exec(`
-		INSERT INTO sweep_verdicts AS verdict (deposit_wallet_id, chain_asset_id, verdict, decided_at)
-		SELECT sweep.source_wallet_id, sweep.chain_asset_id, ?, clock_timestamp()
-		  FROM withdrawals AS sweep WHERE sweep.id = ? AND sweep.kind = 'sweep'
-		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
-		   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at`,
-		verdict, execution.Lease.WithdrawalID).Error; err != nil {
-		return fmt.Errorf("record the refused sweep's verdict: %w", err)
-	}
-	return nil
+	return w.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := outbound.RecordSweepVerdict(tx, *execution.SourceWalletID, execution.Lease.ChainAssetID,
+			verdict); err != nil {
+			return fmt.Errorf("record the refused sweep's verdict: %w", err)
+		}
+		store, err := NewStore(tx)
+		if err != nil {
+			return err
+		}
+		return store.FailUnsignedClaim(ctx, execution.Lease, code, message)
+	})
 }
 
 func (w *SweepWorker) stale(ctx context.Context, lease Lease, message string) error {

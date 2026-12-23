@@ -129,10 +129,8 @@ func (s *Store) dueTreasuryAssets(ctx context.Context, networkIDs []uuid.UUID) (
 		  JOIN chain_assets AS asset
 		    ON asset.blockchain_id = withdrawal.blockchain_id
 		   AND (asset.id = withdrawal.chain_asset_id OR asset.standard = 'native')
-		 WHERE withdrawal.blockchain_id IN ?
-		   AND withdrawal.status = 'queued' AND withdrawal.kind <> 'sweep'
-		   AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
-		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		 WHERE withdrawal.blockchain_id IN ? AND withdrawal.kind <> 'sweep'
+		   AND `+outbound.Due("withdrawal")+`
 		   AND asset.standard IN ('native', 'tron_trc20')`+notHeldOverTheFeeLimit("withdrawal")+`
 		 ORDER BY token, asset.id
 	`, networkIDs).Scan(&assets).Error; err != nil {

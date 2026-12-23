@@ -332,42 +332,25 @@ func validateConfirmedSettlementCandidate(candidate canonicalSettlementCandidate
 }
 
 type canonicalReservations struct {
-	principal canonicalReservation
-	fee       canonicalReservation
-}
-
-type canonicalReservation struct {
-	ID              uuid.UUID `gorm:"column:id"`
-	LedgerAccountID uuid.UUID `gorm:"column:ledger_account_id"`
-	ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
-	Purpose         string    `gorm:"column:purpose"`
-	Amount          string    `gorm:"column:amount"`
+	principal outbound.ActiveHold
+	fee       outbound.ActiveHold
 }
 
 func lockCanonicalReservations(tx *gorm.DB, candidate canonicalSettlementCandidate) (canonicalReservations, error) {
-	var rows []canonicalReservation
-	result := tx.Raw(`
-		SELECT id, ledger_account_id, chain_asset_id, purpose, amount::text AS amount
-		  FROM withdrawal_reservations
-		 WHERE withdrawal_id = ?
-		   AND blockchain_id = ?
-		   AND status = 'active'
-		 ORDER BY purpose
-		 FOR UPDATE
-	`, candidate.WithdrawalID, candidate.BlockchainID).Scan(&rows)
-	if result.Error != nil {
-		return canonicalReservations{}, fmt.Errorf("lock canonical EVM withdrawal reservations: %w", result.Error)
+	holds, err := outbound.LockActiveHolds(tx, candidate.WithdrawalID)
+	if err != nil {
+		return canonicalReservations{}, fmt.Errorf("lock canonical EVM withdrawal reservations: %w", err)
 	}
-	if len(rows) != 2 {
+	if len(holds) != 2 {
 		return canonicalReservations{}, ErrCanonicalSettlementConflict
 	}
 	var reservations canonicalReservations
-	for _, row := range rows {
-		switch row.Purpose {
+	for _, hold := range holds {
+		switch hold.Purpose {
 		case string(models.WithdrawalReservationPurposePrincipal):
-			reservations.principal = row
+			reservations.principal = hold
 		case string(models.WithdrawalReservationPurposeNetworkFee):
-			reservations.fee = row
+			reservations.fee = hold
 		default:
 			return canonicalReservations{}, ErrCanonicalSettlementConflict
 		}
@@ -414,7 +397,7 @@ func finishCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandida
 func consumeCanonicalReservation(
 	tx *gorm.DB,
 	candidate canonicalSettlementCandidate,
-	reservation canonicalReservation,
+	reservation outbound.ActiveHold,
 	role models.LedgerPostingRole,
 	amountText string,
 	workerID string,
@@ -454,7 +437,7 @@ func consumeCanonicalReservation(
 	return nil
 }
 
-func releaseCanonicalPrincipal(tx *gorm.DB, reservation canonicalReservation, workerID string, now time.Time) error {
+func releaseCanonicalPrincipal(tx *gorm.DB, reservation outbound.ActiveHold, workerID string, now time.Time) error {
 	result := tx.Exec(`
 		UPDATE withdrawal_reservations
 		   SET status = 'released', release_reason_code = 'protocol_execution_failed',

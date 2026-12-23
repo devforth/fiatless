@@ -110,12 +110,10 @@ func (s *Store) hasDueWork(ctx context.Context, networkIDs []uuid.UUID) (bool, e
 	var due bool
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (
-		    SELECT 1 FROM withdrawals
-		     WHERE blockchain_id IN ?
-		       AND ((status = 'queued'
-		             AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		             AND attempt_count < max_attempts)
-		         OR (status = 'signing' AND lease_expires_at <= clock_timestamp())))
+		    SELECT 1 FROM withdrawals AS withdrawal
+		     WHERE withdrawal.blockchain_id IN ?
+		       AND ((`+outbound.Due("withdrawal")+`)
+		         OR (withdrawal.status = 'signing' AND withdrawal.lease_expires_at <= clock_timestamp())))
 	`, networkIDs).Row().Scan(&due); err != nil {
 		return false, fmt.Errorf("look for due Bitcoin withdrawal work: %w", err)
 	}

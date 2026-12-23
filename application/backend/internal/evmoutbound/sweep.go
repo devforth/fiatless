@@ -93,9 +93,7 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		    ON sunk.blockchain_id = withdrawal.blockchain_id AND sunk.status = 'canonical'
 		   AND sunk.position = evm_nonce_proof_position(withdrawal.blockchain_id, ?::bigint)
 		 WHERE withdrawal.blockchain_id IN ?
-		   AND withdrawal.status = 'queued'
-		   AND withdrawal.next_attempt_at <= clock_timestamp()
-		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		   AND `+outbound.Due("withdrawal")+`
 		   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
 		   AND NOT EXISTS (
 		       SELECT 1 FROM active_address_lanes AS lane
@@ -327,12 +325,8 @@ func (w *Worker) refusedAtTheDeposit(ctx, cleanupContext context.Context, networ
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, wait)
 	}
 	return w.store.db.WithContext(cleanupContext).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec(`
-			INSERT INTO sweep_verdicts AS verdict (deposit_wallet_id, chain_asset_id, verdict, decided_at)
-			VALUES (?, ?, 'token_refused', clock_timestamp())
-			ON CONFLICT (deposit_wallet_id, chain_asset_id) DO UPDATE
-			   SET verdict = EXCLUDED.verdict, decided_at = EXCLUDED.decided_at`,
-			execution.SourceWalletID, execution.ChainAssetID).Error; err != nil {
+		if err := outbound.RecordSweepVerdict(tx, execution.SourceWalletID, execution.ChainAssetID,
+			"token_refused"); err != nil {
 			return fmt.Errorf("record the refused EVM sweep's verdict: %w", err)
 		}
 		return (&Store{db: tx}).FailPreBroadcast(cleanupContext, execution.Lease, sweepTokenRefusedCode,

@@ -135,9 +135,14 @@ func (s *Store) PrepareSignedAttempt(
 			return ErrSweepFeeAboveCeiling
 		}
 
-		accounts, accountErr := lockPreparationAccounts(tx, execution)
+		claimed := outbound.Lease{
+			WithdrawalID: execution.Lease.WithdrawalID, BlockchainID: execution.BlockchainID,
+			ChainAssetID: execution.ChainAssetID, Owner: execution.Lease.Owner,
+			FencingToken: execution.Lease.FencingToken, AttemptCount: int64(execution.Lease.AttemptCount),
+		}
+		accounts, accountErr := outbound.LockAccounts(tx, claimed, execution.NativeChainAssetID)
 		if accountErr != nil {
-			return accountErr
+			return fmt.Errorf("lock EVM preparation asset accounts: %w", accountErr)
 		}
 		principalAccountID, ok := accounts[execution.ChainAssetID]
 		if !ok && !execution.Sweep() {
@@ -162,18 +167,20 @@ func (s *Store) PrepareSignedAttempt(
 		if !execution.Sweep() {
 			prepared.PrincipalReservationID, prepared.PrincipalReservationToken = uuid.New(), uuid.New()
 			prepared.PrincipalAmount, prepared.PrincipalAmountAtomic = principal.String(), execution.AmountAtomic
-			if insertErr := insertPreparationReservation(
-				tx, prepared.PrincipalReservationID, prepared.PrincipalReservationToken,
-				execution, principalAccountID, "principal", principal,
-			); insertErr != nil {
-				return insertErr
+			if insertErr := outbound.InsertHold(tx, claimed, prepared.PrincipalReservationID,
+				prepared.PrincipalReservationToken, outbound.Hold{
+					Purpose: "principal", AccountID: principalAccountID, AssetID: execution.ChainAssetID,
+					Amount: principal,
+				}); insertErr != nil {
+				return fmt.Errorf("persist EVM principal reservation: %w", insertErr)
 			}
 		}
-		if insertErr := insertPreparationReservation(
-			tx, prepared.FeeReservationID, prepared.FeeReservationToken,
-			execution, feeAccountID, "network_fee", maximumFee,
-		); insertErr != nil {
-			return insertErr
+		if insertErr := outbound.InsertHold(tx, claimed, prepared.FeeReservationID, prepared.FeeReservationToken,
+			outbound.Hold{
+				Purpose: "network_fee", AccountID: feeAccountID, AssetID: execution.NativeChainAssetID,
+				Amount: maximumFee,
+			}); insertErr != nil {
+			return fmt.Errorf("persist EVM network_fee reservation: %w", insertErr)
 		}
 
 		nonceStateID, stateErr := upsertPreparationNonceState(
@@ -330,39 +337,6 @@ func lockLivePreparationLease(tx *gorm.DB, lease Lease) (Lease, error) {
 	return row.lease(), nil
 }
 
-// Locks whatever the status, so a freeze since the claim reads as one and not as a missing account. By id, as the send
-// gate locks them: a sweep prepares beside a payout's send on the same accounts.
-func lockPreparationAccounts(tx *gorm.DB, execution Execution) (map[uuid.UUID]uuid.UUID, error) {
-	type accountRow struct {
-		ID           uuid.UUID `gorm:"column:id"`
-		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-		Status       string    `gorm:"column:status"`
-	}
-	var rows []accountRow
-	result := tx.Raw(`
-		SELECT id, chain_asset_id, status
-		  FROM ledger_accounts
-		 WHERE blockchain_id = ?
-		   AND chain_asset_id IN (?, ?)
-		 ORDER BY id
-		 FOR UPDATE
-	`, execution.BlockchainID,
-		execution.ChainAssetID, execution.NativeChainAssetID).Scan(&rows)
-	if result.Error != nil {
-		return nil, fmt.Errorf("lock EVM preparation asset accounts: %w", result.Error)
-	}
-	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
-	for _, row := range rows {
-		switch row.Status {
-		case "active":
-			accounts[row.ChainAssetID] = row.ID
-		case "frozen":
-			return nil, outbound.ErrAccountFrozen
-		}
-	}
-	return accounts, nil
-}
-
 func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 	if err := lockCaughtUpCanonicalCheckpoint(tx, execution.BlockchainID); err != nil {
 		return err
@@ -436,41 +410,6 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		return ErrLeaseLost
 	}
 	return nil
-}
-
-func insertPreparationReservation(
-	tx *gorm.DB,
-	id, token uuid.UUID,
-	execution Execution,
-	accountID uuid.UUID,
-	purpose string,
-	amount ledger.ExactAmount,
-) error {
-	result := tx.Exec(`
-		INSERT INTO withdrawal_reservations (
-			id, withdrawal_id, ledger_account_id,
-			blockchain_id, chain_asset_id, purpose, generation,
-			amount, status, withdrawal_fencing_token,
-			reservation_token, reserved_by
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, 'active', ?, ?, ?)
-	`, id, execution.Lease.WithdrawalID, accountID,
-		execution.BlockchainID, mapReservationAsset(execution, purpose), purpose,
-		execution.Lease.AttemptCount, amount.String(),
-		execution.Lease.FencingToken, token, execution.Lease.Owner)
-	if result.Error != nil {
-		return fmt.Errorf("persist EVM %s reservation: %w", purpose, result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return fmt.Errorf("persist EVM %s reservation: no row inserted", purpose)
-	}
-	return nil
-}
-
-func mapReservationAsset(execution Execution, purpose string) uuid.UUID {
-	if purpose == "principal" {
-		return execution.ChainAssetID
-	}
-	return execution.NativeChainAssetID
 }
 
 func upsertPreparationNonceState(

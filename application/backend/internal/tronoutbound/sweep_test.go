@@ -268,6 +268,41 @@ func TestAFrozenDepositEndsItsSweepInAVerdictAndNeverInATreasuryRefusal(t *testi
 	}
 }
 
+// The sweep ends with its verdict or not at all: ended without one, the planner would queue it again at once.
+func TestARefusedSweepEndsWithItsVerdictOrStaysClaimed(t *testing.T) {
+	t.Parallel()
+	for name, on := range map[string]string{
+		"no verdict today": `BEFORE INSERT ON sweep_verdicts FOR EACH ROW`,
+		"no end today":     `BEFORE UPDATE ON withdrawals FOR EACH ROW WHEN (NEW.status = 'failed')`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newSweepFixture(t)
+			token := f.sweepableToken(t)
+			wallet, deposit := f.depositWallet(t, 4)
+			sweep := f.sweep(t, f.db, sweepRow{asset: token.assetID, wallet: wallet, address: deposit, amount: "5",
+				maxFee: tokenSweepCapSun})
+			mustExec(t, f.db, `
+				CREATE FUNCTION refuse_today() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN RAISE EXCEPTION '`+name+`'; END $$`)
+			mustExec(t, f.db, `CREATE TRIGGER aa_refuse_today `+on+` EXECUTE FUNCTION refuse_today()`)
+			node := &sweepNode{trx: map[string]int64{deposit: tokenSweepCapSun},
+				tokens: map[string]int64{deposit: 5_000_000}, refuses: map[string]bool{deposit: true}}
+			f.sweepAsRuntime(t, node, func(worker *SweepWorker) {
+				if err := worker.ProcessNext(context.Background()); err == nil || !strings.Contains(err.Error(), name) {
+					t.Fatalf("a refused sweep with %s = %v, want that error", name, err)
+				}
+			})
+			if got, want := f.text(t, sweepState, sweep), "signing - - attempts=1 intents=0 holds=-"; got != want {
+				t.Fatalf("the refused sweep = %q, want %q", got, want)
+			}
+			if got := f.text(t, `SELECT count(*)::text FROM sweep_verdicts WHERE deposit_wallet_id = ?`, wallet); got != "0" {
+				t.Fatalf("a sweep still claimed left %s verdicts, want none", got)
+			}
+		})
+	}
+}
+
 // A refusal the payout lane records while a sweep of the token prices itself stays: a deposit's passing transfer says
 // nothing of the treasury's (attack S2). Neither the treasury's refusal nor the payouts' fee-limit hold is lifted, and a
 // sweep of a token with a refusal recorded is never claimed.

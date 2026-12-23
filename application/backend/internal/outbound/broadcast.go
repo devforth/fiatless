@@ -58,19 +58,9 @@ func (s *Store) Broadcast(
 		case SendAmbiguous:
 			safeCode = "send_outcome_unknown"
 		}
-		result := tx.Exec(`
-			UPDATE outbound_broadcast_attempts
-			   SET status = ?, provider_reference = NULLIF(?, ''),
-			       safe_error_code = NULLIF(?, ''),
-			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ? AND attempt_token = ? AND status = 'started'
-		`, string(outcome), reference, safeCode,
-			prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken)
-		if result.Error != nil {
-			return fmt.Errorf("record %s broadcast outcome: %w", s.lane.Name, result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
+		if err := RecordBroadcastOutcome(tx, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken, outcome,
+			reference, safeCode); err != nil {
+			return fmt.Errorf("record %s broadcast outcome: %w", s.lane.Name, err)
 		}
 		switch {
 		case outcome == SendAccepted:
@@ -81,13 +71,57 @@ func (s *Store) Broadcast(
 			// An unanswered send may still land, so the row must say `broadcast`.
 			return s.MarkBroadcast(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, prepared.TxHash)
 		default:
-			return s.requeue(tx, prepared, retryDelay, safeCode)
+			if err := RequeueClaim(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, retryDelay, safeCode,
+				0); err != nil {
+				return fmt.Errorf("requeue the %s withdrawal: %w", s.lane.Name, err)
+			}
+			return nil
 		}
 	})
 	if err != nil {
 		return "", err
 	}
 	return outcome, nil
+}
+
+// Closes the send this worker started, once: an attempt someone else closed keeps their answer.
+func RecordBroadcastOutcome(
+	tx *gorm.DB, attemptID, attemptToken uuid.UUID, outcome SendOutcome, reference, safeCode string,
+) error {
+	recorded := tx.Exec(`
+		UPDATE outbound_broadcast_attempts
+		   SET status = ?, provider_reference = NULLIF(?, ''),
+		       safe_error_code = NULLIF(?, ''),
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND attempt_token = ? AND status = 'started'
+	`, string(outcome), reference, safeCode, attemptID, attemptToken)
+	if recorded.Error != nil {
+		return recorded.Error
+	}
+	if recorded.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+// A transaction it signed is on chain: settlement finishes it, never a claim. It spends no attempt, the evidence is no
+// delivery; ck_withdrawals_queue and ck_withdrawals_lease require the queue time and the lease cleared.
+func AdoptLanded(tx *gorm.DB, withdrawalID uuid.UUID, txHash string) error {
+	adopted := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
+		       next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       updated_at = clock_timestamp()
+		 WHERE id = ? AND status IN ('queued', 'signing')
+	`, txHash, withdrawalID)
+	if adopted.Error != nil {
+		return adopted.Error
+	}
+	if adopted.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
 }
 
 // MarkBroadcast leaves `signing`, so no second signing can be claimed.
@@ -103,26 +137,6 @@ func (s *Store) MarkBroadcast(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, 
 		return fmt.Errorf("mark %s withdrawal broadcast: %w", s.lane.Name, moved.Error)
 	}
 	if moved.RowsAffected != 1 {
-		return ErrStateConflict
-	}
-	return nil
-}
-
-// The send's code replaces whatever kept the row queued before: a held-back code must not outlive its claim.
-func (s *Store) requeue(tx *gorm.DB, prepared Prepared, retryDelay time.Duration, code string) error {
-	requeued := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'queued',
-		       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_error = ?, last_error_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, retryDelay.Microseconds(), code, prepared.WithdrawalID, prepared.WithdrawalFencingToken)
-	if requeued.Error != nil {
-		return fmt.Errorf("requeue the %s withdrawal: %w", s.lane.Name, requeued.Error)
-	}
-	if requeued.RowsAffected != 1 {
 		return ErrStateConflict
 	}
 	return nil

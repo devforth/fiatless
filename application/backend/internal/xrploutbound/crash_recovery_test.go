@@ -10,6 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Must lapse on its own: protect_withdrawal_lease_fence refuses shortening a running lease.
@@ -68,6 +69,26 @@ func (f *fixture) activeHolds(t *testing.T) string {
 func (f *fixture) status(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID)
+}
+
+// The recovery requeues the claim it judged: under a later claim's fence it changes nothing, its holds included.
+func TestAStrandedPayoutIsRequeuedOnlyUnderTheFenceItWasReadAt(t *testing.T) {
+	f := newFixture(t)
+	f.claimAndCrash(t, true)
+	f.ingestThrough(t, closedAfter(1020))
+	read := strandedWithdrawal{WithdrawalID: f.withdrawalID, BlockchainID: f.blockchainID, Status: "signing"}
+	if err := f.db.Raw(`SELECT lease_fencing_token - 1 FROM withdrawals WHERE id = ?`, f.withdrawalID).
+		Row().Scan(&read.Fence); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		return requeueStranded(tx, read, "recovery-1", 0)
+	}); !errors.Is(err, ErrStateConflict) {
+		t.Fatalf("a requeue at a passed fence = %v, want ErrStateConflict", err)
+	}
+	if status, holds := f.status(t), f.activeHolds(t); status != "signing" || holds != "2" {
+		t.Fatalf("the refused requeue left the payout %s with %s active holds, want signing with both", status, holds)
+	}
 }
 
 func TestACrashBeforeSigningIsRecovered(t *testing.T) {

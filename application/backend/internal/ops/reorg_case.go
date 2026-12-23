@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -146,12 +145,6 @@ func failPayoutReorgedOut(
 	if former != string(models.WithdrawalStatusConfirmed) {
 		return nil
 	}
-	key := "withdrawal:" + withdrawalID.String() + ":withdrawal.failed"
-	var announced bool
-	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM outbox_events WHERE deduplication_key = ?)`, key).
-		Scan(&announced).Error; err != nil {
-		return fmt.Errorf("look for the payout's earlier failure: %w", err)
-	}
 	failed := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'failed', failure_code = ?, failure_message = ?,
@@ -163,20 +156,7 @@ func failPayoutReorgedOut(
 	if failed.RowsAffected != 1 {
 		return outbound.ErrStateConflict
 	}
-	if !announced {
-		return nil
-	}
-	if err := tx.Exec(`
-		INSERT INTO outbox_events (
-			id, deduplication_key, event_type, aggregate_type, aggregate_id, payload, occurred_at, created_at)
-		SELECT gen_random_uuid(), ?, 'payout.failed', 'withdrawal', withdrawal.id::text,
-		       public.withdrawal_event_payload(withdrawal), withdrawal.updated_at, clock_timestamp()
-		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
-		ON CONFLICT (deduplication_key) DO NOTHING`,
-		key+":reorg:"+strconv.FormatInt(generation, 10), withdrawalID).Error; err != nil {
-		return fmt.Errorf("announce the payout's failure again: %w", err)
-	}
-	return nil
+	return outbound.ReannounceOutcome(tx, withdrawalID, models.WithdrawalStatusFailed, generation)
 }
 
 // Re-debits each reversal the case left standing, so the payout's settlement stands as it did before the reorg.

@@ -77,20 +77,9 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 		candidate.SpendingChainTxID, candidate.BlockchainID, now); err != nil {
 		return err
 	}
-	// Link before posting: the posting validator reads the tx through withdrawal.chain_transaction_id.
-	// tx_hash is corrected to the landed tx: validate_withdrawal_confirmation_ledger_link requires a match.
-	linked := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
-		       updated_at = ?
-		 WHERE id = ? AND status IN ('broadcast', 'confirming')
-	`, candidate.SpendingChainTxID, candidate.SpentByTxID, now,
-		candidate.WithdrawalID)
-	if linked.Error != nil {
-		return fmt.Errorf("link the Bitcoin withdrawal to its transaction: %w", linked.Error)
-	}
-	if linked.RowsAffected != 1 {
-		return ErrStateConflict
+	if err := outbound.LinkConfirming(tx, candidate.WithdrawalID, candidate.SpendingChainTxID, candidate.SpentByTxID,
+		now); err != nil {
+		return fmt.Errorf("link the Bitcoin withdrawal to its transaction: %w", err)
 	}
 	// The schema's outcome: an output of the amount to the destination, or an operator's ruling where it has none.
 	var delivered *bool
@@ -108,28 +97,9 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 	if err := settleHolds(tx, candidate, feeSat, owner, now, *delivered); err != nil {
 		return err
 	}
-	statement := `
-		UPDATE withdrawals
-		   SET status = 'confirmed', completed_at = ?, updated_at = ?
-		 WHERE id = ? AND status = 'confirming'
-	`
-	arguments := []any{now, now, candidate.WithdrawalID}
-	if !*delivered {
-		statement = `
-			UPDATE withdrawals
-			   SET status = 'failed', failure_code = ?, failure_message = ?,
-			       completed_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'confirming'
-		`
-		arguments = []any{outbound.ProtocolExecutionFailed, outbound.UndeliveredMessage(ruled), now, now,
-			candidate.WithdrawalID}
-	}
-	result := tx.Exec(statement, arguments...)
-	if result.Error != nil {
-		return fmt.Errorf("finish the Bitcoin withdrawal: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrStateConflict
+	if err := outbound.FinishWithdrawal(tx, candidate.WithdrawalID, *delivered, outbound.UndeliveredMessage(ruled),
+		now); err != nil {
+		return fmt.Errorf("finish the Bitcoin withdrawal: %w", err)
 	}
 	// The coins are spent, so a reorg case over another version of this payout can never see that version land.
 	return outbound.SupersedeByProof(tx, candidate.WithdrawalID, owner, codeOtherVersionConfirmed)

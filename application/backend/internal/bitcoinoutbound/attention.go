@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -87,6 +89,12 @@ func (s *Store) ParkUnresolvableSigning(
 			        WHERE parked.withdrawal_id = withdrawal.id
 			          AND parked.status NOT IN ('resolved', 'cancelled')
 			   )
+			   -- Closed cases moved no money, so their payout still matches: it would head every pass.
+			   AND NOT EXISTS (
+			       SELECT 1 FROM outbound_reconciliation_cases AS ruled
+			        WHERE ruled.signed_transaction_intent_id = intent.id
+			          AND ruled.status IN ('resolved', 'cancelled')
+			   )
 			   AND (
 			       -- The retries ran out ...
 			       withdrawal.attempt_count >= withdrawal.max_attempts
@@ -134,14 +142,7 @@ func (s *Store) ParkUnresolvableSigning(
 			return ErrNothingToPark
 		}
 
-		parked := tx.Exec(`
-			UPDATE outbound_reconciliation_cases
-			   SET status = 'operator_attention', next_attempt_at = NULL,
-			       attention_reason_code = ?, attention_requested_at = clock_timestamp(),
-			       last_safe_error_code = ?, last_error_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'pending'
-		`, reason, reason, caseID)
+		parked := outbound.ParkNewCase(tx, caseID, reason)
 		if parked.Error != nil {
 			return fmt.Errorf("fence the Bitcoin operator case: %w", parked.Error)
 		}

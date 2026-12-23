@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -174,5 +175,54 @@ func TestFencingIgnoresAWithdrawalThatNeverSigned(t *testing.T) {
 		context.Background(), []uuid.UUID{f.blockchainID}, "worker-1",
 	); !errors.Is(err, ErrNothingToPark) {
 		t.Fatalf("fencing returned %v for an unsigned withdrawal, want ErrNothingToPark", err)
+	}
+}
+
+// Closing a case moves no money, so its payout still matches: it is not parked again, and the next payout is.
+func TestAClosedCaseDoesNotKeepTheNextPayoutFromItsOwn(t *testing.T) {
+	t.Parallel()
+	for _, outcome := range []string{ops.CaseResolved, ops.CaseCancelled} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			f := newOutboundFixture(t)
+			networks := []uuid.UUID{f.blockchainID}
+			exhaust := func(coin string) {
+				t.Helper()
+				f.fund(t, coin, 0, 900_000)
+				f.signAndLoseTheAnswer(t)
+				mustExec(t, f.db, `
+					UPDATE withdrawals SET max_attempts = attempt_count, updated_at = clock_timestamp()
+					 WHERE id = ?`, f.withdrawalID)
+			}
+			exhaust(nonPalindromicTxID)
+			closed := f.withdrawalID
+			first, err := f.store.ParkUnresolvableSigning(context.Background(), networks, "worker-1")
+			if err != nil {
+				t.Fatalf("park the first payout: %v", err)
+			}
+			if _, err := ops.ResolveCase(context.Background(), f.db, ops.ResolveCaseRequest{
+				CaseID: first, Outcome: outcome, Code: "will_not_land", Operator: "operator@example.test",
+				Reason: "looked at by hand",
+			}); err != nil {
+				t.Fatalf("close the first case: %v", err)
+			}
+
+			f.withdrawalID = f.seedWithdrawal(t, "0.004")
+			exhaust(strings.Repeat("7c", 32))
+			if _, err := f.store.ParkUnresolvableSigning(context.Background(), networks, "worker-1"); err != nil {
+				t.Fatalf("park the second payout: %v", err)
+			}
+			const cases = `SELECT string_agg(status, ',') FROM outbound_reconciliation_cases WHERE withdrawal_id = ?`
+			if got := f.scalar(t, cases, f.withdrawalID); got != "operator_attention" {
+				t.Fatalf("the second payout's cases = %q, want operator_attention", got)
+			}
+			if got := f.scalar(t, cases, closed); got != outcome {
+				t.Fatalf("the first payout's cases = %q, want the closed one alone", got)
+			}
+			if _, err := f.store.ParkUnresolvableSigning(context.Background(), networks, "worker-1"); !errors.Is(err,
+				ErrNothingToPark) {
+				t.Fatalf("with both looked at, parking = %v, want nothing to park", err)
+			}
+		})
 	}
 }

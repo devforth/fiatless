@@ -111,13 +111,12 @@ func checkReserve(tx *gorm.DB, execution Execution, feeDrops int64) error {
 // A due payout's wait while the node's fee floor is above the payout fee, as Bitcoin's node floor names it.
 const feeFloorHeldBackCode = "fee_below_node_floor"
 
-// Names an unclaimed wait on every due withdrawal of this instance's kinds.
+// Names an unclaimed wait on every due withdrawal of this instance's kinds; a spent one keeps why its last attempt ended.
 func (s *Store) markWaiting(ctx context.Context, networkIDs []uuid.UUID, code string) error {
 	if err := s.db.WithContext(ctx).Exec(`
 		UPDATE withdrawals AS waiting
 		   SET last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE blockchain_id IN ? AND status = 'queued'
-		   AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
+		 WHERE blockchain_id IN ? AND `+outbound.Due("waiting")+`
 		   AND last_error IS DISTINCT FROM ?`+s.ownKinds("waiting")+unparked("waiting"),
 		code, networkIDs, code).Error; err != nil {
 		return fmt.Errorf("record the XRPL withdrawals waiting as %s: %w", code, err)
@@ -158,9 +157,7 @@ func (s *Store) needsTreasuryRead(
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT (? AND EXISTS (
 		           SELECT 1 FROM withdrawals AS due
-		            WHERE blockchain_id IN ? AND status = 'queued'
-		              AND (next_attempt_at IS NULL OR next_attempt_at <= clock_timestamp())
-		              AND attempt_count < max_attempts`+s.ownKinds("due")+unparked("due")+`))
+		            WHERE blockchain_id IN ? AND `+outbound.Due("due")+s.ownKinds("due")+unparked("due")+`))
 		    OR (SELECT count(*) FROM xrpl_account_reserves
 		         WHERE blockchain_id IN ? AND account_address = ?
 		           AND observed_at > clock_timestamp() - interval '10 minutes') < ?
@@ -185,9 +182,7 @@ func (s *Store) dueIssuedAssets(ctx context.Context, networkIDs []uuid.UUID) ([]
 		  FROM withdrawals AS withdrawal
 		  JOIN chain_assets AS asset
 		    ON asset.id = withdrawal.chain_asset_id AND asset.standard = 'xrpl_issued'
-		 WHERE withdrawal.blockchain_id IN ? AND withdrawal.status = 'queued'
-		   AND (withdrawal.next_attempt_at IS NULL OR withdrawal.next_attempt_at <= clock_timestamp())
-		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		 WHERE withdrawal.blockchain_id IN ? AND `+outbound.Due("withdrawal")+`
 		   AND asset.identity ->> 'currency' IS NOT NULL
 		   AND asset.identity ->> 'issuer' IS NOT NULL`+unparked("withdrawal"), networkIDs).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("list the XRPL issued payouts that are due: %w", err)

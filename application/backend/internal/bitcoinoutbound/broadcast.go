@@ -48,17 +48,9 @@ func (s *Store) Broadcast(
 		outcome, code = SendAmbiguous, codeSendOutcomeUnknown
 	}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		recorded := tx.Exec(`
-			UPDATE outbound_broadcast_attempts
-			   SET status = ?, provider_reference = NULLIF(?, ''), safe_error_code = NULLIF(?, ''),
-			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ? AND attempt_token = ? AND status = 'started'
-		`, string(outcome), reference, code, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken)
-		if recorded.Error != nil {
-			return fmt.Errorf("record the Bitcoin broadcast outcome: %w", recorded.Error)
-		}
-		if recorded.RowsAffected != 1 {
-			return ErrStateConflict
+		if err := outbound.RecordBroadcastOutcome(tx, prepared.BroadcastAttemptID, prepared.BroadcastAttemptToken,
+			outcome, reference, code); err != nil {
+			return fmt.Errorf("record the Bitcoin broadcast outcome: %w", err)
 		}
 		if outcome == SendAccepted {
 			return s.lane.MarkBroadcast(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, prepared.TxHash)
@@ -75,20 +67,9 @@ func (s *Store) Broadcast(
 		if code == codeFeeBelowNodeFloor || code == sweepNodeNotReady || (code == codeSendOutcomeUnknown && !signedHere) {
 			refund, delay = 1, resendBackoff
 		}
-		requeued := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'queued',
-			       next_attempt_at = clock_timestamp() + make_interval(secs => ? / 1000000.0),
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       attempt_count = attempt_count - ?,
-			       last_error = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-		`, delay.Microseconds(), refund, code, prepared.WithdrawalID, prepared.WithdrawalFencingToken)
-		if requeued.Error != nil {
-			return fmt.Errorf("requeue the Bitcoin withdrawal: %w", requeued.Error)
-		}
-		if requeued.RowsAffected != 1 {
-			return ErrStateConflict
+		if err := outbound.RequeueClaim(tx, prepared.WithdrawalID, prepared.WithdrawalFencingToken, delay, code,
+			refund); err != nil {
+			return fmt.Errorf("requeue the Bitcoin withdrawal: %w", err)
 		}
 		return nil
 	})
@@ -144,12 +125,11 @@ func (s *Store) AdoptLandedTransaction(
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var row struct {
 			WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
-			Status       string    `gorm:"column:status"`
 			IntentID     uuid.UUID `gorm:"column:intent_id"`
 			TxID         string    `gorm:"column:txid"`
 		}
 		result := tx.Raw(`
-			SELECT withdrawal.id AS withdrawal_id, withdrawal.status,
+			SELECT withdrawal.id AS withdrawal_id,
 			       intent.signed_transaction_intent_id AS intent_id, intent.txid
 			  FROM withdrawals AS withdrawal
 			  JOIN chain_runtime_identities AS runtime
@@ -180,20 +160,8 @@ func (s *Store) AdoptLandedTransaction(
 			return ErrNothingLanded
 		}
 
-		// ck_withdrawals_queue and ck_withdrawals_lease require next_attempt_at and the lease cleared.
-		moved := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
-			       next_attempt_at = NULL,
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = ?
-		`, row.TxID, row.WithdrawalID, row.Status)
-		if moved.Error != nil {
-			return fmt.Errorf("adopt the landed Bitcoin transaction: %w", moved.Error)
-		}
-		if moved.RowsAffected != 1 {
-			return ErrStateConflict
+		if err := outbound.AdoptLanded(tx, row.WithdrawalID, row.TxID); err != nil {
+			return fmt.Errorf("adopt the landed Bitcoin transaction: %w", err)
 		}
 
 		// Close the open attempt, or it stays in the stranded-send index forever.

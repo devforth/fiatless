@@ -114,8 +114,7 @@ func (s *Store) namePayoutSendHold(ctx context.Context) {
 		SELECT DISTINCT withdrawal.blockchain_id FROM withdrawals AS withdrawal
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = withdrawal.blockchain_id AND runtime.namespace = 'eip155'
-		 WHERE withdrawal.status = 'queued' AND withdrawal.next_attempt_at <= clock_timestamp()
-		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		 WHERE ` + outbound.Due("withdrawal") + `
 		   AND NOT ` + outbound.NoRepeatHold("withdrawal")).Scan(&repeated).Error; err != nil {
 		applog.L().Warn("could not read what holds a payout back", "lane", "evm", "error", err)
 	}
@@ -193,9 +192,7 @@ func (s *Store) dueBehindTheScanner(ctx context.Context, networkIDs []uuid.UUID)
 		    ON checkpoint.blockchain_id = withdrawal.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		 WHERE withdrawal.blockchain_id IN ?
-		   AND withdrawal.status = 'queued' AND withdrawal.kind <> 'sweep'
-		   AND withdrawal.next_attempt_at <= clock_timestamp()
-		   AND withdrawal.attempt_count < withdrawal.max_attempts
+		   AND withdrawal.kind <> 'sweep' AND `+outbound.Due("withdrawal")+`
 		   AND NOT COALESCE((`+sqlfrag.HealthyCheckpoint+`), false)
 		 LIMIT 1
 	`, networkIDs).Scan(&due).Error

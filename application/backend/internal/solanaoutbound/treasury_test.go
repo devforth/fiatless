@@ -420,3 +420,35 @@ func TestThePayoutCeilingTakesTheRentMinimumsTheNodeLastAnswered(t *testing.T) {
 		}
 	})
 }
+
+// The node is read for a token payout only while the claim would take it: a waiting or spent one leaves the lane idle.
+func TestOnlyADueSolanaPayoutIsReadFor(t *testing.T) {
+	f := newSPLFixture(t)
+	read := func() (due bool, tokens int) {
+		t.Helper()
+		networks := []uuid.UUID{f.blockchainID}
+		due, err := f.store.hasDueWithdrawal(t.Context(), networks, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assets, err := f.store.dueSPLAssets(t.Context(), networks, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return due, len(assets)
+	}
+	if due, tokens := read(); !due || tokens != 1 {
+		t.Fatalf("a due token payout: due %v and %d tokens to read, want true and 1", due, tokens)
+	}
+	for name, set := range map[string]string{
+		"waiting": `next_attempt_at = clock_timestamp() + interval '1 hour', attempt_count = 0`,
+		"spent":   `next_attempt_at = clock_timestamp(), attempt_count = max_attempts`,
+	} {
+		testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+			mustExec(t, tx, `UPDATE withdrawals SET last_attempt_at = clock_timestamp(), `+set)
+		})
+		if due, tokens := read(); due || tokens != 0 {
+			t.Fatalf("a %s token payout: due %v and %d tokens to read, want none", name, due, tokens)
+		}
+	}
+}
