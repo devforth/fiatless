@@ -75,12 +75,6 @@ export function multiplyExactDecimals(left: unknown, right: unknown): string {
   });
 }
 
-export function absExactDecimal(value: unknown): string {
-  const parts = parseExactDecimal(value);
-  if (parts.coefficient < 0n) parts.coefficient = -parts.coefficient;
-  return formatParts(parts);
-}
-
 export function isPositiveExactDecimal(value: unknown): boolean {
   try {
     return parseExactDecimal(value).coefficient > 0n;
@@ -136,15 +130,5 @@ export function isNonZeroExactDecimal(value: unknown): boolean {
     return canonicalExactDecimal(value) !== "0";
   } catch {
     return false;
-  }
-}
-
-// Visual weighting only: never use this Number for labels, totals, validation or payloads.
-export function approximateDecimalWeight(value: unknown): number {
-  try {
-    const approximate = Number(absExactDecimal(value));
-    return Number.isFinite(approximate) ? approximate : Number.MAX_VALUE;
-  } catch {
-    return 0;
   }
 }

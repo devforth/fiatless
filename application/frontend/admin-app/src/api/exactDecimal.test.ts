@@ -2,9 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  absExactDecimal,
   addExactDecimals,
-  approximateDecimalWeight,
   canonicalExactDecimal,
   formatAssetAmount,
   isNonZeroExactDecimal,
@@ -61,19 +59,12 @@ test("a USD figure stops at cents and still never rounds up", () => {
   assert.equal(formatAssetAmount("0.004").text, "0.004");
 });
 
-test("validates positivity and absolute values as decimals", () => {
-  assert.equal(absExactDecimal("-123.4500"), "123.45");
+test("validates positivity as decimals", () => {
   assert.equal(isPositiveExactDecimal("0.000000000000000001"), true);
   assert.equal(isPositiveExactDecimal("0"), false);
   assert.equal(isPositiveExactDecimal("-1"), false);
   assert.equal(isPositiveExactDecimal("1e3"), false);
   assert.equal(isPositiveExactDecimal("NaN"), false);
-});
-
-test("numeric approximation is isolated to chart weighting", () => {
-  assert.equal(approximateDecimalWeight("-2.5"), 2.5);
-  assert.equal(approximateDecimalWeight("not-a-number"), 0);
-  assert.equal(approximateDecimalWeight(`1${"0".repeat(400)}`), Number.MAX_VALUE);
 });
 
 test("a balance headline groups, trims and keeps the exact value beside it", () => {

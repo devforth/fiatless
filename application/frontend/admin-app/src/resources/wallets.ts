@@ -12,14 +12,6 @@ export default {
     allowedActions: { edit: false, delete: false, create: false },
     defaultSort: { columnName: "created_at", direction: "desc" },
     listPageSize: 25,
-    pageInjections: {
-      show: {
-        bottom: [
-          { file: "@@/components/WalletBalances.vue" },
-          { file: "@@/components/RecentTransactions.vue", meta: { field: "wallet_id" } },
-        ],
-      },
-    },
   },
   columns: [
     {

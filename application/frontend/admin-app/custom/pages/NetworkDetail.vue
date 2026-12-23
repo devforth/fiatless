@@ -424,7 +424,7 @@
                 <div v-if="treasury?.address">
                   <dt>Treasury</dt>
                   <dd :title="treasury.address">
-                    <a v-if="walletHref" :href="walletHref" class="s-link">{{
+                    <a v-if="treasuryHref" :href="treasuryHref" class="s-link">{{
                       shortAddress(treasury.address)
                     }}</a><template v-else>{{ shortAddress(treasury.address) }}</template
                     ><a
@@ -564,7 +564,6 @@ import type { Incident } from "../lib/treasuryIncidents";
 
 type Row = Record<string, any>;
 type Treasury = {
-  wallet_id: string | null;
   address: string | null;
   explorer_url: string | null;
   chain_code: string | null;
@@ -938,9 +937,9 @@ const sweepLine = computed(() =>
     .join(" · "),
 );
 
-const walletHref = computed(() =>
-  treasury.value?.wallet_id && can(user.value, "wallets:show")
-    ? `${CONSOLE_BASE_URL}/resource/wallets/show/${encodeURIComponent(treasury.value.wallet_id)}`
+const treasuryHref = computed(() =>
+  can(user.value, "wallet_transactions:list")
+    ? `${CONSOLE_BASE_URL}${listHref("transactions", { from: "", to: "" }, { network: id.value, scope: { treasury: "1" } })}`
     : "",
 );
 const explorerHref = computed(() =>

@@ -119,9 +119,9 @@ const keys = computed(() => ({
 }));
 
 const mode = resolveDeploymentMode(runtimeModeMeta(core.config));
-// The menu, a network page and a wallet's asset link here pre-filtered (filter__…); Clear drops it.
+// The menu and a network page link here pre-filtered (filter__…); Clear drops it.
 const query = ref<LedgerQuery>(linkedQuery("transactions", route.query, mode));
-// The filters live in the URL, as a chart's mark, a wallet's asset or a shared link sets them.
+// The filters live in the URL, as a chart's mark or a shared link sets them.
 const router = useRouter();
 const urlOf = (asked: LedgerQuery) => JSON.stringify(listUrl(asked));
 watch(query, (asked) => {

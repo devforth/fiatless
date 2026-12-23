@@ -154,7 +154,6 @@ const CONSOLE_PAGES: {
     ["blockchains", "Blockchains", "Networks"],
     ["coins", "Coins", "Assets"],
     ["confirmation_policy_heads", "ConfirmationPolicies", "Confirmation Policies"],
-    ["wallets", "Wallets", "Wallets"],
     ["deposit_wallets", "DepositWallets", "Customers"],
     ["audit_events", "AuditEvents", "Audit log"],
     ["admin_users", "Users", "Users"],

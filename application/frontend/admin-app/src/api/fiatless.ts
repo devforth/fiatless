@@ -6,8 +6,6 @@ import type { BackendConfig } from "../runtimeAdmission.js";
 import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
 import { addEVMNetwork, rates, send, setRateSourceState } from "./publicApi.js";
 import { refused, route } from "./route.js";
-import { BALANCES_SQL } from "./wallets.js";
-import { reasonOf } from "../logSafe.js";
 
 export { CONSOLE_API_BASE } from "./route.js";
 
@@ -15,10 +13,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
-}
-
-export function isWalletId(value: unknown): value is string {
-  return isUuid(value);
 }
 
 // The proxy's service key cannot name a person, so the console audits the human before each call goes out.
@@ -174,28 +168,6 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
       await proxyToFiatless(req, res, `/static/${value}`, "GET");
     },
   });
-
-  route(app, admin, {
-    method: "get",
-    path: "/wallets/:walletId/balances",
-    key: "wallets:show",
-    parse: (req) =>
-      isWalletId(req.params.walletId) ? { ok: true, value: req.params.walletId } : refused("Not a wallet id"),
-    handle: ({ res, value }) => readWalletBalances(admin, value, res),
-  });
-}
-
-// Sums come from the wallet_asset_balances view, the only money object the console's role may read.
-// Amounts are cast to text: the postgres connector mutates global type parsers, so only the cast guarantees no float.
-async function readWalletBalances(admin: AdminForth, walletId: string, res: express.Response): Promise<void> {
-  try {
-    const result = await admin.resource("wallets").dataConnector.client.query(BALANCES_SQL, [[walletId]]);
-    res.json({ balances: result.rows });
-  } catch (error: unknown) {
-    // DB errors can name columns and roles: log the cause, show the operator a state.
-    console.error(`wallet balances query failed: ${reasonOf(error)}`);
-    res.status(503).json({ error: "Balances are unavailable" });
-  }
 }
 
 export type FiatlessCall = { ok: true; response: Response } | { ok: false; error: string; status: 502 | 503 | 504 };

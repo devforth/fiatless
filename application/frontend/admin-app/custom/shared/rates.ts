@@ -14,8 +14,6 @@ export type Rate = {
   usable_for_quote: boolean;
 };
 
-export type RatesResponse = { data: Rate[]; quote_currency: "USD" };
-
 // A snapshot must stop appearing eligible even if refresh fails or the tab stays open.
 export function referenceState(rate: Rate, now: number): { status: RateStatus; eligible: boolean } {
   const unexpired = rate.expires_at !== null && Date.parse(rate.expires_at) > now;

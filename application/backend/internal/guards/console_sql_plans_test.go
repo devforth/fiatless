@@ -18,8 +18,8 @@ import (
 
 // Every SQL statement the console runs, planned as the console's own role on a migrated schema: a dropped column, a
 // renamed relation or a withdrawn grant fails here instead of on a console page. Static statements are read from the
-// console's TypeScript; the lists api/wallets.ts builds at run time come from api/wallets.sql.json, which the console's
-// own test keeps equal to every shape those lists can run.
+// console's TypeScript; the list api/wallets.ts builds at run time comes from api/wallets.sql.json, which the console's
+// own test keeps equal to every shape that list can run.
 
 const consolePlanRoot = "../../../frontend/admin-app/src/"
 
@@ -215,13 +215,13 @@ func TestEveryConsoleStatementPlansAsTheConsoleRole(t *testing.T) {
 	for _, statement := range statements {
 		counts[strings.SplitN(statement.where, ":", 2)[0]]++
 	}
-	for file, least := range map[string]int{"api/catalog.ts": 6, "api/overview.ts": 9, "resources/withdrawals.ts": 4, consolePlanShapes: 30} {
+	for file, least := range map[string]int{"api/catalog.ts": 6, "api/overview.ts": 9, "resources/withdrawals.ts": 4, consolePlanShapes: 8} {
 		if counts[file] < least {
 			t.Errorf("%s gave %d statements, want at least %d; all: %v", file, counts[file], least, counts)
 		}
 	}
-	if len(statements) < 100 {
-		t.Fatalf("found %d console statements, want at least 100: %v", len(statements), counts)
+	if len(statements) < 60 {
+		t.Fatalf("found %d console statements, want at least 60: %v", len(statements), counts)
 	}
 
 	db := testutil.NewPostgresDB(t)

@@ -2,10 +2,6 @@
 export const CONSOLE_BASE_URL = "/admin";
 
 // AdminForth's ListView reads filter__<field>__<op> from the query and JSON.parses the value, hence the stringified ids.
-export function walletTransactionsHref(walletId: string, chainAssetId: string): string {
-  return transactionsHref({ wallet_id: walletId, chain_asset_id: chainAssetId });
-}
-
 export function transactionsHref(equals: Record<string, string>): string {
   const parts = Object.entries(equals).map(([field, value]) => {
     // A "__" in the field name would silently filter on nothing, so fail loudly.

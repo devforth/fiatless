@@ -98,7 +98,7 @@ export const LEDGER_HEADS: Record<
 const SORTABLE = new Set(["event_time", "customer", "blockchain_id", "state"]);
 const SCOPE_FIELDS: Record<LedgerKind, readonly string[]> = {
   payments: ["deposit_wallet_id", "chain_asset_id"],
-  transactions: ["wallet_id", "chain_asset_id", "network_mode"],
+  transactions: ["chain_asset_id", "network_mode"],
   payouts: ["chain_asset_id"],
 };
 // The column each list's status and time filters read; a chart counts a day by the same time column.
@@ -212,7 +212,7 @@ const isDay = (value: string) => dayStart(value) !== null;
 
 /**
  * The list a URL opens: its filters as listUrl writes them (a chart's mark, a shared link, Back), and the filter__
- * links the menu and the wallet pages still make. The menu's network_mode is this deployment's own, the fence's
+ * links the menu and a network's page still make. The menu's network_mode is this deployment's own, the fence's
  * default: only the other mode narrows anything.
  */
 export function linkedQuery(kind: LedgerKind, raw: Record<string, unknown>, mode: "testnet" | "mainnet"): LedgerQuery {
@@ -240,8 +240,7 @@ export function linkedQuery(kind: LedgerKind, raw: Record<string, unknown>, mode
   // A customer in the link is a search, by substring. Beside a deposit address it is left out: the payments name whose
   // that is, and a link could name another.
   if (kind === "payments" && !query.scope.deposit_wallet_id && text("customer")) query.q = text("customer");
-  scope("wallet_id", text("wallet") || legacy("wallet_id"));
-  scope("chain_asset_id", text("asset_id") || legacy("chain_asset_id"));
+  scope("chain_asset_id", text("asset_id"));
   const other = text("mode") || legacy("network_mode");
   if ((other === "testnet" || other === "mainnet") && other !== mode) scope("network_mode", other);
   if (kind === "transactions" && text("treasury") === "1") query.scope.treasury = "1";
@@ -254,7 +253,6 @@ export function listUrl(query: LedgerQuery): Record<string, string> {
   const scope = query.scope;
   if (scope.deposit_wallet_id) url.deposit_wallet = scope.deposit_wallet_id;
   if (scope.treasury) url.treasury = "1";
-  if (scope.wallet_id) url.wallet = scope.wallet_id;
   if (query.network !== "all") url.network = query.network;
   if (query.asset !== "all") url.asset = query.asset;
   if (scope.chain_asset_id) url.asset_id = scope.chain_asset_id;
@@ -271,7 +269,7 @@ export function listUrl(query: LedgerQuery): Record<string, string> {
   return url;
 }
 
-export type PillKey = "customer" | "treasury" | "wallet" | "network" | "asset" | "assetId" | "time" | "status" | "mode";
+export type PillKey = "customer" | "treasury" | "network" | "asset" | "assetId" | "time" | "status" | "mode";
 export type Pill = { key: PillKey; text: string; what: string };
 /** How a pill names what a link narrowed to, each by its id: a customer by the deposit address's. */
 export type PillNames = Record<"network" | "asset" | "customer", (id: string) => string>;
@@ -301,7 +299,6 @@ export function pillsOf(kind: LedgerKind, query: LedgerQuery, names: PillNames):
   const scope = query.scope;
   if (scope.deposit_wallet_id) add("customer", names.customer(scope.deposit_wallet_id) || "One customer", "customer");
   if (scope.treasury) add("treasury", "Treasury", "treasury");
-  if (scope.wallet_id) add("wallet", `Wallet ${scope.wallet_id.slice(0, 8)}`, "wallet");
   if (query.network !== "all") add("network", names.network(query.network) || "One network", "network");
   if (query.asset !== "all") add("asset", query.asset, "asset");
   if (scope.chain_asset_id) add("assetId", names.asset(scope.chain_asset_id) || "One asset", "asset");
@@ -318,7 +315,6 @@ export function dropPill(query: LedgerQuery, key: PillKey): LedgerQuery {
   const next: LedgerQuery = { ...query, scope, page: 0 };
   if (key === "customer") delete scope.deposit_wallet_id;
   if (key === "treasury") delete scope.treasury;
-  if (key === "wallet") delete scope.wallet_id;
   if (key === "assetId") delete scope.chain_asset_id;
   if (key === "mode") delete scope.network_mode;
   if (key === "network") next.network = "all";

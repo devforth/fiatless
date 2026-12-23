@@ -331,16 +331,6 @@ func listsInsideTheirWaits(
 			WHERE movement.wallet_id = ? AND movement.chain_asset_id = ? AND movement.chain_transaction_id = ? LIMIT 1`,
 			[]any{wallet, f.assetID, payment}, 1},
 		{"Home's treasury", consoleSQL(t, "api/overview.ts", "TREASURY_SQL"), nil, -1},
-		{"a wallet's balances", `SELECT chain_asset_id, confirmed_amount::text, pending_amount::text,
-			transaction_count::text, last_activity_at FROM public.wallet_asset_balances WHERE wallet_id = ?
-			ORDER BY (standard <> 'native'), confirmed_amount DESC, symbol`, []any{wallet}, 1},
-		walletsListConsoleRead(t, "wallets found by asset", "wallets balances address shown count", 1,
-			network, "%none%", true),
-		walletsListConsoleRead(t, "wallets by activity", "wallets balances address hidden rows by activity DESC", 25,
-			network, nil, false, 25, 0),
-		{"a page's balances", `SELECT wallet_id, chain_asset_id, confirmed_amount::text FROM public.wallet_asset_balances
-			WHERE wallet_id = ANY (ARRAY(SELECT id FROM public.wallets ORDER BY address LIMIT 25))
-			ORDER BY (standard <> 'native'), symbol`, nil, -1},
 		{"the network's balances", `SELECT count(*), sum(confirmed_amount)::text FROM public.wallet_asset_balances
 			WHERE blockchain_id = ?`, []any{network}, 1},
 	}
@@ -368,6 +358,7 @@ func listsInsideTheirWaits(
 		// The charts' marks: a window holding every airdrop.
 		{"Home's treasury movements per day", "api/holdings.ts", "TREASURY_COUNTS_SQL",
 			[]any{"2000-01-01", "2100-01-01"}, -1},
+		{"a customer's assets", "api/customerAssets.ts", "ASSETS_SQL", []any{deposit}, 1},
 		{"a customer's payments per day", "api/customerAssets.ts", "RECEIVED_SQL",
 			[]any{deposit, "2000-01-01T00:00:00Z"}, -1},
 	} {
@@ -571,11 +562,4 @@ func tableReads(t *testing.T, tx *gorm.DB, table string) int64 {
 		t.Fatalf("count the transaction's reads: %v", err)
 	}
 	return reads
-}
-
-// A statement of the Wallets list (api/wallets.sql.json) as a console read.
-func walletsListConsoleRead(t *testing.T, name, statement string, rows int, args ...any) consoleRead {
-	t.Helper()
-	sql, bound := positional(walletsListStatements(t)[statement], args...)
-	return consoleRead{name, sql, bound, rows}
 }

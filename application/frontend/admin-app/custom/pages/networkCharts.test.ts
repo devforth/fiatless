@@ -119,6 +119,37 @@ test("a network's charts open each list only to a viewer who may list it", async
   assert.match(held.attributes("aria-label")!, /, 4 transactions$/);
 });
 
+// The treasury's address opens its transactions, for a viewer who may list them; for any other it is plain text.
+test("a network's treasury address opens the treasury's transactions, only for a viewer who may list them", async () => {
+  const setup = {
+    params: { id: NET },
+    adminForth: { "/get_resource_data": { data: [{ id: NET, name: "tron", network: "nile", symbol: "TRX" }] } },
+    routes: {
+      [`GET /networks/${NET}/treasury`]: {
+        body: {
+          wallet_id: "w-1",
+          address: "TTreasuryNiLe0000000000000000000001",
+          explorer_url: null,
+          chain_code: "tron",
+        },
+      },
+    },
+  };
+  const treasuryOf = async (keys: string[]) => {
+    const page = await mountPage("pages/NetworkDetail.vue", { ...setup, keys });
+    for (const fold of ["Details", "Technical"]) await button(page, fold)!.trigger("click");
+    return page.find("dd[title^=TTreasury]");
+  };
+  const keys = ["blockchains:list", "wallets:show"];
+  assert.equal(
+    (await treasuryOf([...keys, "wallet_transactions:list"])).find("a").attributes("href"),
+    `/admin/resource/wallet_transactions?treasury=1&network=${NET}`,
+  );
+  const plain = await treasuryOf(keys);
+  assert.match(plain.text(), /^TTreas/);
+  assert.equal(plain.find("a").exists(), false);
+});
+
 // A month of in and out: 2 payments 5 days ago, 1 two days ago, 1 payout today.
 async function mountMonth(): Promise<{ page: Awaited<ReturnType<typeof mountPage>>; days: string[] }> {
   const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());

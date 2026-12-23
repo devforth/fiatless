@@ -163,7 +163,6 @@ The screen speaks the operator's words; the code and the database keep older nam
 | Payouts | `withdrawals` (kind `payout`) | `withdrawals` | `withdrawals/*` | `/payouts`, `/admin/payouts/*` |
 | Sweep, Gas top-up | `withdrawals` (kind `sweep`, `gas_top_up`) | `withdrawals` | `sweeps/*` | `/sweeps/*` |
 | Customers | `deposit_wallets` | `deposit_wallets` | `deposit-wallets/*` | `/wallets` |
-| Wallets | `wallets` (the HD derivation table) | `wallets` | `wallets/*` | — |
 | Networks | `blockchains` | `blockchains` | `networks/*`, `chain-logo/*` | `/networks/*` |
 | Transactions | `wallet_transactions` | `wallet_transactions` | `transactions/*` | `/transactions` |
 | Assets | `coins` | `coins`, `chain_assets` | `coins`, `deployments`, `catalog` | `/coins`, `/assets` |

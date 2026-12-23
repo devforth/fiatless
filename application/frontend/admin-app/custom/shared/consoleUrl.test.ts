@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CONSOLE_BASE_URL, transactionsHref, walletTransactionsHref } from "./consoleUrl.js";
+import { CONSOLE_BASE_URL, transactionsHref } from "./consoleUrl.js";
 
-const WALLET = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
+const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
 const CHAIN_ASSET = "8c3a1d05-4f7b-4e2a-9c31-0b7e5a6d2f44";
+const LINK = transactionsHref({ blockchain_id: NETWORK, chain_asset_id: CHAIN_ASSET });
 
 /** What ListView.vue does with the query string it is handed. */
 function parseListViewFilters(href: string): Array<{ field: string; operator: string; value: unknown }> {
@@ -20,46 +21,38 @@ function parseListViewFilters(href: string): Array<{ field: string; operator: st
 
 test("the link lands on the console's own base url", () => {
   assert.equal(CONSOLE_BASE_URL, "/admin");
-  assert.ok(
-    walletTransactionsHref(WALLET, CHAIN_ASSET).startsWith(`${CONSOLE_BASE_URL}/resource/`),
-    "the wallet transactions link is outside the console",
-  );
+  assert.ok(LINK.startsWith(`${CONSOLE_BASE_URL}/resource/`), "the transactions link is outside the console");
 });
 
 test("both filters survive AdminForth's own JSON.parse of the query value", () => {
-  const filters = parseListViewFilters(walletTransactionsHref(WALLET, CHAIN_ASSET));
+  const filters = parseListViewFilters(LINK);
 
   assert.deepEqual(filters, [
-    { field: "wallet_id", operator: "eq", value: WALLET },
+    { field: "blockchain_id", operator: "eq", value: NETWORK },
     { field: "chain_asset_id", operator: "eq", value: CHAIN_ASSET },
   ]);
 });
 
 test("an unquoted uuid would throw in ListView, so the value is JSON-encoded", () => {
-  const raw = new URL(walletTransactionsHref(WALLET, CHAIN_ASSET), "https://console.invalid").searchParams.get(
-    "filter__wallet_id__eq",
-  );
+  const raw = new URL(LINK, "https://console.invalid").searchParams.get("filter__blockchain_id__eq");
 
-  assert.equal(raw, `"${WALLET}"`);
-  assert.throws(() => JSON.parse(WALLET), SyntaxError);
+  assert.equal(raw, `"${NETWORK}"`);
+  assert.throws(() => JSON.parse(NETWORK), SyntaxError);
 });
 
 test("the filter key is the shape ListView splits on", () => {
-  const href = walletTransactionsHref(WALLET, CHAIN_ASSET);
-  for (const field of ["wallet_id", "chain_asset_id"]) {
-    assert.ok(href.includes(`filter__${field}__eq=`), `${href} has no ${field} filter`);
+  for (const field of ["blockchain_id", "chain_asset_id"]) {
+    assert.ok(LINK.includes(`filter__${field}__eq=`), `${LINK} has no ${field} filter`);
     assert.equal(field.includes("__"), false, `${field} cannot be filtered by URL`);
   }
 });
 
-test("the recent-transaction panels link to the same list, filtered to one column", () => {
+test("a network's page links to the same list, filtered to one column", () => {
   assert.equal(
     transactionsHref({ blockchain_id: "ad16e7b1-48e9-4439-97df-6a0d0d71cfeb" }),
     `${CONSOLE_BASE_URL}/resource/wallet_transactions` +
       `?filter__blockchain_id__eq=%22ad16e7b1-48e9-4439-97df-6a0d0d71cfeb%22`,
   );
-  assert.ok(transactionsHref({ wallet_id: "abc" }).includes("%22abc%22"));
-  assert.equal(walletTransactionsHref("w-1", "a-1"), transactionsHref({ wallet_id: "w-1", chain_asset_id: "a-1" }));
   assert.equal(transactionsHref({}), `${CONSOLE_BASE_URL}/resource/wallet_transactions`);
 });
 

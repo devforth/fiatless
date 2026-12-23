@@ -102,7 +102,7 @@ test("no filter, search or sort of either list ever names a withheld column", ()
     when: "custom",
     from: "2026-11-01",
     to: "2026-11-02",
-    scope: { wallet_id: "w", chain_asset_id: "a", network_mode: "mainnet" },
+    scope: { chain_asset_id: "a", network_mode: "mainnet" },
   });
   for (const kind of ["payments", "transactions"] as const) {
     assert.deepEqual(
@@ -163,8 +163,6 @@ test("a link's filter__ query opens the list on that network, status and scope; 
       "transactions",
       {
         filter__blockchain_id__eq: raw(NILE),
-        filter__wallet_id__eq: raw("w-1"),
-        filter__chain_asset_id__eq: raw("a-1"),
         filter__network_mode__eq: raw("mainnet"),
         filter__state__eq: raw("confirmed"),
         filter__sender_address__eq: raw("T9yD"),
@@ -174,14 +172,14 @@ test("a link's filter__ query opens the list on that network, status and scope; 
     query({
       network: NILE,
       status: "confirmed",
-      scope: { wallet_id: "w-1", chain_asset_id: "a-1", network_mode: "mainnet" },
+      scope: { network_mode: "mainnet" },
     }),
   );
   // The menu's link names this deployment's own mode, which the fence applies anyway: the list opens unfiltered.
   assert.deepEqual(linkedQuery("transactions", { filter__network_mode__eq: raw("testnet") }, "testnet"), query());
   assert.deepEqual(linkedQuery("transactions", { filter__network_mode__eq: raw("mainnet") }, "mainnet"), query());
   assert.deepEqual(
-    linkedQuery("payments", { customer: "acme-42", network: NILE, filter__wallet_id__eq: raw("w-1") }, "testnet"),
+    linkedQuery("payments", { customer: "acme-42", network: NILE, filter__state__eq: raw("confirmed") }, "testnet"),
     query({ q: "acme-42", network: NILE }),
   );
   // View all is one deposit address exactly: acme-4's list never holds acme-42's payments. A customer the link names
@@ -192,15 +190,15 @@ test("a link's filter__ query opens the list on that network, status and scope; 
     { field: "blockchain_id", operator: "eq", value: NILE },
     { field: "deposit_wallet_id", operator: "eq", value: "d-1" },
   ]);
-  // A new search names another customer, so it drops that exact one; Transactions keeps a wallet page's scope.
+  // A new search names another customer, so it drops that exact one; Transactions keeps its scope.
   assert.deepEqual(searchPatch("payments", "globex", { deposit_wallet_id: "d-1", chain_asset_id: "a" }), {
     q: "globex",
     scope: { chain_asset_id: "a" },
   });
-  assert.deepEqual(searchPatch("transactions", "0xef", { wallet_id: "w-1" }), { q: "0xef" });
+  assert.deepEqual(searchPatch("transactions", "0xef", { treasury: "1" }), { q: "0xef" });
   // Each list reads only its own scope.
   assert.deepEqual(ledgerFilters("transactions", query({ scope: { deposit_wallet_id: "d-1" } }), NONE, NOW), []);
-  assert.deepEqual(ledgerFilters("payments", query({ scope: { wallet_id: "w-1" } }), NONE, NOW), []);
+  assert.deepEqual(ledgerFilters("payments", query({ scope: { treasury: "1" } }), NONE, NOW), []);
   // Not JSON, not a string, a status the list has not, or a mode that is neither: ignored.
   assert.deepEqual(
     linkedQuery(
@@ -209,22 +207,16 @@ test("a link's filter__ query opens the list on that network, status and scope; 
         filter__blockchain_id__eq: "not json",
         filter__state__eq: raw("lost"),
         filter__network_mode__eq: raw("devnet"),
-        filter__wallet_id__eq: raw(7),
       },
       "testnet",
     ),
     query(),
   );
+  assert.deepEqual(linkedQuery("transactions", { filter__blockchain_id__eq: raw(7) }, "testnet"), query());
   // The scope is a filter of its own, kept until cleared.
   assert.deepEqual(
-    ledgerFilters(
-      "transactions",
-      query({ scope: { wallet_id: "w-1", chain_asset_id: "a-1", network_mode: "mainnet" } }),
-      NONE,
-      NOW,
-    ),
+    ledgerFilters("transactions", query({ scope: { chain_asset_id: "a-1", network_mode: "mainnet" } }), NONE, NOW),
     [
-      { field: "wallet_id", operator: "eq", value: "w-1" },
       { field: "chain_asset_id", operator: "eq", value: "a-1" },
       { field: "network_mode", operator: "eq", value: "mainnet" },
     ],
@@ -237,7 +229,7 @@ test("a list's filters round-trip through its URL, so a shared link or Back open
     ["payments", query({ scope: { deposit_wallet_id: "d-1", chain_asset_id: "a-1" } })],
     ["payments", query({ asset: "USDT", when: "custom", from: "2026-12-09", to: "2026-12-15", q: "acme" })],
     ["transactions", query({ network: NILE, scope: { treasury: "1", chain_asset_id: "a-1" }, when: "7" })],
-    ["transactions", query({ scope: { wallet_id: "w-1", network_mode: "mainnet" }, status: "reverted" })],
+    ["transactions", query({ scope: { network_mode: "mainnet" }, status: "reverted" })],
     ["payouts", query({ network: NILE, status: "confirmed", sort: { field: "created_at", up: false }, when: "today" })],
     ["payouts", query({ asset: "USDT", scope: { chain_asset_id: "a-2" }, sort: { field: "created_at", up: false } })],
   ];
@@ -254,7 +246,7 @@ test("a list's filters round-trip through its URL, so a shared link or Back open
     { field: "event_time", operator: "gte", value: "2026-12-15T00:00:00.000Z" },
   ]);
   // A scope another list has not is no filter of this one; nor is a day that is no day.
-  assert.deepEqual(linkedQuery("payouts", { treasury: "1", wallet: "w-1", day: "2026-02-30" }, "testnet").scope, {});
+  assert.deepEqual(linkedQuery("payouts", { treasury: "1", mode: "mainnet", day: "2026-02-30" }, "testnet").scope, {});
   assert.equal(linkedQuery("payments", { status: "reverted" }, "testnet").status, "all");
 });
 

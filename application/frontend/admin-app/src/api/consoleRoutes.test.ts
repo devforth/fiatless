@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 
-import { CONSOLE_API_BASE, isWalletId } from "./fiatless.js";
+import { CONSOLE_API_BASE, isUuid } from "./fiatless.js";
 import { CONSOLE_API } from "../../custom/shared/api.js";
 
 // AdminForth's session cookie has Path=/admin, so a route outside it gets no cookie and answers 401 to every fetch.
@@ -31,9 +31,9 @@ test("no page calls fetch except through the shared client", () => {
   );
 });
 
-test("a wallet id that is not a uuid is refused before it reaches Postgres", () => {
-  assert.equal(isWalletId("2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11"), true);
-  assert.equal(isWalletId("2F1D9F38-8B5A-4F2E-9A1C-6D0D2C7B4E11"), true);
+test("an id that is not a uuid is refused before it reaches Postgres", () => {
+  assert.equal(isUuid("2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11"), true);
+  assert.equal(isUuid("2F1D9F38-8B5A-4F2E-9A1C-6D0D2C7B4E11"), true);
   for (const attempt of [
     "",
     "not-a-uuid",
@@ -47,6 +47,6 @@ test("a wallet id that is not a uuid is refused before it reaches Postgres", () 
     undefined,
     42,
   ]) {
-    assert.equal(isWalletId(attempt), false, `accepted ${JSON.stringify(attempt)}`);
+    assert.equal(isUuid(attempt), false, `accepted ${JSON.stringify(attempt)}`);
   }
 });
