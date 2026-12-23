@@ -102,7 +102,7 @@ func TestChangeBelowDustBecomesFee(t *testing.T) {
 	if err != nil {
 		t.Fatalf("select: %v", err)
 	}
-	if selection.HasChange() {
+	if selection.ChangeSat > 0 {
 		t.Fatalf("change of %d sat is below the %d sat dust limit and must not be an output",
 			selection.ChangeSat, dust)
 	}
@@ -121,7 +121,7 @@ func TestChangeAtOrAboveDustIsAnOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("select: %v", err)
 	}
-	if !selection.HasChange() {
+	if selection.ChangeSat <= 0 {
 		t.Fatal("a 1.5 million sat remainder is change, not fee")
 	}
 	if selection.ChangeSat < txsize.DustLimit(p2wpkhScript(0x33)) {

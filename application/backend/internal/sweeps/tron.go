@@ -2,8 +2,6 @@ package sweeps
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -30,25 +28,6 @@ const (
 	TronNativeTransferBytes = int64(tronoutbound.NativeTransferBandwidthBytes)
 	TronTRC20TransferBytes  = int64(tronoutbound.TRC20TransferBandwidthBytes)
 )
-
-// Bump only for a plan that must never be signed: a bump makes every unsigned plan a conflict at deploy, while signing
-// re-quotes the token leg anyway (stillPriced). The byte constants are already in the digest.
-const tronFeePolicyVersion = "tron-sweep-fee-v3"
-
-func TronFeePolicyDigest() string {
-	sum := sha256.Sum256([]byte(tronFeePolicyDigestInput(
-		TronNativeTransferBytes, TronTRC20TransferBytes,
-	)))
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func tronFeePolicyDigestInput(nativeBytes, trc20Bytes int64) string {
-	return fmt.Sprintf(
-		"%s:native_bytes=%d:trc20_bytes=%d:free_resources_ignored=true"+
-			":top_up_assumes_account_activation=true",
-		tronFeePolicyVersion, nativeBytes, trc20Bytes,
-	)
-}
 
 type TronFeeRequirement struct {
 	Bandwidth int64

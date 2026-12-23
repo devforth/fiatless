@@ -3,11 +3,13 @@ package tronoutbound
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
+	"encoding/hex"
 	"math/big"
+	"strconv"
 	"testing"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	tronwallet "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/wallet"
 	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
@@ -15,6 +17,7 @@ import (
 	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
 	"gorm.io/gorm"
 )
 
@@ -270,33 +273,67 @@ const sweepState = `
 	                               WHERE hold.withdrawal_id = w.id AND hold.status = 'active'), '-')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
-// The newest transaction the withdrawal signed, read back from its stored bytes: signed by from, under the scanner's
-// block.
+// What the newest transaction the withdrawal signed pays, read back from its stored bytes: their hash is the row's, and
+// from signed it.
 func (f sweepFixture) signed(t *testing.T, withdrawalID uuid.UUID, from string) SignedTransaction {
 	t.Helper()
 	var row struct {
-		Wire     []byte `gorm:"column:signed_transaction_bytes"`
-		Hash     string `gorm:"column:tx_hash"`
-		Digest   []byte `gorm:"column:signed_transaction_sha256"`
-		Identity string `gorm:"column:protocol_identity"`
+		Wire []byte `gorm:"column:signed_transaction_bytes"`
+		Hash string `gorm:"column:tx_hash"`
 	}
 	if err := f.db.Raw(`
-		SELECT signed_transaction_bytes, tx_hash, signed_transaction_sha256, protocol_identity::text
+		SELECT signed_transaction_bytes, tx_hash
 		  FROM signed_transaction_intents WHERE withdrawal_id = ? ORDER BY signing_generation DESC LIMIT 1`,
 		withdrawalID).Scan(&row).Error; err != nil {
 		t.Fatalf("read the signed intent: %v", err)
 	}
-	var identity map[string]any
-	if err := json.Unmarshal([]byte(row.Identity), &identity); err != nil {
+	var stored core.Transaction
+	if err := proto.Unmarshal(row.Wire, &stored); err != nil {
+		t.Fatalf("decode the stored bytes: %v", err)
+	}
+	body, err := proto.Marshal(stored.RawData)
+	if err != nil {
 		t.Fatal(err)
 	}
-	var digest [sha256.Size]byte
-	copy(digest[:], row.Digest)
-	signed, err := VerifyPersistedSignedTransaction(PersistedSignedTransactionEvidence{
-		WireBytes: row.Wire, TxHash: row.Hash, SHA256: digest, ProtocolIdentity: identity,
-	}, from, 1)
-	if err != nil {
+	digest := sha256.Sum256(body)
+	if len(stored.Signature) != 1 || len(stored.RawData.Contract) != 1 || tronHash(digest[:]) != row.Hash {
+		t.Fatalf("the stored bytes are not the row's transaction %s", row.Hash)
+	}
+	if err := verifyRecoveredSender(digest[:], stored.Signature[0], from); err != nil {
 		t.Fatalf("the stored bytes are not a transaction %s signed: %v", from, err)
 	}
-	return signed
+
+	address := func(raw []byte) string {
+		parsed, err := tronaddress.NewTronAddressFromBytes(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return parsed.String()
+	}
+	pays := Parameters{FeeLimitSun: stored.RawData.FeeLimit}
+	contract := stored.RawData.Contract[0]
+	switch contract.Type {
+	case core.Transaction_Contract_TransferContract:
+		var transfer core.TransferContract
+		if err := contract.Parameter.UnmarshalTo(&transfer); err != nil {
+			t.Fatal(err)
+		}
+		pays.DestinationAddress, pays.AmountSun = address(transfer.ToAddress), strconv.FormatInt(transfer.Amount, 10)
+	case core.Transaction_Contract_TriggerSmartContract:
+		var call core.TriggerSmartContract
+		if err := contract.Parameter.UnmarshalTo(&call); err != nil {
+			t.Fatal(err)
+		}
+		// transfer(address,uint256): the selector, the recipient's 20 bytes in a word, the amount.
+		if len(call.Data) != 68 || hex.EncodeToString(call.Data[:4]) != trc20TransferSelector {
+			t.Fatalf("the stored call is no transfer: %x", call.Data)
+		}
+		token := address(call.ContractAddress)
+		pays.ContractAddress = &token
+		pays.DestinationAddress = address(append([]byte{0x41}, call.Data[16:36]...))
+		pays.AmountSun = new(big.Int).SetBytes(call.Data[36:]).String()
+	default:
+		t.Fatalf("the stored contract is a %s", contract.Type)
+	}
+	return SignedTransaction{parameters: pays}
 }

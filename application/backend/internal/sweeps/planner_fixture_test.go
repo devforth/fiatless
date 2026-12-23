@@ -40,7 +40,7 @@ type plannerSeed struct {
 	name, namespace, reference, chainCode, network, stream string
 	protocol                                               chainhash.Protocol
 	nativeDecimals, coinType                               int
-	treasury, token                                        string
+	treasury, token, tokenKey                              string
 	tokenStandard                                          models.AssetStandard
 	tokenDecimals                                          int
 	address                                                func(int) string
@@ -52,14 +52,15 @@ func evmPlannerSeed() plannerSeed {
 	return plannerSeed{name: "ethereum", namespace: EIP155Profile.Namespace, reference: "11155111",
 		chainCode: "evm-11155111", network: string(models.EthereumTestnetSepolia), stream: EIP155Profile.CheckpointStream,
 		protocol: chainhash.EVM, nativeDecimals: 18, coinType: 60, treasury: "0x" + strings.Repeat("7a", 20),
-		token: "0x" + strings.Repeat("33", 20), tokenStandard: models.AssetStandardEVMERC20, tokenDecimals: 6,
+		token: "0x" + strings.Repeat("33", 20), tokenKey: "evm:erc20:0x" + strings.Repeat("33", 20),
+		tokenStandard: models.AssetStandardEVMERC20, tokenDecimals: 6,
 		address: func(i int) string { return fmt.Sprintf("0x%040x", i+1) }}
 }
 
 func tronPlannerSeed() plannerSeed {
 	return plannerSeed{name: "tron", namespace: TronProfile.Namespace, reference: "0xcd8690dc", chainCode: "tron",
 		network: string(models.TronTestnetNile), stream: TronProfile.CheckpointStream, protocol: chainhash.Tron,
-		nativeDecimals: 6, coinType: 195, treasury: tronTreasury, token: tronToken,
+		nativeDecimals: 6, coinType: 195, treasury: tronTreasury, token: tronToken, tokenKey: "tron:trc20:" + tronToken,
 		tokenStandard: models.AssetStandardTronTRC20, tokenDecimals: 6,
 		address: func(i int) string { return fmt.Sprintf("TDeposit%026d", i+1) }}
 }
@@ -68,8 +69,9 @@ func solanaPlannerSeed() plannerSeed {
 	return plannerSeed{name: "solana", namespace: SolanaProfile.Namespace, reference: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1",
 		chainCode: "solana", network: string(models.SolanaDevnet), stream: SolanaProfile.CheckpointStream,
 		protocol: chainhash.Solana, nativeDecimals: 9, coinType: 501, treasury: "Treasury" + strings.Repeat("1", 36),
-		token: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", tokenStandard: models.AssetStandardSolanaSPL,
-		tokenDecimals: 6, address: func(i int) string { return fmt.Sprintf("Deposit%037d", i+1) }}
+		token:         "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+		tokenKey:      "solana:TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA:4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+		tokenStandard: models.AssetStandardSolanaSPL, tokenDecimals: 6, address: func(i int) string { return fmt.Sprintf("Deposit%037d", i+1) }}
 }
 
 func xrplPlannerSeed() plannerSeed {
@@ -144,7 +146,7 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 		uuid.New(), network, seed.stream, f.blockID, f.blockHash, f.blockHash)
 	f.policy(t, f.native, "0.000001", "0")
 	if seed.token != "" {
-		f.token = provisioning.DeriveCanonicalAssetID(network, mustProfile(t, seed.namespace).TokenAssetKey(seed.token))
+		f.token = provisioning.DeriveCanonicalAssetID(network, seed.tokenKey)
 		identity := "contract_address"
 		if seed.tokenStandard == models.AssetStandardSolanaSPL {
 			identity = "mint"
@@ -156,7 +158,7 @@ func newPlannerFixture(t *testing.T, seed plannerSeed) *plannerFixture {
 			INSERT INTO chain_assets (id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity,
 			       registered_revision, state, deposit_enabled, withdraw_enabled, verified_position)
 			VALUES (?, ?, ?, ?, ?, 'atomic_integer', ?, jsonb_build_object(?::text, ?::text), 1, 'active', true, true, 0)`,
-			f.token, network, tokenCoin, mustProfile(t, seed.namespace).TokenAssetKey(seed.token), seed.tokenStandard,
+			f.token, network, tokenCoin, seed.tokenKey, seed.tokenStandard,
 			seed.tokenDecimals, identity, seed.token)
 		f.policy(t, f.token, "1", "0")
 	}
@@ -297,18 +299,8 @@ func (f *plannerFixture) credit(t *testing.T, deposit uuid.UUID, asset uuid.UUID
 
 func (f *plannerFixture) planner(t *testing.T, family Family, options ...PlannerOption) *Planner {
 	t.Helper()
-	network := PolicyNetwork{BlockchainID: f.network, Namespace: f.seed.namespace,
-		ReferenceMaxBlockGap: FamilyFreshness(f.seed.namespace).ReferenceMaxBlockGap}
-	if f.seed.namespace == EIP155Profile.Namespace {
-		network.ChainID = 11155111
-	} else {
-		network.Reference = f.seed.reference
-	}
-	live, err := NewLivePolicies(context.Background(), f.runtime, []PolicyNetwork{network}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	planner, err := NewPlanner(f.runtime, live, "planner-test", map[uuid.UUID]Family{f.network: family}, options...)
+	refresh := func(context.Context) error { return nil }
+	planner, err := NewPlanner(f.runtime, refresh, "planner-test", map[uuid.UUID]Family{f.network: family}, options...)
 	if err != nil {
 		t.Fatal(err)
 	}

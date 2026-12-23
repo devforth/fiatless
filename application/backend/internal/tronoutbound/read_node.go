@@ -266,11 +266,3 @@ func (node *ReadNode) FeePricesAtHead(ctx context.Context) (FeePrices, error) {
 	}
 	return prices, nil
 }
-
-func (node *ReadNode) ReferenceBlockAtHead(ctx context.Context) (ReferenceBlock, error) {
-	block, err := node.client.CanonicalNowBlock(ctx)
-	if err != nil {
-		return ReferenceBlock{}, &ReadError{Cause: err}
-	}
-	return ReferenceBlockOf(block)
-}

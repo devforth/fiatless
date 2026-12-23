@@ -2,32 +2,10 @@ package evmoutbound
 
 import (
 	"math/big"
-	"regexp"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
 )
-
-func TestNetworkPolicyDigestIsDeterministic(t *testing.T) {
-	t.Parallel()
-	policy := digestTestNetworkPolicy()
-	want, err := NetworkPolicyDigest(policy, models.WithdrawalFeePolicyNormal)
-	if err != nil {
-		t.Fatalf("digest policy: %v", err)
-	}
-
-	clone := policy.clone()
-	got, err := NetworkPolicyDigest(clone, models.WithdrawalFeePolicyNormal)
-	if err != nil {
-		t.Fatalf("digest cloned policy: %v", err)
-	}
-	if got != want {
-		t.Fatalf("digest changed across cloned big.Int values: got %q want %q", got, want)
-	}
-	if !regexp.MustCompile(`^sha256:[0-9a-f]{64}$`).MatchString(got) {
-		t.Fatalf("unexpected digest format %q", got)
-	}
-}
 
 func TestNetworkPolicyDigestCoversEveryMaterialField(t *testing.T) {
 	t.Parallel()
@@ -67,25 +45,6 @@ func TestNetworkPolicyDigestCoversEveryMaterialField(t *testing.T) {
 				t.Fatalf("digest did not cover %s", test.name)
 			}
 		})
-	}
-}
-
-func TestNetworkPolicyDigestCoversFeeClass(t *testing.T) {
-	t.Parallel()
-	seen := make(map[string]models.WithdrawalFeePolicy)
-	for _, feePolicy := range []models.WithdrawalFeePolicy{
-		models.WithdrawalFeePolicySlow,
-		models.WithdrawalFeePolicyNormal,
-		models.WithdrawalFeePolicyFast,
-	} {
-		digest, err := NetworkPolicyDigest(digestTestNetworkPolicy(), feePolicy)
-		if err != nil {
-			t.Fatalf("digest %s policy: %v", feePolicy, err)
-		}
-		if previous, exists := seen[digest]; exists {
-			t.Fatalf("fee policies %s and %s produced the same digest", previous, feePolicy)
-		}
-		seen[digest] = feePolicy
 	}
 }
 

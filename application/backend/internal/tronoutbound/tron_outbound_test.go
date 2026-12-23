@@ -346,9 +346,8 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 		t.Fatalf("outcome = %s, want ambiguous", outcome)
 	}
 
-	if _, err := fixture.store.ResolveExpiredTransaction(
-		context.Background(), execution.Lease, time.Second, agreeingTronscan{},
-	); !errors.Is(err, tronoutbound.ErrStillLive) {
+	if _, err := fixture.store.RecoverNext(context.Background(), "recovery",
+		[]uuid.UUID{fixture.blockchainID}, time.Second, agreeingTronscan{}); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("resolving inside the window = %v, want ErrStillLive", err)
 	}
 
@@ -362,8 +361,8 @@ func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	}
 	expireTronTransaction(t, fixture)
 
-	dead, err := fixture.store.ResolveExpiredTransaction(
-		context.Background(), execution.Lease, 0, agreeingTronscan{})
+	dead, err := fixture.store.RecoverNext(context.Background(), "recovery",
+		[]uuid.UUID{fixture.blockchainID}, 0, agreeingTronscan{})
 	if err != nil {
 		t.Fatalf("resolve expired Tron transaction: %v", err)
 	}
@@ -418,9 +417,8 @@ func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 
 	seedTronLandedTransaction(t, fixture, prepared.TxHash)
 
-	if _, err := fixture.store.ResolveExpiredTransaction(
-		context.Background(), execution.Lease, time.Second, agreeingTronscan{},
-	); !errors.Is(err, tronoutbound.ErrStillLive) {
+	if _, err := fixture.store.RecoverNext(context.Background(), "recovery",
+		[]uuid.UUID{fixture.blockchainID}, time.Second, agreeingTronscan{}); !errors.Is(err, tronoutbound.ErrStillLive) {
 		t.Fatalf("resolving a landed transaction = %v, want refusal", err)
 	}
 	if got := fixture.scalar(t, `

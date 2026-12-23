@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
+	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
@@ -351,6 +352,16 @@ func rawAddress(base58 string) ([]byte, error) {
 		return nil, fmt.Errorf("Tron address %s has an unexpected encoding", base58)
 	}
 	return append([]byte(nil), raw...), nil
+}
+
+// Bare lowercase hex, as Tron spells it; internal/chainhash also backs the database CHECK's regex.
+func tronHash(raw []byte) string {
+	normalized, err := chainhash.Transaction(chainhash.Tron, hex.EncodeToString(raw))
+	if err != nil {
+		// Unreachable for a sha256 digest; an empty id fails every comparison instead of being stored.
+		return ""
+	}
+	return normalized
 }
 
 func verifyRecoveredSender(digest, signature []byte, expected string) error {

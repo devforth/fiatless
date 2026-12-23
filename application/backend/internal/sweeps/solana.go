@@ -2,8 +2,6 @@ package sweeps
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -26,24 +24,6 @@ var (
 const SolanaConsolidationSignatures = int64(2)
 
 const SolanaMaxLamportsPerSignature = int64(1_000_000)
-
-// Bump when the ceiling derivation changes; its inputs are already in the digest.
-const solanaFeePolicyVersion = "solana-sweep-fee-v1"
-
-func SolanaFeePolicyDigest(lamportsPerSignature int64) string {
-	sum := sha256.Sum256([]byte(solanaFeePolicyDigestInput(
-		lamportsPerSignature, SolanaConsolidationSignatures,
-	)))
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func solanaFeePolicyDigestInput(lamportsPerSignature, signatures int64) string {
-	return fmt.Sprintf(
-		"%s:lamports_per_signature=%d:signatures=%d"+
-			":priority_fee=0:rent_paid_by_treasury=true",
-		solanaFeePolicyVersion, lamportsPerSignature, signatures,
-	)
-}
 
 type SolanaFeeRequirement struct {
 	LamportsPerSignature int64

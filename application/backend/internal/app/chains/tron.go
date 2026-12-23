@@ -315,12 +315,11 @@ func (c *tronChain) buildSweepLane(bundle *tronruntime.Bundle) (*tronoutbound.Sw
 		applog.L().Error("Tron sweep lane skipped", "reason", c.sweepSkipped)
 		return nil, nil, nil
 	}
-	policies, err := tronSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
-		[]sweeps.PolicyNetwork{tronSweepPolicyChain.network(networkID, 0, reference)})
+	swept, err := newSweptAssets(context.Background(), c.deps.DB, "Tron", networkID)
 	if err != nil {
 		return nil, nil, err
 	}
-	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
+	c.sweepAssetKeys = func() []string { return swept.of(networkID) }
 	store, err := tronoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, nil, err
@@ -343,7 +342,7 @@ func (c *tronChain) buildSweepLane(bundle *tronruntime.Bundle) (*tronoutbound.Sw
 	if err != nil {
 		return nil, nil, err
 	}
-	planner, err := sweeps.NewPlanner(c.deps.DB, policies, tronoutbound.SweepOwner+"-planner",
+	planner, err := sweeps.NewPlanner(c.deps.DB, swept.refresh, tronoutbound.SweepOwner+"-planner",
 		map[uuid.UUID]sweeps.Family{networkID: sweeps.TronFamily{
 			Node: read, Network: sweeps.ReferenceNetwork{BlockchainID: networkID, Reference: reference},
 			FeeLimitSun: c.cfg.Outbound.FeeLimitSun,

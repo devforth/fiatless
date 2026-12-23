@@ -240,12 +240,11 @@ func (c *xrplChain) buildSweepLane(
 	if _, err := sweeps.XRPLMaximumFeeDrops(c.cfg.Outbound.FeeDrops); err != nil {
 		return nil, nil, fmt.Errorf("resolve XRPL consolidation configuration: XRPL_OUTBOUND_FEE_DROPS: %w", err)
 	}
-	policies, err := xrplSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
-		[]sweeps.PolicyNetwork{xrplSweepPolicyChain.network(networkID, 0, reference)})
+	swept, err := newSweptAssets(context.Background(), c.deps.DB, "XRPL", networkID)
 	if err != nil {
 		return nil, nil, err
 	}
-	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
+	c.sweepAssetKeys = func() []string { return swept.of(networkID) }
 	store, err := xrploutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, nil, err
@@ -273,7 +272,7 @@ func (c *xrplChain) buildSweepLane(
 	if err != nil {
 		return nil, nil, err
 	}
-	planner, err := sweeps.NewPlanner(c.deps.DB, policies, xrploutbound.SweepOwner+"-planner",
+	planner, err := sweeps.NewPlanner(c.deps.DB, swept.refresh, xrploutbound.SweepOwner+"-planner",
 		map[uuid.UUID]sweeps.Family{networkID: sweeps.XRPLFamily{
 			Node:     xrplPlanningNode{network: identity, accounts: node},
 			Network:  sweeps.ReferenceNetwork{BlockchainID: networkID, Reference: reference},

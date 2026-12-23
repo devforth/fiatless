@@ -4,10 +4,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/applog"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
@@ -27,6 +32,63 @@ const (
 	// A pass reads the node once or more per wallet; one its deadline cuts resumes at the next tick.
 	sweepPlannerTimeout = 5 * time.Minute
 )
+
+// The asset keys each network of a lane sweeps now, for the public API. Read at the lane's start and before each
+// planner pass, the networks' default policies written first, so no change waits for a restart.
+type sweptAssets struct {
+	db   *gorm.DB
+	ids  []uuid.UUID
+	keys atomic.Pointer[map[uuid.UUID][]string]
+}
+
+func newSweptAssets(ctx context.Context, db *gorm.DB, chain string, ids ...uuid.UUID) (*sweptAssets, error) {
+	if db == nil {
+		return nil, errors.New("the swept assets need a database")
+	}
+	swept := &sweptAssets{db: db, ids: ids}
+	if err := swept.refresh(ctx); err != nil {
+		return nil, err
+	}
+	if len(*swept.keys.Load()) == 0 {
+		applog.L().Warn("sweeping is on and no asset sweeps yet, so nothing is consolidated: an asset with no default "+
+			"waits for a minimum, set on its network page, the native asset's first; "+
+			"it applies at the next tick", "chain", chain)
+	}
+	return swept, nil
+}
+
+// None while the network's auto sweep is off.
+func (s *sweptAssets) of(networkID uuid.UUID) []string { return (*s.keys.Load())[networkID] }
+
+// A failed read keeps the last keys and fails the pass; a failed write of the defaults is logged, never fatal.
+func (s *sweptAssets) refresh(ctx context.Context) error {
+	if _, err := ops.ReconcileSweepDefaults(ctx, s.db, s.ids, sweeps.DefaultSweepPolicy,
+		sweeps.ValidateEnteredPolicy); err != nil {
+		applog.L().Error("could not write the default sweep policies; the next tick tries again",
+			"network_ids", s.ids, "error", err)
+	}
+	var rows []struct {
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+		AssetKey     string    `gorm:"column:asset_key"`
+	}
+	// A row switched off, or a quarantined asset's, is kept and advertises nothing.
+	if err := s.db.WithContext(ctx).Raw(`
+		SELECT policy.blockchain_id, asset.asset_key
+		  FROM chain_sweep_policies AS policy
+		  JOIN chain_assets AS asset ON asset.id = policy.chain_asset_id AND asset.blockchain_id = policy.blockchain_id
+		 WHERE policy.blockchain_id IN ? AND policy.enabled AND asset.state = 'active'
+		   AND NOT EXISTS (SELECT 1 FROM chain_sweep_switches AS switch
+		                    WHERE switch.blockchain_id = policy.blockchain_id AND NOT switch.enabled)
+	`, s.ids).Scan(&rows).Error; err != nil {
+		return fmt.Errorf("read the assets the networks sweep: %w", err)
+	}
+	keys := make(map[uuid.UUID][]string, len(s.ids))
+	for _, row := range rows {
+		keys[row.BlockchainID] = append(keys[row.BlockchainID], row.AssetKey)
+	}
+	s.keys.Store(&keys)
+	return nil
+}
 
 func sweepPlannerTask(chain string, planner *sweeps.Planner, poll time.Duration) tasks.Task {
 	cycle := cmp.Or(poll, sweepPlannerPollInterval)

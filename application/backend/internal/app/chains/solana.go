@@ -145,12 +145,11 @@ func (c *solanaChain) buildSweepLane(
 	if c.manager == nil {
 		return nil, nil, errors.New("Solana consolidation requires an initialized wallet manager")
 	}
-	policies, err := solanaSweepPolicyChain.livePolicies(context.Background(), c.deps.DB,
-		[]sweeps.PolicyNetwork{solanaSweepPolicyChain.network(networkID, 0, reference)})
+	swept, err := newSweptAssets(context.Background(), c.deps.DB, "Solana", networkID)
 	if err != nil {
 		return nil, nil, err
 	}
-	c.sweepAssetKeys = func() []string { return policies.AssetKeys(networkID) }
+	c.sweepAssetKeys = func() []string { return swept.of(networkID) }
 	store, err := solanaoutbound.NewStore(c.deps.DB)
 	if err != nil {
 		return nil, nil, err
@@ -182,7 +181,7 @@ func (c *solanaChain) buildSweepLane(
 	if err != nil {
 		return nil, nil, err
 	}
-	planner, err := sweeps.NewPlanner(c.deps.DB, policies, solanaoutbound.SweepOwner+"-planner",
+	planner, err := sweeps.NewPlanner(c.deps.DB, swept.refresh, solanaoutbound.SweepOwner+"-planner",
 		map[uuid.UUID]sweeps.Family{networkID: sweeps.SolanaFamily{
 			Node: reads, Network: sweeps.ReferenceNetwork{BlockchainID: networkID, Reference: reference},
 			LamportsPerSignature: solanaoutbound.LamportsPerSignature,

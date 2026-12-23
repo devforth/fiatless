@@ -61,8 +61,9 @@ type Outcome struct {
 // Writes its networks' sweep and gas top-up rows: at each network's interval, or on Sweep now, every enrolled wallet's
 // asset is priced by its family off the database, then queued or answered in a transaction of its own.
 type Planner struct {
-	db       *gorm.DB
-	policies PolicySource
+	db *gorm.DB
+	// Asked before each pass: it writes the networks' default policies and reads what they sweep now.
+	refresh  func(context.Context) error
 	families map[uuid.UUID]Family
 	ids      []uuid.UUID
 	owner    string
@@ -81,13 +82,15 @@ func WithQuietPeriod(period time.Duration) PlannerOption {
 }
 
 func NewPlanner(
-	db *gorm.DB, policies PolicySource, owner string, families map[uuid.UUID]Family, options ...PlannerOption,
+	db *gorm.DB, refresh func(context.Context) error, owner string, families map[uuid.UUID]Family,
+	options ...PlannerOption,
 ) (*Planner, error) {
 	owner = strings.TrimSpace(owner)
-	if db == nil || policies == nil || owner == "" || len(owner) > 255 || len(families) == 0 {
-		return nil, errors.New("a sweep planner needs a database, its policies, an owner and its networks' families")
+	if db == nil || refresh == nil || owner == "" || len(owner) > 255 || len(families) == 0 {
+		return nil, errors.New("a sweep planner needs a database, its policies' refresh, an owner and its networks' " +
+			"families")
 	}
-	p := &Planner{db: db, policies: policies, families: families, owner: owner, quiet: defaultQuietPeriod}
+	p := &Planner{db: db, refresh: refresh, families: families, owner: owner, quiet: defaultQuietPeriod}
 	for id, family := range families {
 		if id == uuid.Nil || family == nil {
 			return nil, errors.New("a sweep planner network needs its id and family")
@@ -103,7 +106,7 @@ func NewPlanner(
 // One pass of every network whose auto sweep is on and whose interval has passed; one network's failure never stops
 // the others.
 func (p *Planner) Tick(ctx context.Context) error {
-	if err := RefreshPolicies(ctx, p.policies); err != nil {
+	if err := p.refresh(ctx); err != nil {
 		return err
 	}
 	var failed []error
@@ -120,19 +123,18 @@ func (p *Planner) RunNow(ctx context.Context, networkID uuid.UUID) (Outcome, err
 	if _, ok := p.families[networkID]; !ok {
 		return Outcome{}, ErrUnplannedNetwork
 	}
-	if err := RefreshPolicies(ctx, p.policies); err != nil {
+	if err := p.refresh(ctx); err != nil {
 		return Outcome{}, err
 	}
 	return p.pass(ctx, networkID, true)
 }
 
 type plannedNetwork struct {
-	ID                   uuid.UUID
-	Namespace, Reference string
-	Treasury             string
-	NativeID             uuid.UUID
-	NativeDecimals       int
-	profile              ProtocolProfile
+	ID             uuid.UUID
+	Treasury       string
+	NativeID       uuid.UUID
+	NativeDecimals int
+	profile        ProtocolProfile
 }
 
 type plannedBlock struct {
@@ -142,15 +144,15 @@ type plannedBlock struct {
 
 type plannedAsset struct {
 	ID       uuid.UUID            `gorm:"column:id"`
-	Key      string               `gorm:"column:asset_key"`
 	Standard models.AssetStandard `gorm:"column:standard"`
 	Decimals int                  `gorm:"column:decimals"`
 	Token    string               `gorm:"column:token"`
 	// When a refusal of the treasury's own transfer was recorded, if one is.
 	RefusedAt *time.Time `gorm:"column:refused_at"`
-	policy    AssetPolicy
-	minimum   *big.Int
-	retain    *big.Int
+	// The policy row's amounts in display units, canonical once read; the write checks the row still holds them.
+	Minimum         string `gorm:"column:minimum_sweep_amount"`
+	Retain          string `gorm:"column:retain_amount"`
+	minimum, retain *big.Int
 }
 
 func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (Outcome, error) {
@@ -219,13 +221,12 @@ func (p *Planner) reapToppedUpSweeps(ctx context.Context, networkID uuid.UUID) e
 func (p *Planner) network(ctx context.Context, networkID uuid.UUID) (plannedNetwork, bool, error) {
 	var row struct {
 		Namespace      string    `gorm:"column:namespace"`
-		Reference      string    `gorm:"column:reference"`
 		Treasury       string    `gorm:"column:treasury"`
 		NativeID       uuid.UUID `gorm:"column:native_id"`
 		NativeDecimals *int      `gorm:"column:native_decimals"`
 	}
 	result := p.db.WithContext(ctx).Raw(`
-		SELECT runtime.namespace, runtime.reference, signer.main_address AS treasury,
+		SELECT runtime.namespace, signer.main_address AS treasury,
 		       native.id AS native_id, native.decimals AS native_decimals
 		  FROM chain_runtime_identities AS runtime
 		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = runtime.blockchain_id
@@ -241,8 +242,8 @@ func (p *Planner) network(ctx context.Context, networkID uuid.UUID) (plannedNetw
 			"network_id", networkID)
 		return plannedNetwork{}, false, nil
 	}
-	return plannedNetwork{ID: networkID, Namespace: row.Namespace, Reference: row.Reference, Treasury: row.Treasury,
-		NativeID: row.NativeID, NativeDecimals: *row.NativeDecimals, profile: profile}, true, nil
+	return plannedNetwork{ID: networkID, Treasury: row.Treasury, NativeID: row.NativeID,
+		NativeDecimals: *row.NativeDecimals, profile: profile}, true, nil
 }
 
 // The canonical block the policy confirms, under a healthy scanner: balances are read at it, never ahead of it.
@@ -305,13 +306,15 @@ func (p *Planner) due(ctx context.Context, networkID uuid.UUID, manual bool) (bo
 
 // The network's sweepable assets with a policy, tokens before native: a token's top-up lands at an address
 // whose native sweep would otherwise have emptied it first, and a planned token sweep holds that address's native.
+// A row that cannot be read costs its own asset the pass, never the others.
 func (p *Planner) assets(ctx context.Context, network plannedNetwork) ([]plannedAsset, error) {
 	var assets []plannedAsset
 	if err := p.db.WithContext(ctx).Raw(`
-		SELECT asset.id, asset.asset_key, asset.standard, asset.decimals,
+		SELECT asset.id, asset.standard, asset.decimals,
 		       COALESCE(asset.identity ->> 'contract_address', asset.identity ->> 'mint', '') AS token,
 		       (SELECT refusal.refused_at FROM treasury_transfer_refusals AS refusal
-		         WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused_at
+		         WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused_at,
+		       policy.minimum_sweep_amount::text AS minimum_sweep_amount, policy.retain_amount::text AS retain_amount
 		  FROM chain_assets AS asset
 		  JOIN chain_sweep_policies AS policy
 		    ON policy.chain_asset_id = asset.id AND policy.blockchain_id = asset.blockchain_id AND policy.enabled
@@ -322,30 +325,32 @@ func (p *Planner) assets(ctx context.Context, network plannedNetwork) ([]planned
 		network.ID, SweepableStandards()).Scan(&assets).Error; err != nil {
 		return nil, fmt.Errorf("read the network's sweepable assets: %w", err)
 	}
-	policies := p.policies.Current()
 	planned := assets[:0]
 	for _, asset := range assets {
-		decimals := asset.Decimals
-		policy, _, err := policies.Resolve(network.Namespace, network.Reference, asset.Key, asset.Standard, &decimals)
-		if errors.Is(err, ErrPolicyUnavailable) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		if asset.minimum, err = PolicyAmountAtomic(policy.MinimumSweepAmount, decimals); err != nil {
-			return nil, err
-		}
-		if asset.retain, err = PolicyAmountAtomic(policy.RetainAmount, decimals); err != nil {
-			return nil, err
-		}
 		if (asset.Standard == models.AssetStandardNative) != (asset.Token == "") {
 			continue
 		}
-		asset.policy = policy
+		if err := asset.readPolicy(network.profile.Namespace); err != nil {
+			applog.L().Warn("an asset's sweep policy cannot be read, so it is not swept; set its amounts again",
+				"network_id", network.ID, "asset_id", asset.ID, "error", err)
+			continue
+		}
 		planned = append(planned, asset)
 	}
 	return planned, nil
+}
+
+// numeric::text gives "1.0": the amounts are made canonical first.
+func (asset *plannedAsset) readPolicy(namespace string) (err error) {
+	if asset.Minimum, asset.Retain, err = ValidateEnteredPolicy(namespace, asset.Standard, &asset.Decimals,
+		asset.Minimum, asset.Retain); err != nil {
+		return err
+	}
+	if asset.minimum, err = PolicyAmountAtomic(asset.Minimum, asset.Decimals); err != nil {
+		return err
+	}
+	asset.retain, err = PolicyAmountAtomic(asset.Retain, asset.Decimals)
+	return err
 }
 
 // What one pass may still commit on a network: the native account's room for fees and top-ups, and how many more gas
@@ -655,8 +660,8 @@ func (p *Planner) write(
 			   FOR SHARE`, asset.ID, network.ID).Scan(&held).Error; err != nil {
 			return fmt.Errorf("hold the sweep policy: %w", err)
 		}
-		if len(held) != 1 || !samePolicyAmount(held[0].Minimum, asset.policy.MinimumSweepAmount) ||
-			!samePolicyAmount(held[0].Retain, asset.policy.RetainAmount) {
+		if len(held) != 1 || !samePolicyAmount(held[0].Minimum, asset.Minimum) ||
+			!samePolicyAmount(held[0].Retain, asset.Retain) {
 			return errPolicyMoved
 		}
 		if plan.Verdict == VerdictTransfer {

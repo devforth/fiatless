@@ -2,8 +2,6 @@ package sweeps
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"math/big"
@@ -23,21 +21,6 @@ var (
 )
 
 const XRPLMaxFeeDrops = int64(1_000_000)
-
-// Bump when the ceiling derivation changes; the offered fee is already in the digest.
-const xrplFeePolicyVersion = "xrpl-sweep-fee-v1"
-
-func XRPLFeePolicyDigest(feeDrops int64) string {
-	sum := sha256.Sum256([]byte(xrplFeePolicyDigestInput(feeDrops)))
-	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-func xrplFeePolicyDigestInput(feeDrops int64) string {
-	return fmt.Sprintf(
-		"%s:fee_drops=%d:paid_by=source:reserve_retained=true",
-		xrplFeePolicyVersion, feeDrops,
-	)
-}
 
 func XRPLMaximumFeeDrops(feeDrops int64) (int64, error) {
 	if feeDrops <= 0 {

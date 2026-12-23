@@ -83,7 +83,7 @@ func TestSetSweepPolicyGrantsTheCapabilityAndThePolicyTogether(t *testing.T) {
 		t.Fatalf("set the native policy: %v", err)
 	}
 
-	// Stored canonical: the loader hands the planner what is stored, and its policy set refuses "1.0".
+	// Stored canonical, as the validator answers it, not as it was typed.
 	written, err := SetSweepPolicy(ctx, db, SetSweepPolicyRequest{
 		ChainAssetID: assetID, MinimumSweepAmount: "1.0", RetainAmount: "0",
 		Operator: "treasury@example.com", Reason: "consolidate USDT above 1",

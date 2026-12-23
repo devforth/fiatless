@@ -3,8 +3,10 @@ package evmoutbound
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"sync"
@@ -379,5 +381,26 @@ func assertERC20TransferData(t *testing.T, data []byte, destination common.Addre
 	if !bytes.Equal(data[:4], selector) || !bytes.Equal(data[4+12:4+32], destination[:]) ||
 		new(big.Int).SetBytes(data[4+32:]).Cmp(amount) != 0 {
 		t.Fatalf("ERC-20 calldata = %x", data)
+	}
+}
+
+// The signed bytes are the payment: no log or JSON answer prints them, by value or by pointer.
+func TestASignedTransactionPrintsNoneOfItself(t *testing.T) {
+	t.Parallel()
+	const marker = "prebroadcast-wire-must-not-escape"
+	wire := []byte(marker)
+	transaction := SignedTransaction{wire: wire, txHash: marker, digest: sha256.Sum256(wire),
+		identity: ProtocolIdentity{From: marker}}
+	for name, value := range map[string]any{"value": transaction, "pointer": &transaction} {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		printed := fmt.Sprintf("%v %+v %#v %s", value, value, value, encoded)
+		for _, secret := range []string{marker, fmt.Sprintf("%v", wire), fmt.Sprintf("%#v", wire), hex.EncodeToString(wire)} {
+			if strings.Contains(printed, secret) {
+				t.Fatalf("%s printed %q in %q", name, secret, printed)
+			}
+		}
 	}
 }

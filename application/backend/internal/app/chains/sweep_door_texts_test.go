@@ -10,7 +10,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -36,8 +35,7 @@ func TestTheNoPolicyWarningNamesBothDoorsAndNoRestart(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	if _, err := tronSweepPolicyChain.livePolicies(context.Background(), db,
-		[]sweeps.PolicyNetwork{tronSweepPolicyChain.network(blockchainID, 0, tronSweepTestReference)}); err != nil {
+	if _, err := newSweptAssets(context.Background(), db, "Tron", blockchainID); err != nil {
 		t.Fatalf("an enabled lane with no policy: %v", err)
 	}
 	for _, want := range []string{"nothing is consolidated", "network page", "next tick"} {

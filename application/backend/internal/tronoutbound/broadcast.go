@@ -138,15 +138,7 @@ type DeadTransaction struct {
 // The expiration is in the signed bytes, so no later block can include the transaction. The clock is the
 // newest canonical block's, so a scanner that has not read past it yet answers ErrStillLive, and so does a witness
 // that does not confirm the send absent.
-func (s *Store) ResolveExpiredTransaction(
-	ctx context.Context,
-	lease Lease,
-	retryDelay time.Duration,
-	witness AbsenceWitness,
-) (DeadTransaction, error) {
-	return s.resolveDead(ctx, &lease, nil, retryDelay, witness)
-}
-
+//
 // Needs no lease: protect_withdrawal_lease_fence pins it in signing; replicas serialize on the row lock.
 func (s *Store) RecoverNext(
 	ctx context.Context,
@@ -158,7 +150,7 @@ func (s *Store) RecoverNext(
 	if owner == "" || len(networkIDs) == 0 {
 		return DeadTransaction{}, ErrInvalidStore
 	}
-	return s.resolveDead(ctx, nil, &recoveryScope{owner: owner, networkIDs: networkIDs}, retryDelay, witness)
+	return s.resolveDead(ctx, recoveryScope{owner: owner, networkIDs: networkIDs}, retryDelay, witness)
 }
 
 // owner is recorded as the releaser, not authorised against.
@@ -233,35 +225,17 @@ type deadCandidate struct {
 
 func (s *Store) resolveDead(
 	ctx context.Context,
-	lease *Lease,
-	scope *recoveryScope,
+	scope recoveryScope,
 	retryDelay time.Duration,
 	witness AbsenceWitness,
 ) (DeadTransaction, error) {
-	if s == nil || s.db == nil || ctx == nil || retryDelay < 0 || witness == nil ||
-		(lease == nil) == (scope == nil) {
+	if s == nil || s.db == nil || ctx == nil || retryDelay < 0 || witness == nil {
 		return DeadTransaction{}, ErrInvalidStore
 	}
 
-	var (
-		selector  string
-		arguments []any
-		actor     string
-	)
-	if scope != nil {
-		selector = `
-		   AND withdrawal.blockchain_id IN ?`
-		arguments = []any{scope.networkIDs}
-		actor = scope.owner
-	} else {
-		selector = `
-		   AND withdrawal.id = ?
-		   AND withdrawal.lease_owner = ?
-		   AND withdrawal.lease_fencing_token = ?`
-		arguments = []any{lease.WithdrawalID, lease.Owner, lease.FencingToken}
-		actor = lease.Owner
-	}
-	selector += s.ownKinds("withdrawal")
+	selector := `
+		   AND withdrawal.blockchain_id IN ?` + s.ownKinds("withdrawal")
+	arguments := []any{scope.networkIDs}
 
 	// Asked before the transaction that ends the payout, both endings alike: the witness is a network read.
 	var candidates []deadCandidate
@@ -285,7 +259,7 @@ func (s *Store) resolveDead(
 			held = errors.Join(held, err)
 			continue
 		}
-		dead, err := s.endDead(ctx, selector, append(arguments, candidate.WithdrawalID), candidate, actor, retryDelay)
+		dead, err := s.endDead(ctx, selector, append(arguments, candidate.WithdrawalID), candidate, scope.owner, retryDelay)
 		if errors.Is(err, ErrStillLive) {
 			continue
 		}

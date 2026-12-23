@@ -12,15 +12,3 @@ func (SignedTransaction) GoString() string {
 func (SignedTransaction) MarshalJSON() ([]byte, error) {
 	return []byte(`{"type":"SignedTransaction","redacted":true}`), nil
 }
-
-func (PersistedSignedTransactionEvidence) String() string {
-	return "PersistedSignedTransactionEvidence{redacted}"
-}
-
-func (PersistedSignedTransactionEvidence) GoString() string {
-	return "PersistedSignedTransactionEvidence{redacted}"
-}
-
-func (PersistedSignedTransactionEvidence) MarshalJSON() ([]byte, error) {
-	return []byte(`{"type":"PersistedSignedTransactionEvidence","redacted":true}`), nil
-}

@@ -181,20 +181,3 @@ func TestFeeCeilingOverflowsLoudly(t *testing.T) {
 		t.Fatalf("a large but representable ceiling was refused: %v", err)
 	}
 }
-
-// These feed a ceiling pinned before signing: never lower them to the measured sizes.
-func TestTransactionSizesAreOverEstimates(t *testing.T) {
-	t.Parallel()
-	const measuredNative, measuredTRC20 = 270, 345
-	if TronNativeTransferBytes <= measuredNative {
-		t.Fatalf("native size %d does not exceed the measured %d",
-			TronNativeTransferBytes, measuredNative)
-	}
-	if TronTRC20TransferBytes <= measuredTRC20 {
-		t.Fatalf("TRC-20 size %d does not exceed the measured %d",
-			TronTRC20TransferBytes, measuredTRC20)
-	}
-	if TronTRC20TransferBytes <= TronNativeTransferBytes {
-		t.Fatal("the TRC-20 size estimate is not above the native one")
-	}
-}

@@ -1,7 +1,10 @@
 package sweeps
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"math/big"
 	"strings"
 	"testing"
@@ -552,63 +555,120 @@ func TestAPolicyRowSwitchedOffPlansNothing(t *testing.T) {
 	}
 }
 
-// A node read that switches the asset's row off first: a person's off landing while the pass prices its wallet.
-type switchingOffNode struct {
+// A node read that changes the asset's row first: a person's change landing while the pass prices its wallet.
+type changingNode struct {
 	*plannerEVMNode
-	off func()
+	change func()
 }
 
-func (n switchingOffNode) BalanceAtCanonicalHash(ctx context.Context, address common.Address, block common.Hash) (
+func (n changingNode) BalanceAtCanonicalHash(ctx context.Context, address common.Address, block common.Hash) (
 	*big.Int, error,
 ) {
-	n.off()
+	n.change()
 	return n.plannerEVMNode.BalanceAtCanonicalHash(ctx, address, block)
 }
 
-// The pass read the row on, then a person switched it off while the wallet was priced. The write holds the
-// row FOR SHARE and finds it off, so nothing is queued.
-func TestARowSwitchedOffWhileItsWalletIsPricedQueuesNothing(t *testing.T) {
+// The pass read the row, then a person changed it while the wallet was priced. The write holds the row FOR SHARE and
+// finds it off or with other amounts, so nothing is queued at the old ones.
+func TestARowChangedWhileItsWalletIsPricedQueuesNothing(t *testing.T) {
 	t.Parallel()
-	f := newPlannerFixture(t, evmPlannerSeed())
-	node := newPlannerEVMNode(f.seed.treasury)
-	wallet, address := f.wallet(t, f.native)
-	f.credit(t, wallet, f.native, "25")
-	node.native[common.HexToAddress(address)] = ether(25)
-	family := f.evmFamily(node)
-	family.Node = switchingOffNode{plannerEVMNode: node, off: func() {
-		testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, f.native)
-	}}
-	outcome, err := f.planner(t, family).RunNow(context.Background(), f.network)
-	if err != nil || node.reads == 0 || len(rowsFrom(f.rows(t), wallet, "sweep")) != 0 ||
-		outcome.Reasons[ReasonWaiting] != 1 {
-		t.Fatalf("a row switched off mid-pass: %+v (%v) after %d reads, rows %+v", outcome, err, node.reads, f.rows(t))
+	for name, change := range map[string]string{
+		"switched off": "enabled = false", "its minimum raised": "minimum_sweep_amount = 26",
+		"its retain raised": "retain_amount = 1",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPlannerFixture(t, evmPlannerSeed())
+			node := newPlannerEVMNode(f.seed.treasury)
+			wallet, address := f.wallet(t, f.native)
+			f.credit(t, wallet, f.native, "25")
+			node.native[common.HexToAddress(address)] = ether(25)
+			family := f.evmFamily(node)
+			family.Node = changingNode{plannerEVMNode: node, change: func() {
+				testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET `+change+` WHERE chain_asset_id = ?`, f.native)
+			}}
+			outcome, err := f.planner(t, family).RunNow(context.Background(), f.network)
+			if err != nil || node.reads == 0 || len(rowsFrom(f.rows(t), wallet, "sweep")) != 0 ||
+				outcome.Reasons[ReasonWaiting] != 1 {
+				t.Fatalf("a row changed mid-pass: %+v (%v) after %d reads, rows %+v", outcome, err, node.reads, f.rows(t))
+			}
+		})
 	}
 }
 
-// The pass reads its policies, then its assets: an off landing between the two keeps the asset out of the pass, so no
-// node call is spent pricing its wallets.
-func TestAnOffAfterThePassReadItsPoliciesPricesNothing(t *testing.T) {
+// numeric keeps the scale an amount was written with: 1.0 plans what 1 does, and its write finds the row unchanged.
+func TestAPolicyAmountPlansAlikeHoweverItIsWritten(t *testing.T) {
 	t.Parallel()
+	for _, amounts := range [][2]string{{"9", "1"}, {"9.0", "1.0"}, {"9.000", "1.00"}} {
+		t.Run(amounts[0], func(t *testing.T) {
+			t.Parallel()
+			f := newPlannerFixture(t, evmPlannerSeed())
+			f.policy(t, f.native, amounts[0], amounts[1])
+			node := newPlannerEVMNode(f.seed.treasury)
+			wallet, address := f.wallet(t, f.native)
+			f.credit(t, wallet, f.native, "25")
+			node.native[common.HexToAddress(address)] = ether(25)
+			outcome, err := f.planner(t, f.evmFamily(node)).RunNow(context.Background(), f.network)
+			// 25 less the retain of 1 and 21,000 gas at the quote's ceiling.
+			swept := rowsFrom(f.rows(t), wallet, "sweep")
+			if err != nil || len(swept) != 1 || swept[0].Atomic != "23999999999999580000" {
+				t.Fatalf("a minimum of %s and a retain of %s: %+v (%v), rows %+v", amounts[0], amounts[1], outcome, err,
+					f.rows(t))
+			}
+		})
+	}
+}
+
+// A policy row the planner cannot read costs its own asset the pass, named in the log; the others are planned. Not
+// parallel: it reads the default logger.
+func TestAnUnreadablePolicySkipsItsOwnAsset(t *testing.T) {
+	for name, minimum := range map[string]string{"not a number": "NaN", "finer than the token": "0.0000001"} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+			f := newPlannerFixture(t, evmPlannerSeed())
+			f.policy(t, f.token, minimum, "0")
+			node := newPlannerEVMNode(f.seed.treasury)
+			token, tokenAddress := f.wallet(t, f.token)
+			f.credit(t, token, f.token, "9")
+			node.tokens[common.HexToAddress(tokenAddress)] = units(9_000_000)
+			native, nativeAddress := f.wallet(t, f.native)
+			f.credit(t, native, f.native, "25")
+			node.native[common.HexToAddress(nativeAddress)] = ether(25)
+			if err := f.planner(t, f.evmFamily(node)).Tick(context.Background()); err != nil {
+				t.Fatalf("one unreadable policy failed the tick: %v", err)
+			}
+			if rows := f.rows(t); len(rows) != 1 || len(rowsFrom(rows, native, "sweep")) != 1 {
+				t.Fatalf("beside an unreadable token policy: rows %+v, want the native's sweep alone", rows)
+			}
+			if named := strings.Count(logs.String(), "asset_id="+f.token.String()); named != 1 {
+				t.Fatalf("the skipped asset is named %d times in the log, want once:\n%s", named, logs.String())
+			}
+		})
+	}
+}
+
+// Policies that cannot be read again fail the tick and Sweep now before any network is planned.
+func TestAFailedPolicyRefreshFailsThePass(t *testing.T) {
+	t.Parallel()
+	ctx, failed := context.Background(), errors.New("the policies cannot be read")
 	f := newPlannerFixture(t, evmPlannerSeed())
 	node := newPlannerEVMNode(f.seed.treasury)
-	planner := f.planner(t, f.evmFamily(node))
 	wallet, address := f.wallet(t, f.native)
 	f.credit(t, wallet, f.native, "25")
 	node.native[common.HexToAddress(address)] = ether(25)
-	switched := false
-	// The policies' refresh ends with the switches' read.
-	if err := f.runtime.Callback().Row().After("gorm:row").Register("test:off-after-the-refresh", func(tx *gorm.DB) {
-		if !switched && strings.Contains(tx.Statement.SQL.String(), "FROM chain_sweep_switches WHERE blockchain_id IN") {
-			switched = true
-			testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, f.native)
-		}
-	}); err != nil {
+	planner, err := NewPlanner(f.runtime, func(context.Context) error { return failed }, "planner-test",
+		map[uuid.UUID]Family{f.network: f.evmFamily(node)})
+	if err != nil {
 		t.Fatal(err)
 	}
-	outcome, err := planner.RunNow(context.Background(), f.network)
-	if err != nil || !switched || node.reads != 0 || len(rowsFrom(f.rows(t), wallet, "sweep")) != 0 {
-		t.Fatalf("an off after the policies' read: %+v (%v), switched %t, %d reads, rows %+v", outcome, err, switched,
-			node.reads, f.rows(t))
+	if err := planner.Tick(ctx); !errors.Is(err, failed) {
+		t.Fatalf("a tick whose policies cannot be read: %v", err)
+	}
+	if _, err := planner.RunNow(ctx, f.network); !errors.Is(err, failed) || node.reads != 0 || len(f.rows(t)) != 0 {
+		t.Fatalf("Sweep now whose policies cannot be read: %v after %d reads, rows %+v", err, node.reads, f.rows(t))
 	}
 }
 

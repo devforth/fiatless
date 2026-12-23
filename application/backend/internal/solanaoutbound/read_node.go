@@ -14,7 +14,7 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
-// CAIP-30 truncation of the base58 genesis hash; must match the sweep profile's ReferencePattern.
+// CAIP-30 truncation of the base58 genesis hash.
 const readReferenceLength = 32
 
 // The sweep profile's stored address: base58 also decodes the '1'-padded system constants, which are shorter.

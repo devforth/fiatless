@@ -1,6 +1,7 @@
 package sweeps
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -9,7 +10,7 @@ import (
 
 func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T) {
 	t.Parallel()
-	six, nine, eighteen := 6, 9, 18
+	zero, six, nine, eighteen, pastTheSchema := 0, 6, 9, 18, 256
 
 	for _, test := range []struct {
 		name      string
@@ -52,6 +53,33 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 			name:      "a token standard on the wrong family",
 			namespace: "eip155", standard: models.AssetStandardTronTRC20, decimals: &six,
 			minimum: "1", retain: "0", wantErr: "not sweepable",
+		},
+		{
+			name:      "an ERC-20 on Tron",
+			namespace: "tron", standard: models.AssetStandardEVMERC20, decimals: &six,
+			minimum: "1", retain: "0", wantErr: "not sweepable",
+		},
+		{
+			// TRC-10 has its own message type and no encoder, so its plan would reach the signer unserializable.
+			name:      "a TRC-10 token",
+			namespace: "tron", standard: models.AssetStandardTronTRC10, decimals: &six,
+			minimum: "1", retain: "0", wantErr: "not sweepable",
+		},
+		{
+			name:      "an amount past 256 bits",
+			namespace: "eip155", standard: models.AssetStandardNative, decimals: &zero,
+			minimum: "115792089237316195423570985008687907853269984665640564039457584007913129639936",
+			retain:  "0", wantErr: "exceeds EVM uint256",
+		},
+		{
+			name:      "decimals past the schema's 255",
+			namespace: "eip155", standard: models.AssetStandardNative, decimals: &pastTheSchema,
+			minimum: "1", retain: "0", wantErr: "bounded decimals",
+		},
+		{
+			name:      "an asset with no decimals",
+			namespace: "eip155", standard: models.AssetStandardNative, decimals: nil,
+			minimum: "1", retain: "0", wantErr: "bounded decimals",
 		},
 		{
 			// xrpl_decimal amounts carry no decimals, so no sweep item can ever be made.
@@ -131,20 +159,22 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 					minimum, retain, test.wantMinimum, test.wantRetain)
 			}
 
-			// Built as the loader builds it and resolved as a claim does: what this accepts, the lane accepts.
-			policy := AssetPolicy{
-				Namespace: test.namespace, AssetKey: "native",
-				MinimumSweepAmount: minimum, RetainAmount: retain,
-				ObservationMaxAge:    DefaultObservationMaxAge,
-				ReferenceMaxBlockGap: TronReferenceMaxBlockGap,
-				ProviderQuoteMaxAge:  DefaultProviderQuoteMaxAge,
-			}
-			if err := policy.validateAsset(test.standard, test.decimals); err != nil {
-				t.Fatalf("accepted here but the claim would skip it: %v", err)
-			}
-			if _, err := canonicalPolicyAmount(minimum); err != nil {
-				t.Fatalf("accepted here but NewPolicySet would refuse %q: %v", minimum, err)
+			// Scaled as the planner scales them: what this accepts, a pass plans with.
+			for _, amount := range []string{minimum, retain} {
+				if _, err := PolicyAmountAtomic(amount, *test.decimals); err != nil {
+					t.Fatalf("accepted here but a pass would skip %q: %v", amount, err)
+				}
 			}
 		})
+	}
+}
+
+// A policy amount scales by an asset's 0 to 255 decimals only: 2^32+6 would wrap to 6.
+func TestPolicyAmountDecimalsOutsideTheirRangeAreRefused(t *testing.T) {
+	t.Parallel()
+	for decimals, want := range map[int]error{6: nil, -1: ErrPolicyUnavailable, 256: ErrPolicyUnavailable, 1<<32 + 6: ErrPolicyUnavailable} {
+		if _, err := PolicyAmountAtomic("1", decimals); !errors.Is(err, want) {
+			t.Errorf("%d decimals: %v, want %v", decimals, err, want)
+		}
 	}
 }

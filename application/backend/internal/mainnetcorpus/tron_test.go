@@ -253,11 +253,11 @@ func TestTronSweepNodeReads(t *testing.T) {
 		prices.EnergyIncreaseFactor <= 0 {
 		t.Fatalf("fee prices %+v", prices)
 	}
-	reference, err := node.ReferenceBlockAtHead(ctx)
+	head, err := client.CanonicalNowBlock(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	head, err := client.CanonicalNowBlock(ctx)
+	reference, err := tronoutbound.ReferenceBlockOf(head)
 	if err != nil {
 		t.Fatal(err)
 	}

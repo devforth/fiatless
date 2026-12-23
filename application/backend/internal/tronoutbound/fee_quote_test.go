@@ -16,12 +16,13 @@ import (
 // simulation from the treasury uses, as simulateTokenTransfer runs it. No answer is no figure, never zero.
 func TestATronPayoutFeeIsItsBandwidthAndItsSimulatedEnergy(t *testing.T) {
 	t.Parallel()
+	const destination = "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
 	network := uuid.New()
 	quote := func(node *treasuryNode, standard models.AssetStandard, identity string) (*big.Int, error) {
 		worker := &Worker{node: node, signer: stubSigner{}, config: WorkerConfig{NetworkIDs: []uuid.UUID{network}}}
 		return worker.EstimatePayoutFee(t.Context(), outbound.FeeQuestion{
 			NetworkID: network, Standard: standard, Identity: json.RawMessage(identity),
-			Destination: persistedWireTestDestination, Amount: big.NewInt(7_500_000),
+			Destination: destination, Amount: big.NewInt(7_500_000),
 		})
 	}
 	// stubPrices: 1,000 sun a byte, 100 sun an energy unit.
@@ -34,7 +35,7 @@ func TestATronPayoutFeeIsItsBandwidthAndItsSimulatedEnergy(t *testing.T) {
 	if err != nil || fee.Cmp(big.NewInt(13_045*100+TRC20TransferBandwidthBytes*1_000)) != 0 {
 		t.Fatalf("a TRC-20 payout's fee = %v, %v; want 13045 energy and 400 bytes", fee, err)
 	}
-	if node.simulations != 1 || len(node.recipients) != 1 || node.recipients[0] != persistedWireTestDestination {
+	if node.simulations != 1 || len(node.recipients) != 1 || node.recipients[0] != destination {
 		t.Fatalf("the node simulated %d transfers to %v, want one to the destination", node.simulations, node.recipients)
 	}
 	for name, failing := range map[string]*treasuryNode{

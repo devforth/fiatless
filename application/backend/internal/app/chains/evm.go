@@ -420,11 +420,11 @@ func (c *evmChain) buildSweepLane(
 	if len(managers) == 0 {
 		return nil, nil, nil, nil
 	}
-	policyNetworks := make([]sweeps.PolicyNetwork, 0, len(managers))
-	for chainID, manager := range managers {
-		policyNetworks = append(policyNetworks, evmSweepPolicyChain.network(manager.GetBlockchainID(), chainID, ""))
+	ids := make([]uuid.UUID, 0, len(managers))
+	for _, manager := range managers {
+		ids = append(ids, manager.GetBlockchainID())
 	}
-	policies, err := evmSweepPolicyChain.livePolicies(ctx, c.deps.DB, policyNetworks)
+	swept, err := newSweptAssets(ctx, c.deps.DB, "EVM", ids...)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -471,7 +471,7 @@ func (c *evmChain) buildSweepLane(
 		if c.sweepAssetKeys == nil {
 			c.sweepAssetKeys = make(map[uuid.UUID]func() []string, 4)
 		}
-		c.sweepAssetKeys[blockchainID] = func() []string { return policies.AssetKeys(blockchainID) }
+		c.sweepAssetKeys[blockchainID] = func() []string { return swept.of(blockchainID) }
 	}
 
 	// No lane rather than one that sweeps nothing and reports success; deposits and payouts run, each skip is named.
@@ -491,7 +491,7 @@ func (c *evmChain) buildSweepLane(
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	planner, err := sweeps.NewPlanner(c.deps.DB, policies, owner+"-planner", families)
+	planner, err := sweeps.NewPlanner(c.deps.DB, swept.refresh, owner+"-planner", families)
 	if err != nil {
 		return nil, nil, nil, err
 	}

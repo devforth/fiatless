@@ -283,7 +283,7 @@ func TestSweepNowRunsThePlannerPastItsSwitch(t *testing.T) {
 	testutil.MustExec(t, n.db, `
 		INSERT INTO chain_sweep_switches (blockchain_id, enabled, changed_by, change_reason)
 		VALUES (?, false, 'operator:test', 'fee spike')`, n.id)
-	planner, err := sweeprules.NewPlanner(n.db, sweeprules.PolicySet{}, "sweep-route-test",
+	planner, err := sweeprules.NewPlanner(n.db, func(context.Context) error { return nil }, "sweep-route-test",
 		map[uuid.UUID]sweeprules.Family{n.id: noFamily{}})
 	if err != nil {
 		t.Fatal(err)

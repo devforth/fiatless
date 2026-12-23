@@ -54,8 +54,6 @@ type Selection struct {
 	ChangeSat int64
 }
 
-func (s Selection) HasChange() bool { return s.ChangeSat > 0 }
-
 // Largest first; Core's branch-and-bound would avoid change more often if fee cost or privacy come to matter.
 func Select(request SelectionRequest) (Selection, error) {
 	if err := validateSelectionRequest(request); err != nil {
