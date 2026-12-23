@@ -53,7 +53,7 @@ func TestAHugeExponentInANodesValueIsRefusedAtOnce(t *testing.T) {
 				`"tx":[{"txid":"%064x","vin":[{"coinbase":"03a01f0c"}],"vout":[{"value":%s,"n":0,`+
 				`"scriptPubKey":{"address":"bc1qminer"}}]}]},"error":null,"id":1}`, hash, 0xb10b, 0xc0, value)
 		})
-		source, err := NewRPCSource(node, RPCSourceConfig{TestBlocksWithoutProof: true})
+		source, err := NewRPCSource(node, RPCSourceConfig{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -74,13 +74,13 @@ func TestAHugeExponentInANodesValueIsRefusedAtOnce(t *testing.T) {
 	}
 }
 
-// A proven block's outputs come from its bytes, but a prevout's value is still the node's word: bounded the same way.
-func TestAProvenBlocksPrevoutValueIsBoundedToo(t *testing.T) {
-	parent, block := provenChain(t)
-	node := newProvenNode(parent, block)
-	node.blocks[block.hash()] = strings.Replace(block.blockAnswer(), `"value":0.00100000`, `"value":1e-99999999`, 1)
+// The value of a coin an input spends is bounded the same way.
+func TestAPrevoutsValueIsBoundedToo(t *testing.T) {
+	rpc := testRPC()
+	hash := rpc.hashes[800_000]
+	rpc.blocks[hash] = strings.Replace(rpc.blocks[hash], `"value": 8.14115487`, `"value": 1e-99999999`, 1)
 	started := time.Now()
-	_, err := readBlock(provenSource(t, node, easyNetwork()), provenHeight)
+	_, err := newTestSource(t, rpc).Block(context.Background(), 800_000, func(Observation) error { return nil })
 	if err == nil || !strings.Contains(err.Error(), "not a plain decimal") || time.Since(started) > 2*time.Second {
 		t.Fatalf("a prevout of 1e-99999999 = %.300v after %s, want a refusal at once", err, time.Since(started))
 	}

@@ -39,7 +39,7 @@ func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.
 	db := lane.db
 
 	bundle, err := bitcoinruntime.New(db, lane.node, bitcoinruntime.Network{
-		BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference,
 	}, bitcoinLaneConfig("bitcoin-runtime-reorg"))
 	if err != nil {
 		t.Fatalf("compose the Bitcoin runtime: %v", err)
@@ -84,7 +84,7 @@ func TestARaisedDepthTakesASettledBitcoinPayoutBackIntoItsCase(t *testing.T) {
 		config := bitcoinLaneConfig("bitcoin-runtime-reorg")
 		config.MaxReorgDepth = depth
 		bundle, err := bitcoinruntime.New(db, lane.node, bitcoinruntime.Network{
-			BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+			BlockchainID: lane.blockchainID, Reference: bitcoinruntime.SignetReference,
 		}, config)
 		if err != nil {
 			t.Fatalf("compose at depth %d: %v", depth, err)

@@ -8,15 +8,10 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
-
-	"github.com/btcsuite/btcd/chaincfg/v2"
-	btchash "github.com/btcsuite/btcd/chainhash/v2"
-	"github.com/btcsuite/btcd/wire/v2"
 )
 
 // Raw JSON throughout: amounts must never pass through float64.
@@ -48,41 +43,29 @@ const maxBlockTransactions = 100_000
 // A block's 4M weight units hold at most ~111,000 of the smallest outputs, 36 units each, and fewer inputs.
 const maxTransactionElements = 200_000
 
+// A block's transactions together are at most 4,000,000 weight units: 4 MB of bytes, 8 MB of hex.
+const maxTransactionHex = 8_000_000
+
 var errTooManyElements = fmt.Errorf("a transaction of more than %d inputs and outputs", maxTransactionElements)
 
 type RPCSource struct {
 	rpc   RPC
 	clock func() time.Time
-	// The network whose work every block read is held to; nil only for tests that invent blocks.
-	params *chaincfg.Params
-
-	mu   sync.Mutex
-	bits map[btchash.Hash]uint32
 }
 
 type RPCSourceConfig struct {
-	Clock  func() time.Time
-	Params *chaincfg.Params
-	// Only tests that invent blocks set it: their blocks are read as the node writes them, unproven.
-	TestBlocksWithoutProof bool
+	Clock func() time.Time
 }
 
 func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	if rpc == nil {
 		return nil, errors.New("Bitcoin RPC is required")
 	}
-	if config.Params == nil && !config.TestBlocksWithoutProof {
-		return nil, errors.New("Bitcoin source requires the network's parameters, to hold each block to its work")
-	}
 	clock := config.Clock
 	if clock == nil {
 		clock = time.Now
 	}
-	source := &RPCSource{rpc: rpc, clock: clock, bits: make(map[btchash.Hash]uint32)}
-	if !config.TestBlocksWithoutProof {
-		source.params = config.Params
-	}
-	return source, nil
+	return &RPCSource{rpc: rpc, clock: clock}, nil
 }
 
 var _ scan.Source[Observation] = (*RPCSource)(nil)
@@ -119,33 +102,7 @@ func (s *RPCSource) Header(ctx context.Context, position uint64) (scan.BlockHead
 	if err := json.Unmarshal(raw, &header); err != nil {
 		return scan.BlockHeader{}, fmt.Errorf("decode Bitcoin block %d header: %w", position, err)
 	}
-	read, err := headerOf(position, header)
-	if err != nil || s.params == nil {
-		return read, err
-	}
-	// The anchor a scanner provisions on, and each header a reorg walk compares, proves itself first.
-	if err := s.provenAt(position, nodeHash, header, nil); err != nil {
-		return scan.BlockHeader{}, err
-	}
-	return read, nil
-}
-
-// The header hashes to the hash the node named at position, under work its network allows and mainnet's floor there.
-func (s *RPCSource) provenAt(position uint64, nodeHash string, raw rpcHeader, into *wire.BlockHeader) error {
-	proven, err := provenHeader(s.params, raw)
-	if err == nil && !strings.EqualFold(bare(raw.Hash), bare(nodeHash)) {
-		err = errors.New("the node answered for another block than the one it named at that height")
-	}
-	if err == nil {
-		err = meetsFloor(s.params, position, proven)
-	}
-	if err != nil {
-		return unproven(position, err)
-	}
-	if into != nil {
-		*into = proven
-	}
-	return nil
+	return headerOf(position, nodeHash, header)
 }
 
 // All or nothing: an unresolved input is a debit the ledger would never see. Each input and output is
@@ -160,8 +117,6 @@ func (s *RPCSource) Block(
 		return scan.BlockHeader{}, err
 	}
 	var header *scan.BlockHeader
-	var proven wire.BlockHeader
-	var txids []btchash.Hash
 	err = s.rpc.StreamBlock(ctx, nodeHash, func(stream *httpclient.JSONStream) error {
 		var raw rpcHeader
 		count, hexRead := uint64(0), 0
@@ -175,24 +130,10 @@ func (s *RPCSource) Block(
 				return stream.Decode(&raw.Time)
 			case "previousblockhash":
 				return stream.Decode(&raw.PreviousBlockHash)
-			case "version":
-				return stream.Decode(&raw.Version)
-			case "merkleroot":
-				return stream.Decode(&raw.MerkleRoot)
-			case "bits":
-				return stream.Decode(&raw.Bits)
-			case "nonce":
-				return stream.Decode(&raw.Nonce)
 			case "tx":
-				read, err := headerOf(position, raw)
+				read, err := headerOf(position, nodeHash, raw)
 				if err != nil {
 					return err
-				}
-				// Before any transaction is read: an invented block costs no more than its header.
-				if s.params != nil {
-					if err := s.provenAt(position, nodeHash, raw, &proven); err != nil {
-						return err
-					}
 				}
 				header = &read
 				return stream.Array(func() error {
@@ -200,27 +141,18 @@ func (s *RPCSource) Block(
 						return tooLarge(position, fmt.Errorf("more than %d transactions", maxBlockTransactions))
 					}
 					count++
-					transaction, err := readTransaction(stream, false, s.params == nil)
+					transaction, err := readTransaction(stream, false)
 					if err != nil {
 						return err
 					}
-					// Before the merkle root can refuse them: a block's 4 MB of bytes is 8 MB of hex in all.
-					if hexRead += len(transaction.Hex); hexRead > maxTransactionHex {
+					// At least what its inputs, 41 bytes each, and outputs, 9, take: a node may send none of the hex.
+					hexRead += max(len(transaction.Hex), 2*(41*len(transaction.Vin)+9*len(transaction.Vout)))
+					if hexRead > maxTransactionHex {
 						return tooLarge(position, fmt.Errorf("more than %d hex characters of transactions", maxTransactionHex))
 					}
 					observation, err := observationOf(read, count-1, transaction)
 					if err != nil {
 						return err
-					}
-					if s.params != nil {
-						txid, outputs, err := provenTransaction(s.params, transaction)
-						if errors.Is(err, errTooManyElements) {
-							return err
-						}
-						if err != nil {
-							return unproven(position, fmt.Errorf("transaction %d: %w", count-1, err))
-						}
-						observation.Outputs, txids = outputs, append(txids, txid)
 					}
 					return visit(observation)
 				})
@@ -238,39 +170,7 @@ func (s *RPCSource) Block(
 	if err != nil {
 		return scan.BlockHeader{}, fmt.Errorf("read Bitcoin block %d: %w", position, err)
 	}
-	if s.params != nil {
-		if err := s.proveBlock(ctx, position, proven, txids); err != nil {
-			return scan.BlockHeader{}, err
-		}
-	}
 	return *header, nil
-}
-
-// After its transactions: their ids must be the header's merkle root, and its work its parent's, retargeted.
-func (s *RPCSource) proveBlock(ctx context.Context, position uint64, header wire.BlockHeader, txids []btchash.Hash) error {
-	root, mutated := merkleRoot(txids)
-	if mutated {
-		return unproven(position, errors.New("it lists a transaction twice where the merkle tree pairs them"))
-	}
-	if root != header.MerkleRoot {
-		return unproven(position, fmt.Errorf("its transactions hash to the merkle root %s, not to its header's", root))
-	}
-	// A testnet may mine any block at its limit, so there its parent's work bounds nothing.
-	if s.params.ReduceMinDifficulty {
-		return nil
-	}
-	parentBits, err := s.parentBits(ctx, header.PrevBlock)
-	if errors.Is(err, errUnprovenParent) {
-		return unproven(position, err)
-	}
-	if err != nil {
-		return fmt.Errorf("read Bitcoin block %d: %w", position, err)
-	}
-	if err := followsParent(s.params, position, header.Bits, parentBits); err != nil {
-		return unproven(position, err)
-	}
-	s.remember(header.BlockHash(), header.Bits)
-	return nil
 }
 
 func tooLarge(position uint64, err error) error {
@@ -282,8 +182,7 @@ func tooLarge(position uint64, err error) error {
 
 // One transaction, an input and an output at a time: prevouts can render a transaction in gigabytes.
 // Without keepScripts the scripts go as they are read, as the scanner keeps addresses and values only.
-// Without outputs they are skipped: a proven block's come from the transaction's own bytes.
-func readTransaction(stream *httpclient.JSONStream, keepScripts, outputs bool) (rpcTransaction, error) {
+func readTransaction(stream *httpclient.JSONStream, keepScripts bool) (rpcTransaction, error) {
 	if err := stream.Open('{'); err != nil {
 		return rpcTransaction{}, err
 	}
@@ -294,12 +193,7 @@ func readTransaction(stream *httpclient.JSONStream, keepScripts, outputs bool) (
 			return stream.Decode(&transaction.TxID)
 		case "hex":
 			return stream.Decode(&transaction.Hex)
-		case "vout":
-			if !outputs {
-				return stream.Skip()
-			}
-			fallthrough
-		case "vin":
+		case "vin", "vout":
 			return stream.Array(func() error {
 				if len(transaction.Vin)+len(transaction.Vout) == maxTransactionElements {
 					return errTooManyElements
@@ -352,10 +246,6 @@ type rpcHeader struct {
 	Height            *uint64 `json:"height"`
 	Time              *int64  `json:"time"`
 	PreviousBlockHash string  `json:"previousblockhash"`
-	Version           *int32  `json:"version"`
-	MerkleRoot        string  `json:"merkleroot"`
-	Bits              string  `json:"bits"`
-	Nonce             *uint32 `json:"nonce"`
 }
 
 type rpcTransaction struct {
@@ -389,10 +279,15 @@ type rpcScriptPubKey struct {
 	Hex     string `json:"hex"`
 }
 
-func headerOf(position uint64, header rpcHeader) (scan.BlockHeader, error) {
+func headerOf(position uint64, nodeHash string, header rpcHeader) (scan.BlockHeader, error) {
 	hash, err := normalizeHash("block hash", header.Hash)
 	if err != nil {
 		return scan.BlockHeader{}, err
+	}
+	// Asked for by nodeHash: another block's answer is refused, whatever height it names.
+	if asked, err := normalizeHash("asked block hash", nodeHash); err != nil || hash != asked {
+		return scan.BlockHeader{}, fmt.Errorf(
+			"Bitcoin node answered block %s, not the block it named at position %d", hash, position)
 	}
 	// Genesis carries no previousblockhash, so block 0 is refused outright.
 	parentHash, err := normalizeHash("block parent hash", header.PreviousBlockHash)

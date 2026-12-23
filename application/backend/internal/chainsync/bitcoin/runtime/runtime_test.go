@@ -14,7 +14,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/bitcointest"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -210,34 +209,6 @@ func tasksByName(t *testing.T, bundle *bitcoinruntime.Bundle, blockchainID uuid.
 	return byName
 }
 
-// The runtime holds each block to its network's work, signet's anchor too: an invented one is refused by name and
-// nothing is kept.
-func TestTheComposedRuntimeReadsNoInventedBlock(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	blockchainID := seedNetwork(t, db)
-	node := newFakeNode()
-	bundle, err := bitcoinruntime.New(db, node, bitcoinruntime.Network{
-		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
-	}, testConfig("bitcoin-runtime-test"))
-	if err != nil {
-		t.Fatalf("compose Bitcoin runtime: %v", err)
-	}
-	err = bundle.Provision(context.Background())
-	var failure *scan.ReadFailure
-	if !errors.As(err, &failure) || failure.Reason != chainbitcoin.NodeBlockUnproven {
-		t.Fatalf("provision on an invented anchor = %v, want %s", err, chainbitcoin.NodeBlockUnproven)
-	}
-	var stored int64
-	if err := db.Raw(`SELECT (SELECT count(*) FROM chain_transactions WHERE blockchain_id = ?) +
-		(SELECT count(*) FROM chain_blocks WHERE blockchain_id = ?)`, blockchainID, blockchainID).
-		Row().Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored != 0 {
-		t.Fatalf("%d blocks and transactions kept from an invented anchor, want none", stored)
-	}
-}
-
 func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -245,7 +216,7 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 	// No finalized tag: the scanner anchors behind the reorg window, so the node serves that far back.
 	node := newFakeNode()
 	bundle, err := bitcoinruntime.New(db, node, bitcoinruntime.Network{
-		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
 	}, testConfig("bitcoin-runtime-test"))
 	if err != nil {
 		t.Fatalf("compose Bitcoin runtime: %v", err)
@@ -374,7 +345,7 @@ func TestARestartFollowingReorgsAsDeepAsTheStoredCountIsRefused(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 	network := bitcoinruntime.Network{
-		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
 	}
 	node := newFakeNode()
 	first, err := bitcoinruntime.New(db, node, network, testConfig("bitcoin-depth-test"))
@@ -417,7 +388,7 @@ func TestTheDepthIsHeldBelowTheVersionThePolicyHeadNames(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
 	network := bitcoinruntime.Network{
-		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
 	}
 	node := newFakeNode()
 	first, err := bitcoinruntime.New(db, node, network, testConfig("bitcoin-depth-test"))
@@ -456,7 +427,7 @@ func TestProvisionRefusesANodeThatCannotServePrevouts(t *testing.T) {
 			node.info = test.info
 
 			bundle, err := bitcoinruntime.New(db, node, bitcoinruntime.Network{
-				BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+				BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
 			}, testConfig("bitcoin-runtime-test"))
 			if err != nil {
 				t.Fatalf("compose Bitcoin runtime: %v", err)
@@ -490,7 +461,7 @@ func TestProvisionRefusesANodeOnAnotherNetwork(t *testing.T) {
 	node.genesis = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
 
 	bundle, err := bitcoinruntime.New(db, node, bitcoinruntime.Network{
-		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
 	}, testConfig("bitcoin-runtime-test"))
 	if err != nil {
 		t.Fatalf("compose Bitcoin runtime: %v", err)
@@ -529,7 +500,7 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	blockchainID := seedNetwork(t, db)
 	node := newFakeNode()
 	network := bitcoinruntime.Network{
-		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
 	}
 
 	for _, test := range []struct {

@@ -37,7 +37,7 @@ func TestReadinessNamesWhatANodeCannotServe(t *testing.T) {
 		"evm_node_response_too_large",
 		"evm_node_state_unavailable", "evm_node_no_trace_method", "evm_node_trace_refused", "evm_node_slower_than_run",
 		"evm_node_history_unavailable", "evm_node_trace_failed", "bitcoin_node_response_too_large",
-		"bitcoin_node_block_unproven", "solana_node_history_unavailable",
+		"solana_node_history_unavailable",
 		"solana_node_response_too_large", "solana_node_answer_malformed", "solana_node_slower_than_lease",
 		"solana_node_height_discontinuous", "tron_node_response_too_large", "tron_node_logs_too_many",
 		"tron_node_logs_unmatched", "tron_node_slower_than_lease", "xrpl_node_response_too_large",

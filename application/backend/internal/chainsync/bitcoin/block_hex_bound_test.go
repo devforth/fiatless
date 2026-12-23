@@ -1,20 +1,16 @@
 package bitcoin
 
 import (
-	"bytes"
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
-	"github.com/btcsuite/btcd/wire/v2"
 	"github.com/google/uuid"
 )
 
@@ -42,7 +38,7 @@ func (g *generatedAnswer) Read(p []byte) (int, error) {
 }
 
 type streamingNode struct {
-	*provenNode
+	*fakeBitcoinRPC
 	answer io.Reader
 }
 
@@ -54,64 +50,61 @@ func (n streamingNode) StreamBlock(_ context.Context, _ string, read func(*httpc
 	return read(stream)
 }
 
-// Under a genuine header a node streamed 88 MiB of invented transactions, each a valid
-// transaction of 50,000 outputs, and the read kept them all until the merkle root refused the block at its end.
-// No block holds more than 8,000,000 hex characters of transactions, so the read stops there, by name.
-func TestAGenuineHeaderCarriesNoMoreThanABlocksBytesOfTransactions(t *testing.T) {
-	const transactions, outputs = 30, 50_000
-	parent, block := provenChain(t)
-	script := payTo(t, signetBech32, 1).PkScript
-	render := func(index int) string {
-		tx := wire.NewMsgTx(2)
-		if index == 0 {
-			tx.AddTxIn(&wire.TxIn{PreviousOutPoint: wire.OutPoint{Index: math.MaxUint32},
-				SignatureScript: []byte{0x03, 1, 2, 3}, Sequence: math.MaxUint32})
-		} else {
-			spent := outpoint(byte(index), uint32(index))
-			tx.AddTxIn(wire.NewTxIn(&spent, nil, [][]byte{bytes.Repeat([]byte{0x5a}, 64)}))
-		}
-		for output := range outputs {
-			tx.AddTxOut(wire.NewTxOut(int64(1000+output), script))
-		}
-		vin, separator := fmt.Sprintf(`{"coinbase":"03010203","sequence":%d}`, uint32(math.MaxUint32)), ","
-		if index > 0 {
-			in := tx.TxIn[0].PreviousOutPoint
-			vin = fmt.Sprintf(`{"txid":%q,"vout":%d,"prevout":{"value":20.00000000,"scriptPubKey":{"address":%q}}}`,
-				in.Hash, in.Index, signetTaproot)
-		} else {
-			separator = ""
-		}
-		return fmt.Sprintf(`%s{"txid":%q,"vin":[%s],"vout":[],"hex":%q}`, separator, tx.TxHash(), vin,
-			hex.EncodeToString(serialized(tx)))
-	}
-	answer := &generatedAnswer{last: transactions + 1, parts: func(index int) string {
-		switch {
-		case index == 0:
-			return "{" + headerFields(block.height, block.header) + `,"tx":[`
-		case index <= transactions:
-			return render(index - 1)
-		}
-		return "]}"
-	}}
-	decoder, err := NewDecoder(Asset{ChainAssetID: uuid.New()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := provenSource(t, streamingNode{provenNode: newProvenNode(parent, block), answer: answer}, easyNetwork())
-	var kept []scan.DecodedTransaction
-	_, err = source.Block(context.Background(), provenHeight, func(observation Observation) error {
-		decoded, err := decoder.Decode(observation)
-		kept = append(kept, decoded)
-		return err
-	})
-	var named *scan.ReadFailure
-	if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge ||
-		!strings.Contains(err.Error(), fmt.Sprintf("more than %d hex characters of transactions", maxTransactionHex)) {
-		t.Fatalf("invented transactions under a genuine header = %v, want the named refusal at the block's bound", err)
-	}
-	// Each is 3.1 million hex characters: the third passes the bound, before it is kept.
-	if len(kept) != 2 || answer.sent > 16<<20 {
-		t.Fatalf("kept %d invented transactions and read %d MiB of the node's 88, want 2 and at most 16",
-			len(kept), answer.sent>>20)
+// No block holds more than 8,000,000 hex characters of transactions, in the hex the node sends or in the inputs and
+// outputs it lists without it: a node streaming more is named and no longer read, before the read keeps it all.
+func TestABlockHoldsNoMoreThanItsBytesOfTransactions(t *testing.T) {
+	const transactions = 30
+	for name, test := range map[string]struct {
+		outputs, hex, kept int
+		sent               int64
+	}{
+		"hex of 3.1 million characters each": {outputs: 1, hex: 3_100_000, kept: 2, sent: 16 << 20},
+		"50,000 outputs each and no hex":     {outputs: 50_000, kept: 8, sent: 40 << 20},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := &generatedAnswer{last: transactions + 1, parts: func(index int) string {
+				switch index {
+				case 0:
+					return fmt.Sprintf(`{"hash":%q,"height":800000,"time":%d,"previousblockhash":%q,"tx":[`,
+						bareHash(0xa1), blockTimeUnix, bareHash(0xa0))
+				case transactions + 1:
+					return "]}"
+				}
+				vin, separator := `{"coinbase":"03010203"}`, ""
+				if index > 1 {
+					vin = fmt.Sprintf(`{"txid":"%064x","vout":0,"prevout":{"value":20,"scriptPubKey":{}}}`, index)
+					separator = ","
+				}
+				outputs := make([]string, test.outputs)
+				for n := range outputs {
+					outputs[n] = fmt.Sprintf(`{"value":0.00001,"n":%d,"scriptPubKey":{}}`, n)
+				}
+				return fmt.Sprintf(`%s{"txid":"%064x","vin":[%s],"vout":[%s],"hex":%q}`, separator, 0xc00+index, vin,
+					strings.Join(outputs, ","), strings.Repeat("0", test.hex))
+			}}
+			decoder, err := NewDecoder(Asset{ChainAssetID: uuid.New()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source, err := NewRPCSource(streamingNode{fakeBitcoinRPC: testRPC(), answer: answer}, RPCSourceConfig{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var kept []scan.DecodedTransaction
+			_, err = source.Block(context.Background(), 800_000, func(observation Observation) error {
+				decoded, err := decoder.Decode(observation)
+				kept = append(kept, decoded)
+				return err
+			})
+			var named *scan.ReadFailure
+			if !errors.As(err, &named) || named.Reason != NodeResponseTooLarge ||
+				!strings.Contains(err.Error(), fmt.Sprintf("more than %d hex characters of transactions", maxTransactionHex)) {
+				t.Fatalf("a block past its bytes = %v, want the named refusal at the block's bound", err)
+			}
+			if len(kept) != test.kept || answer.sent > test.sent {
+				t.Fatalf("kept %d transactions and read %d MiB, want %d and at most %d", len(kept), answer.sent>>20,
+					test.kept, test.sent>>20)
+			}
+		})
 	}
 }

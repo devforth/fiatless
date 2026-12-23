@@ -6,13 +6,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"math"
-	"math/big"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/bitcoin/txsize"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
@@ -23,7 +19,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
 
 	"github.com/btcsuite/btcd/chaincfg/v2"
-	"github.com/btcsuite/btcd/chainhash/v2"
+	"github.com/btcsuite/btcd/txscript/v2"
 	"github.com/btcsuite/btcd/wire/v2"
 )
 
@@ -43,7 +39,7 @@ func admittedOnSignet(t *testing.T, address string) withdrawaldestination.Result
 }
 
 // A payout to a P2WSH address end to end: admitted, signed to the script it names with its own 43-vbyte output in the
-// fee, read back by the scanner from the block's bytes as that address, and settled on it.
+// fee, read back by the scanner from the block as that address, and settled on it.
 func TestAPayoutToAP2WSHAddressSignsAtItsOwnSizeAndSettlesOnTheOutputTheChainShows(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -146,44 +142,26 @@ func (n oneBlockNode) StreamBlock(_ context.Context, _ string, read func(*httpcl
 	return bitcointest.Stream(json.RawMessage(n.answer), nil, read)
 }
 
-// A block of a coinbase and the payout, mined under signet's addresses at regtest's work, read back through the
-// scanner's own source and decoder: its outputs come from the bytes, as the chain shows them.
+// A block of a coinbase and the payout as Core renders them, each output's address read from its signed script, read
+// back through the scanner's own source and decoder.
 func (f *outboundFixture) scannerReads(t *testing.T, payout *wire.MsgTx, spentSat int64) scan.DecodedTransaction {
 	t.Helper()
-	params := chaincfg.SigNetParams
-	params.PowLimit, params.PowLimitBits = chaincfg.RegressionNetParams.PowLimit, chaincfg.RegressionNetParams.PowLimitBits
-	// No parent to read: a testnet may mine any block at its limit.
-	params.ReduceMinDifficulty = true
-	coinbase := wire.NewMsgTx(2)
-	coinbase.AddTxIn(&wire.TxIn{PreviousOutPoint: wire.OutPoint{Index: math.MaxUint32}, SignatureScript: []byte{0x01, 0x07},
-		Sequence: math.MaxUint32})
-	coinbase.AddTxOut(wire.NewTxOut(312_500_000, f.script))
-	ids := []chainhash.Hash{coinbase.TxHash(), payout.TxHash()}
-	header := wire.BlockHeader{Version: 0x20000000, PrevBlock: chainhash.Hash{0x07}, Bits: 0x207fffff,
-		MerkleRoot: chainhash.DoubleHashH(append(ids[0][:], ids[1][:]...)), Timestamp: time.Unix(1_700_000_000, 0)}
-	for target := new(big.Int).Lsh(big.NewInt(0x7fffff), 8*(0x20-3)); ; header.Nonce++ {
-		hash := header.BlockHash()
-		slices.Reverse(hash[:])
-		if new(big.Int).SetBytes(hash[:]).Cmp(target) <= 0 {
-			break
+	var outputs []string
+	for index, output := range payout.TxOut {
+		_, addresses, _, err := txscript.ExtractPkScriptAddrs(output.PkScript, &chaincfg.SigNetParams)
+		if err != nil || len(addresses) != 1 {
+			t.Fatalf("output %d pays %v: %v", index, addresses, err)
 		}
+		outputs = append(outputs, fmt.Sprintf(`{"value":%s,"n":%d,"scriptPubKey":{"address":%q}}`,
+			btcText(output.Value), index, addresses[0]))
 	}
-	serialized := func(tx *wire.MsgTx) string {
-		var raw bytes.Buffer
-		if err := tx.Serialize(&raw); err != nil {
-			t.Fatal(err)
-		}
-		return hex.EncodeToString(raw.Bytes())
-	}
-	spent := payout.TxIn[0].PreviousOutPoint
-	answer := fmt.Sprintf(`{"hash":%q,"height":7,"version":%d,"merkleroot":%q,"time":%d,"nonce":%d,"bits":"%08x",`+
-		`"previousblockhash":%q,"tx":[{"txid":%q,"vin":[{"coinbase":"0107","sequence":4294967295}],"hex":%q},`+
-		`{"txid":%q,"vin":[{"txid":%q,"vout":%d,"prevout":{"value":%s,"scriptPubKey":{"address":%q}}}],"hex":%q}]}`,
-		header.BlockHash(), header.Version, header.MerkleRoot, header.Timestamp.Unix(), header.Nonce, header.Bits,
-		header.PrevBlock, ids[0], serialized(coinbase), ids[1], spent.Hash, spent.Index, btcText(spentSat), f.treasury,
-		serialized(payout))
-	source, err := chainbitcoin.NewRPCSource(oneBlockNode{hash: header.BlockHash().String(), answer: answer},
-		chainbitcoin.RPCSourceConfig{Params: &params})
+	blockHash, spent := strings.Repeat("b7", 32), payout.TxIn[0].PreviousOutPoint
+	answer := fmt.Sprintf(`{"hash":%q,"height":7,"time":1700000000,"previousblockhash":%q,"tx":[`+
+		`{"txid":%q,"vin":[{"coinbase":"0107"}],"vout":[{"value":3.125,"n":0,"scriptPubKey":{"address":%q}}]},`+
+		`{"txid":%q,"vin":[{"txid":%q,"vout":%d,"prevout":{"value":%s,"scriptPubKey":{"address":%q}}}],"vout":[%s]}]}`,
+		blockHash, strings.Repeat("b6", 32), strings.Repeat("c7", 32), f.treasury, payout.TxHash(), spent.Hash,
+		spent.Index, btcText(spentSat), f.treasury, strings.Join(outputs, ","))
+	source, err := chainbitcoin.NewRPCSource(oneBlockNode{hash: blockHash, answer: answer}, chainbitcoin.RPCSourceConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

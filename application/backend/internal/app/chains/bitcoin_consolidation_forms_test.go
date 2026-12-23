@@ -185,7 +185,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	}
 
 	bundle, err := bitcoinruntime.New(db, newBitcoinSweepChainNode(), bitcoinruntime.Network{
-		BlockchainID: networkID, Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true,
+		BlockchainID: networkID, Reference: bitcoinruntime.SignetReference,
 	}, bitcoinSweepRuntimeConfig())
 	if err != nil {
 		t.Fatalf("compose the Bitcoin runtime: %v", err)

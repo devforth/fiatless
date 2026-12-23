@@ -124,7 +124,7 @@ type readinessProbe struct {
 
 // Bitcoin's, Solana's, Tron's and XRPL's node waits, told under ScannerBehindHead rather than on the EVM nodes page.
 var scannerBehindHeadWaits = []string{
-	chainbitcoin.NodeResponseTooLarge, chainbitcoin.NodeBlockUnproven, chainsolana.NodeHistoryUnavailable,
+	chainbitcoin.NodeResponseTooLarge, chainsolana.NodeHistoryUnavailable,
 	chainsolana.NodeResponseTooLarge, chainsolana.NodeAnswerMalformed, chainsolana.NodeSlowerThanLease,
 	chainsolana.NodeHeightDiscontinuous,
 	chaintron.NodeResponseTooLarge, chaintron.NodeInfoUnlisted, chaintron.NodeListUnrooted, chaintron.NodeInfosUnkept,

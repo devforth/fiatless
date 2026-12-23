@@ -85,7 +85,7 @@ func (c *NodeClient) TransactionFlow(ctx context.Context, txHash, blockHash stri
 				return stream.Decode(&returnedHash)
 			case "tx":
 				return stream.Array(func() error {
-					transaction, err := readTransaction(stream, true, true)
+					transaction, err := readTransaction(stream, true)
 					if err == nil && found == nil &&
 						strings.ToLower(transaction.TxID) == txHash {
 						found = &transaction

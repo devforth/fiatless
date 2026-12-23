@@ -41,7 +41,7 @@ func bitcoinGenesisHandler(t *testing.T, genesisPrefix string) http.Handler {
 		var result any
 		switch request.Method {
 		case "getblockcount":
-			result = testutil.BitcoinAnchorTip(false)
+			result = 2000
 		case "getnetworkinfo":
 			result = map[string]any{"version": 250000}
 		case "getblockchaininfo":
@@ -54,12 +54,7 @@ func bitcoinGenesisHandler(t *testing.T, genesisPrefix string) http.Handler {
 			}
 			result = compositionBlockHash(genesis, uint64(height))
 		case "getblock":
-			// Provisioning proves the anchor's header; every other height is answered unproven.
 			hash, _ := request.Params[0].(string)
-			if _, anchor, header := testutil.BitcoinAnchor(false); hash == anchor {
-				result = header
-				break
-			}
 			height, err := compositionBlockHeight(genesis, hash)
 			if err != nil {
 				t.Errorf("getblock for an unknown hash %q", hash)
@@ -206,9 +201,6 @@ func compositionTestAPIKeys() string {
 }
 
 func compositionBlockHash(genesis string, height uint64) string {
-	if anchorHeight, anchor, _ := testutil.BitcoinAnchor(false); height == anchorHeight {
-		return anchor
-	}
 	if height == 0 {
 		return genesis
 	}

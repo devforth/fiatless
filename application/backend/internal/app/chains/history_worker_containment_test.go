@@ -168,7 +168,7 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 				if err != nil {
 					t.Fatalf("compose the Bitcoin history discovery: %v", err)
 				}
-				blocks, err := bitcoinsync.NewRPCSource(node, bitcoinsync.RPCSourceConfig{TestBlocksWithoutProof: true})
+				blocks, err := bitcoinsync.NewRPCSource(node, bitcoinsync.RPCSourceConfig{})
 				if err != nil {
 					t.Fatalf("compose the Bitcoin history block source: %v", err)
 				}

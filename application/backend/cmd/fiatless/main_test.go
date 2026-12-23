@@ -234,14 +234,9 @@ func dnsAnswer(query []byte, resolving bool) []byte {
 // Enough of bitcoind for a signet chain to compose.
 func bitcoinNode() http.Handler {
 	genesis := "00000008819873e925422c1ff0f99f7c" + strings.Repeat("0", 32)
-	// Every network proves the header it anchors on: a real signet block there.
-	anchorHeight, anchor, anchorHeader := testutil.BitcoinAnchor(false)
 	hash := func(height uint64) string {
-		switch height {
-		case 0:
+		if height == 0 {
 			return genesis
-		case anchorHeight:
-			return anchor
 		}
 		return fmt.Sprintf("%064x", height)
 	}
@@ -255,7 +250,7 @@ func bitcoinNode() http.Handler {
 		var result any
 		switch request.Method {
 		case "getblockcount":
-			result = testutil.BitcoinAnchorTip(false)
+			result = 2000
 		case "getnetworkinfo":
 			result = map[string]any{"version": 250000}
 		case "getblockchaininfo":
@@ -265,10 +260,6 @@ func bitcoinNode() http.Handler {
 			result = hash(uint64(height))
 		case "getblock":
 			id, _ := request.Params[0].(string)
-			if id == anchor {
-				result = anchorHeader
-				break
-			}
 			height := uint64(0)
 			if id != genesis {
 				height, _ = strconv.ParseUint(strings.TrimLeft(id, "0"), 16, 64)

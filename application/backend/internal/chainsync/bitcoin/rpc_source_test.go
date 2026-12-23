@@ -140,7 +140,7 @@ func testRPC() *fakeBitcoinRPC {
 func newTestSource(t *testing.T, rpc *fakeBitcoinRPC) *RPCSource {
 	t.Helper()
 	source, err := NewRPCSource(rpc, RPCSourceConfig{
-		Clock: func() time.Time { return time.Unix(blockTimeUnix, 0).UTC() }, TestBlocksWithoutProof: true,
+		Clock: func() time.Time { return time.Unix(blockTimeUnix, 0).UTC() },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -316,6 +316,25 @@ func TestSourceRefusesBlocksItCannotFullyResolve(t *testing.T) {
 				t.Fatalf("error = %v, want it to mention %q", err, test.want)
 			}
 		})
+	}
+}
+
+// A block is asked for by its hash: a node or a proxy that answers another is refused before any transaction is read.
+func TestSourceRefusesABlockOtherThanTheOneAskedFor(t *testing.T) {
+	asked, other, parent := bareHash(0xa1), bareHash(0xa2), bareHash(0xa0)
+	rpc := testRPC()
+	rpc.headers[asked], rpc.blocks[asked] = headerJSON(800_000, other, parent), blockJSON(800_000, other, parent)
+	source := newTestSource(t, rpc)
+	_, headerErr := source.Header(context.Background(), 800_000)
+	read := 0
+	_, blockErr := source.Block(context.Background(), 800_000, func(Observation) error { read++; return nil })
+	for name, err := range map[string]error{"header": headerErr, "block": blockErr} {
+		if err == nil || !strings.Contains(err.Error(), "answered block "+other+", not the block it named at position 800000") {
+			t.Errorf("another block's %s = %v, want it refused by its hash", name, err)
+		}
+	}
+	if read != 0 {
+		t.Errorf("%d transactions of another block were read", read)
 	}
 }
 

@@ -150,7 +150,7 @@ func TestTheRunbookBringsBitcoinBackFromAReorgDeeperThanTheDepth(t *testing.T) {
 			owner := testutil.NewPostgresDB(t)
 			r := &deepReorg{t: t, owner: owner, db: testutil.RuntimeRoleDB(t, owner), node: newFakeNode()}
 			r.network = bitcoinruntime.Network{BlockchainID: seedNetwork(t, owner),
-				Reference: bitcoinruntime.SignetReference, TestBlocksWithoutProof: true}
+				Reference: bitcoinruntime.SignetReference}
 			r.mine(1, 1, 2, nil)
 			r.mustCompose(5, "at the defaults")
 			customer := testutil.SeedDepositWallet(t, owner, r.network.BlockchainID, "customer",

@@ -18,7 +18,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	historybitcoin "github.com/devforth/fiatless/application/backend/internal/historybackfill/bitcoin"
 
-	"github.com/btcsuite/btcd/chaincfg/v2"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -76,16 +75,6 @@ type Network struct {
 	HistoryDiscovery historybitcoin.Discovery
 	// Judges each deposit wallet at its creation floor; nil leaves every one pending, never swept.
 	Freshness historybackfill.FreshnessProbe
-
-	// Only tests that invent blocks set it: the source then reads them unproven.
-	TestBlocksWithoutProof bool
-}
-
-// Each network's work rules, by its genesis reference: every block read is held to them.
-var networkParams = map[string]*chaincfg.Params{
-	MainnetReference: &chaincfg.MainNetParams, Testnet3Reference: &chaincfg.TestNet3Params,
-	Testnet4Reference: &chaincfg.TestNet4Params, SignetReference: &chaincfg.SigNetParams,
-	RegtestReference: &chaincfg.RegressionNetParams,
 }
 
 type Bundle = chainruntime.Bundle[bitcoin.Observation]
@@ -98,13 +87,7 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	if db == nil || rpc == nil {
 		return nil, errors.New("canonical Bitcoin runtime requires a database and a node RPC")
 	}
-	params, known := networkParams[network.Reference]
-	if !known {
-		return nil, fmt.Errorf("canonical Bitcoin runtime does not recognise network reference %q", network.Reference)
-	}
-	source, err := bitcoin.NewRPCSource(rpc, bitcoin.RPCSourceConfig{
-		Params: params, TestBlocksWithoutProof: network.TestBlocksWithoutProof,
-	})
+	source, err := bitcoin.NewRPCSource(rpc, bitcoin.RPCSourceConfig{})
 	if err != nil {
 		return nil, fmt.Errorf("compose Bitcoin source: %w", err)
 	}

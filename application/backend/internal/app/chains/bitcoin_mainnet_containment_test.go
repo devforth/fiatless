@@ -188,12 +188,7 @@ type bitcoinNodeServer struct {
 	recorded chan string
 }
 
-const bitcoinNodeTip = 2014 + 5
-
-// The network's real anchor block, which every network proves before it provisions on it.
-func bitcoinNodeAnchor(genesis string) (uint64, string, map[string]any) {
-	return testutil.BitcoinAnchor(strings.HasPrefix(genesis, bitcoinruntime.MainnetReference))
-}
+const bitcoinNodeTip = 2000
 
 func newBitcoinNodeServer(t *testing.T, genesisPrefix string) *bitcoinNodeServer {
 	t.Helper()
@@ -238,10 +233,9 @@ func (s *bitcoinNodeServer) calls() []string {
 }
 
 func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
-	anchorHeight, _, anchorHeader := bitcoinNodeAnchor(genesis)
 	switch method {
 	case "getblockcount":
-		return anchorHeight + 5, nil
+		return bitcoinNodeTip, nil
 	case "getnetworkinfo":
 		return map[string]any{"version": 250000}, nil
 	case "getblockchaininfo":
@@ -254,9 +248,6 @@ func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
 		return bitcoinNodeHash(genesis, uint64(height)), nil
 	case "getblock":
 		hash, _ := params[0].(string)
-		if hash == anchorHeader["hash"] {
-			return anchorHeader, nil
-		}
 		height, err := bitcoinNodeHeight(genesis, hash)
 		if err != nil {
 			return nil, err
@@ -271,9 +262,6 @@ func bitcoinNodeResult(genesis, method string, params []any) (any, error) {
 }
 
 func bitcoinNodeHash(genesis string, height uint64) string {
-	if anchorHeight, anchor, _ := bitcoinNodeAnchor(genesis); height == anchorHeight {
-		return anchor
-	}
 	if height == 0 {
 		return genesis
 	}
