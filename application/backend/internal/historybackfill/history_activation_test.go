@@ -363,11 +363,7 @@ func TestTheEnrollmentPassWaitsForABlockWriteAndFreezesItsBlock(t *testing.T) {
 		_, err := fixture.enroll(context.Background())
 		completion <- err
 	}()
-	select {
-	case err := <-completion:
-		t.Fatalf("enrollment bypassed the checkpoint lock: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
+	testutil.WaitForLockWait(t, fixture.db, "FROM chain_sync_checkpoints")
 	if err := scannerTx.Exec(`
 		UPDATE chain_sync_checkpoints
 		SET next_position = 102, last_block_hash = '0xblock101', version = version + 1,
