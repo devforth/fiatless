@@ -2,6 +2,7 @@ package treasurycustody
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -37,6 +38,13 @@ func (n *totalsNetwork) signPayout(t *testing.T, db *gorm.DB, asset uuid.UUID) (
 			VALUES (?, ?, ?, 1, 'address', 'TTotalsPayoutDestination0000000001', 'normal',
 			        'broadcast', NULL, ?, now(), 'landings-test', gen_random_uuid()::text)`, withdrawal, n.network, asset, hash)
 	})
+	n.sign(t, db, withdrawal, asset, hash)
+	return withdrawal, hash
+}
+
+// The withdrawal's signed transaction, written past its lease.
+func (n *totalsNetwork) sign(t *testing.T, db *gorm.DB, withdrawal, asset uuid.UUID, hash string) {
+	t.Helper()
 	testutil.WithTriggersDisabled(t, db, "signed_transaction_intents", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (
@@ -46,7 +54,6 @@ func (n *totalsNetwork) signPayout(t *testing.T, db *gorm.DB, asset uuid.UUID) (
 			VALUES (?, ?, ?, ?, 1, 1, 'tron', '{}', ?, '\x01', decode(?, 'hex'), 'key', 'landings-test',
 			        now(), now())`, uuid.New(), withdrawal, n.network, asset, hash, hash)
 	})
-	return withdrawal, hash
 }
 
 // The payout's transaction lands in the block at position, confirmed.
@@ -74,21 +81,12 @@ func (n *totalsNetwork) waitsFor(t *testing.T, position int64) string {
 	}); err != nil {
 		t.Fatalf("evaluate at %d: %v", position, err)
 	}
-	for _, check := range []string{"-- Payout landings the kept list", "-- Consolidation landings the kept list"} {
-		var drifted []map[string]any
-		if err := n.db.Raw(runbookSQL(t, check)).Scan(&drifted).Error; err != nil {
-			t.Fatal(err)
-		}
-		if len(drifted) != 0 {
-			t.Fatalf("the runbook's check %q lists %v", check, drifted)
-		}
-	}
 	return reason
 }
 
-// The evaluation waits for a landed payout from the kept landings alone, as it did from the history: one
-// landed at or below the reading and not settled, unless the chain dropped it or failed it; one that landed after its
-// payout failed needs a person; any asset's payout waits on the native reading, which pays its fee.
+// The evaluation waits for a payout landed at or below the reading and not settled, unless the chain dropped it or
+// failed it; one that landed after its payout failed needs a person, however long ago it failed; any asset's payout
+// waits on the native reading, which pays its fee.
 func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 	n := seedTotalsNetwork(t, "tron", "TLandingsTreasury000000000000000001", []string{"TLandingsDeposit00000000000000001"},
 		"TLandingsStranger00000000000000001", 145)
@@ -105,6 +103,8 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 		  FROM chain_assets WHERE id = ?`, token, n.native)
 
 	testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		// Someone else's transaction, next after ours by hash: it lands nothing of ours.
+		n.land(t, runtime, strings.Repeat("f", 64), 10)
 		payout, hash := n.signPayout(t, n.db, token)
 		if got := n.waitsFor(t, 40); got != "" {
 			t.Fatalf("a payout signed and not landed: reason %q, want none", got)
@@ -149,22 +149,17 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
 					id, blockchain_id, chain_asset_id, amount, destination_type,
-					destination_address, fee_policy, status, next_attempt_at, failure_code, failure_message, completed_at, requested_by, external_id)
-				VALUES (?, ?, ?, 1, 'address', 'TTotalsPayoutDestination0000000001', 'normal',
-				        'failed', NULL, 'attempts_exhausted', 'it failed', now(), 'landings-test', gen_random_uuid()::text)`,
+					destination_address, fee_policy, status, next_attempt_at, failure_code, failure_message, created_at,
+					updated_at, completed_at, requested_by, external_id)
+				SELECT ?, ?, ?, 1, 'address', 'TTotalsPayoutDestination0000000001', 'normal', 'failed', NULL,
+				       'attempts_exhausted', 'it failed', month.ago, month.ago, month.ago, 'landings-test',
+				       gen_random_uuid()::text
+				  FROM (SELECT now() - interval '30 days' AS ago) AS month`,
 				failed, n.network, n.native)
 		})
-		testutil.WithTriggersDisabled(t, n.db, "signed_transaction_intents", func(tx *gorm.DB) {
-			testutil.MustExec(t, tx, `
-				INSERT INTO signed_transaction_intents (
-					id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
-					protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-					signer_key_reference, signed_by, signed_at, tron_expiration)
-				VALUES (gen_random_uuid(), ?, ?, ?, 1, 1, 'tron', '{}', ?, '\x02', decode(?, 'hex'), 'key',
-				        'landings-test', now(), now())`, failed, n.network, n.native, failedHash, failedHash)
-		})
+		n.sign(t, n.db, failed, n.native, failedHash)
 		if got := n.waitsFor(t, 30); got != ReasonPayoutLandedAfterFailure {
-			t.Fatalf("a payout that landed after it failed: reason %q, want %q", got, ReasonPayoutLandedAfterFailure)
+			t.Fatalf("a payout that landed a month after it failed: reason %q, want %q", got, ReasonPayoutLandedAfterFailure)
 		}
 		testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `UPDATE withdrawals SET failure_code = 'protocol_execution_failed' WHERE id = ?`,
@@ -188,4 +183,54 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 			t.Fatalf("a landing no payout names: reason %q, want none", got)
 		}
 	})
+}
+
+// A sweep or a gas top-up that landed waits for its 'sweep' role, open or failed however long ago.
+func TestAReadingWaitsForEachLandedInternalMoveUntilItsRole(t *testing.T) {
+	n := seedTotalsNetwork(t, "tron", "TLandingsTreasury000000000000000001", []string{"TLandingsDeposit00000000000000001"},
+		"TLandingsStranger00000000000000001", 146)
+	testutil.MustExec(t, n.db, `
+		INSERT INTO chain_sync_checkpoints (id, blockchain_id, stream, next_position, allowlist_revision)
+		VALUES (?, ?, 'live:tron:canonical:v1', 41, 1)`, uuid.New(), n.network)
+	for _, move := range []struct{ kind, status string }{
+		{"sweep", "broadcast"}, {"sweep", "failed"}, {"gas_top_up", "broadcast"}, {"gas_top_up", "failed"},
+	} {
+		t.Run(move.kind+" "+move.status, func(t *testing.T) {
+			n.effectAt(t, 20, "canonical", "confirmed", n.mainWallet, "1")
+			id, hash := uuid.New(), fmt.Sprintf("%064x", 0xbe1f0000+n.seq)
+			testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `
+					INSERT INTO withdrawals (
+						id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address, max_fee_atomic, amount,
+						destination_type, destination_address, fee_policy, status, next_attempt_at, tx_hash, broadcast_at,
+						failure_code, failure_message, created_at, updated_at, completed_at, requested_by)
+					SELECT @id, @network, @asset, @kind, CASE WHEN sweeps THEN CAST(@deposit AS uuid) END,
+					       CASE WHEN sweeps THEN @from END, CASE WHEN sweeps THEN 1000000 END, 1, 'address',
+					       CASE WHEN sweeps THEN @treasury ELSE @from END, 'normal', @status, NULL, @hash, ago,
+					       CASE WHEN failed THEN 'attempts_exhausted' END, CASE WHEN failed THEN 'it failed' END, ago, ago,
+					       CASE WHEN failed THEN ago END, 'landings-test'
+					  FROM (SELECT now() - interval '30 days' AS ago, @kind = 'sweep' AS sweeps, @status = 'failed' AS failed)
+					       AS stamp`,
+					map[string]any{"id": id, "network": n.network, "asset": n.native, "kind": move.kind, "status": move.status,
+						"deposit": n.depositID, "from": n.ours[0], "treasury": n.mainWallet, "hash": hash})
+			})
+			if got := n.waitsFor(t, 40); got != "" {
+				t.Fatalf("premise: a landing no move signed: reason %q, want none", got)
+			}
+			n.sign(t, n.db, id, n.native, hash)
+			if got := n.waitsFor(t, 20); got != ReasonSweepUnlinked {
+				t.Fatalf("landed with no role: reason %q, want %q", got, ReasonSweepUnlinked)
+			}
+			if got := n.waitsFor(t, 19); got != "" {
+				t.Fatalf("landed above the reading: reason %q, want none", got)
+			}
+			testutil.MustExec(t, n.db, `
+				INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+				SELECT id, blockchain_id, 'sweep' FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
+				n.network, hash)
+			if got := n.waitsFor(t, 40); got != "" {
+				t.Fatalf("once its role named it: reason %q, want none", got)
+			}
+		})
+	}
 }

@@ -507,7 +507,7 @@ func (n *totalsNetwork) scalar(t *testing.T, db *gorm.DB, query string, args ...
 func (n *totalsNetwork) requireAgreement(t *testing.T, step string, positions int64) {
 	t.Helper()
 	for _, check := range []string{"-- Addresses whose kept custody", "-- Treasuries whose kept count",
-		"-- Movements whose kept row", "-- Payout landings the kept list", "-- Consolidation landings the kept list"} {
+		"-- Movements whose kept row"} {
 		var drifted []map[string]any
 		if err := n.db.Raw(runbookSQL(t, check)).Scan(&drifted).Error; err != nil {
 			t.Fatalf("%s: the runbook's check: %v", step, err)

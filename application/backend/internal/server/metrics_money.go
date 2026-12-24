@@ -51,43 +51,6 @@ SELECT count(*)
   FULL JOIN (SELECT chain_asset_id, posted FROM treasury_posted_balances
               WHERE blockchain_id = @network) AS kept USING (chain_asset_id)
  WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0)`},
-	{"unsettled_payout_landings", `
-WITH history AS (
-    SELECT intent.id, intent.withdrawal_id, landed.id AS chain_transaction_id
-      FROM signed_transaction_intents AS intent
-      JOIN withdrawals AS payout ON payout.id = intent.withdrawal_id AND payout.kind = 'payout'
-      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-     WHERE intent.blockchain_id = @network AND NOT EXISTS (
-           SELECT 1 FROM ledger_postings AS settled
-            WHERE settled.withdrawal_id = intent.withdrawal_id AND settled.source_type = 'withdrawal_settlement')
-)
-SELECT count(*)
-  FROM history
-  FULL JOIN (SELECT * FROM unsettled_payout_landings WHERE blockchain_id = @network) AS kept
-    ON kept.signed_transaction_intent_id = history.id
- WHERE (history.id, history.withdrawal_id, history.chain_transaction_id)
-       IS DISTINCT FROM (kept.signed_transaction_intent_id, kept.withdrawal_id, kept.chain_transaction_id)`},
-	{"unlinked_sweep_landings", `
-WITH history AS (
-    SELECT landed.id
-      FROM bitcoin_sweep_intents AS intent
-      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
-     WHERE intent.blockchain_id = @network AND NOT EXISTS (
-           SELECT 1 FROM bitcoin_sweep_transaction_links AS link WHERE link.chain_transaction_id = landed.id)
-    UNION
-    SELECT landed.id
-      FROM signed_transaction_intents AS intent
-      JOIN withdrawals AS moved ON moved.id = intent.withdrawal_id AND moved.kind <> 'payout'
-      JOIN chain_transactions AS landed ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-     WHERE intent.blockchain_id = @network AND NOT EXISTS (
-           SELECT 1 FROM ledger_chain_transaction_roles AS visible
-            WHERE visible.chain_transaction_id = landed.id AND visible.role = 'sweep')
-)
-SELECT count(*)
-  FROM history
-  FULL JOIN (SELECT chain_transaction_id FROM unlinked_sweep_landings WHERE blockchain_id = @network) AS kept
-    ON kept.chain_transaction_id = history.id
- WHERE history.id IS NULL OR kept.chain_transaction_id IS NULL`},
 	// Each effect's wallet of ours by address and its event by key, read as recount_wallet_movements reads them.
 	{"wallet_movements", `
 WITH summed AS (
@@ -132,36 +95,6 @@ SELECT count(*)
   FULL JOIN (SELECT wallet_id, last_activity_at FROM wallet_activity WHERE blockchain_id = @network) AS kept
     ON kept.wallet_id = summed.wallet_id
  WHERE summed.last_activity_at IS DISTINCT FROM kept.last_activity_at`},
-	// Only the exact direction: a credit a sweep's planning could not see yet may stay kept after its verdict. Each
-	// credit's event and transaction by its id alone: on stale statistics a network's index rescanned it per credit.
-	{"unswept_deposit_credits", `
-SELECT count(*)
-  FROM chain_effects AS credit
- CROSS JOIN LATERAL (
-       SELECT event.chain_transaction_id, event.blockchain_id, event.status, event.finality
-         FROM chain_events AS event WHERE event.id = credit.event_id
-       OFFSET 0) AS event
- CROSS JOIN LATERAL (
-       SELECT chain_tx.confirmed_at, chain_tx.blockchain_id, chain_tx.state
-         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id
-       OFFSET 0) AS chain_tx
-  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
- WHERE credit.blockchain_id = @network AND credit.created_at > now() - interval '` + unsweptCreditWindow + `'
-   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
-   AND event.blockchain_id = credit.blockchain_id AND event.status = 'canonical'
-   AND event.finality IN ('confirmed', 'finalized')
-   AND chain_tx.blockchain_id = credit.blockchain_id AND chain_tx.state = 'confirmed'
-   AND EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
-                WHERE policy.chain_asset_id = credit.chain_asset_id AND policy.enabled)
-   AND NOT EXISTS (
-       SELECT 1 FROM withdrawals AS sweep
-        WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
-          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
-   AND NOT EXISTS (
-       SELECT 1 FROM sweep_verdicts AS verdict
-        WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
-          AND verdict.verdict IN ('zero_balance', 'below_threshold') AND verdict.decided_at > chain_tx.confirmed_at)
-   AND NOT EXISTS (SELECT 1 FROM unswept_deposit_credits AS kept WHERE kept.chain_effect_id = credit.id)`},
 }
 
 type keptTotalsReads struct {
@@ -269,12 +202,14 @@ func (c *metricsCollector) checkKeptTotals(ctx context.Context) {
 const unsweptCreditWindow = "7 days"
 
 // The unswept read grows with the window's deposits and coins, so it runs beside the scrape on a budget of its own: a
-// scrape serves the newest read, starts the next once it is unsweptRefresh old, and fails as an unreadable gauge does
-// once no read has finished for unsweptStale.
+// scrape serves the newest read, starts the next once it is unsweptDepositsRefresh old (the alert waits six hours), and
+// fails as an unreadable gauge does once no read has finished for unsweptStale. The balance check due longest is read
+// the same way, on unsweptRefresh.
 const (
-	unsweptRefresh = 30 * time.Second
-	unsweptBudget  = 2 * time.Minute
-	unsweptStale   = 10 * time.Minute
+	unsweptDepositsRefresh = 5 * time.Minute
+	unsweptRefresh         = 30 * time.Second
+	unsweptBudget          = 2 * time.Minute
+	unsweptStale           = 10 * time.Minute
 )
 
 type unsweptRow struct {
@@ -298,7 +233,7 @@ type unsweptReads struct {
 func (c *metricsCollector) unsweptDeposits(ctx context.Context) ([]unsweptRow, error) {
 	reads := &c.unswept
 	reads.mu.Lock()
-	if reads.running == nil && c.now().Sub(reads.at) >= unsweptRefresh {
+	if reads.running == nil && c.now().Sub(reads.at) >= unsweptDepositsRefresh {
 		reads.running = make(chan struct{})
 		go c.readUnswept(reads.running)
 	}
@@ -344,7 +279,7 @@ func (c *metricsCollector) readUnswept(running chan struct{}) {
 }
 
 // The balance check due longest on each network grows with its addresses and the movements at them, so it is read as
-// the unswept deposits are: beside the scrape, on the same refresh, budget and staleness.
+// the unswept deposits are: beside the scrape, on the same budget and staleness.
 type oldestDueReads struct {
 	mu      sync.Mutex
 	waited  map[uuid.UUID]float64
@@ -416,20 +351,39 @@ func (c *metricsCollector) readOldestDue(running chan struct{}) {
 }
 
 // A credit is handled once a sweep of its wallet and asset created after it confirmed has confirmed, or the planner later
-// found the wallet empty or below its minimum: unswept_deposit_credits keeps the ones that are not, so each
-// asset's oldest is read by index. Bitcoin, which has no sweep policies, follows as its own arm.
+// found the wallet empty or below its minimum. Each credit's event and transaction are read by id alone: on stale
+// statistics a network's index rescanned it per credit. Bitcoin, which has no sweep policies, follows as its own arm.
 var unsweptDepositsQuery = `
-SELECT policy.blockchain_id::text AS network_id, policy.chain_asset_id::text AS asset_id,
-       extract(epoch FROM clock_timestamp() - oldest.confirmed_at) AS seconds,` +
-	unsweptAutoSweep("policy.blockchain_id") + `
-  FROM chain_sweep_policies AS policy
+SELECT credit.blockchain_id::text AS network_id, credit.chain_asset_id::text AS asset_id,
+       extract(epoch FROM clock_timestamp() - min(chain_tx.confirmed_at)) AS seconds,` +
+	unsweptAutoSweep("credit.blockchain_id") + `
+  FROM chain_effects AS credit
  CROSS JOIN LATERAL (
-      SELECT credit.confirmed_at FROM unswept_deposit_credits AS credit
-       -- now(), not clock_timestamp(): a volatile bound cannot be an index condition.
-       WHERE credit.chain_asset_id = policy.chain_asset_id
-         AND credit.credited_at > now() - interval '` + unsweptCreditWindow + `'
-       ORDER BY credit.confirmed_at
-       LIMIT 1) AS oldest
+       SELECT event.chain_transaction_id, event.blockchain_id, event.status, event.finality
+         FROM chain_events AS event WHERE event.id = credit.event_id
+       OFFSET 0) AS event
+ CROSS JOIN LATERAL (
+       SELECT chain_tx.confirmed_at, chain_tx.blockchain_id, chain_tx.state
+         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id
+       OFFSET 0) AS chain_tx
+  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
+ -- now(), not clock_timestamp(): a volatile bound cannot be an index condition.
+ WHERE credit.created_at > now() - interval '` + unsweptCreditWindow + `'
+   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
+   AND event.blockchain_id = credit.blockchain_id AND event.status = 'canonical'
+   AND event.finality IN ('confirmed', 'finalized')
+   AND chain_tx.blockchain_id = credit.blockchain_id AND chain_tx.state = 'confirmed'
+   AND EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+                WHERE policy.chain_asset_id = credit.chain_asset_id AND policy.enabled)
+   AND NOT EXISTS (
+       SELECT 1 FROM withdrawals AS sweep
+        WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
+          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
+   AND NOT EXISTS (
+       SELECT 1 FROM sweep_verdicts AS verdict
+        WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
+          AND verdict.verdict IN ('zero_balance', 'below_threshold') AND verdict.decided_at > chain_tx.confirmed_at)
+ GROUP BY credit.blockchain_id, credit.chain_asset_id
 UNION ALL
 SELECT bitcoin.*,` + unsweptAutoSweep("bitcoin.network_id::uuid") + `
   FROM (` + sqlfrag.BitcoinUnsweptDeposits + `) AS bitcoin

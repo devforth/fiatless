@@ -172,8 +172,7 @@ func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
 	}
 }
 
-// A transaction's roles are its only visibility rows: each role queues its transaction, a sweep role takes an internal
-// move's landing off its list, and no mirror table is left.
+// A transaction's roles are its only visibility rows: each role queues its transaction, and no mirror table is left.
 func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -188,8 +187,7 @@ func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
 		Scan(&mirror).Error; err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"ledger_chain_transaction_roles_immutable", "ledger_chain_transaction_roles_queue_late_work",
-		"ledger_chain_transaction_roles_settle_landings"}
+	want := []string{"ledger_chain_transaction_roles_immutable", "ledger_chain_transaction_roles_queue_late_work"}
 	if !slices.Equal(triggers, want) || mirror {
 		t.Fatalf("the roles' triggers are %v and the mirror table exists: %t; want %v and no mirror", triggers, mirror, want)
 	}
@@ -223,7 +221,7 @@ func cloneSettledPayouts(t *testing.T, db *gorm.DB, fixture tronReorgFixture, pa
 			if err := tx.Exec(`ALTER TABLE ` + table + ` DISABLE TRIGGER USER`).Error; err != nil {
 				return err
 			}
-			// The custody totals and kept landings follow the copies, as they follow every writer.
+			// The kept totals follow the copies, as they follow every writer.
 			if err := testutil.EnableTotalsTriggers(tx, table); err != nil {
 				return err
 			}

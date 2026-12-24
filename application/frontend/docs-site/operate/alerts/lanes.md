@@ -265,13 +265,9 @@ anything. The run does not read the treasury's history. What the ledger counts
 for each treasury is kept in `treasury_posted_balances`, and what each address
 holds on chain in `chain_address_balances` (Bitcoin's recorded reading and the
 treasury page's deposits read it). The statements that post and that write
-effects and events keep both. The payouts and consolidations that can still
-leave a reading unsettled are kept in `unsettled_payout_landings` (a payout's
-transaction that landed while the payout has no settlement posting) and
-`unlinked_sweep_landings` (a consolidation's that landed with no link, or a
-sweep's or gas top-up's with no `sweep` role yet); the statements that write
-transactions, intents, postings, links and roles keep them. A
-run reads only those and what moved above the reading's block. A run that runs
+effects and events keep both. A run reads those, what moved above the reading's
+block, and the network's payouts, sweeps and gas top-ups that are open or failed:
+one of them can have landed with nothing posted yet. A run that runs
 out is waiting for the database:
 
 1. Look for a transaction holding rows the run needs (the query in the section
@@ -332,49 +328,6 @@ WITH RECURSIVE roots AS (
 SELECT blockchain_id, chain_asset_id, kept.posted AS kept, summed.posted AS postings
   FROM summed FULL JOIN public.treasury_posted_balances AS kept USING (blockchain_id, chain_asset_id)
  WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0);
-```
-
-```sql
--- Payout landings the kept list holds otherwise than their history
-WITH history AS (
-    SELECT intent.id, intent.withdrawal_id, landed.blockchain_id, landed.id AS chain_transaction_id
-      FROM public.signed_transaction_intents AS intent
-      JOIN public.withdrawals AS payout ON payout.id = intent.withdrawal_id AND payout.kind = 'payout'
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-     WHERE NOT EXISTS (
-           SELECT 1 FROM public.ledger_postings AS settled
-            WHERE settled.withdrawal_id = intent.withdrawal_id AND settled.source_type = 'withdrawal_settlement')
-)
-SELECT history.id AS history_intent, kept.signed_transaction_intent_id AS kept_intent,
-       COALESCE(history.withdrawal_id, kept.withdrawal_id) AS withdrawal_id
-  FROM history FULL JOIN public.unsettled_payout_landings AS kept ON kept.signed_transaction_intent_id = history.id
- WHERE (history.id, history.withdrawal_id, history.blockchain_id, history.chain_transaction_id)
-       IS DISTINCT FROM (kept.signed_transaction_intent_id, kept.withdrawal_id, kept.blockchain_id,
-                         kept.chain_transaction_id);
-```
-
-```sql
--- Consolidation landings the kept list holds otherwise than their history
-WITH history AS (
-    SELECT landed.id, landed.blockchain_id
-      FROM public.bitcoin_sweep_intents AS intent
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid
-     WHERE NOT EXISTS (SELECT 1 FROM public.bitcoin_sweep_transaction_links AS link
-                        WHERE link.chain_transaction_id = landed.id)
-    UNION
-    SELECT landed.id, landed.blockchain_id
-      FROM public.signed_transaction_intents AS intent
-      JOIN public.withdrawals AS moved ON moved.id = intent.withdrawal_id AND moved.kind <> 'payout'
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-     WHERE NOT EXISTS (SELECT 1 FROM public.ledger_chain_transaction_roles AS visible
-                        WHERE visible.chain_transaction_id = landed.id AND visible.role = 'sweep')
-)
-SELECT history.id AS history_transaction, kept.chain_transaction_id AS kept_transaction
-  FROM history FULL JOIN public.unlinked_sweep_landings AS kept ON kept.chain_transaction_id = history.id
- WHERE (history.id, history.blockchain_id) IS DISTINCT FROM (kept.chain_transaction_id, kept.blockchain_id);
 ```
 
 The console's Payments and Transactions read each wallet's movements from
@@ -471,38 +424,20 @@ ALTER TABLE public.chain_address_balances ENABLE TRIGGER chain_address_balances_
 COMMIT;
 ```
 
-A row from the landing, movement or last activity checks is rebuilt the same
-way, as the schema owner. It holds every transaction, intent, posting, link, effect, event
-and wallet write until it commits, again about as long as summing the history
-takes:
+A row from the movement or last activity checks is rebuilt the same way, as the
+schema owner. It holds every transaction, effect, event and wallet write until it
+commits, again about as long as summing the history takes:
 
 ```sql
 BEGIN;
-LOCK TABLE public.bitcoin_sweep_intents, public.bitcoin_sweep_transaction_links, public.chain_transactions,
-           public.chain_events,
-           public.chain_effects, public.ledger_postings, public.signed_transaction_intents,
-           public.ledger_chain_transaction_roles, public.wallet_meta, public.chain_runtime_identities,
-           public.wallets
+LOCK TABLE public.chain_transactions, public.chain_events, public.chain_effects, public.wallet_meta,
+           public.chain_runtime_identities, public.wallets
     IN SHARE ROW EXCLUSIVE MODE;
-ALTER TABLE public.unsettled_payout_landings DISABLE TRIGGER unsettled_payout_landings_follow_landings;
-ALTER TABLE public.unlinked_sweep_landings DISABLE TRIGGER unlinked_sweep_landings_follow_landings;
 ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_follow_effects;
 ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_recount_wallet_activity;
 ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_recount_changed_wallet_activity;
 ALTER TABLE public.wallet_movements DISABLE TRIGGER wallet_movements_recount_deleted_wallet_activity;
 ALTER TABLE public.wallet_activity DISABLE TRIGGER wallet_activity_follow_movements;
-DELETE FROM public.unsettled_payout_landings;
-DELETE FROM public.unlinked_sweep_landings;
-SELECT public.refresh_landings(ARRAY(
-    SELECT landed.id
-      FROM public.signed_transaction_intents AS intent
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-    UNION
-    SELECT landed.id
-      FROM public.bitcoin_sweep_intents AS intent
-      JOIN public.chain_transactions AS landed
-        ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.txid));
 DELETE FROM public.wallet_movements;
 SELECT public.recount_wallet_movements_of_wallets(ARRAY(SELECT id FROM public.wallets));
 DELETE FROM public.wallet_activity;
@@ -520,8 +455,6 @@ ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_recount_dele
 ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_recount_changed_wallet_activity;
 ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_recount_wallet_activity;
 ALTER TABLE public.wallet_movements ENABLE TRIGGER wallet_movements_follow_effects;
-ALTER TABLE public.unlinked_sweep_landings ENABLE TRIGGER unlinked_sweep_landings_follow_landings;
-ALTER TABLE public.unsettled_payout_landings ENABLE TRIGGER unsettled_payout_landings_follow_landings;
 COMMIT;
 ```
 

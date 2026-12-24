@@ -690,7 +690,14 @@ func liveTables(f *liveFixture) []liveTable {
 		},
 		{
 			table: "wallet_meta",
-			setup: func(t *testing.T) { testutil.BindTreasury(t, f.db, f.otherChainID, liveTreasury) },
+			setup: func(t *testing.T) {
+				testutil.BindTreasury(t, f.db, f.otherChainID, liveTreasury)
+				testutil.MustExec(t, f.db, `
+					INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
+					VALUES (gen_random_uuid(), 'admin_user', 'console-live-test', 'admin_console.treasury.start_over',
+					        'blockchain', ?, '{"reason": "the treasury the console lists moved"}', clock_timestamp())`,
+					f.otherChainID.String())
+			},
 			changes: []liveWrite{
 				{"a network gets its custody root", runtime, func(t *testing.T, tx *gorm.DB) {
 					metaID = uuid.New()

@@ -45,7 +45,7 @@ A function's name starts with what it does:
 | `assert_` | checks rows together after the statement or at commit, as a deferred constraint trigger does |
 | `lock_`, `acquire_` | takes the lock that serializes the writers of one key |
 | `allocate_`, `assign_`, `stamp_`, `name_`, `order_`, `append_` | writes a value the database owns: a nonce, a generation, a time, a link, an order, an event |
-| `count_`, `uncount_`, `recount_`, `post_`, `owe_`, `settle_`, `forget_`, `queue_`, `requeue_`, `refresh_` | keeps a total or a queue: adds, removes, rebuilds, or follows a change of what it sums |
+| `count_`, `uncount_`, `recount_`, `post_`, `forget_`, `queue_` | keeps a total or a queue: adds, removes, rebuilds, or follows a change of what it sums |
 | `notify_` | tells the console |
 | `hold_`, `purge_`, `rebind_` | an operator door or its gate: holds new work during a recovery, starts a network over, moves its treasury |
 
@@ -85,10 +85,8 @@ none, since a `SET` clause stops the planner inlining it, and calls only built-i
 
 ## Planner settings
 
-Twelve tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
-`wallet_movements`, `wallet_activity`, `unswept_deposit_credits`, `unsettled_payout_landings`,
-`unlinked_sweep_landings`, `late_work_transactions`, `late_work_addresses`, `webhook_delivery_totals` and
-`pending_own_spend_verdicts`. Their triggers write them in the transaction that writes the rows they sum, so a reader
+Nine tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
+`wallet_movements`, `wallet_activity`, `late_work_transactions`, `late_work_addresses`, `webhook_delivery_totals` and `pending_own_spend_verdicts`. Their triggers write them in the transaction that writes the rows they sum, so a reader
 takes a balance or a queue by key instead of summing the history, and the console, the custody checks and the sweep
 planner stay fast at airdrop scale. `pending_own_spend_verdicts` alone is written from Go: the canonical writer's last
 statement of a batch keeps each pending transaction's verdicts, and five functions (`forget_pending_own_spends` and the
@@ -98,12 +96,12 @@ never a wrong row.
 Those triggers, and the readers that take kept rows by key, run inside the statements that write a block's
 thousands of rows, and three planner behaviours made them slow without the settings they carry:
 
-- **JIT off** (54 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
+- **JIT off** (33 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
   statement, which cost more than the statement.
-- **Sequential scans off** (46 functions, each also with JIT off). A session keeps a statement's first plan. Made
+- **Sequential scans off** (26 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
-- **`OFFSET 0` fences** (23 function bodies and 6 views). On stale statistics, a lookup joined to its network
+- **`OFFSET 0` fences** (13 function bodies and 6 views). On stale statistics, a lookup joined to its network
   picked an index that leads with the network and read every row of the network once per row looked up. The fence
   makes the subquery look up by its own key first.
 
@@ -122,11 +120,10 @@ it. A function whose header says it runs with JIT or sequential scans off points
   transaction, so it keeps `bitcoin_sweep_runs`, `bitcoin_sweep_intents`, `bitcoin_sweep_broadcast_attempts` and
   `bitcoin_sweep_transaction_links` beside the payout's `bitcoin_transaction_intents` and
   `outbound_broadcast_attempts`. What holds across the two: a coin is held by one reservation at a time
-  (`bitcoin_utxos.reserved_by_reservation_id`, checked by `validate_bitcoin_utxo_reservation_network`), a
+  (`bitcoin_utxos.reserved_by_reservation_id`, checked by `validate_bitcoin_utxo_reservation_network`), and a
   reservation that signed bytes is released only once they can no longer land
-  (`reject_release_of_signed_bitcoin_reservation`), and both lanes' landed transactions meet in one queue
-  (`refresh_landings`). Merging them needs a withdrawal with many sources.
-- **Kept totals are kept by about 49 functions on 59 triggers.** A writer cannot skip them, and after every
+  (`reject_release_of_signed_bitcoin_reservation`). Merging them needs a withdrawal with many sources.
+- **Kept totals are kept by about 28 functions on 36 triggers.** A writer cannot skip them, and after every
   database test the suite checks each kept total against the sum of its history (`testutil.CheckCustodyTotals`).
   Replacing the mechanism, rather than tuning its plans, is debt.
 - **Large functions.** `protect_outbound_canonical_reorg_case` (about 190 lines),

@@ -23,83 +23,15 @@ sweep at all.
 The gauge reads deposits from the last 7 days only: an older one drops out, so
 an alert that clears after a week with no new deposit is not resolved.
 
-The deposits no sweep has handled are kept in `unswept_deposit_credits` by the
-statements that write the credits, their transactions, the sweeps and the
-policies, so the gauge reads each asset's oldest by index, not the week's
-deposits. A deposit is handled by a sweep of its wallet and asset that
-confirmed and was created after it confirmed, or by the planner's later
-answer that the wallet was empty or below its minimum.
-Bitcoin's coins, below, are still read from the week's history. The
-scrape does not wait for that read: each replica reads beside the scrape, at
-most every 30 seconds and for at most 2 minutes, and a scrape serves the newest
-read with its ages carried forward. Only a replica's first scrape waits for its
-first read. Once no read has finished for 10 minutes, every scrape of that
-replica fails, so [FiatlessScrapeFailing](readiness.md#fiatlessscrapefailing) or [FiatlessTargetDown](readiness.md#fiatlesstargetdown) pages, and
+The scrape does not wait for the read behind the gauge: each replica reads
+beside the scrape, at most every 5 minutes and for at most 2 minutes, and a
+scrape serves the newest read with its ages carried forward. So a deposit swept
+a moment ago can still show for about 5 minutes. Only a replica's first scrape
+waits for its first read. Once no read has finished for 10 minutes, every scrape
+of that replica fails, so [FiatlessScrapeFailing](readiness.md#fiatlessscrapefailing) or [FiatlessTargetDown](readiness.md#fiatlesstargetdown) pages, and
 the replica's log names why: `the unswept deposits read failed`, with the
-database's error (a read cut at its 2 minutes by a storm of Bitcoin deposit
-coins, or a refused query).
-
-A deposit the gauge ages that a sweep has already settled, or one it does not
-age though nothing swept it, means the kept list parted from the history (a
-table whose triggers were disabled, or a restore of only some tables). This
-lists the credits the history owes that the list misses, and those the list
-holds that the history does not owe; both are empty:
-
-```sql
--- Deposit credits the kept list and the history disagree on
-WITH owed AS (
-    SELECT credit.id
-      FROM public.chain_effects AS credit
-      JOIN public.chain_sweep_policies AS policy ON policy.chain_asset_id = credit.chain_asset_id
-      JOIN public.deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
-      JOIN public.chain_events AS event ON event.id = credit.event_id AND event.blockchain_id = credit.blockchain_id
-      JOIN public.chain_transactions AS chain_tx ON chain_tx.id = event.chain_transaction_id
-     WHERE credit.created_at > now() - interval '7 days'
-       AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
-       AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-       AND chain_tx.blockchain_id = event.blockchain_id AND chain_tx.state = 'confirmed'
-       AND NOT EXISTS (
-           SELECT 1 FROM public.withdrawals AS sweep
-            WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
-              AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
-       AND NOT EXISTS (
-           SELECT 1 FROM public.sweep_verdicts AS verdict
-            WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
-              AND verdict.verdict IN ('zero_balance', 'below_threshold')
-              AND verdict.decided_at > chain_tx.confirmed_at)
-), kept AS (
-    SELECT chain_effect_id AS id FROM public.unswept_deposit_credits
-     WHERE credited_at > now() - interval '7 days'
-)
-SELECT 'missed' AS kind, id FROM (SELECT id FROM owed EXCEPT SELECT id FROM kept) AS missed
-UNION ALL
-SELECT 'extra', id FROM (SELECT id FROM kept EXCEPT SELECT id FROM owed) AS extra;
-```
-
-A row is a defect: save the output and report it. Then set the week's credits
-again as the schema owner, which holds credit, transaction and sweep writes
-until it commits:
-
-```sql
-BEGIN;
-LOCK TABLE public.chain_transactions, public.chain_events, public.chain_effects, public.deposit_wallets,
-           public.chain_sweep_policies, public.withdrawals, public.sweep_verdicts
-    IN SHARE ROW EXCLUSIVE MODE;
-ALTER TABLE public.unswept_deposit_credits DISABLE TRIGGER unswept_deposit_credits_follow_credits;
-SELECT public.refresh_unswept_deposit_credits(ARRAY(
-    SELECT credit.id FROM public.chain_effects AS credit
-     WHERE credit.created_at > now() - interval '7 days' AND credit.wallet_id IS NOT NULL
-       AND credit.kind = 'balance_delta' AND credit.amount > 0
-    UNION
-    SELECT chain_effect_id FROM public.unswept_deposit_credits));
-ALTER TABLE public.unswept_deposit_credits ENABLE TRIGGER unswept_deposit_credits_follow_credits;
-COMMIT;
-```
-
-An `extra` credit can also come from a sweep's planning that ran while that
-credit's confirmation was still being written: the planning could not see the
-deposit, so its verdict does not cover it, and the next verdict on that wallet
-clears it. Only one that outlives the wallet's next sweep is a defect.
+database's error (a read cut at its 2 minutes by a storm of deposits, or a
+refused query).
 
 Bitcoin has no sweep policies. There a deposit is a coin, owed once the
 network's consolidation lane has opened a run, while it is `available` at a
@@ -137,7 +69,7 @@ wallet's newest sweep of the asset and the planner's verdict:
 ```sql
 -- The newest sweep and planner verdict behind each deposit not swept
 SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_status,
-       credit.chain_asset_id, credit.confirmed_at,
+       credit.chain_asset_id, chain_tx.confirmed_at,
        (SELECT sweep.status || coalesce(' ' || coalesce(sweep.failure_code, sweep.last_error), '')
           FROM withdrawals AS sweep
          WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
@@ -147,10 +79,26 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
           FROM sweep_verdicts AS verdict
          WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id)
            AS newest_verdict
-  FROM unswept_deposit_credits AS credit
-  JOIN deposit_wallets AS deposit ON deposit.id = credit.deposit_wallet_id
- WHERE deposit.blockchain_id = '<network id>'
- ORDER BY credit.confirmed_at
+  FROM chain_effects AS credit
+ CROSS JOIN LATERAL (
+     SELECT chain_transaction_id, status, finality FROM chain_events WHERE id = credit.event_id OFFSET 0) AS event
+ CROSS JOIN LATERAL (
+     SELECT confirmed_at, state FROM chain_transactions WHERE id = event.chain_transaction_id OFFSET 0) AS chain_tx
+  JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
+ WHERE credit.blockchain_id = '<network id>' AND credit.created_at > now() - interval '7 days'
+   AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
+   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized') AND chain_tx.state = 'confirmed'
+   AND EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+                WHERE policy.chain_asset_id = credit.chain_asset_id AND policy.enabled)
+   AND NOT EXISTS (
+       SELECT 1 FROM withdrawals AS sweep
+        WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
+          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
+   AND NOT EXISTS (
+       SELECT 1 FROM sweep_verdicts AS verdict
+        WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
+          AND verdict.verdict IN ('zero_balance', 'below_threshold') AND verdict.decided_at > chain_tx.confirmed_at)
+ ORDER BY chain_tx.confirmed_at
  LIMIT 50;
 ```
 
@@ -486,7 +434,7 @@ The lane ends a stuck run by itself, so read why it has not yet:
   hours: the node refuses to spend it sooner. The first run after that takes
   it; nothing needs doing.
 - One run is in flight per network. The next opens at the lane's next 30-second
-  poll after it settles at `BITCOIN_CANONICAL_CONFIRMATIONS`, or once the
+  poll after it settles at the network's confirmation count, or once the
   network's Auto sweep interval has passed since the last run opened, when the
   network page sets one. At 6 confirmations that is about 200 coins every 60 to
   110 minutes, some 2,600 to 4,800 deposits a day.

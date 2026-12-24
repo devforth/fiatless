@@ -356,7 +356,6 @@ func (n *moneyNetwork) endedSweep(
 			  FROM stamp, chain_assets AS asset
 			 WHERE asset.id = ?`,
 			createdAgo.Seconds(), id, n.blockchainID, wallet.depositID, wallet.address, moneyTreasury, assetID)
-		// The status change the unswept list follows.
 		testutil.MustExec(t, tx, `
 			UPDATE withdrawals
 			   SET status = ?, next_attempt_at = NULL, tx_hash = ?, broadcast_at = created_at, chain_transaction_id = ?,

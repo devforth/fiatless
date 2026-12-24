@@ -2,8 +2,8 @@ package testutil
 
 import "testing"
 
-// The cleanup skips a kept-row check whose tables or columns a schema lacks, so on the current schema each must run:
-// a renamed table or column would otherwise turn a check off with nothing failing.
+// The cleanup skips a kept-row check whose tables a schema lacks, so on the current schema each must run: a renamed
+// table would otherwise turn a check off with nothing failing.
 func TestEveryKeptRowCheckRunsOnTheCurrentSchema(t *testing.T) {
 	NeedsPostgres(t)
 	cleanup, err := StartSharedPostgres()
@@ -19,7 +19,7 @@ func TestEveryKeptRowCheckRunsOnTheCurrentSchema(t *testing.T) {
 				check.tables, err)
 		}
 	}
-	if present, err := tablesPresent(t.Context(), db, []string{"withdrawals.no_such_column"}); err != nil || present {
-		t.Fatalf("a missing column reads present = %t (%v), want false: the column arm would prove nothing", present, err)
+	if present, err := tablesPresent(t.Context(), db, []string{"withdrawals", "no_such_table"}); err != nil || present {
+		t.Fatalf("a missing table reads present = %t (%v), want false: the checks above would prove nothing", present, err)
 	}
 }

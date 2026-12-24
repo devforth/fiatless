@@ -111,6 +111,16 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		})
 	}
 
+	// A sweep handles only what it was planned over: the wallet's later deposit stays owed once it confirms.
+	t.Run("a deposit that confirmed after its wallet's sweep was planned is owed", func(t *testing.T) {
+		db, n := policed(t)
+		wallet := n.depositWallet(t)
+		n.deposit(t, wallet, 4*time.Hour)
+		n.endedSweep(t, wallet, n.assetID, "confirmed", 3*time.Hour)
+		n.deposit(t, wallet, 2*time.Hour)
+		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (2 * time.Hour).Seconds(), ageSlack)
+	})
+
 	t.Run("the oldest unhandled deposit is the one reported", func(t *testing.T) {
 		db, n := policed(t)
 		n.deposit(t, n.depositWallet(t), 4*time.Hour)

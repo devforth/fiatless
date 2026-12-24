@@ -81,6 +81,19 @@ func (f rebindFixture) consoleRow(t *testing.T, action string, target uuid.UUID,
 	return id
 }
 
+// The database's re-bind called past the door, as the person consoleRow names.
+func (f rebindFixture) rebindDirectly(tx *gorm.DB, reason string) error {
+	audit := uuid.New()
+	if err := tx.Exec(`
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		VALUES (?, 'system', 'rebind-test', 'chain_signer_binding.rebind', 'blockchain', ?, '{}'::jsonb, now())`,
+		audit, f.network.String()).Error; err != nil {
+		return err
+	}
+	return tx.Exec(`SELECT public.rebind_chain_signer_binding(?, 'local', 'bip44', 195, ?, ?, 'owner@example.test', ?, ?)`,
+		f.network, reboundTreasury, reboundPath, reason, audit).Error
+}
+
 // The network's name as listNetworks shows it, typed back exactly: the stored name, then its test network's own.
 const (
 	storedNetworkName = "reconciliation resolution test"
@@ -310,20 +323,44 @@ func TestTheRebindDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
 	}
 }
 
+// A writer with the runtime's password moves no treasury by itself: the database wants a person's console decision of
+// this network and reason, of the last few minutes, and one decision moves the binding once.
+func TestTheDatabaseRebindsOnlyOnAPersonsConsoleDecision(t *testing.T) {
+	f := newRebindFixture(t)
+	testutil.WithTriggersDisabled(t, f.db, "chain_signer_bindings", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE chain_signer_bindings SET activated_at = now() - interval '1 hour',
+			created_at = now() - interval '1 hour'`)
+	})
+	rebind := func(reason string) error {
+		var err error
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			err = runtime.Transaction(func(tx *gorm.DB) error { return f.rebindDirectly(tx, reason) })
+		})
+		return err
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		testutil.RequireRefusal(t, err, "42501", "rebind_needs_a_console_decision", what)
+	}
+	refused("no decision", rebind(rebindReason))
+	f.consoleRow(t, "admin_console.withdrawals.fail", f.network, startOverName, rebindReason, 0)
+	f.consoleRow(t, rebindConsoleAction, uuid.New(), startOverName, rebindReason, 0)
+	refused("another action and another network", rebind(rebindReason))
+	f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 10*time.Minute)
+	refused("an old decision", rebind(rebindReason))
+
+	f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0)
+	refused("another reason", rebind("another reason"))
+	if err := rebind(rebindReason); err != nil {
+		t.Fatalf("a re-bind the person decided: %v", err)
+	}
+	refused("the same decision again", rebind(rebindReason))
+}
+
 // An address of the old seed and a re-bind beside it never both commit: the second waits for the first, then finds it.
 func TestAnAddressOfTheOldSeedAndARebindNeverBothCommit(t *testing.T) {
 	var f rebindFixture
-	rebind := func(tx *gorm.DB) error {
-		audit := uuid.New()
-		if err := tx.Exec(`
-			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-			VALUES (?, 'system', 'rebind-test', 'chain_signer_binding.rebind', 'blockchain', ?, '{}'::jsonb, now())`,
-			audit, f.network.String()).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`SELECT public.rebind_chain_signer_binding(?, 'local', 'bip44', 195, ?, ?, 'rebind-test', ?, ?)`,
-			f.network, reboundTreasury, reboundPath, rebindReason, audit).Error
-	}
+	rebind := func(tx *gorm.DB) error { return f.rebindDirectly(tx, rebindReason) }
 	issue := func(tx *gorm.DB) error {
 		index, err := repositories.NewSQLWalletMetaRepository(tx).IncrementLastIndex(context.Background(), f.network,
 			tronTreasury)
@@ -349,6 +386,7 @@ func TestAnAddressOfTheOldSeedAndARebindNeverBothCommit(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f = newRebindFixture(t)
+			f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0)
 			first := f.db.Begin()
 			defer first.Rollback()
 			if err := test.first(first); err != nil {
@@ -383,17 +421,8 @@ func TestAnAddressOfTheOldSeedAndARebindNeverBothCommit(t *testing.T) {
 // the old treasury's balance would stay counted where the new seed can never move it.
 func TestARebindRefusesWhileTheLedgerCountsMoneyOnTheNetwork(t *testing.T) {
 	f := newRebindFixture(t)
-	rebind := func(tx *gorm.DB) error {
-		audit := uuid.New()
-		if err := tx.Exec(`
-			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-			VALUES (?, 'system', 'rebind-test', 'chain_signer_binding.rebind', 'blockchain', ?, '{}'::jsonb, now())`,
-			audit, f.network.String()).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`SELECT public.rebind_chain_signer_binding(?, 'local', 'bip44', 195, ?, ?, 'rebind-test', ?, ?)`,
-			f.network, reboundTreasury, reboundPath, rebindReason, audit).Error
-	}
+	f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0)
+	rebind := func(tx *gorm.DB) error { return f.rebindDirectly(tx, rebindReason) }
 	// Premise: with nothing counted the same call re-binds.
 	premise := f.db.Begin()
 	if err := rebind(premise); err != nil {

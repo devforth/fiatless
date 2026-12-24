@@ -111,16 +111,15 @@ var (
 		"internal/ops/recovery_cli.go":          1,
 
 		// A merchant's (payoutReaders; an external_id names a payout alone, ck_withdrawals_kind_shape) and totals
-		// (kindTotals); the custody check reads the kept payout landings and settlement postings, a payout's alone.
+		// (kindTotals); the custody check reads payouts and internal moves apart, and settlement postings, a payout's alone.
 		"internal/repositories/external_api.go":    5,
 		"internal/repositories/payout_approval.go": 1,
 		"internal/server/metrics.go":               2,
 		"internal/server/metrics_approval.go":      3,
-		"internal/server/metrics_money.go":         8,
+		"internal/server/metrics_money.go":         6,
 		"internal/treasurycustody/evaluate.go":     2,
 
 		// Test support.
-		"internal/testutil/custody_totals.go":   2,
 		"internal/testutil/db.go":               1, // the lock a lane takes after a payout's case
 		"internal/testutil/forged_top_up.go":    2, // the top-up and sweep a stolen api password writes
 		"internal/testutil/outbound.go":         5,

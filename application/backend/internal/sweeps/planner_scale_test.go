@@ -60,9 +60,9 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 	t.Cleanup(func() { testutil.MustExec(t, f.db, `ANALYZE`) })
 }
 
-// The wallet verdicts and the unswept list at scale: the first pass over 10,000 wallets at their minimum reads and
-// answers each once, and each answer settles its wallet's dust credit; the next pass reads none, every wallet held by
-// its verdict and found by index; a wallet whose sweep goes stale every pass leaves one failed row a quiet period.
+// The wallet verdicts at scale: the first pass over 10,000 wallets at their minimum reads and answers each once; the
+// next pass reads none, every wallet held by its verdict and found by index; a wallet whose sweep goes stale every pass
+// leaves one failed row a quiet period.
 func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
 	testutil.Budget(t)
 	ctx := context.Background()
@@ -70,12 +70,6 @@ func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
 	f.sweepOnly(t, f.native)
 	node := newPlannerEVMNode(f.seed.treasury)
 	f.manyDustWallets(t, node, scaleWallets)
-	owed := func() int64 {
-		return f.count(t, `SELECT count(*) FROM unswept_deposit_credits WHERE chain_asset_id = ?`, f.native)
-	}
-	if before := owed(); before != scaleWallets {
-		t.Fatalf("premise: %d dust credits owed a sweep, want %d", before, scaleWallets)
-	}
 	planner := f.planner(t, f.evmFamily(node))
 
 	began := time.Now()
@@ -84,9 +78,9 @@ func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
 	}
 	first := time.Since(began)
 	if verdicts := f.count(t, `SELECT count(*) FROM sweep_verdicts WHERE verdict = 'below_threshold'`); node.reads !=
-		scaleWallets || verdicts != scaleWallets || owed() != 0 {
-		t.Fatalf("the first pass read %d wallets, answered %d below the minimum and left %d credits owed; want %d, "+
-			"%d and 0", node.reads, verdicts, owed(), scaleWallets, scaleWallets)
+		scaleWallets || verdicts != scaleWallets {
+		t.Fatalf("the first pass read %d wallets and answered %d below the minimum; want %d of each", node.reads,
+			verdicts, scaleWallets)
 	}
 	began = time.Now()
 	if err := planner.Tick(ctx); err != nil {

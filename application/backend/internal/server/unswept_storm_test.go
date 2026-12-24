@@ -4,16 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // The unswept read, whose cost grows with the window, runs beside the scrape: while the next one waits (here behind a
-// lock on the credits), a scrape serves the newest read aged to now inside its budget, fails as an unreadable gauge
+// lock on the verdicts), a scrape serves the newest read aged to now inside its budget, fails as an unreadable gauge
 // does once that read is unsweptStale old, and serves the next read once it finishes.
 func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
@@ -41,11 +44,11 @@ func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
 
 	blocker := db.Begin()
 	defer blocker.Rollback()
-	// The table the read reads: a lock on any other leaves the next read racing the scrape.
-	if err := blocker.Exec(`LOCK TABLE unswept_deposit_credits IN ACCESS EXCLUSIVE MODE`).Error; err != nil {
+	// A table the read alone reads: a lock on another stops the scrape, or leaves the next read racing it.
+	if err := blocker.Exec(`LOCK TABLE sweep_verdicts IN ACCESS EXCLUSIVE MODE`).Error; err != nil {
 		t.Fatal(err)
 	}
-	advance(unsweptRefresh)
+	advance(unsweptDepositsRefresh)
 	started := time.Now()
 	if rendered, err = render(); err != nil {
 		t.Fatalf("a scrape while the next read waits: %v", err)
@@ -53,7 +56,7 @@ func TestAScrapeServesTheNewestUnsweptReadWhileTheNextRuns(t *testing.T) {
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Fatalf("the scrape took %s: it waited for the read", elapsed)
 	}
-	requireGauge(t, rendered, unsweptSeries(n), (time.Hour + unsweptRefresh).Seconds(), ageSlack)
+	requireGauge(t, rendered, unsweptSeries(n), (time.Hour + unsweptDepositsRefresh).Seconds(), ageSlack)
 	collector.unswept.mu.Lock()
 	running := collector.unswept.running
 	collector.unswept.mu.Unlock()
@@ -106,9 +109,6 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 		SELECT md5(? || ':dust-event:' || i)::uuid, ?, md5(? || ':dust-tx:' || i)::uuid, 'dust:' || i, 'dust:' || i,
 		       'transfer', 'indexer', 'canonical', 'confirmed', ?, now() - interval '1 hour'
 		  FROM generate_series(1, 20000) AS i`, seed, n.blockchainID, seed, n.revision)
-	// The credits' write keeps the gauge's list: each credit read by key, never every sweep item of the network per credit
-	// (8 minutes here as an anti-join) nor every confirmed transaction of it (over 2 minutes); about 1 s.
-	written := time.Now()
 	mustSeed(t, db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
@@ -117,15 +117,11 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 		SELECT md5(? || ':dust-effect:' || i)::uuid, ?, md5(? || ':dust-event:' || i)::uuid, 'dust:' || i || ':0', 0, ?,
 		       ?, ?, 0.000001, '1', 'balance_delta', now() - interval '1 hour'
 		  FROM generate_series(1, 20000) AS i`, seed, n.blockchainID, seed, n.assetID, wallet.walletID, wallet.address)
-	t.Logf("the 20,000 credits were written in %s", time.Since(written))
 	// Runs before the database's own invariant checks, which read the whole history: on these statistics, minutes.
 	t.Cleanup(func() { mustSeed(t, db, `ANALYZE`) })
-	if took := time.Since(written); took > time.Minute {
-		t.Fatalf("writing 20,000 credits took %s: keeping the gauge's list reads more than each credit's own rows", took)
-	}
 
-	// Whatever plan the statistics choose, the arm reads the kept credits by index and never the week's history (the
-	// Bitcoin arm has its own test).
+	// Whatever plan the statistics choose, the arm reads the window's credits by index and each one's event and
+	// transaction by id (the Bitcoin arm has its own test).
 	evm, _, _ := strings.Cut(unsweptDepositsQuery, "\nUNION ALL")
 	var plan string
 	if err := db.Raw(`EXPLAIN (FORMAT JSON) ` + evm).Row().Scan(&plan); err != nil {
@@ -135,20 +131,20 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	if err := json.Unmarshal([]byte(plan), &nodes); err != nil {
 		t.Fatal(err)
 	}
-	kept := 0
-	walkPlan(nodes[0]["Plan"].(map[string]any), "", func(node map[string]any, _ string) {
-		switch node["Relation Name"] {
-		case "chain_effects", "chain_events", "chain_transactions":
-			t.Fatalf("the unswept deposits read %s, the history:\n%s", node["Relation Name"], plan)
-		case "unswept_deposit_credits":
-			kept++
-			if index, _ := node["Index Name"].(string); index != "idx_unswept_deposit_credits_oldest" {
-				t.Fatalf("the unswept deposits read the kept credits by %q, not each asset's oldest:\n%s", index, plan)
-			}
+	conditions := map[string]string{}
+	walkPlan(nodes[0]["Plan"].(map[string]any), "", func(node map[string]any, relation string) {
+		if condition, _ := node["Index Cond"].(string); condition != "" {
+			conditions[relation] = condition
 		}
 	})
-	if kept == 0 {
-		t.Fatalf("the plan reads no kept credit; the check would pass vacuously:\n%s", plan)
+	for relation, condition := range map[string]string{
+		"chain_effects":      "(created_at > (now() - '7 days'::interval))",
+		"chain_events":       "(id = credit.event_id)",
+		"chain_transactions": "(id = event.chain_transaction_id)",
+	} {
+		if conditions[relation] != condition {
+			t.Fatalf("the unswept deposits read %s by %q, want %q:\n%s", relation, conditions[relation], condition, plan)
+		}
 	}
 
 	started := time.Now()
@@ -175,5 +171,58 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	// About 0.4 s on this host; a comparison that rescans the network for each credit took 14 s here.
 	if elapsed > 3*time.Second {
 		t.Fatalf("the pass took %s over 22,000 rows: a comparison grows faster than the network's history", elapsed)
+	}
+}
+
+// The runbook's SQL block that starts at marker.
+func unsweptRunbookSQL(t *testing.T, marker string) string {
+	t.Helper()
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/sweeps.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(string(runbook), marker)
+	block, _, found := strings.Cut(string(runbook)[max(start, 0):], "```")
+	if start < 0 || !found {
+		t.Fatalf("the runbook has no SQL block starting %q", marker)
+	}
+	return block
+}
+
+// The runbook's look at a deposit not swept names its wallet's newest sweep and the planner's verdict, its asset's only.
+func TestTheRunbookNamesTheNewestSweepAndVerdictBehindADepositNotSwept(t *testing.T) {
+	db, n := evmMoneyNetwork(t)
+	n.sweepPolicy(t)
+	token := n.admitToken(t)
+	wallet := n.depositWallet(t)
+	n.deposit(t, wallet, 4*time.Hour)
+	stale := n.sweep(t, wallet, "failed", 3*time.Hour, 2*time.Hour, "", "")
+	newer := n.sweep(t, wallet, "queued", time.Hour, 0, "", "token_refused")
+	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET failure_code = 'sweep_stale' WHERE id = ?`, stale)
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET chain_asset_id = ? WHERE id = ?`, token, newer)
+	})
+	testutil.MustExec(t, db, `INSERT INTO sweep_verdicts (deposit_wallet_id, chain_asset_id, verdict) VALUES (?, ?, ?)`,
+		wallet.depositID, n.assetID, "fee_above_cap")
+	// Handled: neither is listed.
+	swept, dust := n.depositWallet(t), n.depositWallet(t)
+	n.deposit(t, swept, 5*time.Hour)
+	n.endedSweep(t, swept, n.assetID, "confirmed", 4*time.Hour)
+	n.deposit(t, dust, 5*time.Hour)
+	n.verdict(t, dust, n.assetID, "below_threshold", 4*time.Hour)
+	query := strings.ReplaceAll(unsweptRunbookSQL(t,
+		"-- The newest sweep and planner verdict behind each deposit not swept"), "'<network id>'", "?")
+	var rows []struct {
+		Address       string  `gorm:"column:address"`
+		NewestSweep   *string `gorm:"column:newest_sweep"`
+		NewestVerdict *string `gorm:"column:newest_verdict"`
+	}
+	if err := db.Raw(query, n.blockchainID).Scan(&rows).Error; err != nil {
+		t.Fatalf("the runbook's query: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Address != wallet.address || rows[0].NewestSweep == nil ||
+		*rows[0].NewestSweep != "failed sweep_stale" || rows[0].NewestVerdict == nil ||
+		!strings.HasPrefix(*rows[0].NewestVerdict, "fee_above_cap at ") {
+		t.Fatalf("the runbook's query answered %+v, want the deposit with its asset's failed sweep and verdict", rows)
 	}
 }
