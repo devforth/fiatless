@@ -148,7 +148,6 @@ const BACKEND_ACTIONS = [
   "chain_asset.sweep_policy",
   "chain_asset.sweep_policy_removed",
   "chain_asset.enable_withdraw",
-  "chain_asset.xrpl_issuer.approve",
   "blockchain.stage",
   "blockchain.sweep_switch",
   "blockchain.sweep_interval",

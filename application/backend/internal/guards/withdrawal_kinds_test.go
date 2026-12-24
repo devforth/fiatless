@@ -87,7 +87,7 @@ var (
 		"internal/solanaoutbound/worker.go":                     2,
 		"internal/tronoutbound/broadcast.go":                    2,
 		"internal/withdrawalreaper/reaper.go":                   1,
-		"internal/xrploutbound/reserve.go":                      7,
+		"internal/xrploutbound/reserve.go":                      6,
 		"internal/xrploutbound/worker.go":                       3,
 
 		// An operator's door on the row it names.

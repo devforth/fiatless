@@ -933,13 +933,6 @@ paths:
         EVM and Bitcoin the fee is priced after the claim: a payout whose fee
         `available` cannot cover may first wait with `treasury_underfunded`,
         then fails with `insufficient_balance` once the treasury can fund it.
-        An XRPL issued-currency payout whose treasury trust line refuses to
-        send for more than its balance, such as one its issuer froze, does not
-        wait: it fails at once with the refusal as `failure.code`, for example
-        `trust_line_is_frozen_by_the_issuer`. So does one of a currency whose
-        issuer set Global Freeze (`issuer_global_freeze`) or charges a
-        transfer fee (`issuer_transfer_fee_unsupported`), or whose issuer's
-        NoRipple on both trust lines stops the payment (`issuer_blocks_rippling`).
 
         On Solana, XRPL and Bitcoin the network's node runs each payout before
         it is signed. One the node would refuse fails at once with
@@ -2177,7 +2170,6 @@ components:
         - evm_erc20
         - tron_trc20
         - solana_spl
-        - xrpl_issued
 
     Asset:
       type: object
@@ -2231,9 +2223,7 @@ components:
           type: [integer, 'null']
           minimum: 0
           maximum: 255
-          description: |
-            The decimal places an amount of the asset may have. Null only for
-            an XRPL issued currency, whose amounts are decimals of their own.
+          description: The decimal places an amount of the asset may have.
         onchain_identity:
           oneOf:
             - $ref: '#/components/schemas/AssetIdentity'
@@ -2262,17 +2252,6 @@ components:
               type: string
               minLength: 1
             mint:
-              type: string
-              minLength: 1
-        - type: object
-          additionalProperties: false
-          required: [currency, issuer]
-          description: An `xrpl_issued` currency and its issuer.
-          properties:
-            currency:
-              type: string
-              minLength: 1
-            issuer:
               type: string
               minLength: 1
 
@@ -3067,15 +3046,6 @@ components:
         - destination_account_not_found
         - destination_tag_required
         - destination_refuses_the_sender
-        - trust_line_is_frozen_by_the_issuer
-        - trust_line_is_frozen_by_this_deployment
-        - holder_is_not_authorized_by_the_issuer
-        - trust_line_limit_leaves_no_room
-        - issuer_is_not_approved
-        - asset_is_not_an_xrpl_issued_currency
-        - issuer_global_freeze
-        - issuer_transfer_fee_unsupported
-        - issuer_blocks_rippling
         - payout_failed
       x-enum-descriptions:
         insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
@@ -3095,15 +3065,6 @@ components:
         destination_account_not_found: On XRPL, the destination has no account, and only an XRP payment of at least the base reserve creates one.
         destination_tag_required: On XRPL, the destination takes only payments that carry a destination tag.
         destination_refuses_the_sender: On XRPL, the destination takes payments only from senders it authorized, and the treasury is not one.
-        trust_line_is_frozen_by_the_issuer: On XRPL, the issuer froze the treasury's trust line.
-        trust_line_is_frozen_by_this_deployment: On XRPL, the treasury froze its own trust line.
-        holder_is_not_authorized_by_the_issuer: On XRPL, the issuer has not authorized the treasury to hold the currency.
-        trust_line_limit_leaves_no_room: On XRPL, a trust line's limit leaves no room for the amount.
-        issuer_is_not_approved: On XRPL, the currency's issuer is not one this install pays.
-        asset_is_not_an_xrpl_issued_currency: On XRPL, the asset is not an issued currency the trust line can carry.
-        issuer_global_freeze: On XRPL, the issuer set Global Freeze on its currency.
-        issuer_transfer_fee_unsupported: On XRPL, the issuer charges a transfer fee, which this install does not pay.
-        issuer_blocks_rippling: On XRPL, the issuer set NoRipple on both trust lines, so the payment cannot pass through it.
         payout_failed: The payout failed without a recorded reason.
 
     ErrorCode:

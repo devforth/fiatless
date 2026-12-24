@@ -322,7 +322,7 @@ func observationNames(observation chainxrpl.Observation, address string) bool {
 		candidates = append(candidates, *observation.Destination)
 	}
 	for _, node := range observation.AffectedNodes {
-		candidates = append(candidates, node.Account, node.LowAccount, node.HighAccount)
+		candidates = append(candidates, node.Account)
 	}
 	for _, raw := range candidates {
 		if strings.TrimSpace(raw) == address {

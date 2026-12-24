@@ -245,18 +245,16 @@ func TestValidateSolanaBase58PublicKeyGolden(t *testing.T) {
 }
 
 func TestValidateXRPLClassicAddressAndDestinationTag(t *testing.T) {
-	for _, standard := range []models.AssetStandard{models.AssetStandardNative, models.AssetStandardXRPLIssued} {
-		config := baseConfig("xrpl", models.XRPLMainnet, standard, models.WithdrawalDestinationAddress, xrplAccount)
-		got, err := Validate(config)
-		if err != nil {
-			t.Fatalf("Validate(%q) error = %v", standard, err)
-		}
-		if got.CanonicalAddress != xrplAccount || got.AddressType != AddressTypeXRPLClassic || got.Tag != nil {
-			t.Fatalf("Validate(%q) = %#v", standard, got)
-		}
+	config := baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, xrplAccount)
+	got, err := Validate(config)
+	if err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	if got.CanonicalAddress != xrplAccount || got.AddressType != AddressTypeXRPLClassic || got.Tag != nil {
+		t.Fatalf("Validate() = %#v", got)
 	}
 
-	config := baseConfig("xrpl", models.XRPLTestnet, models.AssetStandardXRPLIssued, models.WithdrawalDestinationAddress, xrplAccountTwo)
+	config = baseConfig("xrpl", models.XRPLTestnet, models.AssetStandardNative, models.WithdrawalDestinationAddress, xrplAccountTwo)
 	for _, tag := range []int64{0, 1, math.MaxUint32} {
 		inputTag := tag
 		config.Tag = &inputTag
@@ -319,12 +317,11 @@ func TestValidateAssetAndDestinationTypeCompatibility(t *testing.T) {
 		{"Bitcoin ERC20", baseConfig("bitcoin", models.BitcoinMainnet, models.AssetStandardEVMERC20, models.WithdrawalDestinationAddress, bitcoinMainnetP2PKH), ErrAssetNotAllowed},
 		{"EVM TRC20", baseConfig("ethereum", models.EthereumMainnet, models.AssetStandardTronTRC20, models.WithdrawalDestinationAddress, evmChecksummed), ErrAssetNotAllowed},
 		{"TRON TRC10 is not v1", baseConfig("tron", models.TronMainnet, models.AssetStandardTronTRC10, models.WithdrawalDestinationAddress, tronUSDT), ErrAssetNotAllowed},
-		{"Solana XRPL issued", baseConfig("solana", models.SolanaMainnet, models.AssetStandardXRPLIssued, models.WithdrawalDestinationAddress, solanaUSDC), ErrAssetNotAllowed},
 		{"XRPL SPL", baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardSolanaSPL, models.WithdrawalDestinationAddress, xrplAccount), ErrAssetNotAllowed},
 		{"Bitcoin wallet owner", baseConfig("bitcoin", models.BitcoinMainnet, models.AssetStandardNative, models.WithdrawalDestinationWalletOwner, bitcoinMainnetP2PKH), ErrDestinationType},
 		{"EVM token account", baseConfig("bsc", models.BSCMainnet, models.AssetStandardEVMERC20, models.WithdrawalDestinationTokenAccount, evmChecksummed), ErrDestinationType},
 		{"TRON wallet owner", baseConfig("tron", models.TronMainnet, models.AssetStandardTronTRC20, models.WithdrawalDestinationWalletOwner, tronUSDT), ErrDestinationType},
-		{"XRPL token account", baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardXRPLIssued, models.WithdrawalDestinationTokenAccount, xrplAccount), ErrDestinationType},
+		{"XRPL token account", baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardNative, models.WithdrawalDestinationTokenAccount, xrplAccount), ErrDestinationType},
 		{"Solana native wallet owner", baseConfig("solana", models.SolanaMainnet, models.AssetStandardNative, models.WithdrawalDestinationWalletOwner, solanaUSDC), ErrDestinationType},
 		{"Solana SPL ambiguous address", baseConfig("solana", models.SolanaMainnet, models.AssetStandardSolanaSPL, models.WithdrawalDestinationAddress, solanaUSDC), ErrDestinationType},
 	}
@@ -361,7 +358,7 @@ func TestEachAssetTakesTheTypeItsStandardDerives(t *testing.T) {
 		bitcoinConfig(models.BitcoinMainnet, bitcoinMainnetP2PKH),
 		baseConfig("ethereum", models.EthereumMainnet, models.AssetStandardEVMERC20, "", evmChecksummed),
 		baseConfig("tron", models.TronMainnet, models.AssetStandardTronTRC20, "", tronUSDT),
-		baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardXRPLIssued, "", xrplAccount),
+		baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardNative, "", xrplAccount),
 		baseConfig("solana", models.SolanaMainnet, models.AssetStandardNative, "", solanaUSDC),
 		baseConfig("solana", models.SolanaMainnet, models.AssetStandardSolanaSPL, "", solanaUSDC),
 		baseConfig("solana", models.SolanaMainnet, models.AssetStandardSolanaToken2022, "", solanaUSDC),

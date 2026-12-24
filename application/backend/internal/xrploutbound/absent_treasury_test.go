@@ -37,7 +37,7 @@ func TestAnAccountNotFoundNamesTheValidatedLedgerItWasAbsentAt(t *testing.T) {
 	}
 }
 
-// A treasury the network has never funded reads 0 of every asset at once, at the
+// A treasury the network has never funded reads 0 at once, at the
 // validated ledger the node named, instead of not read; an answer that named no ledger records nothing. The payout lane
 // reads the treasury itself where payouts run, so it records the same as the observer.
 func TestATreasuryNeverFundedReadsZeroAtTheLedgerItWasAbsentAt(t *testing.T) {
@@ -45,7 +45,7 @@ func TestATreasuryNeverFundedReadsZeroAtTheLedgerItWasAbsentAt(t *testing.T) {
 	for _, lane := range []string{"observer", "payout lane"} {
 		t.Run(lane, func(t *testing.T) {
 			t.Parallel()
-			f := newIssuedFixture(t, false)
+			f := newFixture(t)
 			// Nothing due: the read is the treasury's own.
 			mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour'`)
 			absent := func(ledger uint32) *reserveNode {
@@ -55,15 +55,14 @@ func TestATreasuryNeverFundedReadsZeroAtTheLedgerItWasAbsentAt(t *testing.T) {
 			if err := f.readTreasuryAs(t, lane, absent(0)); err != nil {
 				t.Fatalf("an absence at no named ledger: %v", err)
 			}
-			if xrp, usd := f.custodyOf(t, f.assetID), f.custodyOf(t, f.issuedAssetID); xrp != "none" || usd != "none" {
-				t.Fatalf("an absence at no named ledger reads XRP %s and USD %s, want neither read", xrp, usd)
+			if xrp := f.custodyOf(t, f.assetID); xrp != "none" {
+				t.Fatalf("an absence at no named ledger reads XRP %s, want it not read", xrp)
 			}
 			if err := f.readTreasuryAs(t, lane, absent(900)); err != nil {
 				t.Fatalf("a treasury never funded: %v", err)
 			}
-			if xrp, usd := f.custodyOf(t, f.assetID), f.custodyOf(t, f.issuedAssetID); xrp != "900/0/node/true" ||
-				usd != "900/0/node/true" {
-				t.Fatalf("a treasury never funded reads XRP %s and USD %s, want 0 of each at ledger 900", xrp, usd)
+			if xrp := f.custodyOf(t, f.assetID); xrp != "900/0/node/true" {
+				t.Fatalf("a treasury never funded reads XRP %s, want 0 at ledger 900", xrp)
 			}
 		})
 	}

@@ -116,16 +116,6 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       where the number comes from
 
-  approve-xrpl-issuer
-               State that this deployment will hold an XRPL issuer's paper.
-               Required before any of that issuer's currencies can be admitted.
-               -network <uuid>      network id
-               -issuer <address>    the issuer's exact classic address
-               -requires-authorization
-                                    the issuer sets the RequireAuth flag
-               -operator <name>     who is accountable
-               -reason <text>       why this issuer's paper may be held
-
   reanchor     Move an EVM live scanner that waits on a block its node no
                longer keeps (evm_node_state_unavailable or
                evm_node_history_unavailable), or answers past the client's
@@ -381,8 +371,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 		return runFillNonceGap(ctx, db, output, args[1:])
 	case "raise-deposit-index":
 		return runRaiseDepositIndex(ctx, db, output, args[1:])
-	case "approve-xrpl-issuer":
-		return runApproveXRPLIssuer(ctx, db, output, args[1:])
 	case "history":
 		if err := noFlags(args[0], output, args[1:]); err != nil {
 			return err
@@ -641,38 +629,5 @@ reads the nonce still empty at the scanner's latest block, and sends it until th
 nonce is taken. evm_nonce_gap_fills says what it did: filled, or refused and why.
 `, requested.ID, requested.Nonce, requested.WithdrawalID, requested.PayoutNonce, requested.BlockchainID,
 		requested.Treasury, requested.AuditEventID)
-	return nil
-}
-
-func runApproveXRPLIssuer(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
-	set := flag.NewFlagSet("approve-xrpl-issuer", flag.ContinueOnError)
-	set.SetOutput(output)
-	chain := set.String("network", "", "network id")
-	issuer := set.String("issuer", "", "the issuer's exact classic address")
-	requiresAuth := set.Bool("requires-authorization", false,
-		"the issuer sets the RequireAuth account flag")
-	operator := set.String("operator", "", "who is accountable")
-	reason := set.String("reason", "", "why this issuer's paper may be held")
-	if err := parseFlags(set, args); err != nil {
-		return err
-	}
-	who, err := terminalOperator(*operator)
-	if err != nil {
-		return err
-	}
-	blockchainID, err := uuid.Parse(*chain)
-	if err != nil {
-		return fmt.Errorf("-network must be a network uuid: %w", err)
-	}
-	if err := ApproveXRPLIssuer(ctx, db, ApproveXRPLIssuerRequest{
-		BlockchainID:          blockchainID,
-		Issuer:                *issuer,
-		RequiresAuthorization: *requiresAuth,
-		Operator:              who,
-		Reason:                *reason,
-	}); err != nil {
-		return err
-	}
-	fmt.Fprintf(output, "approved XRPL issuer %s on %s\n", *issuer, blockchainID)
 	return nil
 }

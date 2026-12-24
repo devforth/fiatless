@@ -12,7 +12,6 @@ func TestChainEventEnums(t *testing.T) {
 		AssetStandardTronTRC20,
 		AssetStandardSolanaSPL,
 		AssetStandardSolanaToken2022,
-		AssetStandardXRPLIssued,
 	}
 	for _, standard := range standards {
 		if !standard.Valid() {

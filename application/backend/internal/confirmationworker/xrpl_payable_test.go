@@ -29,10 +29,6 @@ func (n *settledXRPLNode) NetworkReserve(context.Context) (xrploutbound.NetworkR
 	return xrploutbound.NetworkReserve{BaseDrops: 1_000_000, IncrementDrops: 200_000}, nil
 }
 
-func (n *settledXRPLNode) TrustLine(context.Context, string, string, string) (xrploutbound.TrustLine, error) {
-	return xrploutbound.TrustLine{}, errors.New("no issued currency here")
-}
-
 func (n *settledXRPLNode) Submit(context.Context, string) (xrploutbound.SendOutcome, string, error) {
 	return xrploutbound.SendRejected, "", errors.New("nothing is due")
 }

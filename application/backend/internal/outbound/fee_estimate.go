@@ -27,7 +27,7 @@ type FeeEstimator interface {
 	EstimatePayoutFee(ctx context.Context, question FeeQuestion) (*big.Int, error)
 }
 
-// The contract, mint or issuer an asset's identity names; "" for a native asset.
+// The contract or mint an asset's identity names; "" for a native asset.
 func IdentityField(identity json.RawMessage, field string) string {
 	var fields map[string]any
 	if json.Unmarshal(identity, &fields) != nil {

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
@@ -285,114 +284,6 @@ func TestAReleaseNamesNoOutflowAnsweredPaidNoPayout(t *testing.T) {
 	}
 	if got := f.scalar(t, `SELECT count(*) FROM repeated_payout_releases WHERE withdrawal_id = ?`, f.payout); got != "1" {
 		t.Fatalf("%s release rows, want 1", got)
-	}
-}
-
-// No line credits an issuer, so the transfer match pays an XRPL payout to its currency's issuer on the treasury's debit
-// and the destination its redemption names: the fence asks the function about such a payout, and holds it exactly as
-// the function does.
-func TestAPayoutToAnIssuerWaitsOnAnOutflowOfItsCurrency(t *testing.T) {
-	db := testutilDB(t)
-	network, coinCode := xrplNetwork(t, db)
-	approveIssuer(t, db, network, issuerAlpha)
-	admitted, err := AdmitAsset(context.Background(), db, AdmitAssetRequest{
-		BlockchainID: network, Standard: models.AssetStandardXRPLIssued, Contract: "USD", Issuer: issuerAlpha,
-		Coin: coinCode, Operator: "listing@example.com", Reason: "an IOU",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := EnableAsset(context.Background(), db, EnableAssetRequest{SameCoinConfirmed: true,
-		BlockchainID: network, ChainAssetID: admitted.ChainAssetID, Withdraw: true, Operator: "listing@example.com",
-		Reason: "verified", VerificationSource: "issuer",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	const treasury, customer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"
-	testutil.MustExec(t, db, `
-		INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
-		                                   main_derivation_path, activated_at, created_by, change_reason, created_at)
-		VALUES (?, 'xrpl-local', 'bip44', 144, ?, 'm/44''/144''/0''/0/0', now(), 'repeat-test', 'test', now())`,
-		network, treasury)
-	meta, wallet := uuid.New(), uuid.New()
-	testutil.SeedCustodyRoot(t, db, meta, network, "main")
-	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
-		VALUES (?, ?, ?, 0, 'm/44''/144''/0''/0/0')`, wallet, treasury, meta)
-	var policy uuid.UUID
-	var version int64
-	if err := db.Raw(`SELECT head.policy_id, policy.version FROM confirmation_policy_heads AS head
-		JOIN confirmation_policies AS policy ON policy.id = head.policy_id WHERE head.blockchain_id = ?`, network).
-		Row().Scan(&policy, &version); err != nil {
-		t.Fatal(err)
-	}
-	var block uuid.UUID
-	var blockHash string
-	if err := db.Raw(`SELECT id, block_hash FROM chain_blocks WHERE blockchain_id = ?`, network).Row().
-		Scan(&block, &blockHash); err != nil {
-		t.Fatal(err)
-	}
-	// The treasury sent 5 USD to the customer, its line's debit and the customer's credit, and redeemed 5 USD at the
-	// issuer, its debit alone. Neither named a destination tag, which the decoder records as null.
-	type move struct{ address, amount string }
-	for _, outflow := range []struct {
-		hash, key, recipient string
-		moves                []move
-	}{
-		{strings.Repeat("A1", 32), "payment", customer, []move{{treasury, "-5"}, {customer, "5"}}},
-		{strings.Repeat("B2", 32), "redemption", issuerAlpha, []move{{treasury, "-5"}}},
-	} {
-		transfer, event := uuid.New(), uuid.New()
-		testutil.MustExec(t, db, `
-			INSERT INTO chain_transactions (
-				id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
-				sender_address, recipient_address, effective_policy_id, effective_policy_version,
-				required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
-				required_position, confirmed_at, confirmation_calculated_at, scanner_stale, metadata, created_at, updated_at
-			) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', true, ?, ?, ?, ?, 1, 1, 0, 100, 1, now(), now(), false,
-			          '{"destination_tag": null}', now(), now())`,
-			transfer, network, outflow.hash, block, blockHash, treasury, outflow.recipient, policy, version)
-		testutil.MustExec(t, db, `
-			INSERT INTO chain_events (id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
-			                          event_key, tx_id, event_kind, source, status, finality, allowlist_revision)
-			VALUES (?, ?, ?, 1, ?, ?, 'xrpl:repeat:' || ?, 'repeat-' || ?, 'xrpl_issued_payment', 'node', 'canonical',
-			        'finalized', (SELECT max(revision) FROM asset_allowlist_revisions WHERE blockchain_id = ?))`,
-			event, network, block, blockHash, transfer, outflow.key, outflow.key, network)
-		for index, effect := range outflow.moves {
-			testutil.MustExec(t, db, `
-				INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address,
-				                           amount, raw_amount, kind)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?::numeric, ?, 'balance_delta')`,
-				uuid.New(), network, event, effect.address, index, admitted.ChainAssetID, effect.address, effect.amount,
-				effect.amount)
-		}
-		testutil.MustExec(t, db, `
-			INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
-			VALUES (?, ?, ?, ?, -5, 'outside_outflow')`, network, transfer, wallet, admitted.ChainAssetID)
-	}
-	queue := func(destination string) uuid.UUID {
-		id := uuid.New()
-		testutil.MustExec(t, db, `
-			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, destination_type,
-				destination_address, fee_policy, status, requested_by, external_id
-			) VALUES (?, ?, ?,
-			          5, 'address', ?, 'normal', 'queued', 'repeat-test', gen_random_uuid()::text)`,
-			id, network, admitted.ChainAssetID, destination)
-		return id
-	}
-	for destination, want := range map[string]bool{
-		issuerAlpha: true, customer: true, "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn": false,
-	} {
-		payout := queue(destination)
-		var fence, function bool
-		if err := db.Raw(`SELECT NOT `+sqlfrag.NoRepeatHold("withdrawal")+`, public.payout_repeats_outflow(withdrawal.id)
-			FROM withdrawals AS withdrawal WHERE withdrawal.id = ?`, payout).Row().Scan(&fence, &function); err != nil {
-			t.Fatal(err)
-		}
-		if fence != want || function != want {
-			t.Errorf("a payout of 5 USD to %s: held by the fence %t, by the function %t; want %t", destination, fence,
-				function, want)
-		}
 	}
 }
 

@@ -82,10 +82,9 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    `last_error` naming the read, and waits the outage out. Tron's head block
    (`reference_block_unavailable`), Solana's blockhash
    (`blockhash_unavailable`) or destination token account
-   (`destination_token_account_unknown`), an XRPL destination's trust line
-   (`trust_line_unavailable`), and the EVM estimate, a Tron token transfer's
+   (`destination_token_account_unknown`), and the EVM estimate, a Tron token transfer's
    simulations and the energy prices and token factor it is priced at
-   ([PayoutsOverTheFeeLimit](#payoutsoverthefeelimit)), or the Solana, XRPL and Bitcoin dry run (item 9), including a
+   ([PayoutsOverTheFeeLimit](#payoutsoverthefeelimit)), or the Solana, XRPL and Bitcoin dry run (item 8), including a
    price past the fee ceiling (`rpc_estimate_failed`). A dry run the node
    answers with "not now" waits the same way: Solana's cluster limits or an
    account in use, an XRPL `ter` or `tel` result (the fee under load, or
@@ -101,7 +100,7 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    the confirmation count, and the payout then takes other coins. A coin the
    node still calls missing six blocks after its first such answer (one twelve
    blocks old starts the wait again), with no spend the scanner saw, is gone,
-   not unseen: that payout fails as `node_refuses_the_transfer` (item 9), and
+   not unseen: that payout fails as `node_refuses_the_transfer` (item 8), and
    the coin stays in `bitcoin_utxos`, so report it as a defect. Fix the provider; a price past the ceiling
    waits until the fee falls or the ceiling is raised (on XRPL,
    `XRPL_OUTBOUND_FEE_DROPS` while the network's fee stays above it). An XRPL
@@ -121,9 +120,7 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    [PayoutsOverTheFeeLimit](#payoutsoverthefeelimit). What the
    node answers about the payout itself still spends the attempt: an unusable
    destination token account (one whose address only holds SOL someone sent it
-   is not: the payout opens it, paying what its rent still lacks), an XRPL
-   destination with no account
-   (`trust_line_account_not_found`), an EVM transfer the node refuses to run
+   is not: the payout opens it, paying what its rent still lacks), an EVM transfer the node refuses to run
    other than by a token's revert, or whose gas passes the gas ceiling
    (`rpc_estimate_refused`). A JSON-RPC error body from `eth_estimateGas`
    counts as such an answer unless it is back-pressure (code -32005, -32007,
@@ -174,32 +171,7 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    4 MiB (`last_error` reads `answered with more than 4 MiB`) is broken, or a
    proxy in front of it is: no answer to those commands comes near that. Point
    `XRPL_NODE_URL` at another node and recreate the `api`.
-6. On XRPL, is the treasury's trust line of the currency refused for more than
-   its balance? A payout waits for funds only while the line is short or
-   missing. One from a line its issuer or this deployment froze, one the
-   issuer has not authorized, or an issuer whose approval was withdrawn fails
-   on its first attempt with the refusal as `failure_code` (for example
-   `trust_line_is_frozen_by_the_issuer`), and "Ready to pay out" shows none of
-   that currency. So does every payout of a currency whose issuer set Global
-   Freeze (`issuer_global_freeze`) or charges a transfer fee
-   (`issuer_transfer_fee_unsupported`: the lane never signs the SendMax a fee
-   needs). Both are read from the issuer's account beside the treasury's line,
-   so the next reading, within about ten minutes, shows the issuer lifting
-   either. Lift this deployment's freeze or settle it with the issuer, then
-   send a new payout. A currency whose issuer keeps a transfer fee cannot be
-   paid out through Fiatless: check the issuer's `account_info` (no
-   `lsfGlobalFreeze` but `lsfDefaultRipple` in `Flags`, `TransferRate` absent
-   or `1000000000`) before `approve-xrpl-issuer`. An issuer whose NoRipple sits
-   on its side of both the treasury's and the destination's line (one without
-   DefaultRipple when the lines were made) lets no payment ripple through it:
-   the payout fails on its first attempt as `issuer_blocks_rippling`, and "Ready
-   to pay out" reads 0 for the currency until a payout of it passes. NoRipple on
-   one of the two lines does not block. The issuer clears it with a `TrustSet`
-   carrying `tfClearNoRipple` on the line, and sets DefaultRipple for new ones.
-   The issuer is read by its own account, so a pseudo-account issuer such as an
-   AMM (`Sequence` 0) reads normally, and an issuer the node cannot read holds
-   back that currency's payouts and no other.
-7. On Tron or EVM, does a token refuse the transfer? Every TRC-20 payout is
+6. On Tron or EVM, does a token refuse the transfer? Every TRC-20 payout is
    simulated from the treasury before it is signed (`TriggerConstantContract`),
    and every ERC-20 payout is estimated. A transfer that reverts, as USDT's or
    USDC's blacklist or pause makes it, or asserts, as Ethereum USDT's SafeMath
@@ -241,7 +213,7 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    settles as `protocol_execution_failed` with its principal released, its fee
    posted and `payout.failed` sent. On EVM an ERC-20 that returns false is
    sent, since an estimate does not read the return, and settles the same way.
-8. On Bitcoin, is a payout sending the same bytes again? A payout whose send
+7. On Bitcoin, is a payout sending the same bytes again? A payout whose send
    went unanswered or was refused goes back to the queue with its coins held,
    and each later claim sends the dearest version it signed again, byte for
    byte. It signs the same coins again only when the node's estimate is above
@@ -256,7 +228,7 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    again (the log says "a Bitcoin payout send outlived its worker's lease"),
    and the next claim sends its bytes under an attempt of its own; whatever the
    slow worker hears back is dropped. Every new version first runs past the node's
-   mempool (item 9): a first version under its floor waits unsigned, and a
+   mempool (item 8): a first version under its floor waits unsigned, and a
    dearer one it will not take is never recorded, the dearest version it was
    given going out again instead. So an estimate that keeps rising under the
    node's floor runs nothing out. To push one the estimate never re-prices,
@@ -267,7 +239,7 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    Anything else the node refuses about the bytes of a recorded version spends
    the attempt, and a payout out of attempts is parked (see
    [OutboundReconciliationNeedsAnOperator](#outboundreconciliationneedsanoperator)).
-9. On Solana, XRPL or Bitcoin, did the node refuse the payout? Each payout is
+8. On Solana, XRPL or Bitcoin, did the node refuse the payout? Each payout is
    run by the node before it is signed: Solana's `simulateTransaction` under its
    latest blockhash, XRPL's `simulate` (rippled 2.4 and later), and Bitcoin's
    `testmempoolaccept` of the version about to be recorded, which the node
@@ -303,10 +275,10 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    refusal. Allow the method on the node (add `testmempoolaccept` to
    the RPC user's `rpcwhitelist`) to restore the check. A Bitcoin dry run
    unanswered within 20 seconds is no answer (item 5).
-10. Can the payout never be paid? One its lane set aside ([LaneItemSetAside](#laneitemsetaside)),
+9. Can the payout never be paid? One its lane set aside ([LaneItemSetAside](#laneitemsetaside)),
    such as a payout of a token no longer enabled for withdrawals, or a queued
-   one requested more than an hour ago, such as an XRPL payout whose issuer's
-   account cannot be read, is failed by a person once its cause cannot be fixed.
+   one requested more than an hour ago, such as one the treasury will not be
+   funded for, is failed by a person once its cause cannot be fixed.
    The hour counts from the request, not from the payout's last return to the
    queue, so the door also takes one its lane put back moments ago and would
    still pay (`last_error` says why it went back, such as
@@ -326,11 +298,11 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    pay the payout (`recovery_not_settled`, and `transfer_pays_this_payout` with
    the `recovery-match-payout` command for one it did): see [Recovering after a
    restore](../run/backups-and-recovery.md#recovering-after-a-restore), step 2.
-11. On EVM, does `last_error` say `treasury_nonce_drift`? The node reports a
+10. On EVM, does `last_error` say `treasury_nonce_drift`? The node reports a
     treasury nonce pending that the gateway never allocated, and the network's
     payouts wait for it, unclaimed and spending nothing: see
     [TreasuryNonceDrift](#treasurynoncedrift).
-12. Does a payout the ledger covers fail `insufficient_balance`? The payout
+11. Does a payout the ledger covers fail `insufficient_balance`? The payout
     gates, a payout's check before it is signed, the reservations, the sweeps'
     fee gate and the treasury page read
     each ledger account's posted total from `ledger_account_balances`,
@@ -427,7 +399,7 @@ that.
    larger fee against the ledger's TRX balance and needs the treasury to hold
    it beside the payout: see [WithdrawalsNotLeavingTheQueue](#withdrawalsnotleavingthequeue), item 2.
 3. To give one up instead, fail it with **Fail payout…** on its page once it
-   was requested an hour ago ([WithdrawalsNotLeavingTheQueue](#withdrawalsnotleavingthequeue), item 10). It
+   was requested an hour ago ([WithdrawalsNotLeavingTheQueue](#withdrawalsnotleavingthequeue), item 9). It
    signed nothing, so the door takes it.
 
 A Super Representative vote that raises the energy price, the highest factor or
@@ -1170,7 +1142,7 @@ pays, fails or releases anything by itself.
 
 A payout that can never be paid, such as one of a token that will not be enabled
 for withdrawals again, is failed instead: press **Fail payout…** beside it
-(see [WithdrawalsNotLeavingTheQueue](#withdrawalsnotleavingthequeue), item 10). The other doors end their
+(see [WithdrawalsNotLeavingTheQueue](#withdrawalsnotleavingthequeue), item 9). The other doors end their
 item's case themselves, so it leaves the list and the alert clears: a ruling
 (`settle-payout`), whose payout then settles on its next cycle, **Resolve** in
 Cases, the consumed-nonce door, and **Fail payout…**.

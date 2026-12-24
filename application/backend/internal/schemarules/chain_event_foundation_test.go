@@ -21,46 +21,35 @@ func seedChainEventFoundationParents(t *testing.T, db *gorm.DB) (uuid.UUID, uuid
 
 	coinID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: "xrpl-foundation-" + coinID.String(), Name: "XRPL issued asset", Symbol: "USD",
+		ID: coinID, Code: "token-foundation-" + coinID.String(), Name: "Token", Symbol: "USD",
 	}).Error; err != nil {
 		t.Fatalf("seed coin: %v", err)
 	}
 	nativeID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: nativeID, Code: "xrp-foundation-" + nativeID.String(), Name: "XRP", Symbol: "XRP",
+		ID: nativeID, Code: "native-foundation-" + nativeID.String(), Name: "Native", Symbol: "NAT",
 	}).Error; err != nil {
 		t.Fatalf("seed native coin: %v", err)
 	}
 	chainID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Chain{
-		ID: chainID, Code: "xrpl-foundation-" + chainID.String(), Name: "XRPL", Symbol: "XRP", IsActive: true,
+		ID: chainID, Code: "chain-foundation-" + chainID.String(), Name: "Foundation", Symbol: "NAT", IsActive: true,
 		NativeCoinID: &nativeID,
 	}).Error; err != nil {
 		t.Fatalf("seed chain: %v", err)
 	}
 	blockchainID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Blockchain{
-		ID: blockchainID, ChainID: chainID, Name: "XRPL Test", Symbol: "XRP", Network: "FOUNDATION_TEST",
+		ID: blockchainID, ChainID: chainID, Name: "Foundation test", Symbol: "NAT", Network: "FOUNDATION_TEST",
 	}).Error; err != nil {
 		t.Fatalf("seed blockchain: %v", err)
 	}
 	return blockchainID, coinID
 }
 
-func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID, coinID uuid.UUID) uuid.UUID {
+func seedAllowlistAndToken(t *testing.T, db *gorm.DB, blockchainID, coinID uuid.UUID) uuid.UUID {
 	t.Helper()
-	if err := db.Exec(`
-		INSERT INTO xrpl_supported_issuers (
-			blockchain_id, issuer_address, requires_authorization,
-			approved_by, reason, created_at
-		) VALUES (?, 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', false,
-			'chain-event-foundation-fixture', 'fixture', now())
-		ON CONFLICT DO NOTHING
-	`, blockchainID).Error; err != nil {
-		t.Fatalf("approve the fixture's XRPL issuer: %v", err)
-	}
-
-	manifest := datatypes.JSON([]byte(`[{"asset_key":"xrpl:USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh","standard":"xrpl_issued"}]`))
+	manifest := datatypes.JSON([]byte(`[{"asset_key":"evm:erc20:0x2222222222222222222222222222222222222222","standard":"evm_erc20"}]`))
 	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
 		BlockchainID: blockchainID,
 		Revision:     1,
@@ -77,11 +66,11 @@ func seedAllowlistAndXRPLAsset(t *testing.T, db *gorm.DB, blockchainID, coinID u
 		ID:                 assetID,
 		CoinID:             coinID,
 		BlockchainID:       blockchainID,
-		AssetKey:           "xrpl:USD:rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh",
-		Standard:           models.AssetStandardXRPLIssued,
-		AmountModel:        ledger.AmountModelXRPLDecimal,
-		Decimals:           nil,
-		Identity:           datatypes.JSON([]byte(`{"currency":"USD","issuer":"rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}`)),
+		AssetKey:           "evm:erc20:0x2222222222222222222222222222222222222222",
+		Standard:           models.AssetStandardEVMERC20,
+		AmountModel:        ledger.AmountModelAtomicInteger,
+		Decimals:           new(29),
+		Identity:           datatypes.JSON([]byte(`{"contract_address":"0x2222222222222222222222222222222222222222"}`)),
 		RegisteredRevision: 1,
 		State:              models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	}).Error; err != nil {
@@ -94,7 +83,7 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID, coinID := seedChainEventFoundationParents(t, db)
-	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID, coinID)
+	assetID := seedAllowlistAndToken(t, db, blockchainID, coinID)
 
 	hash := "ledger-hash-100"
 	blockID := uuid.New()
@@ -131,7 +120,7 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		BlockID:           &blockID,
 		BlockPosition:     &position,
 		BlockHash:         &hash,
-		EventKey:          "xrpl:TXHASH:trustline-deltas",
+		EventKey:          "evm:TXHASH:log:0",
 		TxID:              "TXHASH",
 		EventKind:         "validated_transaction",
 		Source:            models.ChainEventSourceNode,
@@ -144,19 +133,20 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 	}
 
 	want := testutil.MustParseExactAmount("-12345678901234567890.12345678901234567890123456789")
+	const rawWant = "-1234567890123456789012345678901234567890123456789"
 	effectID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.ChainEffect{
 		ID:           effectID,
 		BlockchainID: blockchainID,
 		EventID:      eventID,
-		EffectKey:    "trustline-delta:ripple-state-index:tracked-account",
+		EffectKey:    "from:0xtracked",
 		EffectIndex:  0,
 		ChainAssetID: assetID,
-		Address:      "rTrackedAccount",
+		Address:      "0xtracked",
 		Amount:       want,
-		RawAmount:    "-12345678901234567890.12345678901234567890123456789",
+		RawAmount:    rawWant,
 		Kind:         models.ChainEffectKindBalanceDelta,
-		Metadata:     datatypes.JSON([]byte(`{"ledger_entry_type":"RippleState"}`)),
+		Metadata:     datatypes.JSON([]byte(`{}`)),
 	}).Error; err != nil {
 		t.Fatalf("create exact effect: %v", err)
 	}
@@ -168,8 +158,8 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 	if got.Amount.Cmp(want) != 0 {
 		t.Fatalf("exact amount round trip = %s, want %s", got.Amount.String(), want.String())
 	}
-	if got.RawAmount != want.String() {
-		t.Fatalf("raw amount = %q, want %q", got.RawAmount, want.String())
+	if got.RawAmount != rawWant {
+		t.Fatalf("raw amount = %q, want %q", got.RawAmount, rawWant)
 	}
 
 	if err := db.Omit(clause.Associations).Create(&models.ChainEvent{
@@ -177,7 +167,7 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		BlockchainID:      blockchainID,
 		BlockPosition:     &position,
 		BlockHash:         &hash,
-		EventKey:          "xrpl:TXHASH:trustline-deltas",
+		EventKey:          "evm:TXHASH:log:0",
 		TxID:              "TXHASH",
 		EventKind:         "validated_transaction",
 		Source:            models.ChainEventSourceIndexer,
@@ -195,10 +185,10 @@ func TestChainEventFoundationExactEffectsAndNextCheckpoint(t *testing.T) {
 		ID:           uuid.New(),
 		BlockchainID: blockchainID,
 		EventID:      eventID,
-		EffectKey:    "trustline-delta:ripple-state-index:tracked-account",
+		EffectKey:    "from:0xtracked",
 		EffectIndex:  1,
 		ChainAssetID: assetID,
-		Address:      "rTrackedAccount",
+		Address:      "0xtracked",
 		Amount:       testutil.MustParseExactAmount("1"),
 		RawAmount:    "1",
 		Kind:         models.ChainEffectKindBalanceDelta,
@@ -315,7 +305,7 @@ func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID, coinID := seedChainEventFoundationParents(t, db)
-	assetID := seedAllowlistAndXRPLAsset(t, db, blockchainID, coinID)
+	assetID := seedAllowlistAndToken(t, db, blockchainID, coinID)
 
 	var identity struct {
 		ChainID uuid.UUID
@@ -340,7 +330,7 @@ func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
 	assertImmutable("asset delete", db.Where("id = ?", assetID).Delete(&models.CanonicalAsset{}).Error)
 
 	if err := db.Model(&models.Blockchain{}).Where("id = ?", blockchainID).
-		Update("name", "XRPL renamed display").Error; err != nil {
+		Update("name", "Foundation renamed display").Error; err != nil {
 		t.Fatalf("update mutable display name: %v", err)
 	}
 }

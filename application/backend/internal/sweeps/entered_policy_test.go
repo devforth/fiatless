@@ -82,9 +82,8 @@ func TestValidateEnteredPolicyRefusesWhatTheLaneWouldSkipInSilence(t *testing.T)
 			minimum: "1", retain: "0", wantErr: "bounded decimals",
 		},
 		{
-			// xrpl_decimal amounts carry no decimals, so no sweep item can ever be made.
-			name:      "an XRPL issued currency",
-			namespace: "xrpl", standard: models.AssetStandardXRPLIssued, decimals: nil,
+			name:      "a token on XRPL, which holds XRP only",
+			namespace: "xrpl", standard: models.AssetStandardEVMERC20, decimals: &six,
 			minimum: "1", retain: "0", wantErr: "not sweepable",
 		},
 		{

@@ -59,9 +59,7 @@ paths:
 
         `custody` is the latest reading of the treasury at one block, plus what
         the install's other addresses hold by their recorded movements at that
-        block; it is `null` until something has read the treasury. An XRPL
-        issued currency is read from the treasury's own trust line, so one the
-        treasury issues itself stays `null`. `counted` and
+        block; it is `null` until something has read the treasury. `counted` and
         `gap` are `null` until the reading's block is settled: covered by the
         scanner, with nothing of the install's at or below it still unconfirmed,
         unsettled, unlinked or unposted. `gap_state` says what the Count can do:
@@ -77,9 +75,7 @@ paths:
         what the ledger took from the treasury above it. It is `0` where no
         payout lane runs, and for a Solana token: its gate pays from the
         associated token account alone, which no reading records. It is also
-        `0` for an XRPL issued currency whose treasury line refuses to send for
-        more than its balance, such as while its issuer has frozen it, and
-        while `transfer_refusal` says why since when.
+        `0` while `transfer_refusal` says why since when.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -615,7 +611,7 @@ paths:
         For the operator console. Ends a queued payout that can never be paid:
         one its lane set aside after the same failure five times in a row, such
         as one of a token no longer enabled for payouts, or one queued for
-        more than an hour, such as an XRPL payout whose issuer cannot be read.
+        more than an hour.
         The payout fails with `failed_by_operator`, its amount and fee are
         available again, and `payout.failed` is sent. Nothing is sent to
         the chain.
@@ -3226,7 +3222,6 @@ components:
           type: string
         decimals:
           type: [integer, 'null']
-          description: Null for an XRPL issued currency, which has no fixed scale.
         custody:
           oneOf:
             - $ref: '#/components/schemas/TreasuryCustody'

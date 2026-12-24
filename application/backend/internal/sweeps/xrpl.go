@@ -56,8 +56,8 @@ func XRPLRetainDrops(policyRetain *big.Int, reserveDrops int64) (*big.Int, error
 	return new(big.Int).Add(new(big.Int).Set(policyRetain), big.NewInt(reserveDrops)), nil
 }
 
-// A native sweep, the only kind (deposit wallets hold no trust lines): the source burns the fee and keeps its reserve,
-// so amount = ceiling - (retain + reserve) - fee. holding.Retain carries the reserve, as XRPLRetainDrops adds it.
+// A native sweep, the only kind: the source burns the fee and keeps its reserve, so
+// amount = ceiling - (retain + reserve) - fee. holding.Retain carries the reserve, as XRPLRetainDrops adds it.
 func PriceXRPLNative(
 	ctx context.Context, node ReferenceNode, network ReferenceNetwork, feeDrops int64, holding Holding, now Clock,
 ) (Plan, error) {

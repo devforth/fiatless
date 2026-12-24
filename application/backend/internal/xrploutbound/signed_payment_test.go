@@ -63,6 +63,8 @@ func paymentLies(t *testing.T, asked map[string]any) []signedLie {
 		{"differ in Destination", signedWith(treasury, set("Destination", strangerAddress))},
 		{"differ in DestinationTag", signedWith(treasury, set("DestinationTag", uint32(43)))},
 		{"differ in Amount", signedWith(treasury, set("Amount", "12500001"))},
+		{"differ in Amount", signedWith(treasury, set("Amount", map[string]any{
+			"currency": "USD", "issuer": strangerAddress, "value": "12.5"}))},
 		{"differ in Fee", signedWith(treasury, set("Fee", "13"))},
 		{"differ in Sequence", signedWith(treasury, set("Sequence", uint32(8)))},
 		{"differ in LastLedgerSequence", signedWith(treasury, set("LastLedgerSequence", uint32(1021)))},
@@ -84,15 +86,6 @@ func paymentLies(t *testing.T, asked map[string]any) []signedLie {
 	if _, tagged := asked["DestinationTag"]; tagged {
 		lies = append(lies, signedLie{"differ in DestinationTag", signedWith(treasury,
 			func(payment map[string]any) { delete(payment, "DestinationTag") })})
-	}
-	if issued, ok := asked["Amount"].(map[string]any); ok {
-		for field, value := range map[string]string{
-			"currency": "EUR", "issuer": strangerAddress, "value": "9999999999999998",
-		} {
-			amount := maps.Clone(issued)
-			amount[field] = value
-			lies = append(lies, signedLie{"differ in Amount", signedWith(treasury, set("Amount", amount))})
-		}
 	}
 	return lies
 }
@@ -143,22 +136,15 @@ func mustHex(t *testing.T, blob string) []byte {
 func TestVerifySignedPaymentRefusesEveryFieldItWasNotAsked(t *testing.T) {
 	t.Parallel()
 	treasury := treasuryWallet(t)
-	for name, asked := range map[string]map[string]any{
-		"native": {
-			"TransactionType": "Payment", "Account": treasuryAddress,
-			"Destination": destinationAddress, "DestinationTag": uint32(42),
-			"Amount": "12500000", "Fee": "12",
-			"Sequence": uint32(7), "LastLedgerSequence": uint32(1020),
-		},
-		"issued": {
-			"TransactionType": "Payment", "Account": treasuryAddress,
-			"Destination": destinationAddress,
-			"Amount": map[string]any{
-				"currency": "USD", "issuer": issuerAddress, "value": exactIssuedAmount,
-			},
-			"Fee": "12", "Sequence": uint32(7), "LastLedgerSequence": uint32(1020),
-		},
-	} {
+	tagged := map[string]any{
+		"TransactionType": "Payment", "Account": treasuryAddress,
+		"Destination": destinationAddress, "DestinationTag": uint32(42),
+		"Amount": "12500000", "Fee": "12",
+		"Sequence": uint32(7), "LastLedgerSequence": uint32(1020),
+	}
+	untagged := maps.Clone(tagged)
+	delete(untagged, "DestinationTag")
+	for name, asked := range map[string]map[string]any{"tagged": tagged, "untagged": untagged} {
 		t.Run(name, func(t *testing.T) {
 			honest, _, err := treasury.Sign(asked)
 			if err != nil {

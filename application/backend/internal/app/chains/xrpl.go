@@ -442,13 +442,6 @@ func (c *xrplChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapabil
 			SweepEnabled:      c.sweepWorker != nil,
 			SweepAssetKeys:    c.sweepAssetKeys,
 		},
-		{
-			NetworkID: networkID,
-			Standard:  models.AssetStandardXRPLIssued,
-			// Nothing creates a trust line for a deposit wallet, so it cannot receive an IOU.
-			DepositEnabled:    false,
-			WithdrawalEnabled: c.withdrawalWorker != nil,
-		},
 	}
 }
 
@@ -468,7 +461,7 @@ func (c *xrplChain) SkippedSweeps() []string {
 
 func (c *xrplChain) TreasuryHalts() []provisioning.TreasuryHalt { return haltList(c.halt) }
 
-// No TokenDescriberProvider: an issued currency is an issuer plus a code, admitted at the CLI.
+// No TokenDescriberProvider: XRPL holds XRP only.
 var (
 	_ PublicAssetCapabilityProvider = (*xrplChain)(nil)
 	_ SweepSessionOpenerProvider    = (*xrplChain)(nil)

@@ -129,10 +129,9 @@ it. A function whose header says it runs with JIT or sequential scans off points
   database test the suite checks each kept total against the sum of its history (`testutil.CheckCustodyTotals`).
   Replacing the mechanism, rather than tuning its plans, is debt.
 - **Large functions.** `protect_outbound_canonical_reorg_case` (about 190 lines),
-  `validate_new_xrpl_transaction_intent`, `validate_new_bitcoin_transaction_intent` and
-  `protect_withdrawal_identity_and_lifecycle` (about 130 to 150 each) hold every arm of one lifecycle in one
-  function. The ledger posting guard was split by source and role behind `validate_ledger_posting_reference`;
-  these were not.
+  `validate_new_bitcoin_transaction_intent` and `protect_withdrawal_identity_and_lifecycle` (about 130 to 150 each)
+  hold every arm of one lifecycle in one function. The ledger posting guard was split by source and role behind
+  `validate_ledger_posting_reference`; these were not.
 - **Re-check-only rules.** A header whose mechanism is `re-check only` names a rule that two concurrent writers can
   both pass. Each such rule relies on a lock, a unique index or the lane's lease elsewhere, or on the race being
   harmless; a new rule says which in its header.

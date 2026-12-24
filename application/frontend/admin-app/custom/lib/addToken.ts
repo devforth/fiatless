@@ -136,7 +136,6 @@ export function identityOf(identity: unknown): string {
     typeof record[field] === "string" && record[field] !== "" ? String(record[field]) : "";
   if (text("contract_address")) return text("contract_address");
   if (text("mint")) return text("mint");
-  if (text("issuer")) return text("currency") ? `${text("currency")}:${text("issuer")}` : text("issuer");
   if (text("kind") === "native") return "native";
   return "-";
 }

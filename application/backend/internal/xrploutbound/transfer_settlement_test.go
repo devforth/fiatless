@@ -29,56 +29,10 @@ const settledPayout = `
 func (f *fixture) settleAsRuntime(t *testing.T) error {
 	t.Helper()
 	var err error
-	f.asRuntime(t, &issuedNode{}, func(store *Store, _ *Worker) {
+	f.asRuntime(t, &reserveNode{}, func(store *Store, _ *Worker) {
 		err = store.SettleNext(context.Background(), "settler-1")
 	})
 	return err
-}
-
-// XRPL paper has no line at its issuer, so a payout whose issuer is a side moves one line: the treasury that issues
-// the currency mints it to the destination, and a payout to the issuer redeems it from the treasury's line. That one
-// side of the amount is the payout's whole transfer.
-func TestAnXRPLPayoutWhoseIssuerIsASideSettlesOnItsOneLine(t *testing.T) {
-	t.Parallel()
-	for _, test := range []struct {
-		name, issuer, moved string
-	}{
-		{"the treasury issues", treasuryAddress, destinationAddress + " " + exactIssuedAmount},
-		{"the destination issues", destinationAddress, treasuryAddress + " -" + exactIssuedAmount},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			f := newIssuedFixtureOf(t, test.issuer, false)
-			node := &issuedNode{
-				account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1},
-				line: TrustLine{
-					Present: true, Balance: exactIssuedAmount, Limit: "20000000000000000",
-					Authorized: true, ObservedLedger: 900,
-				},
-			}
-			f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-				if err := worker.ProcessNext(context.Background()); err != nil {
-					t.Fatalf("send: %v", err)
-				}
-			})
-			txHash := f.scalar(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
-			f.observeInclusion(t, txHash, testFeeDrops)
-			if got := f.scalar(t, `
-				SELECT string_agg(effect.address || ' ' || trim_scale(effect.amount)::text, ',')
-				  FROM chain_effects AS effect JOIN chain_events AS event ON event.id = effect.event_id
-				 WHERE event.tx_id = ? AND effect.chain_asset_id = ?`, txHash, f.issuedAssetID); got != test.moved {
-				t.Fatalf("premise: the paper moved %q, want only %q", got, test.moved)
-			}
-
-			if err := f.settleAsRuntime(t); err != nil {
-				t.Fatalf("settle: %v", err)
-			}
-			if got := f.scalar(t, settledPayout, f.withdrawalID); got != "confirmed/-: - "+
-				"holds=network_fee:consumed,principal:consumed postings=network_fee:0.000012,principal:"+
-				exactIssuedAmount+" events=payout.confirmed" {
-				t.Fatalf("the payout is %s", got)
-			}
-		})
-	}
 }
 
 // The treasury paid and the destination got nothing: refused every pass, holds kept, until an operator rules it failed;

@@ -2,6 +2,7 @@ package xrploutbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/big"
 	"time"
@@ -16,58 +17,75 @@ import (
 // Signing past the reserve is included as tecUNFUNDED_PAYMENT: the fee burns and the payout fails for good.
 const reserveHeldBackCode = "treasury_reserve_insufficient"
 
-// An issued amount beyond the treasury's own line is included as tecPATH_PARTIAL: the fee burns for nothing.
-const fundsHeldBackCode = "treasury_funds_insufficient"
+var ErrReserveUnmet = errors.New("XRPL account cannot fund the transaction above its reserve")
 
-// Why the treasury cannot fund a payout, NULL if it can: its XRP above the reserve, then its own line of the currency.
+// Why the treasury cannot fund a payout, NULL if it can: its XRP above the reserve.
 const heldBackReason = `(
 	SELECT CASE
 	         WHEN %[2]t OR xrpl_account_spendable_drops(candidate.blockchain_id, treasury.main_address)
 	              - 1000000 * %[3]s
-	              < CASE WHEN asset.standard = 'native' THEN 1000000 * candidate.amount ELSE 0 END + %[1]d
+	              < 1000000 * candidate.amount + %[1]d
 	         THEN 'treasury_reserve_insufficient'
-	         WHEN asset.standard = 'xrpl_issued'
-	              AND treasury.main_address <> asset.identity ->> 'issuer'
-	              -- A line refused for more than its balance, such as the issuer's freeze, is no wait: the claim fails it.
-	              AND COALESCE(xrpl_trust_line_refusal(candidate.blockchain_id, treasury.main_address, asset.id,
-	                                                   candidate.amount, 'send'), '')
-	                  IN ('', 'trust_line_balance_is_insufficient', 'trust_line_is_not_provisioned')
-	              AND COALESCE(line.balance, 0) - %[4]s
-	              < candidate.amount
-	         THEN 'treasury_funds_insufficient'
 	       END
-	  FROM chain_assets AS asset
-	  JOIN chain_signer_bindings AS treasury ON treasury.blockchain_id = candidate.blockchain_id
-	  LEFT JOIN xrpl_trust_lines AS line
-	    ON line.blockchain_id = candidate.blockchain_id
-	   AND line.account_address = treasury.main_address
-	   AND line.chain_asset_id = asset.id
-	 WHERE asset.id = candidate.chain_asset_id)`
+	  FROM chain_signer_bindings AS treasury
+	 WHERE treasury.blockchain_id = candidate.blockchain_id)`
+
+type ReserveObservation struct {
+	BlockchainID   uuid.UUID
+	Address        string
+	BalanceDrops   int64
+	OwnerCount     int64
+	BaseDrops      int64
+	IncrementDrops int64
+	ObservedLedger uint32
+}
+
+func (s *Store) RecordReserve(ctx context.Context, observation ReserveObservation) error {
+	if s == nil || s.db == nil || ctx == nil {
+		return ErrInvalidStore
+	}
+	if observation.BlockchainID == uuid.Nil || observation.Address == "" ||
+		observation.ObservedLedger == 0 || observation.BaseDrops <= 0 ||
+		observation.IncrementDrops <= 0 {
+		return fmt.Errorf("%w: incomplete XRPL reserve observation", ErrInvalidStore)
+	}
+	result := s.db.WithContext(ctx).Exec(`
+		INSERT INTO xrpl_account_reserves (
+			blockchain_id, account_address, xrp_balance_drops, owner_count,
+			reserve_base_drops, reserve_increment_drops, observed_ledger, observed_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp())
+		ON CONFLICT (blockchain_id, account_address) DO UPDATE
+		   SET xrp_balance_drops = EXCLUDED.xrp_balance_drops,
+		       owner_count = EXCLUDED.owner_count,
+		       reserve_base_drops = EXCLUDED.reserve_base_drops,
+		       reserve_increment_drops = EXCLUDED.reserve_increment_drops,
+		       observed_ledger = EXCLUDED.observed_ledger,
+		       observed_at = EXCLUDED.observed_at
+		 WHERE EXCLUDED.observed_ledger >= xrpl_account_reserves.observed_ledger
+	`, observation.BlockchainID, observation.Address, observation.BalanceDrops,
+		observation.OwnerCount, observation.BaseDrops, observation.IncrementDrops,
+		int64(observation.ObservedLedger))
+	if result.Error != nil {
+		return fmt.Errorf("record the XRPL account reserve: %w", result.Error)
+	}
+	return nil
+}
 
 // A rejected send requeues with its holds; provably absent, they never spend.
 const spendingHolder = `NOT (holder.status = 'queued' AND
 	                     xrpl_signed_send_is_provably_absent(holder.id, holder.blockchain_id))`
 
-const heldByHolder = "withdrawal_reservations AS hold JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id"
-
-var (
-	// A sweep's fee is its deposit address's to pay.
-	xrpHolds = outbound.Holds{
-		From:  heldByHolder + " JOIN chain_assets AS xrp ON xrp.id = hold.chain_asset_id AND xrp.standard = 'native'",
-		Where: "hold.status = 'active' AND holder.source_address IS NULL AND " + spendingHolder,
-		Key:   "hold.blockchain_id", Mine: "hold.withdrawal_id = candidate.id",
-	}
-	lineHolds = outbound.Holds{
-		From:  heldByHolder,
-		Where: "hold.purpose = 'principal' AND hold.status = 'active' AND " + spendingHolder,
-		Key:   "hold.chain_asset_id", Mine: "hold.withdrawal_id = candidate.id",
-	}
-)
+// A sweep's fee is its deposit address's to pay.
+var xrpHolds = outbound.Holds{
+	From:  "withdrawal_reservations AS hold JOIN withdrawals AS holder ON holder.id = hold.withdrawal_id",
+	Where: "hold.status = 'active' AND holder.source_address IS NULL AND " + spendingHolder,
+	Key:   "hold.blockchain_id", Mine: "hold.withdrawal_id = candidate.id",
+}
 
 // feeDrops is validated configuration, never input.
 func heldBackReasonFor(feeDrops int64, unfunded bool) string {
 	return fmt.Sprintf(heldBackReason, feeDrops, unfunded,
-		xrpHolds.HeldByOthers("candidate.blockchain_id"), lineHolds.HeldByOthers("asset.id"))
+		xrpHolds.HeldByOthers("candidate.blockchain_id"))
 }
 
 // Held back only while the ledger would reserve it: one the ledger cannot cover is claimed and fails by name.
@@ -96,16 +114,11 @@ func checkReserve(tx *gorm.DB, execution Execution, feeDrops int64) error {
 		execution.Lease.WithdrawalID).Row().Scan(&reason); err != nil {
 		return fmt.Errorf("check the XRPL treasury reserve: %w", err)
 	}
-	switch {
-	case reason == nil:
+	if reason == nil {
 		return nil
-	case *reason == fundsHeldBackCode:
-		return fmt.Errorf("%w: %s cannot pay this amount net of other payouts",
-			ErrIssuedFundsUnmet, execution.SourceAddress)
-	default:
-		return fmt.Errorf("%w: %s cannot fund this payout and a %d-drop fee above its reserve",
-			ErrReserveUnmet, execution.SourceAddress, feeDrops)
 	}
+	return fmt.Errorf("%w: %s cannot fund this payout and a %d-drop fee above its reserve",
+		ErrReserveUnmet, execution.SourceAddress, feeDrops)
 }
 
 // A due payout's wait while the node's fee floor is above the payout fee, as Bitcoin's node floor names it.
@@ -165,29 +178,6 @@ func (s *Store) needsTreasuryRead(
 		return false, fmt.Errorf("decide whether the XRPL treasury needs the node: %w", err)
 	}
 	return needed, nil
-}
-
-type dueIssuedAsset struct {
-	BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-	ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-	Currency     string    `gorm:"column:currency"`
-	Issuer       string    `gorm:"column:issuer"`
-}
-
-func (s *Store) dueIssuedAssets(ctx context.Context, networkIDs []uuid.UUID) ([]dueIssuedAsset, error) {
-	var assets []dueIssuedAsset
-	if err := s.db.WithContext(ctx).Raw(`
-		SELECT DISTINCT withdrawal.blockchain_id, asset.id AS chain_asset_id,
-		       asset.identity ->> 'currency' AS currency, asset.identity ->> 'issuer' AS issuer
-		  FROM withdrawals AS withdrawal
-		  JOIN chain_assets AS asset
-		    ON asset.id = withdrawal.chain_asset_id AND asset.standard = 'xrpl_issued'
-		 WHERE withdrawal.blockchain_id IN ? AND `+outbound.Due("withdrawal")+`
-		   AND asset.identity ->> 'currency' IS NOT NULL
-		   AND asset.identity ->> 'issuer' IS NOT NULL`+unparked("withdrawal"), networkIDs).Scan(&assets).Error; err != nil {
-		return nil, fmt.Errorf("list the XRPL issued payouts that are due: %w", err)
-	}
-	return assets, nil
 }
 
 // The fee every payout holds; the reserve is read from the treasury's own reading, not configured.

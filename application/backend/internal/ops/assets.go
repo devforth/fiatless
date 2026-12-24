@@ -17,7 +17,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/runtimeassets"
 	solanaassets "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtimeassets"
 	tronassets "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtimeassets"
-	xrplassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/tokenmeta"
@@ -40,13 +39,10 @@ var ErrDecimalsMismatch = errors.New("decimals do not match the token contract, 
 type AdmitAssetRequest struct {
 	BlockchainID uuid.UUID
 	Standard     models.AssetStandard
-	// Contract address, Solana mint, or the XRPL currency code.
+	// Contract address, or Solana mint.
 	Contract     string
 	TokenProgram string
-	// Half of an XRPL asset's identity: two issuers' "USD" are different money.
-	Issuer string
-	// Must be omitted for an XRPL issued currency, which has no fixed scale.
-	Decimals int
+	Decimals     int
 	// Reads the contract: a contract token is admitted only with the decimals the chain reports.
 	Describer tokenmeta.Describer
 	Coin      string
@@ -69,86 +65,6 @@ func (bound ConsoleBound) on(entry auditEntry) auditEntry {
 		entry.Operator = bound.Person
 	}
 	return entry
-}
-
-type ApproveXRPLIssuerRequest struct {
-	BlockchainID uuid.UUID
-	// Exact classic address; case-significant, never folded.
-	Issuer string
-	// Stated, not observed: it decides whether an unauthorized trust line is normal or a refusal.
-	RequiresAuthorization bool
-	Operator              string
-	Reason                string
-}
-
-// Required before any issued currency is admitted (the chain_assets trigger checks it); the row is immutable.
-func ApproveXRPLIssuer(
-	ctx context.Context, db *gorm.DB, request ApproveXRPLIssuerRequest,
-) error {
-	if db == nil || ctx == nil {
-		return errors.New("approve XRPL issuer requires a database and context")
-	}
-	if request.BlockchainID == uuid.Nil {
-		return errors.New("approve XRPL issuer requires a blockchain id")
-	}
-	if strings.TrimSpace(request.Operator) == "" || strings.TrimSpace(request.Reason) == "" {
-		return errors.New("approve XRPL issuer requires both an operator and a reason")
-	}
-	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
-	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
-		return errors.New("approve XRPL issuer: " + refusal)
-	}
-	probe, err := assets.NewXRPLIssued("USD", request.Issuer)
-	if err != nil {
-		return fmt.Errorf("approve XRPL issuer: %w", err)
-	}
-	var identity struct {
-		Issuer string `json:"issuer"`
-	}
-	if err := json.Unmarshal(probe.IdentityJSON(), &identity); err != nil {
-		return fmt.Errorf("approve XRPL issuer: %w", err)
-	}
-
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var existing struct {
-			RequiresAuthorization *bool `gorm:"column:requires_authorization"`
-		}
-		if err := tx.Raw(`
-			SELECT requires_authorization FROM xrpl_supported_issuers
-			 WHERE blockchain_id = ? AND issuer_address = ?
-		`, request.BlockchainID, identity.Issuer).Scan(&existing).Error; err != nil {
-			return fmt.Errorf("read the XRPL issuer policy: %w", err)
-		}
-		if existing.RequiresAuthorization != nil {
-			if *existing.RequiresAuthorization != request.RequiresAuthorization {
-				return fmt.Errorf(
-					"XRPL issuer %s is already approved with requires_authorization=%t; "+
-						"the approval is immutable, withdraw it before approving again",
-					identity.Issuer, *existing.RequiresAuthorization)
-			}
-			return nil
-		}
-		if err := tx.Exec(`
-			INSERT INTO xrpl_supported_issuers (
-				blockchain_id, issuer_address, requires_authorization, approved_by, reason
-			) VALUES (?, ?, ?, ?, ?)
-		`, request.BlockchainID, identity.Issuer, request.RequiresAuthorization,
-			request.Operator, request.Reason).Error; err != nil {
-			return fmt.Errorf("approve the XRPL issuer: %w", err)
-		}
-		_, err := recordAuditTx(tx, auditEntry{
-			Operator:   request.Operator,
-			Action:     "chain_asset.xrpl_issuer.approve",
-			TargetType: "blockchain",
-			TargetID:   request.BlockchainID.String(),
-			After: map[string]any{
-				"issuer":                 identity.Issuer,
-				"requires_authorization": request.RequiresAuthorization,
-			},
-			Metadata: map[string]any{"reason": request.Reason},
-		})
-		return err
-	})
 }
 
 // Publishes a revision with the asset inert: decodable, but nothing may move it yet.
@@ -179,16 +95,11 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 		return empty, err
 	}
 
-	// The standard decides the amount model, never the caller: a wrong immutable revision cannot be corrected.
-	amountModel, decimals := ledger.AmountModelAtomicInteger, request.Decimals
-	if request.Standard == models.AssetStandardXRPLIssued {
-		amountModel, decimals = ledger.AmountModelXRPLDecimal, 0
-	}
 	result, err := provisioning.AdmitCanonicalAsset(ctx, db, provisioning.AdmitAsset{
 		BlockchainID: request.BlockchainID,
 		Asset:        asset,
-		AmountModel:  amountModel,
-		Decimals:     decimals,
+		AmountModel:  ledger.AmountModelAtomicInteger,
+		Decimals:     request.Decimals,
 		CoinID:       coin.ID,
 		Owner:        request.Operator,
 	}, binding)
@@ -612,29 +523,15 @@ func canonicalAssetFor(request AdmitAssetRequest) (assets.CanonicalAsset, runtim
 				request.TokenProgram, asset.Standard())
 		}
 		return asset, solanaassets.Binding(), nil
-	case models.AssetStandardXRPLIssued:
-		if strings.TrimSpace(request.Issuer) == "" {
-			return empty, binding, errors.New(
-				"an XRPL issued currency requires its issuer: the currency code alone names no asset")
-		}
-		if request.Decimals != 0 {
-			return empty, binding, errors.New(
-				"an XRPL issued currency has no decimals: its value is an exact decimal with its own exponent")
-		}
-		asset, err := assets.NewXRPLIssued(request.Contract, request.Issuer)
-		return asset, xrplassets.Binding(), err
 	default:
 		return empty, binding, fmt.Errorf(
-			"unsupported asset standard %q: admit supports evm_erc20, tron_trc20, solana_spl and xrpl_issued",
+			"unsupported asset standard %q: admit supports evm_erc20, tron_trc20 and solana_spl; XRPL holds XRP only",
 			request.Standard)
 	}
 }
 
 // Chain assets are immutable, so a typed decimals the contract disagrees with would be permanent.
 func confirmDecimals(ctx context.Context, request AdmitAssetRequest) error {
-	if request.Standard == models.AssetStandardXRPLIssued {
-		return nil
-	}
 	if request.Describer == nil {
 		return fmt.Errorf("%w: nothing in this process reads %s contracts on network %s; "+
 			"configure that network's node and run it again", ErrContractUnreadable, request.Standard, request.BlockchainID)

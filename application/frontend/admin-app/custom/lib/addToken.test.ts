@@ -187,7 +187,7 @@ test("202 is an admission in the backend's own words, 200 an asset already there
   assert.equal(describeAdmitResult(200, { chain_asset_id: "a" }).ok, false);
 });
 
-test("an asset's identity is its contract, mint or issuer, whether the JSON arrives parsed or as text", () => {
+test("an asset's identity is its contract or mint, whether the JSON arrives parsed or as text", () => {
   assert.equal(
     identityOf({ contract_address: "0xdac17f958d2ee523a2206206994597c13d831ec7" }),
     "0xdac17f958d2ee523a2206206994597c13d831ec7",
@@ -197,10 +197,6 @@ test("an asset's identity is its contract, mint or issuer, whether the JSON arri
     "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
   );
   assert.equal(identityOf({ token_program_id: "Tokenkeg", mint: "Es9vMFrzaCER" }), "Es9vMFrzaCER");
-  assert.equal(
-    identityOf({ currency: "USD", issuer: "rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B" }),
-    "USD:rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B",
-  );
   assert.equal(identityOf({ kind: "native" }), "native");
   assert.equal(identityOf('{"kind":"native"}'), "native");
   assert.equal(identityOf(null), "-");

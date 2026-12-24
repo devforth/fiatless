@@ -95,10 +95,6 @@ func (n *scriptedNode) NetworkReserve(context.Context) (NetworkReserve, error) {
 	return NetworkReserve{BaseDrops: 10_000_000, IncrementDrops: 2_000_000}, nil
 }
 
-func (n *scriptedNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	return TrustLine{}, errors.New("this lane pays XRP")
-}
-
 func (n *scriptedNode) Simulate(context.Context, map[string]any) (string, error) { return "", nil }
 
 func (n *scriptedNode) Submit(_ context.Context, blob string) (SendOutcome, string, error) {

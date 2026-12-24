@@ -35,7 +35,7 @@ A payout cannot be cancelled. Check the `address`, and the XRPL `tag`, before yo
 
 A Bitcoin payout below its destination's dust limit, which no node relays, gets `422` with `amount_below_dust_limit`. Send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH and 330 to P2WSH or P2TR.
 
-An XRPL address has no account until a payment of at least the network's base reserve creates one, 1 XRP on mainnet when this was written. A smaller payout to it fails at once, unsigned and paying no fee, with the `failure.code` destination_account_below_reserve, and one only an XRP payment could open, such as an issued currency's, fails as destination_account_not_found. A receiver that requires a `tag` fails a payout without one as destination_tag_required, and one that takes payments only from senders it authorized fails it as destination_refuses_the_sender. `failure.message` says what to change.
+An XRPL address has no account until a payment of at least the network's base reserve creates one, 1 XRP on mainnet when this was written. A smaller payout to it fails at once, unsigned and paying no fee, with the `failure.code` destination_account_below_reserve. A receiver that requires a `tag` fails a payout without one as destination_tag_required, and one that takes payments only from senders it authorized fails it as destination_refuses_the_sender. `failure.message` says what to change.
 
 ## Retry a payout safely
 
@@ -65,7 +65,6 @@ Where networks differ:
 
 - On native XRP and SOL, a payout that reaches into the treasury's reserve is not refused. It waits like one the treasury cannot fund.
 - On EVM and Bitcoin, the fee is priced after the claim. A payout whose fee `available` cannot cover may first wait with `treasury_underfunded`, then fail with `insufficient_balance`.
-- On XRPL, an issued-currency payout whose treasury trust line refuses to send for more than its balance, such as one its issuer froze, does not wait. It fails at once, and its `failure.code` names the refusal.
 - On Tron and EVM, a token payout the token refuses, as under its issuer's blacklist or pause, does not wait either. It fails at once, unsigned and paying no fee, and its `failure.code` names the refusal.
 - On Bitcoin, a payout one of whose coins another transaction spent, so that none of its signed versions can pay it, waits for an operator, who fails it. Its `failure.code` says the coins were spent elsewhere, and the amount and fee are available again.
 - On EVM, a payout signed before a reorg froze its asset's balance, or before that balance fell short of it, is not sent while that lasts, for up to 30 minutes. Then it is sent as signed, so the network's later payouts wait no longer, and the operator reviews it.

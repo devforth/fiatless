@@ -24,7 +24,7 @@ func TestKnownBurnAddressesAreRefused(t *testing.T) {
 			SolanaIncinerator),
 		baseConfig("xrpl", models.XRPLTestnet, models.AssetStandardNative, models.WithdrawalDestinationAddress,
 			"rrrrrrrrrrrrrrrrrrrrBZbvji"),
-		baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardXRPLIssued, models.WithdrawalDestinationAddress,
+		baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress,
 			"rrrrrrrrrrrrrrrrrNAMEtxvNvQ"),
 		baseConfig("xrpl", models.XRPLMainnet, models.AssetStandardNative, models.WithdrawalDestinationAddress,
 			"rrrrrrrrrrrrrrrrrrrn5RM1rHd"),

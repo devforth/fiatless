@@ -10,17 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// Every XRPL payout signs the lane's fixed fee in drops, issued currency or XRP.
+// Every XRPL payout signs the lane's fixed fee in drops.
 func TestAnXRPLPayoutFeeIsTheLanesFixedFee(t *testing.T) {
 	t.Parallel()
 	network := uuid.New()
 	worker := &Worker{config: WorkerConfig{NetworkIDs: []uuid.UUID{network}, FeeDrops: 12}}
-	for _, standard := range []models.AssetStandard{models.AssetStandardNative, models.AssetStandardXRPLIssued} {
-		if fee, err := worker.EstimatePayoutFee(t.Context(), outbound.FeeQuestion{
-			NetworkID: network, Standard: standard, Amount: new(big.Int),
-		}); err != nil || fee.Cmp(big.NewInt(12)) != 0 {
-			t.Fatalf("%s: the fee = %v, %v; want 12 drops", standard, fee, err)
-		}
+	if fee, err := worker.EstimatePayoutFee(t.Context(), outbound.FeeQuestion{
+		NetworkID: network, Standard: models.AssetStandardNative, Amount: new(big.Int),
+	}); err != nil || fee.Cmp(big.NewInt(12)) != 0 {
+		t.Fatalf("the fee = %v, %v; want 12 drops", fee, err)
 	}
 	if fee, err := worker.EstimatePayoutFee(t.Context(), outbound.FeeQuestion{NetworkID: uuid.New()}); err == nil ||
 		fee != nil {

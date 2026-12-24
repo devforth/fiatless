@@ -23,7 +23,7 @@ func usageCommands(t *testing.T) []string {
 		Usage, -1) {
 		commands = append(commands, match[1])
 	}
-	if len(commands) < 20 {
+	if len(commands) < 18 {
 		t.Fatalf("read %d commands from the usage text; its layout moved", len(commands))
 	}
 	return commands
@@ -47,7 +47,7 @@ func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 // The commands that took -chain take -network, as a new one does, and an old script's -chain is refused with the new
 // name.
 func TestAnOldChainFlagIsRefusedWithItsNewName(t *testing.T) {
-	renamed := []string{"approve-xrpl-issuer", "reanchor", "evm-untraceable-pass", "solana-unreadable-check",
+	renamed := []string{"reanchor", "evm-untraceable-pass", "solana-unreadable-check",
 		"recovery-record-outflow", "recovery-index-floor", "raise-deposit-index"}
 	for _, command := range usageCommands(t) {
 		if command == "migrate" {

@@ -25,7 +25,7 @@ var signedAs = map[string]struct {
 	"xrpl": {strings.Repeat("AB", 32), map[string]any{
 		"xrpl_account_sequence": 42, "xrpl_last_ledger_sequence": 1020, "xrpl_fee_drops": 12,
 		"xrpl_source_address": "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", "xrpl_destination_address": "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
-		"xrpl_issued_currency": "USD", "xrpl_issued_issuer": "rvYAfWj5gh67oV6fW32ZzP3Aw4Eubs59B", "xrpl_issued_value": "2.5"}},
+		"xrpl_amount_drops": 2_500_000}},
 	"solana": {strings.Repeat("5", 87), map[string]any{
 		"solana_last_valid_block_height": 100_150, "solana_signed_at_block_height": 100_000, "solana_rent_lamports": 2_039_280,
 		"solana_token_mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "solana_fee_payer_address": liveTreasury}},
@@ -74,10 +74,10 @@ func TestASignedIntentCarriesItsOwnProtocolsTermsAndHashAlone(t *testing.T) {
 			switch protocol {
 			case "tron":
 				refused["ck_signed_transaction_intents_tron"] = map[string]any{"tron_expiration": nil}
-				refused["ck_signed_transaction_intents_xrpl"] = map[string]any{"xrpl_issued_currency": "USD"}
+				refused["ck_signed_transaction_intents_xrpl"] = map[string]any{"xrpl_amount_drops": 1}
 			case "xrpl":
 				refused["ck_signed_transaction_intents_xrpl"] = map[string]any{"xrpl_last_ledger_sequence": nil}
-				refused["ck_xrpl_transaction_intents_one_amount"] = map[string]any{"xrpl_amount_drops": 1}
+				refused["ck_xrpl_transaction_intents_one_amount"] = map[string]any{"xrpl_amount_drops": nil}
 				refused["ck_signed_transaction_intents_solana"] = map[string]any{"solana_rent_lamports": 0}
 			case "solana":
 				refused["ck_signed_transaction_intents_solana"] = map[string]any{"solana_last_valid_block_height": nil}

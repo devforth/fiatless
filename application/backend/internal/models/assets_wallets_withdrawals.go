@@ -126,7 +126,7 @@ func (s LedgerTransactionSource) Valid() bool {
 		s == LedgerTransactionSourceSweep
 }
 
-// Maps chain_assets; Decimals is nil for an XRPL issued asset (xrpl_decimal). Only State and what follows it changes.
+// Maps chain_assets. Only State and what follows it changes.
 type CanonicalAsset struct {
 	ID                 uuid.UUID `gorm:"type:uuid;primaryKey"`
 	CoinID             uuid.UUID `gorm:"type:uuid"`

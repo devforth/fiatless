@@ -603,7 +603,7 @@ func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
 		WHERE id = ?`, f.landed(t, pending, recoveryDestination, "2.5", 1100000, 0))
 	requireRecoveryRefusal(t, match(f.payout, pending), RecoveryTransferPending)
 
-	xrpl, _ := xrplNetwork(t, f.db)
+	xrpl := xrplNetwork(t, f.db)
 	foreign := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
@@ -1822,7 +1822,7 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 		t.Fatalf("the accept leaves out the scanner of a family switched off: %s", blockers)
 	}
 	// No live scanner at all where a payout is not final: nothing shows the network read.
-	xrpl, _ := xrplNetwork(t, f.db)
+	xrpl := xrplNetwork(t, f.db)
 	unscanned := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
@@ -1831,7 +1831,7 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 		        'queued', 'recovery-test', gen_random_uuid()::text)`, unscanned, xrpl, nativeAssetID(t, f.db, xrpl))
 	testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, xrpl)
 	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers,
-		"no scanner reads XRPL issued currency test, which holds a payout not yet final") {
+		"no scanner reads XRPL recovery test, which holds a payout not yet final") {
 		t.Fatalf("the accept passes a network nothing scans: %s", blockers)
 	}
 	f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
@@ -2229,4 +2229,47 @@ func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T
 	if strings.Contains(listed, oursHash) {
 		t.Fatalf("the sweep's own transaction is named as one no sweep here names:\n%s", listed)
 	}
+}
+
+func xrplNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
+	t.Helper()
+	coinID, chainID := uuid.New(), uuid.New()
+	blockchainID := uuid.New()
+	suffix := blockchainID.String()[:8]
+	testutil.MustExec(t, db, `
+		INSERT INTO coins (id, code, name, symbol)
+		VALUES (?, ?, 'XRP', 'XRP')`, coinID, "xrp-"+suffix)
+	testutil.MustExec(t, db, `
+		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
+		VALUES (?, ?, 'XRPL', 'XRP', ?, true)`, chainID, "xrpl-"+suffix, coinID)
+	testutil.MustExec(t, db, `
+		INSERT INTO blockchains (id, chain_id, name, symbol, network)
+		VALUES (?, ?, 'XRPL recovery test', 'XRP', 'testnet')`, blockchainID, chainID)
+
+	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
+		BlockchainID: blockchainID, Namespace: "xrpl", Reference: "1",
+		NativeDecimals: 6, RequiredConfirmations: 1,
+		ProvisioningReason: "xrpl recovery test", VerificationSource: "test",
+	}}, "xrpl-recovery-test"); err != nil {
+		t.Fatalf("provision the canonical XRPL configuration: %v", err)
+	}
+
+	hash := "0x" + strings.Repeat("ab", 32)
+	blockID := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_blocks (
+			id, blockchain_id, position, block_hash, parent_hash, block_time,
+			status, created_at, updated_at
+		) VALUES (?, ?, 1, ?, repeat('0', 64), now(), 'canonical', now(), now())`,
+		blockID, blockchainID, hash)
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, allowlist_revision, version, next_position,
+			last_block_id, last_block_hash, observed_position, observed_hash,
+			node_heads_observed_at, last_successful_scan_at, scanner_stale,
+			scanner_lag, created_at, updated_at
+		) VALUES (?, ?, 'live:xrpl:canonical:v1', 1, 1, 2, ?, ?, 1, ?, now(), now(),
+			false, 0, now(), now())`,
+		uuid.New(), blockchainID, blockID, hash, hash)
+	return blockchainID
 }

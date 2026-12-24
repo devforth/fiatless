@@ -23,14 +23,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Every line read fails: the issuer's account_info is part of each read.
-type issuerUnreadableNode struct{ *issuedNode }
-
-func (n issuerUnreadableNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	return TrustLine{}, errors.New("read the XRPL issuer " + issuerAddress + ": actNotFound")
-}
-
-const unpayableReason = "the issuer account no longer exists"
+const unpayableReason = "the treasury will not be funded for it"
 
 // The row the console's door writes as fiatless_admin before it calls the backend.
 func failPayoutConsoleRow(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
@@ -91,14 +84,11 @@ func refusalCode(body map[string]any) any {
 	return envelope["code"]
 }
 
-// Before, a payout whose issuer cannot be read waited for good: never claimed or set aside, and no door failed it.
-// Once it has waited past the bound, the console's door fails it.
-func TestAnXRPLPayoutWhoseIssuerCannotBeReadIsFailedFromTheConsoleOnceOverdue(t *testing.T) {
+// A payout the treasury never funds waits for good, never claimed or set aside. Once it has waited past the bound, the
+// console's door fails it.
+func TestAnXRPLPayoutTheTreasuryNeverFundsIsFailedFromTheConsoleOnceOverdue(t *testing.T) {
 	t.Parallel()
-	f := newIssuedFixture(t, false)
-	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour' WHERE id = ?`,
-		f.fixture.withdrawalID)
-	// Requested just now: the fixture backdates it an hour.
+	f := newFixture(t)
 	requestedAt := func(at string) {
 		testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 			mustExec(t, tx, `UPDATE withdrawals SET created_at = `+at+`, updated_at = GREATEST(updated_at, `+at+`)
@@ -106,25 +96,10 @@ func TestAnXRPLPayoutWhoseIssuerCannotBeReadIsFailedFromTheConsoleOnceOverdue(t 
 		})
 	}
 	requestedAt("now()")
-	node := issuerUnreadableNode{&issuedNode{
-		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1},
-	}}
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		store, err := NewStore(runtime)
-		if err != nil {
-			t.Fatal(err)
-		}
-		worker, err := NewWorker(store, node, f.signer, WorkerConfig{
-			Owner: "xrpl-issuer", ProviderID: "rippled", NetworkIDs: []uuid.UUID{f.blockchainID},
-			LeaseDuration: LeaseDuration, LedgerWindow: 20, FeeDrops: testFeeDrops,
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	f.asRuntime(t, &reserveNode{balance: reserveBaseDrops}, func(_ *Store, worker *Worker) {
 		for cycle := range 3 * quarantine.Threshold {
-			if err := worker.ProcessNext(context.Background()); err == nil ||
-				!strings.Contains(err.Error(), "actNotFound") {
-				t.Fatalf("cycle %d = %v, want the issuer unreadable", cycle, err)
+			if err := worker.ProcessNext(context.Background()); err != nil {
+				t.Fatalf("cycle %d: %v", cycle, err)
 			}
 		}
 	})

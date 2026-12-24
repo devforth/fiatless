@@ -107,10 +107,6 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Operator: operator, Reason: reason})
 			return err
 		},
-		"approve-xrpl-issuer": func(operator, reason string) error {
-			return ApproveXRPLIssuer(ctx, db, ApproveXRPLIssuerRequest{BlockchainID: id,
-				Issuer: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh", Operator: operator, Reason: reason})
-		},
 		"enable asset": func(operator, reason string) error {
 			_, err := EnableAsset(ctx, db, EnableAssetRequest{BlockchainID: id, ChainAssetID: id, Deposit: true,
 				Operator: operator, Reason: reason, VerificationSource: "the issuer's page"})

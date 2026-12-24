@@ -11,7 +11,6 @@ import (
 )
 
 // Provider and Stream must match the adapter's Key(), or the wallet stays 'pending' forever, silently.
-// Native only: a wallet requesting an issued currency is refused at enrollment.
 func EnrollmentPlan(
 	blockchainID uuid.UUID, checkpointMaxAge time.Duration, maxAttempts int,
 ) historybackfill.EnrollmentPlan {

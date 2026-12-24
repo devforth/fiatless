@@ -67,7 +67,6 @@ func TestEveryDefaultSweepPolicyIsTheNamedOneAndTheLaneAcceptsIt(t *testing.T) {
 		{"tron", "0x2b6653dc", native, "usdt"},
 		{"solana", "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", spl, "usdt"},
 		{"solana", "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", native, "usdc"},
-		{"xrpl", "0", models.AssetStandardXRPLIssued, "usd"},
 		{"bip122", "000000000019d6689c085ae165831e93", native, "btc"},
 		{"", "1", native, "eth"},
 	} {

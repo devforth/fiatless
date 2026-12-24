@@ -2,7 +2,6 @@ package xrploutbound
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math/big"
 	"strconv"
@@ -67,15 +66,10 @@ func NewStore(db *gorm.DB) (*Store, error) {
 type Lease = outbound.Lease
 
 type Execution struct {
-	Lease    Lease
-	Standard models.AssetStandard
-	// AmountDrops is native only; an issued currency has no drops.
+	Lease       Lease
 	AmountDrops int64
 	// Exact display-unit decimal, as text so nothing rounds it.
-	Amount string
-	// A pair: either alone names no asset. Empty for native.
-	IssuedCurrency     string
-	IssuedIssuer       string
+	Amount             string
 	NativeChainAssetID uuid.UUID
 	NativeDecimals     int
 	DestinationAddress string
@@ -86,10 +80,6 @@ type Execution struct {
 	SourceWalletID *uuid.UUID
 	DerivationPath string
 	MaxFeeDrops    int64
-}
-
-func (e Execution) IsIssued() bool {
-	return e.Standard == models.AssetStandardXRPLIssued
 }
 
 func (e Execution) IsSweep() bool {
@@ -152,11 +142,8 @@ func (s *Store) claim(
 
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 	var row struct {
-		AmountAtomic       *string    `gorm:"column:amount_atomic"`
+		AmountAtomic       string     `gorm:"column:amount_atomic"`
 		Amount             string     `gorm:"column:amount"`
-		Standard           string     `gorm:"column:asset_standard"`
-		IssuedCurrency     *string    `gorm:"column:issued_currency"`
-		IssuedIssuer       *string    `gorm:"column:issued_issuer"`
 		NativeAssetID      uuid.UUID  `gorm:"column:native_asset_id"`
 		NativeDecimals     int        `gorm:"column:native_decimals"`
 		DestinationAddress string     `gorm:"column:destination_address"`
@@ -169,13 +156,8 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		MaxFeeAtomic       *string    `gorm:"column:max_fee_atomic"`
 	}
 	result := tx.Raw(`
-		SELECT CASE WHEN asset.standard = 'native'
-		            THEN (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text
-		       END AS amount_atomic,
+		SELECT (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text AS amount_atomic,
 		       withdrawal.amount::text AS amount,
-		       asset.standard AS asset_standard,
-		       asset.identity ->> 'currency' AS issued_currency,
-		       asset.identity ->> 'issuer' AS issued_issuer,
 		       native_asset.id AS native_asset_id,
 		       native_asset.decimals AS native_decimals,
 		       withdrawal.destination_address,
@@ -188,18 +170,10 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		          FROM deposit_wallets AS deposit JOIN wallets AS key ON key.id = deposit.wallet_id
 		         WHERE deposit.id = withdrawal.source_wallet_id AND deposit.blockchain_id = withdrawal.blockchain_id
 		           AND deposit.status = 'active' AND deposit.address = withdrawal.source_address) AS derivation_path`+
-		// Each standard must carry its own amount model: drops are atomic, an issued amount has no scale.
 		outbound.ExecutionSource(`
-		   AND (
-		         (asset.standard = 'native'
-		          AND asset.amount_model = 'atomic_integer'
-		          AND asset.decimals IS NOT NULL)
-		      OR (asset.standard = 'xrpl_issued'
-		          AND asset.amount_model = 'xrpl_decimal'
-		          AND asset.decimals IS NULL
-		          AND asset.identity ->> 'currency' IS NOT NULL
-		          AND asset.identity ->> 'issuer' IS NOT NULL)
-		       )`),
+		   AND asset.standard = 'native'
+		   AND asset.amount_model = 'atomic_integer'
+		   AND asset.decimals IS NOT NULL`),
 		outbound.ExecutionArgs(lease)...).Scan(&row)
 	if result.Error != nil {
 		return Execution{}, fmt.Errorf("load XRPL withdrawal execution: %w", result.Error)
@@ -208,15 +182,15 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		return Execution{}, ErrNotAdmitted
 	}
 	execution := Execution{
-		Lease: lease, Standard: models.AssetStandard(row.Standard), Amount: row.Amount,
+		Lease: lease, Amount: row.Amount,
 		NativeChainAssetID: row.NativeAssetID, NativeDecimals: row.NativeDecimals,
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
 		Kind: models.WithdrawalKind(row.Kind), SourceWalletID: row.SourceWalletID,
 	}
 	if execution.IsSweep() {
-		// XRP alone (deposit wallets hold no trust lines), from an active deposit wallet to the bound treasury.
+		// From an active deposit wallet to the bound treasury.
 		if row.MaxFeeAtomic == nil || row.DerivationPath == nil || row.SourceWalletID == nil ||
-			execution.Standard != models.AssetStandardNative || row.DestinationAddress != row.Treasury {
+			row.DestinationAddress != row.Treasury {
 			return Execution{}, ErrNotAdmitted
 		}
 		maxFee, err := strconv.ParseInt(*row.MaxFeeAtomic, 10, 64)
@@ -225,27 +199,11 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		}
 		execution.DerivationPath, execution.MaxFeeDrops = *row.DerivationPath, maxFee
 	}
-	switch execution.Standard {
-	case models.AssetStandardNative:
-		if row.AmountAtomic == nil {
-			return Execution{}, errors.New("native XRPL withdrawal produced no drops amount")
-		}
-		drops, err := dropsFromAtomic(*row.AmountAtomic)
-		if err != nil {
-			return Execution{}, err
-		}
-		execution.AmountDrops = drops
-	case models.AssetStandardXRPLIssued:
-		if row.IssuedCurrency == nil || row.IssuedIssuer == nil {
-			return Execution{}, errors.New("XRPL issued asset carries no (currency, issuer) identity")
-		}
-		execution.IssuedCurrency, execution.IssuedIssuer = *row.IssuedCurrency, *row.IssuedIssuer
-	default:
-		// Unreachable while the join admits exactly two standards.
-		return Execution{}, fmt.Errorf(
-			"%w: XRPL withdrawals do not support asset standard %q",
-			ErrNotAdmitted, row.Standard)
+	drops, err := dropsFromAtomic(row.AmountAtomic)
+	if err != nil {
+		return Execution{}, err
 	}
+	execution.AmountDrops = drops
 	if row.DestinationTag != nil {
 		// Refused, not truncated: a tag routes funds inside a hosted wallet.
 		if *row.DestinationTag < 0 || *row.DestinationTag > 4294967295 {

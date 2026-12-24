@@ -313,8 +313,9 @@ func TestDescribeRefusesWithAReasonAnOperatorCanActOn(t *testing.T) {
 		if status != http.StatusConflict || errorCode(body) != reasonNoDescriber {
 			t.Fatalf("status = %d, body=%v", status, body)
 		}
-		if message := errorMessage(body); message == "" {
-			t.Fatalf("a refusal without a sentence the operator can act on: %v", body)
+		// XRPL has no describer, so this is the console's answer to an XRPL token.
+		if message := errorMessage(body); !strings.Contains(message, "XRPL holds XRP only") {
+			t.Fatalf("the refusal does not say what XRPL holds: %q", message)
 		}
 		if h.revisionCount(t) != 1 || h.assetCount(t) != 1 {
 			t.Fatalf("a refused describe wrote: %d revisions, %d asset states",

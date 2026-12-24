@@ -199,7 +199,6 @@ const LABELS: Record<string, string> = {
   "chain_asset.enable": "Enabled an asset",
   "admin_console.assets.capability": "Asked to switch an asset's deposits or payouts",
   "chain_asset.capability": "Switched an asset's deposits or payouts",
-  "chain_asset.xrpl_issuer.approve": "Approved an XRPL issuer",
   "admin_console.coins.create": "Created a coin",
   "coin.create": "Created a coin",
   "admin_console.coins.price_sources": "Changed price sources",

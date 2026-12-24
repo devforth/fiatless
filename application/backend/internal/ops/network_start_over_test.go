@@ -18,7 +18,6 @@ var startOverConfiguration = []string{
 	"asset_allowlist_revisions", "chain_assets", "chain_runtime_identities", "chain_signer_binding_revisions",
 	"chain_signer_bindings", "chain_sweep_policies", "chain_sweep_switches", "confirmation_policies",
 	"confirmation_policy_heads", "evm_fee_policies", "retired_payout_references", "treasury_custody", "wallet_meta",
-	"xrpl_supported_issuers",
 }
 
 type startOverNetwork struct {

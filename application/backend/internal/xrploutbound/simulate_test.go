@@ -1,12 +1,16 @@
 package xrploutbound
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -15,6 +19,111 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
+
+// rippled's JSON-RPC over HTTP: every account holds 50 XRP and owns one object.
+type fakeRippled struct {
+	mu      sync.Mutex
+	submits int
+	// simulate's engine result; empty answers unknownCmd, as a node before rippled 2.4 does, and "error:<code>" that error.
+	simulateResult string
+	simulated      []map[string]any
+	// What another worker does while the node runs it.
+	meanwhile func()
+}
+
+func (r *fakeRippled) serve(w http.ResponseWriter, req *http.Request) {
+	var call struct {
+		Method string           `json:"method"`
+		Params []map[string]any `json:"params"`
+	}
+	_ = json.NewDecoder(req.Body).Decode(&call)
+	params := map[string]any{}
+	if len(call.Params) > 0 {
+		params = call.Params[0]
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var result map[string]any
+	switch call.Method {
+	case "account_info":
+		result = map[string]any{"account_data": map[string]any{
+			"Account": params["account"], "Sequence": 7, "Balance": "50000000", "OwnerCount": 1,
+		}, "ledger_index": 900, "validated": true, "status": "success"}
+	case "server_state":
+		result = map[string]any{"state": map[string]any{"validated_ledger": map[string]any{
+			"reserve_base": 10_000_000, "reserve_inc": 2_000_000}}, "status": "success"}
+	case "submit":
+		r.submits++
+		result = map[string]any{
+			"engine_result": "tesSUCCESS", "engine_result_message": "The transaction was applied.",
+			"tx_json": map[string]any{"hash": fmt.Sprintf("%064X", r.submits)}, "status": "success",
+		}
+	case "simulate":
+		if code, failed := strings.CutPrefix(r.simulateResult, "error:"); failed || r.simulateResult == "" {
+			result = map[string]any{"status": "error", "error": cmp.Or(code, "unknownCmd")}
+			break
+		}
+		payment, _ := params["tx_json"].(map[string]any)
+		r.simulated = append(r.simulated, payment)
+		if r.meanwhile != nil {
+			r.meanwhile()
+		}
+		result = map[string]any{"engine_result": r.simulateResult, "applied": false, "status": "success"}
+	default:
+		result = map[string]any{"status": "error", "error": "unknownCmd"}
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"result": result})
+}
+
+func (r *fakeRippled) sent() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.submits
+}
+
+func startFakeRippled(t *testing.T) (*fakeRippled, *NodeRPC) {
+	t.Helper()
+	fake := &fakeRippled{}
+	server := httptest.NewServer(http.HandlerFunc(fake.serve))
+	t.Cleanup(server.Close)
+	node, err := NewNodeRPC(server.URL, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fake, node
+}
+
+// The treasury's wallet rows, which the overview reads the treasury's address from.
+func (f *fixture) treasuryWallet(t *testing.T) {
+	t.Helper()
+	metaID := uuid.New()
+	testutil.SeedCustodyRoot(t, f.db, metaID, f.blockchainID, treasuryAddress)
+	mustExec(t, f.db, `
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
+		VALUES (?, ?, ?, 0, 'm/44h/144h/0h/0/0', now(), now())`, uuid.New(), treasuryAddress, metaID)
+}
+
+// What Home's "Ready to pay out" and New Withdrawal's "Available" show, read as the runtime role.
+func (f *fixture) payableOf(t *testing.T, assetID uuid.UUID) string {
+	t.Helper()
+	payable := "not listed"
+	fee := big.NewInt(testFeeDrops)
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		networks, err := treasurycustody.Overview(context.Background(), runtime,
+			map[uuid.UUID]treasurycustody.PayoutCeiling{f.blockchainID: {Fee: fee, TokenFee: fee, LedgerFee: fee}})
+		if err != nil {
+			t.Fatalf("overview: %v", err)
+		}
+		for _, network := range networks {
+			for _, asset := range network.Assets {
+				if asset.AssetID == assetID {
+					payable = asset.Payable
+				}
+			}
+		}
+	})
+	return payable
+}
 
 // status/attempts/failure code or last error/intents
 func (f *fixture) dryRunState(t *testing.T, id uuid.UUID) string {
@@ -69,7 +178,7 @@ func TestTheNodesDryRunDecidesEveryXRPLPayoutBeforeItIsSigned(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.treasuryWallet(t)
-			fake, node := startPagedRippled(t)
+			fake, node := startFakeRippled(t)
 			fake.simulateResult = tc.answer
 
 			cycleErr := f.runOnce(t, node)
@@ -109,7 +218,7 @@ func TestADryRunRefusedForItsDestinationFailsThatPayoutAlone(t *testing.T) {
 		t.Run(answer, func(t *testing.T) {
 			f := newFixture(t)
 			f.treasuryWallet(t)
-			fake, node := startPagedRippled(t)
+			fake, node := startFakeRippled(t)
 			fake.simulateResult = answer
 
 			cycleErr := f.runOnce(t, node)
@@ -133,37 +242,35 @@ func TestADryRunRefusedForItsDestinationFailsThatPayoutAlone(t *testing.T) {
 	}
 }
 
-// A refusal leaves its asset unpayable only until a payout of it passes; the issued currency is run too.
+// A refusal leaves its asset unpayable only until a payout of it passes.
 func TestAnAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testing.T) {
 	t.Parallel()
-	f := newIssuedFixture(t, false)
+	f := newFixture(t)
 	f.treasuryWallet(t)
-	fake, node := startPagedRippled(t)
+	fake, node := startFakeRippled(t)
 	fake.simulateResult = "tecPATH_DRY"
 
-	lastErr := f.runLane(t, node, 1)
+	lastErr := f.runOnce(t, node)
 	if got := f.dryRunState(t, f.withdrawalID); got != "failed/1/"+treasurycustody.NodeRefusesTransfer+"/0" ||
 		fake.sent() != 0 {
-		t.Fatalf("USD payout %s with %d submit(s) (last cycle answered %v), want failed by name, unsigned",
+		t.Fatalf("payout %s with %d submit(s) (the cycle answered %v), want failed by name, unsigned",
 			got, fake.sent(), lastErr)
 	}
-	if payable := f.payableOf(t, f.issuedAssetID); payable != "0" {
-		t.Fatalf("USD payable %s after the refusal, want 0", payable)
-	}
-	if payable := f.payableOf(t, f.assetID); payable == "0" {
-		t.Fatal("XRP reads unpayable after a USD refusal; only the refused asset does")
+	if payable := f.payableOf(t, f.assetID); payable != "0" {
+		t.Fatalf("XRP payable %s after the refusal, want 0", payable)
 	}
 
 	fake.mu.Lock()
 	fake.simulateResult = "tesSUCCESS"
 	fake.mu.Unlock()
-	next := f.seedIssuedWithdrawal(t, "1")
-	lastErr = f.runLane(t, node, 1)
+	next := f.seedPayout(t, "1")
+	lastErr = f.runOnce(t, node)
 	if got := f.dryRunState(t, next); got != "broadcast/1/-/1" {
-		t.Fatalf("the next USD payout is %s (last cycle answered %v), want sent", got, lastErr)
+		t.Fatalf("the next payout is %s (the cycle answered %v), want sent", got, lastErr)
 	}
-	if payable := f.payableOf(t, f.issuedAssetID); payable != "9999999999999998" {
-		t.Fatalf("USD payable %s once a payout passed, want the line less the one in flight", payable)
+	// 50 XRP less the 12 of the reserve, the 1 in flight, its fee and the next payout's.
+	if payable := f.payableOf(t, f.assetID); payable != "36.999976" {
+		t.Fatalf("XRP payable %s once a payout passed, want 36.999976", payable)
 	}
 }
 
@@ -180,7 +287,7 @@ func TestAPassingXRPLDryRunLiftsOnlyARefusalRecordedBeforeIt(t *testing.T) {
 				}
 			}
 			refuse()
-			fake, node := startPagedRippled(t)
+			fake, node := startFakeRippled(t)
 			fake.simulateResult = "tesSUCCESS"
 			if during {
 				fake.meanwhile = refuse
@@ -207,7 +314,7 @@ func TestAnXRPLDryRunTheNodeDidNotRunLiftsNoRefusal(t *testing.T) {
 				f.assetID); err != nil {
 				t.Fatal(err)
 			}
-			fake, node := startPagedRippled(t)
+			fake, node := startFakeRippled(t)
 			fake.simulateResult = answer
 			if err := f.runOnce(t, node); err != nil || fake.sent() != 1 {
 				t.Fatalf("%d submit(s), the cycle answered %v; want the payout sent unchecked", fake.sent(), err)
@@ -224,7 +331,7 @@ func TestAnXRPLDryRunTheNodeDidNotRunLiftsNoRefusal(t *testing.T) {
 func TestTheNodeRunsThePaymentTheLaneSigns(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	fake, node := startPagedRippled(t)
+	fake, node := startFakeRippled(t)
 	fake.simulateResult = "tesSUCCESS"
 
 	if err := f.runOnce(t, node); err != nil || fake.sent() != 1 || len(fake.simulated) != 1 {
@@ -247,45 +354,7 @@ func TestTheNodeRunsThePaymentTheLaneSigns(t *testing.T) {
 	}
 }
 
-// The issuer's NoRipple on both lines blocks the payment (tecPATH_DRY once signed); on one line alone it does not.
-func TestAnIssuerThatBlocksRipplingBetweenTheTwoLinesFailsThePayoutBeforeSigning(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		noRipple  []string
-		want      string
-		submits   int
-		unpayable bool
-	}{
-		{"on both lines", []string{treasuryAddress, destinationAddress},
-			"failed/1/" + RefusalNoRipple + "/0", 0, true},
-		{"on the treasury's line alone", []string{treasuryAddress}, "broadcast/1/-/1", 1, false},
-		{"on the destination's line alone", []string{destinationAddress}, "broadcast/1/-/1", 1, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newIssuedFixture(t, false)
-			f.treasuryWallet(t)
-			fake, node := startPagedRippled(t)
-			for _, account := range tc.noRipple {
-				fake.noRipple[account] = true
-			}
-
-			lastErr := f.runLane(t, node, 1)
-
-			if got := f.dryRunState(t, f.withdrawalID); got != tc.want || fake.sent() != tc.submits {
-				t.Fatalf("USD payout %s with %d submit(s) (last cycle answered %v), want %s with %d",
-					got, fake.sent(), lastErr, tc.want, tc.submits)
-			}
-			// The payout that went out holds the whole line, so the refusal's own mark is what tells them apart.
-			if refused := f.scalar(t, `SELECT EXISTS (SELECT 1 FROM treasury_transfer_refusals
-				 WHERE blockchain_id = ? AND chain_asset_id = ?)`, f.blockchainID, f.issuedAssetID); refused != fmt.Sprint(tc.unpayable) {
-				t.Fatalf("USD marked refused %s, want %v", refused, tc.unpayable)
-			}
-		})
-	}
-}
-
-// A busy node is no answer, so the payout waits; one that will not run simulate leaves it to the line state.
+// A busy node is no answer, so the payout waits; one that will not run simulate leaves it to the reserve.
 func TestAnXRPLNodeThatCannotRunTheDryRunNowIsNoAnswer(t *testing.T) {
 	t.Parallel()
 	for code, busy := range map[string]bool{
@@ -333,62 +402,5 @@ func TestAnXRPLProxyThatWithholdsTheDryRunIsANodeWithoutIt(t *testing.T) {
 				t.Fatalf("Simulate = %q, %v; want a node without simulate %v", result, err, withheld)
 			}
 		})
-	}
-}
-
-// An AMM's LP token is an issued currency whose issuer is a pseudo-account, and a pseudo-account's Sequence is 0.
-func TestAPseudoAccountIssuerIsReadByItsAccount(t *testing.T) {
-	t.Parallel()
-	fake, node := startPagedRippled(t)
-	fake.issuerSequence, fake.issuerFlags = 0, lsfDefaultRipple
-
-	line, err := node.TrustLine(context.Background(), treasuryAddress, "USD", issuerAddress)
-
-	if err != nil || !line.Present || line.IssuerGlobalFreeze {
-		t.Fatalf("line %+v, error %v; want the line read with its issuer", line, err)
-	}
-}
-
-// An answer about another account says nothing about the issuer.
-func TestAnIssuerAnswerAboutAnotherAccountIsNoReading(t *testing.T) {
-	t.Parallel()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		body, _ := io.ReadAll(request.Body)
-		if strings.Contains(string(body), `"account_lines"`) {
-			_, _ = io.WriteString(w, `{"result":{"lines":[{"account":"`+issuerAddress+`","currency":"USD",`+
-				`"balance":"5","limit":"10"}],"ledger_index":950,"validated":true,"status":"success"}}`)
-			return
-		}
-		_, _ = io.WriteString(w, `{"result":{"account_data":{"Account":"`+treasuryAddress+`","Sequence":7,`+
-			`"Flags":0},"ledger_index":950,"validated":true,"status":"success"}}`)
-	}))
-	t.Cleanup(server.Close)
-	node, err := NewNodeRPC(server.URL, server.Client())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	line, err := node.TrustLine(context.Background(), treasuryAddress, "USD", issuerAddress)
-
-	if err == nil || !strings.Contains(err.Error(), "answered no validated account for the issuer") {
-		t.Fatalf("line %+v, error %v; want the answer refused", line, err)
-	}
-}
-
-// An issuer that cannot be read holds back its own currency's payouts and no other.
-func TestAnIssuerThatCannotBeReadHoldsBackOnlyItsOwnCurrency(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	xrp := f.xrpPayout(t)
-	fake, node := startPagedRippled(t)
-	fake.issuerUnreadable = true
-
-	lastErr := f.runLane(t, node, 2)
-
-	if got := f.dryRunState(t, xrp); got != "broadcast/1/-/1" {
-		t.Fatalf("XRP payout %s (last cycle answered %v), want sent while the USD issuer cannot be read", got, lastErr)
-	}
-	if got := f.dryRunState(t, f.withdrawalID); got != "queued/0/"+fundsHeldBackCode+"/0" {
-		t.Fatalf("USD payout %s, want held back with no attempt spent", got)
 	}
 }

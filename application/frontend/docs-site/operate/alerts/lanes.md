@@ -165,9 +165,7 @@ the fix you press **Retry** for it; a ruling below returns it by itself.
 
 A payout settles on its transfer, on every chain: the canonical chain must show
 the treasury debited and the destination credited its amount, in its asset. On
-Bitcoin that is an output of the amount to the destination. On XRPL the
-currency's issuer holds no line, so when the treasury or the destination issues
-it, the other side's line is the whole transfer. A success that moved none of
+Bitcoin that is an output of the amount to the destination. A success that moved none of
 the payout's asset (a TRC-20 or ERC-20 returning false) settles as
 `protocol_execution_failed`: the principal is released, the fee posted and
 `payout.failed` sent. A token that skims in transit (the treasury debited

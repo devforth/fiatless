@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -32,10 +31,6 @@ func (n *escalatedNode) AccountState(context.Context, string) (AccountState, err
 
 func (n *escalatedNode) NetworkReserve(context.Context) (NetworkReserve, error) {
 	return NetworkReserve{BaseDrops: 10_000_000, IncrementDrops: 2_000_000, FeeFloorDrops: n.floor}, nil
-}
-
-func (n *escalatedNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	return TrustLine{}, errors.New("this lane pays XRP")
 }
 
 func (n *escalatedNode) Simulate(context.Context, map[string]any) (string, error) {

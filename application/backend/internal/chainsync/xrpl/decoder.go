@@ -3,7 +3,6 @@
 package xrpl
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,9 +31,6 @@ const (
 	ResultSuccess = "tesSUCCESS"
 
 	EntryTypeAccountRoot = "AccountRoot"
-
-	// A trust line; its Balance is signed from the LOW account's side.
-	EntryTypeRippleState = "RippleState"
 )
 
 const xrpDecimals = 6
@@ -50,41 +46,15 @@ type Asset struct {
 	ChainAssetID uuid.UUID
 }
 
-// Identity is the (currency, issuer) pair: two issuers' "USD" are different money.
-type IssuedAsset struct {
-	// 3-character code with case preserved, or 40 uppercase hex characters. Never case-folded.
-	Currency     string
-	Issuer       string
-	ChainAssetID uuid.UUID
-}
-
-// Must equal the asset_key assets.NewXRPLIssued produces.
-func IssuedAssetKey(currency, issuer string) string {
-	return "xrpl:" + currency + ":" + issuer
-}
-
 // rippled lists only changed fields in PreviousFields: a nil PreviousBalance on an existing entry
 // means no movement, and Created means the balance before was zero.
 type AffectedNode struct {
 	EntryType string
 	Created   bool
 	Account   string
-	// Unsigned drops; nil where rippled omitted the field or reported a non-XRP balance.
+	// Unsigned drops; nil where rippled omitted the field.
 	Balance         *string
 	PreviousBalance *string
-
-	// Sides come from LowLimit/HighLimit.issuer; Balance.issuer is the ACCOUNT_ONE placeholder.
-	LowAccount            string
-	HighAccount           string
-	IssuedBalance         *IssuedAmount
-	PreviousIssuedBalance *IssuedAmount
-}
-
-// Value is the wire decimal (16 significant digits plus exponent), never parsed through float64.
-type IssuedAmount struct {
-	Currency string
-	Issuer   string
-	Value    string
 }
 
 // Addresses are classic base58check, never case-folded.
@@ -106,54 +76,15 @@ type Observation struct {
 
 type Decoder struct {
 	native Asset
-	// issued is keyed by IssuedAssetKey; empty means every RippleState is ignored.
-	issued map[string]Asset
 }
 
 var _ scan.Decoder[Observation] = (*Decoder)(nil)
 
-func NewDecoder(native Asset, issued ...IssuedAsset) (*Decoder, error) {
+func NewDecoder(native Asset) (*Decoder, error) {
 	if native.ChainAssetID == uuid.Nil {
 		return nil, fmt.Errorf("%w: native chain asset ID is required", ErrInvalidConfiguration)
 	}
-	decoder := &Decoder{native: native}
-	if len(issued) == 0 {
-		return decoder, nil
-	}
-	decoder.issued = make(map[string]Asset, len(issued))
-	for _, asset := range issued {
-		if asset.ChainAssetID == uuid.Nil || asset.ChainAssetID == native.ChainAssetID {
-			return nil, fmt.Errorf(
-				"%w: issued currency %q/%q needs its own chain asset ID",
-				ErrInvalidConfiguration, asset.Currency, asset.Issuer)
-		}
-		currency, err := canonicalIssuedCurrency(asset.Currency)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidConfiguration, err)
-		}
-		issuer, err := normalizeAddress("issuer", asset.Issuer)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", ErrInvalidConfiguration, err)
-		}
-		key := IssuedAssetKey(currency, issuer)
-		if _, duplicate := decoder.issued[key]; duplicate {
-			return nil, fmt.Errorf(
-				"%w: issued currency %s is bound twice", ErrInvalidConfiguration, key)
-		}
-		decoder.issued[key] = Asset{ChainAssetID: asset.ChainAssetID}
-	}
-	return decoder, nil
-}
-
-func (d *Decoder) IssuedAssetIDs() map[string]uuid.UUID {
-	if d == nil || len(d.issued) == 0 {
-		return nil
-	}
-	out := make(map[string]uuid.UUID, len(d.issued))
-	for key, asset := range d.issued {
-		out[key] = asset.ChainAssetID
-	}
-	return out
+	return &Decoder{native: native}, nil
 }
 
 // Pseudo-transactions (EnableAmendment, SetFee: every flag ledger) decode to no events, not errors.
@@ -281,32 +212,16 @@ type accountDelta struct {
 	feePayer bool
 }
 
-// Effects do not net to zero: the fee is destroyed and only allowlisted legs are emitted.
+// Effects do not net to zero: the fee is destroyed. XRP moves in AccountRoots alone; a trust line, an offer or any
+// other entry is a token's business and is never read.
 func (d *Decoder) effects(
 	observation Observation, account string, fee *big.Int,
 ) ([]scan.Effect, error) {
 	deltas := make([]accountDelta, 0, len(observation.AffectedNodes))
 	seen := make(map[string]struct{}, len(observation.AffectedNodes))
 	effects := make([]scan.Effect, 0, len(observation.AffectedNodes))
-	seenLines := make(map[string]struct{}, len(observation.AffectedNodes))
 
 	for index, node := range observation.AffectedNodes {
-		if node.EntryType == EntryTypeRippleState {
-			effect, emitted, err := d.trustLineEffect(index, node)
-			if err != nil {
-				return nil, err
-			}
-			if !emitted {
-				continue
-			}
-			if _, duplicate := seenLines[effect.EffectKey]; duplicate {
-				return nil, observationError(fmt.Errorf(
-					"trust line %s appears in two affected nodes", effect.EffectKey))
-			}
-			seenLines[effect.EffectKey] = struct{}{}
-			effects = append(effects, effect)
-			continue
-		}
 		if node.EntryType != EntryTypeAccountRoot {
 			continue
 		}
@@ -382,7 +297,7 @@ func (d *Decoder) effects(
 		})
 	}
 
-	// Sort by key so EffectIndex and the digest depend on content only; one holder can have two effects.
+	// Sort by key so EffectIndex and the digest depend on content only.
 	sort.Slice(effects, func(i, j int) bool {
 		return effects[i].EffectKey < effects[j].EffectKey
 	})
@@ -391,160 +306,6 @@ func (d *Decoder) effects(
 	}
 	return effects, nil
 }
-
-// An unreadable currency is skipped, not refused: anyone can open a line in a reserved encoding.
-func (d *Decoder) trustLineEffect(index int, node AffectedNode) (scan.Effect, bool, error) {
-	if len(d.issued) == 0 {
-		return scan.Effect{}, false, nil
-	}
-	if node.IssuedBalance == nil {
-		if node.PreviousIssuedBalance != nil {
-			return scan.Effect{}, false, observationError(fmt.Errorf(
-				"affected node %d records a previous trust-line balance but no final one", index))
-		}
-		return scan.Effect{}, false, nil
-	}
-	currency, err := canonicalIssuedCurrency(node.IssuedBalance.Currency)
-	if err != nil {
-		return scan.Effect{}, false, nil
-	}
-
-	// Sides are the identity, so an unreadable one is broken metadata and refused, not skipped.
-	low, err := normalizeAddress(fmt.Sprintf("affected node %d low account", index), node.LowAccount)
-	if err != nil {
-		return scan.Effect{}, false, err
-	}
-	high, err := normalizeAddress(fmt.Sprintf("affected node %d high account", index), node.HighAccount)
-	if err != nil {
-		return scan.Effect{}, false, err
-	}
-
-	lowAsset, lowIssues := d.issued[IssuedAssetKey(currency, low)]
-	highAsset, highIssues := d.issued[IssuedAssetKey(currency, high)]
-	switch {
-	case lowIssues && highIssues:
-		// Between two approved issuers: neither side can be ours, so no deposit is lost.
-		return scan.Effect{}, false, nil
-	case !lowIssues && !highIssues:
-		return scan.Effect{}, false, nil
-	}
-
-	if node.PreviousIssuedBalance != nil {
-		previousCurrency, currencyErr := canonicalIssuedCurrency(node.PreviousIssuedBalance.Currency)
-		if currencyErr != nil || previousCurrency != currency {
-			return scan.Effect{}, false, observationError(fmt.Errorf(
-				"affected node %d changes currency from %q to %s",
-				index, node.PreviousIssuedBalance.Currency, currency))
-		}
-	}
-
-	final, err := parseIssuedValue(
-		fmt.Sprintf("affected node %d trust-line balance", index), node.IssuedBalance.Value)
-	if err != nil {
-		return scan.Effect{}, false, err
-	}
-	previous := ledger.ExactAmount{}
-	switch {
-	case node.PreviousIssuedBalance != nil:
-		previous, err = parseIssuedValue(
-			fmt.Sprintf("affected node %d previous trust-line balance", index),
-			node.PreviousIssuedBalance.Value)
-		if err != nil {
-			return scan.Effect{}, false, err
-		}
-	case !node.Created:
-		// Existing entry with no PreviousFields.Balance: the balance did not move.
-		return scan.Effect{}, false, nil
-	}
-
-	delta, err := final.Sub(previous)
-	if err != nil {
-		return scan.Effect{}, false, observationError(fmt.Errorf(
-			"affected node %d trust-line delta: %w", index, err))
-	}
-	if delta.IsZero() {
-		return scan.Effect{}, false, nil
-	}
-
-	// The delta is the LOW account's; when the low account issues, the holder's is its negation.
-	holder, asset := low, highAsset
-	if lowIssues {
-		holder, asset, delta = high, lowAsset, delta.Neg()
-	}
-	issuer := high
-	if lowIssues {
-		issuer = low
-	}
-	return scan.Effect{
-		EffectKey:    "trustline:" + IssuedAssetKey(currency, issuer) + ":" + holder,
-		ChainAssetID: asset.ChainAssetID,
-		Address:      holder,
-		Amount:       delta,
-		// Canonical spelling, never the wire string: rippled writes "1e-15" and "0.000000000000001" alike.
-		RawAmount: delta.String(),
-		Kind:      models.ChainEffectKindBalanceDelta,
-	}, true, nil
-}
-
-const maxIssuedSignificantDigits = 16
-
-func parseIssuedValue(label, value string) (ledger.ExactAmount, error) {
-	trimmed := strings.TrimSpace(value)
-	if trimmed == "" {
-		return ledger.ExactAmount{}, observationError(fmt.Errorf("%s is empty", label))
-	}
-	amount, err := ledger.ParseExactAmount(trimmed)
-	if err != nil {
-		return ledger.ExactAmount{}, observationError(fmt.Errorf("%s: %v", label, err))
-	}
-	digits := new(big.Int).Abs(amount.Coefficient()).String()
-	if amount.IsZero() {
-		return amount, nil
-	}
-	if len(strings.TrimRight(digits, "0")) > maxIssuedSignificantDigits {
-		return ledger.ExactAmount{}, observationError(fmt.Errorf(
-			"%s carries more than %d significant digits", label, maxIssuedSignificantDigits))
-	}
-	return amount, nil
-}
-
-// "USD" may also arrive as 160-bit hex; both must map to one key. Case is never folded.
-func canonicalIssuedCurrency(value string) (string, error) {
-	trimmed := strings.TrimSpace(value)
-	switch len(trimmed) {
-	case 3:
-		if trimmed == "XRP" {
-			return "", errors.New("XRP is the native asset, not an issued currency")
-		}
-		for i := range len(trimmed) {
-			if !strings.ContainsRune(standardCurrencyCharacters, rune(trimmed[i])) {
-				return "", fmt.Errorf("currency has an unsupported character at byte %d", i)
-			}
-		}
-		return trimmed, nil
-	case 40:
-		raw, err := hex.DecodeString(trimmed)
-		if err != nil {
-			return "", errors.New("custom currency must be hexadecimal")
-		}
-		if raw[0] != 0 {
-			return strings.ToUpper(trimmed), nil
-		}
-		// Standard code: a zero byte, three ASCII characters at offsets 12-14, zeroes elsewhere.
-		// Anything else with a zero first byte is reserved and not modelled.
-		for i, b := range raw {
-			if b != 0 && (i < 12 || i > 14) {
-				return "", errors.New("reserved currency encoding is not supported")
-			}
-		}
-		return canonicalIssuedCurrency(string(raw[12:15]))
-	default:
-		return "", errors.New("currency must be 3 characters or 40 hex characters")
-	}
-}
-
-// Must match assets.NewXRPLIssued.
-const standardCurrencyCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789?!@#$%^&*<>(){}[]|"
 
 // Stored as rippled spells it, bare uppercase hex (internal/chainhash), transaction and ledger hashes alike.
 func normalizeHash(label, value string) (string, error) {

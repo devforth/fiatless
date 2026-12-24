@@ -56,7 +56,7 @@ type Event struct {
 	Effects        []Effect
 }
 
-// RawAmount is atomic units, except XRPL issued currencies: an exact decimal.
+// RawAmount is atomic units.
 type Effect struct {
 	EffectKey    string
 	EffectIndex  int

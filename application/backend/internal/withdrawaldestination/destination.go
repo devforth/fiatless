@@ -246,7 +246,7 @@ func validateDestinationType(chainFamily family, standard models.AssetStandard, 
 			allowedType = destinationType == models.WithdrawalDestinationWalletOwner
 		}
 	case familyXRPL:
-		allowedStandard = standard == models.AssetStandardNative || standard == models.AssetStandardXRPLIssued
+		allowedStandard = standard == models.AssetStandardNative
 		allowedType = destinationType == models.WithdrawalDestinationAddress
 	}
 	if !allowedStandard {

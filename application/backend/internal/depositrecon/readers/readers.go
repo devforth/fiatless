@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
@@ -226,13 +225,12 @@ func Solana(node treasuryreaders.SolanaNode) depositrecon.Reader {
 	}
 }
 
-// The XRPL reserve observer's reads, at the validated ledger; a line the account does not hold is zero. An account
-// the ledger never funded holds nothing at a validated ledger between the two read around the cycle. No reading lands
-// further past the scanner than a signing may count from (xrploutbound.MaxLedgerLead).
+// The XRPL reserve observer's read, at the validated ledger. An account the ledger never funded holds nothing at a
+// validated ledger between the two read around the cycle. No reading lands further past the scanner than a signing may
+// count from (xrploutbound.MaxLedgerLead).
 type XRPLNode interface {
 	ValidatedLedger(ctx context.Context) (uint32, error)
 	AccountState(ctx context.Context, address string) (xrploutbound.AccountState, error)
-	TrustLine(ctx context.Context, address, currency, issuer string) (xrploutbound.TrustLine, error)
 }
 
 func XRPL(node XRPLNode) depositrecon.Reader {
@@ -282,32 +280,11 @@ func XRPL(node XRPLNode) depositrecon.Reader {
 func xrplReading(
 	ctx context.Context, node XRPLNode, wallet depositrecon.Wallet, asset depositrecon.Asset,
 ) (depositrecon.Reading, error) {
-	if asset.Native {
-		account, err := node.AccountState(ctx, wallet.Address)
-		if err != nil {
-			return depositrecon.Reading{}, err
-		}
-		ledgerIndex := int64(account.ValidatedLedger)
-		return atomicReading(wallet.DepositWalletID, asset, ledgerIndex, ledgerIndex, "",
-			big.NewInt(account.BalanceDrops), nil)
-	}
-	line, err := node.TrustLine(ctx, wallet.Address, asset.Identity["currency"], asset.Identity["issuer"])
+	account, err := node.AccountState(ctx, wallet.Address)
 	if err != nil {
 		return depositrecon.Reading{}, err
 	}
-	balance := ledger.ExactAmount{}
-	if line.Present {
-		if balance, err = ledger.ParseExactAmount(strings.TrimSpace(line.Balance)); err != nil {
-			return depositrecon.Reading{}, fmt.Errorf("the trust line's balance %q: %w", line.Balance, err)
-		}
-		// Negative is owed to the issuer: the wallet holds none of the currency.
-		if balance.Coefficient().Sign() < 0 {
-			balance = ledger.ExactAmount{}
-		}
-	}
-	ledgerIndex := int64(line.ObservedLedger)
-	return depositrecon.Reading{
-		DepositWalletID: wallet.DepositWalletID, ChainAssetID: asset.ID, From: ledgerIndex, To: ledgerIndex,
-		Balance: balance,
-	}, nil
+	ledgerIndex := int64(account.ValidatedLedger)
+	return atomicReading(wallet.DepositWalletID, asset, ledgerIndex, ledgerIndex, "",
+		big.NewInt(account.BalanceDrops), nil)
 }

@@ -26,8 +26,6 @@ type payoutTransfer struct {
 	Namespace    string    `gorm:"column:namespace"`
 	Native       bool      `gorm:"column:native"`
 	Mint         string    `gorm:"column:mint"`
-	Currency     string    `gorm:"column:currency"`
-	Issuer       string    `gorm:"column:issuer"`
 	Treasury     string    `gorm:"column:treasury"`
 	Sender       string    `gorm:"column:sender"`
 	Destination  string    `gorm:"column:destination"`
@@ -37,7 +35,7 @@ type payoutTransfer struct {
 
 // RecordPayoutTransfer writes the family decoder's record of the payout landed as txID: its sender's debit (a sweep's
 // deposit address, else the treasury) and the destination's credit of its amount, and on Solana the rent of a token
-// account its intent opened. Bitcoin's debit is the caller's spent coins; an XRPL issuer's side has no line.
+// account its intent opened. Bitcoin's debit is the caller's spent coins.
 func RecordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID) {
 	t.Helper()
 	recordPayoutTransfer(t, db, txID, "", true)
@@ -67,8 +65,6 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 		       asset.id AS asset_id, COALESCE(runtime.namespace, 'eip155') AS namespace,
 		       asset.standard = 'native' AS native,
 		       COALESCE(asset.identity ->> 'mint', '') AS mint,
-		       COALESCE(asset.identity ->> 'currency', '') AS currency,
-		       COALESCE(asset.identity ->> 'issuer', '') AS issuer,
 		       signer.main_address AS treasury, withdrawal.destination_address AS destination,
 		       COALESCE(withdrawal.source_address, signer.main_address) AS sender,
 		       trim_scale(withdrawal.amount)::text AS amount,
@@ -120,10 +116,6 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 		}
 	case "xrpl":
 		debit.key, credit.key = "account:"+payout.Sender, "account:"+payout.Destination
-		if !payout.Native {
-			line := "trustline:xrpl:" + payout.Currency + ":" + payout.Issuer + ":"
-			debit.key, credit.key = line+payout.Sender, line+payout.Destination
-		}
 		key, kind = "xrpl:"+payout.TxHash, "xrpl_balance_change"
 	case "bip122":
 		debit = side{}
@@ -143,10 +135,10 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 		payout.BlockchainID, payout.BlockID, payout.Position, payout.BlockHash, txID,
 		key, payout.TxHash, kind, payout.Revision)
 	for _, moved := range []side{debit, credit} {
-		if moved.key == "" || moved.address == payout.Issuer {
+		if moved.key == "" {
 			continue
 		}
-		// The raw amount is the decoder's: atomic units, or XRPL paper's own decimal.
+		// The raw amount is the decoder's: atomic units.
 		MustExec(t, db, `
 			INSERT INTO chain_effects (
 				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id,
@@ -154,14 +146,12 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 			) SELECT gen_random_uuid(), event.blockchain_id, event.id, ?,
 			         (SELECT COALESCE(max(effect_index) + 1, 0) FROM chain_effects WHERE event_id = event.id),
 			         asset.id, ?, ?::numeric,
-			         CASE asset.amount_model WHEN 'atomic_integer'
-			              THEN trim_scale(?::numeric * power(10::numeric, asset.decimals))::text
-			              ELSE trim_scale(?::numeric)::text END,
+			         trim_scale(?::numeric * power(10::numeric, asset.decimals))::text,
 			         'balance_delta'
 			    FROM chain_events AS event
 			    JOIN chain_assets AS asset ON asset.id = ?
 			   WHERE event.blockchain_id = ? AND event.event_key = ? AND ?::numeric <> 0`,
-			moved.key, moved.address, moved.amount, moved.amount, moved.amount, payout.AssetID,
+			moved.key, moved.address, moved.amount, moved.amount, payout.AssetID,
 			payout.BlockchainID, key, moved.amount)
 	}
 	if payout.Namespace != "solana" || payout.Rent == 0 || !rentPaid {

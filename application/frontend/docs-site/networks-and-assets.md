@@ -10,13 +10,15 @@ An install runs Bitcoin, EVM, TRON, Solana and XRPL networks, as its operator en
 | EVM: Ethereum, BSC and networks the operator adds | ETH, BNB and others | `evm_erc20` | `evm_erc20` |
 | TRON | TRX | `tron_trc20` | `tron_trc20` |
 | Solana | SOL | `solana_spl` | `solana_spl` |
-| XRPL | XRP | None | `xrpl_issued` |
+| XRPL | XRP | None | None |
 
 A network's `family` names its row in this table. `listAssets` lists only the assets the operator has enabled ([Tokens](./operate/run/tokens.md) says how), and each one's `capabilities` has the final word: `deposit` for payments and `payout` for payouts.
 
 Ethereum mainnet and BNB Smart Chain are built in. The EVM networks an operator adds can be Ethereum L2s, such as Arbitrum, Base, Optimism and Linea, or other EVM chains, such as Polygon. Solana support is early: it has known issues and has not yet been tested against a production mainnet node.
 
 On Solana, a token payment goes into the customer address's own account for that token: the payer's wallet opens it as it pays, and a sender that refuses to open one cannot pay the address.
+
+XRPL carries XRP only: a token sent to an XRPL address is read and ignored.
 
 ## Codes and IDs
 
@@ -34,6 +36,6 @@ An asset's `code` is its coin's code, the same on every network that carries it:
 | `amount` in a payment's `credits` | What a customer was paid, always above zero |
 | `amount` in `payout.*` events | The payout's positive amount, as `getPayout` shows it |
 
-`"0.5"` of ETH is half an ether, not a count of wei. An `amount` finer than the asset allows gets `422` with `invalid_amount_precision`. An asset's `decimals` is the finest it allows; it is null only for an XRPL issued currency, whose amounts are decimals of their own.
+`"0.5"` of ETH is half an ether, not a count of wei. An `amount` finer than the asset allows gets `422` with `invalid_amount_precision`. An asset's `decimals` is the finest it allows.
 
 Parse amounts with a decimal type, never a float, and compare them as numbers, not strings.

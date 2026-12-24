@@ -54,10 +54,6 @@ func (n *sweepNode) AccountState(_ context.Context, address string) (AccountStat
 
 func (n *sweepNode) NetworkReserve(context.Context) (NetworkReserve, error) { return n.reserve, nil }
 
-func (n *sweepNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	return TrustLine{}, errors.New("a sweep moves XRP alone")
-}
-
 func (n *sweepNode) Simulate(context.Context, map[string]any) (string, error) {
 	return "", errors.New("a sweep is not dry-run")
 }
@@ -469,17 +465,26 @@ func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 		name  string
 		sweep func(*testing.T, *sweepFixture) uuid.UUID
 	}{
-		{"an issued currency", func(t *testing.T, s *sweepFixture) uuid.UUID {
-			mustExec(t, s.db, `
-				INSERT INTO xrpl_supported_issuers (blockchain_id, issuer_address, requires_authorization, approved_by,
-				       reason)
-				VALUES (?, ?, false, 'test', 'fixture issuer')`, s.blockchainID, issuerAddress)
-			issued, _ := s.admitIssued(t, "USD", issuerAddress)
+		// Its 5 units would sign as 5 XRP. Written with the guards off: nothing admits such an asset.
+		{"an asset that is not XRP", func(t *testing.T, s *sweepFixture) uuid.UUID {
+			other := uuid.New()
+			testutil.WithTriggersDisabled(t, s.db, "chain_assets", func(tx *gorm.DB) {
+				mustExec(t, tx, `
+					INSERT INTO chain_assets (id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals,
+					       identity, registered_revision, state, deposit_enabled, withdraw_enabled, verified_position)
+					SELECT ?, blockchain_id, coin_id, 'not-xrp', 'evm_erc20', amount_model, decimals, '{}'::jsonb,
+					       registered_revision, state, deposit_enabled, withdraw_enabled, verified_position
+					  FROM chain_assets WHERE id = ?`, other, s.assetID)
+			})
 			mustExec(t, s.db, `
 				INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
 				       changed_by, change_reason)
-				VALUES (?, ?, 0.000001, 0, 'xrpl-test', 'test')`, issued, s.blockchainID)
-			return s.sweepOf(t, s.deposit, issued, "5", "20")
+				VALUES (?, ?, 0.000001, 0, 'xrpl-test', 'test')`, other, s.blockchainID)
+			id := s.sweep(t, "5", sweepFeeDrops)
+			testutil.WithTriggersDisabled(t, s.db, "withdrawals", func(tx *gorm.DB) {
+				mustExec(t, tx, `UPDATE withdrawals SET chain_asset_id = ? WHERE id = ?`, other, id)
+			})
+			return id
 		}},
 		{"a treasury re-bound since it was planned", func(t *testing.T, s *sweepFixture) uuid.UUID {
 			id := s.sweep(t, sweepAmount, sweepFeeDrops)

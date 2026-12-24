@@ -83,6 +83,8 @@ type xrplIntent struct {
 	source      string
 	destination string
 	seed        byte
+	// Names a token's amount in place of the drops.
+	token bool
 }
 
 func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
@@ -98,6 +100,10 @@ func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 	if destination == "" {
 		destination = xrplDestination
 	}
+	amount := []any{10000000, nil, nil, nil}
+	if intent.token {
+		amount = []any{nil, "USD", xrplDestination, "10"}
+	}
 	return f.db.Exec(`
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
@@ -105,14 +111,15 @@ func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
 			signed_by, signed_at, xrpl_account_sequence, xrpl_last_ledger_sequence,
-			xrpl_source_address, xrpl_destination_address, xrpl_amount_drops, xrpl_fee_drops
+			xrpl_source_address, xrpl_destination_address, xrpl_fee_drops,
+			xrpl_amount_drops, xrpl_issued_currency, xrpl_issued_issuer, xrpl_issued_value
 		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'xrpl', '{}'::jsonb, ?, ?, ?,
-			?, ?, now(), ?, ?, ?, ?, 10000000, 12)
-	`, f.withdrawalID, f.blockchainID,
+			?, ?, now(), ?, ?, ?, ?, 12, ?, ?, ?, ?)
+	`, append([]any{f.withdrawalID, f.blockchainID,
 		f.assetID, f.generation, f.fence, fmt.Sprintf("%064X", 0xAB00+int(intent.seed)),
 		[]byte{intent.seed, 0x02}, digest,
-		"local-chain-signer-binding-v1:"+f.blockchainID.String(), f.owner,
-		intent.sequence, intent.lastLedger, source, destination).Error
+		"local-chain-signer-binding-v1:" + f.blockchainID.String(), f.owner,
+		intent.sequence, intent.lastLedger, source, destination}, amount...)...).Error
 }
 
 func (f *xrplIntentFixture) count(t *testing.T) int64 {
@@ -142,6 +149,38 @@ func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
 	}
 	if got := f.count(t); got != 2 {
 		t.Fatalf("intents = %d, want both signings recorded", got)
+	}
+}
+
+// XRPL pays XRP only: a payout of any other asset, or one that signs a token's amount, stores no signed transaction.
+func TestAnXRPLIntentPaysXRPOnly(t *testing.T) {
+	t.Parallel()
+	f := seedXRPLIntentFixture(t)
+	testutil.RequireRefusal(t, f.sign(t, xrplIntent{sequence: 42, lastLedger: 1020, seed: 1, token: true}),
+		"23514", "a native XRPL intent must carry a drops amount", "sign a token's amount for an XRP payout")
+
+	payout := *f
+	payout.assetID, payout.withdrawalID = uuid.New(), uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_assets (
+			id, blockchain_id, asset_key, standard, amount_model, decimals, identity, registered_revision, coin_id,
+			created_at, state, withdraw_enabled, verified_position
+		) SELECT ?, blockchain_id, 'evm:erc20:0x2222222222222222222222222222222222222222', 'evm_erc20', 'atomic_integer', 6,
+		         '{"contract_address":"0x2222222222222222222222222222222222222222"}'::jsonb,
+		         registered_revision, coin_id, now(), 'active', true, 0
+		    FROM chain_assets WHERE id = ?`, payout.assetID, f.assetID)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, amount, destination_type, destination_address,
+			fee_policy, status, next_attempt_at, requested_by, created_at, updated_at, external_id
+		) VALUES (?, ?, ?, 10, 'address', ?, 'normal', 'queued', now(), 'xrpl-test', now(), now(), gen_random_uuid()::text)`,
+		payout.withdrawalID, f.blockchainID, payout.assetID, xrplDestination)
+	payout.fence = testutil.ClaimOutboundWithdrawal(t, f.db, payout.withdrawalID, payout.owner)
+	testutil.RequireRefusal(t, payout.sign(t, xrplIntent{sequence: 42, lastLedger: 1020, seed: 2}),
+		"23514", "XRPL withdrawals do not support asset standard evm_erc20", "sign a payout of a token")
+
+	if err := f.sign(t, xrplIntent{sequence: 42, lastLedger: 1020, seed: 3}); err != nil {
+		t.Fatalf("control: an XRP payout signed in drops was refused: %v", err)
 	}
 }
 

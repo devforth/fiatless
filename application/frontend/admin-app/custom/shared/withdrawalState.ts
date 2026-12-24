@@ -135,52 +135,6 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "The amount is below the destination's dust limit, which no Bitcoin node relays, so it was never sent.",
     broadcast: false,
   },
-  // The treasury's stored trust lines refused these before signing (xrpl_trust_line_refusal).
-  trust_line_is_frozen_by_the_issuer: {
-    reason: "Issuer froze the trust line · funds untouched",
-    why: "The issuer froze the treasury's trust line, so it was never signed and paid no fee. Settle it with the issuer.",
-    broadcast: false,
-  },
-  trust_line_is_frozen_by_this_deployment: {
-    reason: "Treasury froze its trust line · funds untouched",
-    why: "The treasury froze its own trust line, so it was never signed and paid no fee.",
-    broadcast: false,
-  },
-  holder_is_not_authorized_by_the_issuer: {
-    reason: "Treasury not authorized · funds untouched",
-    why: "The issuer has not authorized the treasury to hold this currency, so it was never signed and paid no fee. Ask the issuer to authorize the treasury's trust line.",
-    broadcast: false,
-  },
-  trust_line_limit_leaves_no_room: {
-    reason: "Trust line limit too low · funds untouched",
-    why: "A trust line's limit leaves no room for the amount, so it was never signed and paid no fee.",
-    broadcast: false,
-  },
-  issuer_is_not_approved: {
-    reason: "Issuer not approved here · funds untouched",
-    why: "This deployment pays no currency of this issuer, so it was never signed and paid no fee. Approve the issuer with approve-xrpl-issuer first.",
-    broadcast: false,
-  },
-  asset_is_not_an_xrpl_issued_currency: {
-    reason: "Not an issued currency · funds untouched",
-    why: "The asset is not an issued currency a trust line can carry, so it was never signed and paid no fee.",
-    broadcast: false,
-  },
-  issuer_global_freeze: {
-    reason: "Issuer froze its currency · funds untouched",
-    why: "The issuer set Global Freeze on its currency, so it was never signed and paid no fee. Payouts of it fail until the issuer lifts the freeze.",
-    broadcast: false,
-  },
-  issuer_transfer_fee_unsupported: {
-    reason: "Issuer charges a transfer fee · funds untouched",
-    why: "The issuer charges a transfer fee, which this deployment does not pay, so it was never signed and paid no fee.",
-    broadcast: false,
-  },
-  issuer_blocks_rippling: {
-    reason: "Issuer blocks rippling · funds untouched",
-    why: "The issuer set NoRipple on both trust lines, so the payment cannot pass through it. It was never signed and paid no fee.",
-    broadcast: false,
-  },
   // An operator rejected a payout the install's approval held: it never signed, so nothing was reserved or sent.
   rejected_by_operator: {
     reason: "Rejected by an operator · funds untouched",
@@ -300,7 +254,6 @@ const WAITING: Record<string, { reason: string; why: string }> = {
     why: "The network's node refused the payout's signed transaction, and that attempt was spent. It is sent again after a pause, until its attempts run out. A Bitcoin payout keeps the coins it signed, since those bytes may still be mined.",
   },
   destination_token_account_unknown: NODE_WAIT,
-  trust_line_unavailable: NODE_WAIT,
   send_outcome_unknown: NODE_WAIT,
   node_not_ready: NODE_WAIT,
   validated_ledger_unchanged: NODE_WAIT,

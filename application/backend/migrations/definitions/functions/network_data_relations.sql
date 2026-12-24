@@ -13,8 +13,7 @@ DECLARE
     configuration CONSTANT text[] := ARRAY[
         'asset_allowlist_revisions', 'chain_assets', 'chain_runtime_identities', 'chain_signer_binding_revisions',
         'chain_signer_bindings', 'chain_sweep_policies', 'chain_sweep_switches', 'confirmation_policies',
-        'confirmation_policy_heads', 'evm_fee_policies', 'retired_payout_references', 'treasury_custody', 'wallet_meta',
-        'xrpl_supported_issuers'];
+        'confirmation_policy_heads', 'evm_fee_policies', 'retired_payout_references', 'treasury_custody', 'wallet_meta'];
     -- The root's customer addresses; its index 0 is the treasury, which the re-bind points at the new address.
     found jsonb := jsonb_build_object('wallets',
         'derivation_index <> 0 AND meta_id IN (SELECT meta.id FROM public.wallet_meta AS meta WHERE meta.blockchain_id = $1)');

@@ -54,17 +54,14 @@ func (f *fixture) copies(t *testing.T, template uuid.UUID, count int, amount, he
 }
 
 // The gate reads each hold once per statement, not once per payout it walks: the claim and the mark naming why
-// the payouts wait read no more holds behind 220 issued payouts the treasury's line cannot fund than behind 20.
+// the payouts wait read no more holds behind 220 payouts the treasury cannot fund than behind 20.
 func TestTheXRPLGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
 	t.Parallel()
 	const holders, small, large = 50, 20, 220
-	f := newIssuedFixture(t, false)
-	f.payable(t)
-	// One on the line, two a payout: XRP pays every fee, the line none of them.
-	f.trustLine(t, treasuryAddress, exactIssuedAmount, "1", false, false, true)
+	f := newFixture(t)
+	// One XRP above the reserve, two a payout.
+	f.spendable(t, 1_000_000)
 	f.idle(t)
-	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour' WHERE id = ?`,
-		f.withdrawalID)
 	f.copies(t, f.withdrawalID, holders, "2", "0.000012")
 	f.copies(t, f.withdrawalID, small, "2", "")
 	networks := []uuid.UUID{f.blockchainID}
@@ -79,15 +76,15 @@ func TestTheXRPLGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) 
 			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
 			if _, err := store.claimFundable(context.Background(), "reads-probe", networks, time.Minute,
 				testFeeDrops, false); !errors.Is(err, ErrNoWork) {
-				t.Fatalf("the claim behind %d issued payouts the line cannot fund = %v, want no work", queued, err)
+				t.Fatalf("the claim behind %d payouts the treasury cannot fund = %v, want no work", queued, err)
 			}
 			if err := store.markHeldBack(context.Background(), networks, testFeeDrops, false); err != nil {
 				t.Fatalf("mark the payouts waiting: %v", err)
 			}
 			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
 			var marked int
-			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE chain_asset_id = ? AND last_error = ?`,
-				f.issuedAssetID, fundsHeldBackCode).Scan(&marked).Error; err != nil || marked != queued {
+			if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE requested_by = 'xrpl-queue' AND last_error = ?`,
+				reserveHeldBackCode).Scan(&marked).Error; err != nil || marked != queued {
 				t.Fatalf("%d of %d payouts named as waiting on the treasury (%v)", marked, queued, err)
 			}
 			return errors.New("rolled back")
@@ -132,112 +129,27 @@ func (f *fixture) spendable(t *testing.T, drops int64) {
 }
 
 // A payout back in the queue with the holds of its rejected send: they are its own, never another payout's in flight,
-// so the treasury that funds it alone still funds it, at the gate and at the fence. One unit less does not.
+// so the treasury that funds it alone still funds it, at the gate and at the fence. One drop less does not.
 func TestAnXRPLPayoutsOwnHoldsNeverComeOffItsOwnHeadroom(t *testing.T) {
 	t.Parallel()
-	t.Run("XRP", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.holding(t, f.withdrawalID, "12.5", "0.000012")
-		f.fundsItAlone(t, f.withdrawalID, ErrReserveUnmet, func(exactly bool) {
-			if exactly {
-				f.spendable(t, payoutDrops+testFeeDrops)
-			} else {
-				f.spendable(t, payoutDrops+testFeeDrops-1)
-			}
-		})
-	})
-	t.Run("issued", func(t *testing.T) {
-		t.Parallel()
-		f := newIssuedFixture(t, false)
-		f.payable(t)
-		f.idle(t)
-		f.holding(t, f.withdrawalID, exactIssuedAmount, "0.000012")
-		f.fundsItAlone(t, f.withdrawalID, ErrIssuedFundsUnmet, func(exactly bool) {
-			if exactly {
-				f.trustLine(t, treasuryAddress, exactIssuedAmount, exactIssuedAmount, false, false, true)
-			} else {
-				f.trustLine(t, treasuryAddress, exactIssuedAmount, "9999999999999998", false, false, true)
-			}
-		})
-	})
-}
-
-// An issued payout of amount, created age ago.
-func (f *issuedFixture) issuedPayout(t *testing.T, amount string, age time.Duration) uuid.UUID {
-	t.Helper()
-	id := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy, status,
-			max_attempts, next_attempt_at, requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, ?::numeric, 'address', ?, 'normal', 'queued', 10, now(), 'xrpl-test',
-			now() - make_interval(secs => ?), now() - make_interval(secs => ?), gen_random_uuid()::text)`,
-		id, f.blockchainID, f.issuedAssetID, amount, destinationAddress, age.Seconds(), age.Seconds())
-	return id
-}
-
-// A rejected send requeues with its line holds; once its window has closed they can never spend, so they hold back no
-// other issued payout. Either 3 USD fits the 5 on the line alone; both do not.
-func TestTwoRejectedIssuedPayoutsDoNotHoldEachOtherBackForever(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	f.payable(t)
-	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() + interval '1 hour' WHERE id IN (?, ?)`,
-		f.withdrawalID, f.fixture.withdrawalID)
-	first, second := f.issuedPayout(t, "3", 2*time.Hour), f.issuedPayout(t, "3", time.Hour)
+	f := newFixture(t)
+	f.holding(t, f.withdrawalID, "12.5", "0.000012")
 	ctx, networks := context.Background(), []uuid.UUID{f.blockchainID}
-	var sends []PreparedTransaction
-	for _, want := range []uuid.UUID{first, second} {
-		execution, err := f.store.Claim(ctx, "issued-worker", networks, 5*time.Minute)
-		if err != nil || execution.Lease.WithdrawalID != want {
-			t.Fatalf("claimed %+v, %v; want %s", execution, err, want)
-		}
-		prepared, err := f.store.PrepareSignedTransaction(ctx, execution.Lease, f.signer, f.request(7, 1000))
-		if err != nil {
-			t.Fatalf("prepare: %v", err)
-		}
-		sends = append(sends, prepared)
-	}
-	for _, prepared := range sends {
-		if _, err := f.store.Broadcast(ctx, prepared, 0, func(context.Context, string) (SendOutcome, string, error) {
-			return SendRejected, "", errors.New("tefBAD_AUTH")
-		}); err != nil {
-			t.Fatalf("broadcast: %v", err)
-		}
-	}
-	f.trustLine(t, treasuryAddress, exactIssuedAmount, "5", false, false, true)
-	// While the windows are open a rejected send could still land, so its holds count.
-	if _, err := f.store.claimFundable(ctx, "issued-worker", networks, time.Minute, testFeeDrops, false); !errors.Is(err,
-		ErrNoWork) {
-		t.Fatalf("the claim while both windows are open = %v, want no work", err)
-	}
-	f.ingestThrough(t, closedAfter(1020))
-	execution, err := f.store.claimFundable(ctx, "issued-worker", networks, time.Minute, testFeeDrops, false)
-	if err != nil || execution.Lease.WithdrawalID != first {
-		t.Fatalf("the claim once both sends are provably absent = %+v, %v; want the older payout", execution, err)
-	}
-}
-
-// fund sets the treasury to exactly the payout's amount and fee, or one unit less.
-func (f *fixture) fundsItAlone(t *testing.T, withdrawalID uuid.UUID, refusal error, fund func(exactly bool)) {
-	t.Helper()
-	ctx, networks := context.Background(), []uuid.UUID{f.blockchainID}
-	fund(false)
+	f.spendable(t, payoutDrops+testFeeDrops-1)
 	if _, err := f.store.claimFundable(ctx, "own-holds", networks, time.Minute, testFeeDrops, false); !errors.Is(err,
 		ErrNoWork) {
-		t.Fatalf("the claim one unit short = %v, want no work", err)
+		t.Fatalf("the claim one drop short = %v, want no work", err)
 	}
-	fund(true)
+	f.spendable(t, payoutDrops+testFeeDrops)
 	execution, err := f.store.claimFundable(ctx, "own-holds", networks, time.Minute, testFeeDrops, false)
-	if err != nil || execution.Lease.WithdrawalID != withdrawalID {
+	if err != nil || execution.Lease.WithdrawalID != f.withdrawalID {
 		t.Fatalf("the claim at exactly its amount and fee = %+v, %v; want the payout", execution, err)
 	}
 	if err := checkReserve(f.db, *execution, testFeeDrops); err != nil {
 		t.Fatalf("the fence at exactly its amount and fee: %v", err)
 	}
-	fund(false)
-	if err := checkReserve(f.db, *execution, testFeeDrops); !errors.Is(err, refusal) {
-		t.Fatalf("the fence one unit short = %v, want %v", err, refusal)
+	f.spendable(t, payoutDrops+testFeeDrops-1)
+	if err := checkReserve(f.db, *execution, testFeeDrops); !errors.Is(err, ErrReserveUnmet) {
+		t.Fatalf("the fence one drop short = %v, want %v", err, ErrReserveUnmet)
 	}
 }

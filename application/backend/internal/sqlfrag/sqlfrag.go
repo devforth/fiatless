@@ -38,9 +38,8 @@ const NoRecoveryHold = `NOT (SELECT public.recovery_hold_open())`
 // Every payout claim too: an operator's hold on new sends (Hold sends) keeps payouts queued, requests open.
 const NoPayoutSendHold = `NOT EXISTS (SELECT 1 FROM public.payout_send_holds)`
 
-// The incidents public.payout_repeats_outflow reads (alias incident), less one an operator said paid no payout; their
-// transactions' effects in the incident's asset, by key alone (OFFSET 0) whatever the statistics say (alias moved); and
-// the asset's issuer, if any.
+// The incidents public.payout_repeats_outflow reads (alias incident), less one an operator said paid no payout; and
+// their transactions' effects in the incident's asset, by key alone (OFFSET 0) whatever the statistics say (alias moved).
 const (
 	RepeatIncidents = ` FROM treasury_incidents AS incident
 	 WHERE incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
@@ -50,20 +49,14 @@ const (
 	        WHERE event.chain_transaction_id = incident.chain_transaction_id OFFSET 0) AS event
 	 CROSS JOIN LATERAL (SELECT moved.amount, moved.address FROM chain_effects AS moved
 	        WHERE moved.event_id = event.id AND moved.chain_asset_id = incident.chain_asset_id OFFSET 0) AS moved`
-	repeatIssuers = ` FROM (SELECT incident.chain_asset_id` + RepeatIncidents + `) AS incident
-	 JOIN chain_assets AS asset ON asset.id = incident.chain_asset_id
-	 CROSS JOIN LATERAL (SELECT asset.identity ->> 'issuer' AS address) AS issuer
-	 WHERE issuer.address IS NOT NULL`
 )
 
 // Every payout claim and its mirrors: the payout (alias) repeats no outflow, public.payout_repeats_outflow, asked only
-// of a payout whose asset, amount and destination an incident's transaction moved, or paid to that asset's issuer
-// ('paid' needs one or the other). The arrays are read once per statement, so a scan of many payouts asks it of few.
+// of a payout whose asset, amount and destination an incident's transaction moved ('paid' needs them). The arrays are read once per statement, so a scan of many payouts asks it of few.
 func NoRepeatHold(payout string) string {
 	return `(` + payout + `.chain_asset_id <> ALL (ARRAY(SELECT incident.chain_asset_id` + RepeatIncidents + `))
-	OR (` + payout + `.amount <> ALL (ARRAY(SELECT abs(moved.amount)` + repeatMoves + `))
-	    OR lower(` + payout + `.destination_address) <> ALL (ARRAY(SELECT lower(moved.address)` + repeatMoves + `)))
-	   AND ` + payout + `.destination_address <> ALL (ARRAY(SELECT issuer.address` + repeatIssuers + `))
+	OR ` + payout + `.amount <> ALL (ARRAY(SELECT abs(moved.amount)` + repeatMoves + `))
+	OR lower(` + payout + `.destination_address) <> ALL (ARRAY(SELECT lower(moved.address)` + repeatMoves + `))
 	OR NOT public.payout_repeats_outflow(` + payout + `.id))`
 }
 

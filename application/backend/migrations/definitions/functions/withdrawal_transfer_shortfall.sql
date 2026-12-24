@@ -10,9 +10,6 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_shortfall(p_withdrawal_id 
       JOIN public.chain_transactions AS landed
         ON landed.id = p_transaction_id
        AND landed.blockchain_id = withdrawal.blockchain_id
-      JOIN public.chain_assets AS asset
-        ON asset.id = withdrawal.chain_asset_id
-       AND asset.blockchain_id = withdrawal.blockchain_id
       JOIN public.chain_signer_bindings AS signer
         ON signer.blockchain_id = withdrawal.blockchain_id
       LEFT JOIN public.chain_runtime_identities AS runtime
@@ -40,8 +37,6 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_shortfall(p_withdrawal_id 
      WHERE withdrawal.id = p_withdrawal_id
        AND landed.succeeded
        AND runtime.namespace IS DISTINCT FROM 'bip122'
-       AND NOT (asset.standard = 'xrpl_issued' AND
-                asset.identity ->> 'issuer' IN (signer.main_address, withdrawal.destination_address))
        AND moved.debited = -withdrawal.amount
        AND moved.credited > 0
        AND moved.credited < withdrawal.amount

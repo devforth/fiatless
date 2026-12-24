@@ -1,17 +1,11 @@
 package schemarules
 
 import (
-	"context"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
-	"github.com/devforth/fiatless/application/backend/internal/assets"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	xrplruntimeassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
-	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -195,156 +189,6 @@ func TestWithdrawalAssetGuardRefusesAnAssetThatIsNotWithdrawable(t *testing.T) {
 				fixture.BlockchainID, "active", "", true)
 			requireWithdrawalAccepted(t, db, valid, testCase.name)
 		})
-	}
-}
-
-type xrplIssuedGuardFixture struct {
-	db           *gorm.DB
-	blockchainID uuid.UUID
-	assetID      uuid.UUID
-}
-
-const xrplGuardIssuer = "r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59"
-
-func seedXRPLIssuedGuardFixture(t *testing.T) xrplIssuedGuardFixture {
-	t.Helper()
-	db := testutil.NewPostgresDB(t)
-
-	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	suffix := blockchainID.String()[:8]
-	testutil.MustExec(t, db, `
-		INSERT INTO coins (id, code, name, symbol)
-		VALUES (?, ?, 'XRP', 'XRP')`, coinID, "xrp-"+suffix)
-	testutil.MustExec(t, db, `
-		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active)
-		VALUES (?, ?, 'XRPL', 'XRP', ?, true)`, chainID, "xrpl-"+suffix, coinID)
-	testutil.MustExec(t, db, `
-		INSERT INTO blockchains (id, chain_id, name, symbol, network)
-		VALUES (?, ?, 'XRPL asset guard test', 'XRP', 'testnet')`,
-		blockchainID, chainID)
-
-	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
-		BlockchainID: blockchainID, Namespace: "xrpl", Reference: "1",
-		NativeDecimals: 6, RequiredConfirmations: 1,
-		ProvisioningReason: "xrpl asset guard test", VerificationSource: "test",
-	}}, "xrpl-asset-guard-test"); err != nil {
-		t.Fatalf("provision the canonical XRPL configuration: %v", err)
-	}
-
-	testutil.MustExec(t, db, `
-		INSERT INTO xrpl_supported_issuers (
-			blockchain_id, issuer_address, requires_authorization, approved_by, reason
-		) VALUES (?, ?, false, 'test', 'asset guard fixture')`,
-		blockchainID, xrplGuardIssuer)
-
-	asset, err := assets.NewXRPLIssued("USD", xrplGuardIssuer)
-	if err != nil {
-		t.Fatalf("build the issued asset identity: %v", err)
-	}
-	admitted, err := provisioning.AdmitCanonicalAsset(context.Background(), db,
-		provisioning.AdmitAsset{
-			BlockchainID: blockchainID, Asset: asset,
-			AmountModel: ledger.AmountModelXRPLDecimal, CoinID: coinID,
-			Owner: "xrpl-asset-guard-test",
-		}, xrplruntimeassets.Binding())
-	if err != nil {
-		t.Fatalf("admit the issued currency: %v", err)
-	}
-
-	// Verification first: an active row without it is refused, and these are two statements.
-	testutil.MustExec(t, db, `
-		UPDATE chain_assets
-		   SET verified_position = 0, verification = '{"test":true}'::jsonb
-		 WHERE id = ? AND blockchain_id = ?`,
-		admitted.ChainAssetID, blockchainID)
-	setChainAssetWithdrawState(t, db, admitted.ChainAssetID, blockchainID,
-		"active", "", true)
-
-	return xrplIssuedGuardFixture{
-		db: db, blockchainID: blockchainID,
-		assetID: admitted.ChainAssetID,
-	}
-}
-
-// Each case pairs the value on the bound with one step past it: only that tells < from <=.
-func TestWithdrawalAssetGuardHoldsTheXRPLCanonicalRange(t *testing.T) {
-	t.Parallel()
-	fixture := seedXRPLIssuedGuardFixture(t)
-
-	row := func(amount string) withdrawalGuardRow {
-		return withdrawalGuardRow{
-			blockchainID: fixture.blockchainID, assetID: fixture.assetID, amount: amount,
-			destination: xrplDestination,
-		}
-	}
-
-	for _, testCase := range []struct {
-		name      string
-		onBound   string
-		pastBound string
-		fragment  string
-	}{
-		{
-			name:      "sixteen significant digits is the widest mantissa",
-			onBound:   strings.Repeat("9", 16),
-			pastBound: strings.Repeat("9", 17),
-			fragment:  "XRPL issued amount exceeds canonical significant-digit range",
-		},
-		{
-			name: "an amount with no significant digits at all",
-			// The BEFORE ROW trigger runs ahead of amount > 0, so this arm reports a zero withdrawal.
-			onBound:   "1",
-			pastBound: "0",
-			fragment:  "XRPL issued amount exceeds canonical significant-digit range",
-		},
-		{
-			name: "adjusted exponent 95 is the top of the range",
-			// 96 integer digits => adjusted exponent 95; 97 => 96.
-			onBound:   "1" + strings.Repeat("0", 95),
-			pastBound: "1" + strings.Repeat("0", 96),
-			fragment:  "XRPL issued amount exceeds canonical exponent range",
-		},
-		{
-			name: "adjusted exponent -81 is the bottom of the range",
-			// First significant digit at the 81st decimal place => -81; at the 82nd => -82.
-			onBound:   "0." + strings.Repeat("0", 80) + "1",
-			pastBound: "0." + strings.Repeat("0", 81) + "1",
-			fragment:  "XRPL issued amount exceeds canonical exponent range",
-		},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			testutil.RequireRefusal(t,
-				insertWithdrawalUnderGuard(fixture.db, row(testCase.pastBound)),
-				"23514", testCase.fragment, testCase.name)
-			requireWithdrawalAccepted(t, fixture.db, row(testCase.onBound), testCase.name)
-		})
-	}
-}
-
-// A posting of an issued currency is held to the mantissa a payout is: the ledger's guard reads its amount's text.
-func TestALedgerPostingHoldsTheXRPLCanonicalRange(t *testing.T) {
-	t.Parallel()
-	fixture := seedXRPLIssuedGuardFixture(t)
-	account, audit := uuid.New(), uuid.New()
-	testutil.MustExec(t, fixture.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?)`, account, fixture.blockchainID, fixture.assetID)
-	testutil.MustExec(t, fixture.db, `
-		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
-		VALUES (?, 'system', 'xrpl-posting-guard-test', 'ledger.adjustment', 'ledger_account', ?,
-		        clock_timestamp())`, audit, account.String())
-	post := func(amount string) error {
-		return fixture.db.Exec(`
-			INSERT INTO ledger_postings (
-				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
-				audit_event_id, created_by, effective_at
-			) VALUES (gen_random_uuid(), ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?,
-			          'xrpl-posting-guard-test', clock_timestamp())`,
-			account, fixture.blockchainID, fixture.assetID, amount, audit).Error
-	}
-	testutil.RequireRefusal(t, post(strings.Repeat("9", 17)), "23514",
-		"XRPL outbound amount exceeds canonical significant-digit range", "a posting of seventeen significant digits")
-	if err := post(strings.Repeat("9", 16)); err != nil {
-		t.Fatalf("control: a posting of sixteen significant digits was refused: %v", err)
 	}
 }
 

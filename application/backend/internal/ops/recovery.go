@@ -655,22 +655,19 @@ func failPayoutDuringRecovery(tx *gorm.DB, withdrawalID, blockchainID uuid.UUID)
 	return nil, nil
 }
 
-// Whether the transfer moved from the treasury exactly what settling the payout on it posts, per asset: the principal
-// (none where the treasury issues the asset), and in the native coin the chain's fee plus the rent it charged a token
+// Whether the transfer moved from the treasury exactly what settling the payout on it posts, per asset: the principal,
+// and in the native coin the chain's fee plus the rent it charged a token
 // payout. Bitcoin's coins in and change out net to that too; another sender's coins or a second transfer never do.
 func transferMovesExactly(tx *gorm.DB, withdrawalID, transactionID uuid.UUID) (bool, error) {
 	var exact bool
 	if err := tx.Raw(`
 		WITH payout AS (
 		    SELECT withdrawal.chain_asset_id, native.id AS native_id, landed.fee,
-		           CASE WHEN asset.identity ->> 'issuer' = signer.main_address THEN 0
-		                ELSE withdrawal.amount END AS principal,
+		           withdrawal.amount AS principal,
 		           CASE WHEN withdrawal.chain_asset_id = native.id THEN 0
 		                ELSE public.withdrawal_rent_charged(withdrawal.id, landed.id) END AS rent
 		      FROM withdrawals AS withdrawal
 		      JOIN chain_transactions AS landed ON landed.id = ? AND landed.blockchain_id = withdrawal.blockchain_id
-		      JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id
-		      JOIN chain_signer_bindings AS signer ON signer.blockchain_id = withdrawal.blockchain_id
 		      JOIN chain_assets AS native
 		        ON native.blockchain_id = withdrawal.blockchain_id AND native.standard = 'native'
 		     WHERE withdrawal.id = ? AND landed.fee IS NOT NULL

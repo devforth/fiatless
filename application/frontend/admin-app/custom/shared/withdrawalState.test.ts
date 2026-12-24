@@ -50,11 +50,13 @@ test("a hash is evidence to inspect, not proof of chain inclusion", () => {
 });
 
 test("a failure code this console does not know is printed verbatim", () => {
-  const view = withdrawalView({ status: "failed", failure_code: "some_new_code" });
-  assert.equal(view.reason, "some_new_code");
-  assert.match(view.why, /'some_new_code'/);
-  assert.match(view.why, /No description/);
-  assert.equal(view.chainProof, "No chain outcome recorded");
+  // The second is one an older release wrote: XRPL pays XRP only now.
+  for (const failure_code of ["some_new_code", "issuer_global_freeze"]) {
+    const view = withdrawalView({ status: "failed", failure_code });
+    assert.equal(view.reason, failure_code);
+    assert.equal(view.why, `No description for '${failure_code}'.`);
+    assert.equal(view.chainProof, "No chain outcome recorded");
+  }
 });
 
 test("a confirmed payout reads as confirmed, and is the only positive tone", () => {
@@ -151,7 +153,6 @@ test("a payout handed back with its attempt refunded reads as waiting, never as 
     reference_block_unavailable: "Waiting for the scanner's next block",
     blockhash_unavailable: "Waiting for the scanner's next block",
     destination_token_account_unknown: "Waiting for the node",
-    trust_line_unavailable: "Waiting for the node",
     send_outcome_unknown: "Waiting for the node",
     node_not_ready: "Waiting for the node",
     validated_ledger_unchanged: "Waiting for the node",
@@ -258,15 +259,6 @@ test("every described failure has a one-line reason that fits under the pill", (
     "destination_refuses_the_sender",
     "coins_spent_elsewhere",
     "amount_below_dust_limit",
-    "trust_line_is_frozen_by_the_issuer",
-    "trust_line_is_frozen_by_this_deployment",
-    "holder_is_not_authorized_by_the_issuer",
-    "trust_line_limit_leaves_no_room",
-    "issuer_is_not_approved",
-    "asset_is_not_an_xrpl_issued_currency",
-    "issuer_global_freeze",
-    "issuer_transfer_fee_unsupported",
-    "issuer_blocks_rippling",
     "rejected_by_operator",
     "payout_failed",
   ];

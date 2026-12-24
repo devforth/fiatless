@@ -89,10 +89,6 @@ func (s *Store) PrepareSignedTransaction(
 				"%w: signer %q is not the account %q the withdrawal leaves",
 				ErrNotAdmitted, signer.Address(), execution.SourceAddress)
 		}
-		// Before the key is touched: the trigger refuses the same, but only as a bare constraint violation.
-		if err := checkIssuedPayment(tx, execution, request.FeeDrops); err != nil {
-			return outbound.Signed{}, err
-		}
 		// A sweep's own deposit account pays it; every other kind's, the treasury.
 		funds := checkReserve
 		if execution.IsSweep() {
@@ -212,6 +208,8 @@ func checkSweepFunds(tx *gorm.DB, execution Execution, feeDrops int64) error {
 	return nil
 }
 
+// Drops are strings: a JSON number would be a float64 and lose precision.
+// No SendMax or partial-payment flag: either lets the ledger deliver less than reserved.
 func withdrawalPayment(
 	execution Execution, feeDrops int64, sequence, lastLedger uint32,
 ) map[string]any {
@@ -219,7 +217,7 @@ func withdrawalPayment(
 		"TransactionType":    "Payment",
 		"Account":            execution.SourceAddress,
 		"Destination":        execution.DestinationAddress,
-		"Amount":             paymentAmount(execution),
+		"Amount":             strconv.FormatInt(execution.AmountDrops, 10),
 		"Fee":                strconv.FormatInt(feeDrops, 10),
 		"Sequence":           sequence,
 		"LastLedgerSequence": lastLedger,
@@ -228,19 +226,6 @@ func withdrawalPayment(
 		payment["DestinationTag"] = *execution.DestinationTag
 	}
 	return payment
-}
-
-// Amounts are strings: a JSON number would be a float64 and lose precision.
-// No SendMax or partial-payment flag: either lets the ledger deliver less than reserved.
-func paymentAmount(execution Execution) any {
-	if !execution.IsIssued() {
-		return strconv.FormatInt(execution.AmountDrops, 10)
-	}
-	return map[string]any{
-		"currency": execution.IssuedCurrency,
-		"issuer":   execution.IssuedIssuer,
-		"value":    execution.Amount,
-	}
 }
 
 // Serializes sequence allocation per account: the node cannot, as an unincluded signing consumed nothing.
@@ -416,17 +401,9 @@ func checkUsedSequences(
 
 // The trigger admits a second intent only at the same sequence or once the previous is provably absent.
 func intentColumns(execution Execution, feeDrops int64, sequence, lastLedger uint32) map[string]any {
-	columns := map[string]any{
+	return map[string]any{
 		"xrpl_account_sequence": sequence, "xrpl_last_ledger_sequence": lastLedger,
 		"xrpl_source_address": execution.SourceAddress, "xrpl_destination_address": execution.DestinationAddress,
-		"xrpl_fee_drops": feeDrops,
+		"xrpl_fee_drops": feeDrops, "xrpl_amount_drops": execution.AmountDrops,
 	}
-	// Exactly one amount form per row (ck_xrpl_transaction_intents_one_amount).
-	if execution.IsIssued() {
-		columns["xrpl_issued_currency"], columns["xrpl_issued_issuer"] = execution.IssuedCurrency, execution.IssuedIssuer
-		columns["xrpl_issued_value"] = execution.Amount
-	} else {
-		columns["xrpl_amount_drops"] = execution.AmountDrops
-	}
-	return columns
 }

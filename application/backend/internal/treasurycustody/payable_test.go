@@ -44,15 +44,6 @@ func TestPayableIsWhatTheGatesAdmit(t *testing.T) {
 			Namespace: "xrpl", Payable: true, Native: true, NativeDecimals: 6, Ceiling: xrpl,
 			Ledger: amount("500"), NativeTreasury: pointer("310.99989"), NativeHeld: amount("10"),
 		}, "300.99987"},
-		{"an XRPL issued currency waits on the XRP fee", PayableInputs{
-			Namespace: "xrpl", Payable: true, NativeDecimals: 6, Ceiling: xrpl,
-			Ledger: amount("50"), NativeLedger: amount("1"), Treasury: pointer("80"),
-			NativeTreasury: pointer("0.000019"),
-		}, "0"},
-		{"an issuer's own currency has no line", PayableInputs{
-			Namespace: "xrpl", Payable: true, NativeDecimals: 6, Ceiling: xrpl, Unlimited: true,
-			Ledger: amount("50"), NativeLedger: amount("1"), NativeTreasury: pointer("1"),
-		}, "50"},
 		{"SOL keeps its rent-exempt minimum", PayableInputs{
 			Namespace: "solana", Payable: true, Native: true, NativeDecimals: 9, Ceiling: solana,
 			Ledger: amount("100"), NativeTreasury: pointer("1"),

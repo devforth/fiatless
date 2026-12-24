@@ -108,8 +108,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
 		"mcp_connections":        "AI clients' credentials; fiatless_admin owns them",
 		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
-		"xrpl_supported_issuers": "an admitted issuer is immutable evidence; " +
-			"approve-xrpl-issuer inserts, nothing edits",
 		// A no-send proof reads these, so they must not change after signing.
 		"signed_transaction_intents": "signed wire evidence is immutable once written; by column grant only its row " +
 			"locks are the runtime's",
@@ -184,7 +182,6 @@ func deleteWithheld() map[string]string {
 		"treasury_counts", "treasury_custody",
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",
 		"webhook_endpoints", "xrpl_account_reserves",
-		"xrpl_supported_issuers", "xrpl_trust_lines",
 		"withdrawal_settlement_rulings",
 		"database_identities", "recovery_holds", "recovery_index_floors", "recovery_outflow_decisions",
 		"recovery_send_readings", "repeated_payout_releases",

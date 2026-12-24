@@ -215,26 +215,13 @@ func seedRuntimeCapabilityStandards(
 		models.AssetStandardTronTRC20,
 		models.AssetStandardSolanaSPL,
 		models.AssetStandardSolanaToken2022,
-		models.AssetStandardXRPLIssued,
 	} {
 		assetID := uuid.New()
-		decimals := new(6)
-		amountModel := ledger.AmountModelAtomicInteger
-		identity := datatypes.JSON([]byte(`{"fixture":"runtime-capability"}`))
-		assetKey := "runtime-test:" + string(standard)
-		if standard == models.AssetStandardXRPLIssued {
-			decimals = nil
-			amountModel = ledger.AmountModelXRPLDecimal
-			identity = datatypes.JSON([]byte(
-				`{"currency":"USD","issuer":"` + xrplRuntimeCapabilityIssuer + `"}`))
-			approveXRPLIssuerForFixture(t, db, fixture.NetworkID, xrplRuntimeCapabilityIssuer)
-			assetKey = "xrpl:USD:" + xrplRuntimeCapabilityIssuer
-		}
 		if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
 			ID: assetID, CoinID: fixture.CoinID, BlockchainID: fixture.NetworkID,
-			AssetKey: assetKey, Standard: standard,
-			AmountModel: amountModel, Decimals: decimals,
-			Identity:           identity,
+			AssetKey: "runtime-test:" + string(standard), Standard: standard,
+			AmountModel: ledger.AmountModelAtomicInteger, Decimals: new(6),
+			Identity:           datatypes.JSON([]byte(`{"fixture":"runtime-capability"}`)),
 			RegisteredRevision: 1,
 			State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
 			VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"fixture":true}`)),
@@ -282,23 +269,6 @@ func assertCommandArtifactCounts(t *testing.T, db *gorm.DB, want externalCommand
 		if got[table] != count {
 			t.Fatalf("%s artifacts changed from %d to %d", table, count, got[table])
 		}
-	}
-}
-
-const xrplRuntimeCapabilityIssuer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
-
-func approveXRPLIssuerForFixture(
-	t *testing.T, db *gorm.DB, networkID uuid.UUID, issuer string,
-) {
-	t.Helper()
-	if err := db.Exec(`
-		INSERT INTO xrpl_supported_issuers (
-			blockchain_id, issuer_address, requires_authorization,
-			approved_by, reason, created_at
-		) VALUES (?, ?, false, 'runtime-capability-fixture', 'fixture', now())
-		ON CONFLICT DO NOTHING
-	`, networkID, issuer).Error; err != nil {
-		t.Fatalf("approve the fixture's XRPL issuer: %v", err)
 	}
 }
 

@@ -178,7 +178,7 @@ func TestNewExactAmountCopiesInput(t *testing.T) {
 func TestAmountModelValid(t *testing.T) {
 	t.Parallel()
 
-	if !AmountModelAtomicInteger.Valid() || !AmountModelXRPLDecimal.Valid() {
+	if !AmountModelAtomicInteger.Valid() {
 		t.Fatal("supported amount model reported invalid")
 	}
 	if AmountModel("float").Valid() {

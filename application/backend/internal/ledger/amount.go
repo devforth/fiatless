@@ -15,8 +15,6 @@ type AmountModel string
 
 const (
 	AmountModelAtomicInteger AmountModel = "atomic_integer"
-	// XRPL issued assets carry an exact decimal on-chain, not an integer with fixed decimals.
-	AmountModelXRPLDecimal AmountModel = "xrpl_decimal"
 )
 
 const (
@@ -113,7 +111,7 @@ func ParseExactAmount(value string) (ExactAmount, error) {
 }
 
 func (m AmountModel) Valid() bool {
-	return m == AmountModelAtomicInteger || m == AmountModelXRPLDecimal
+	return m == AmountModelAtomicInteger
 }
 
 func (a ExactAmount) Coefficient() *big.Int {

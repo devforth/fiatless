@@ -601,18 +601,8 @@ type metaNode struct {
 
 type metaFields struct {
 	Account string `json:"Account"`
-	// A quoted drops integer on an AccountRoot, a {currency,issuer,value} object on a RippleState.
+	// Quoted drops on an AccountRoot; a token's object elsewhere, so it is read only once the entry is known.
 	Balance json.RawMessage `json:"Balance"`
-	// issuer here is the side's own account; Balance.issuer is only the ACCOUNT_ONE placeholder.
-	LowLimit  *issuedAmountJSON `json:"LowLimit"`
-	HighLimit *issuedAmountJSON `json:"HighLimit"`
-}
-
-// Value stays a string all the way to the decoder; float64 would round it.
-type issuedAmountJSON struct {
-	Currency string `json:"currency"`
-	Issuer   string `json:"issuer"`
-	Value    string `json:"value"`
 }
 
 func observationOf(header scan.BlockHeader, index int, decoded ledgerTransaction) (Observation, error) {
@@ -657,7 +647,7 @@ func observationOf(header scan.BlockHeader, index int, decoded ledgerTransaction
 	}, nil
 }
 
-// Only the entries the decoder reads: an offer book or a directory a transaction crosses moves no balance.
+// Only the entries the decoder reads: a trust line, an offer or a directory a transaction crosses moves no XRP.
 func affectedNodeOf(node metaAffectedNode) (AffectedNode, bool) {
 	var entry *metaNode
 	created := false
@@ -671,7 +661,7 @@ func affectedNodeOf(node metaAffectedNode) (AffectedNode, bool) {
 	default:
 		return AffectedNode{}, false
 	}
-	if entry.LedgerEntryType != EntryTypeAccountRoot && entry.LedgerEntryType != EntryTypeRippleState {
+	if entry.LedgerEntryType != EntryTypeAccountRoot {
 		return AffectedNode{}, false
 	}
 	return balanceNodeOf(entry, created), true
@@ -686,18 +676,9 @@ func balanceNodeOf(node *metaNode, created bool) AffectedNode {
 	if fields != nil {
 		converted.Account = fields.Account
 		converted.Balance = dropsOf(fields.Balance)
-		converted.IssuedBalance = issuedOf(fields.Balance)
-		// The sides never change, so they are on the current fields only.
-		if fields.LowLimit != nil {
-			converted.LowAccount = fields.LowLimit.Issuer
-		}
-		if fields.HighLimit != nil {
-			converted.HighAccount = fields.HighLimit.Issuer
-		}
 	}
 	if node.PreviousFields != nil {
 		converted.PreviousBalance = dropsOf(node.PreviousFields.Balance)
-		converted.PreviousIssuedBalance = issuedOf(node.PreviousFields.Balance)
 	}
 	return converted
 }
@@ -708,17 +689,4 @@ func dropsOf(raw json.RawMessage) *string {
 		return nil
 	}
 	return &value
-}
-
-func issuedOf(raw json.RawMessage) *IssuedAmount {
-	var value issuedAmountJSON
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return nil
-	}
-	if value.Currency == "" || value.Value == "" {
-		return nil
-	}
-	return &IssuedAmount{
-		Currency: value.Currency, Issuer: value.Issuer, Value: value.Value,
-	}
 }

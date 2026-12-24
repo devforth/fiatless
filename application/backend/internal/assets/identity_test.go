@@ -13,8 +13,6 @@ const (
 	fixtureTronZero    = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb"
 	fixtureTronBurn    = "T9yD14Nj9j7xAB4dbGeiX9h8upfCg3PBbY"
 	fixtureSolanaUSDC  = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
-	fixtureXRPLIssuer1 = "r9cZA1mLK5R5Am25ArfXFmqgNwjZgnfk59"
-	fixtureXRPLIssuer2 = "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn"
 )
 
 func TestNewNative(t *testing.T) {
@@ -234,132 +232,6 @@ func TestSolanaProgramIsPartOfIdentity(t *testing.T) {
 	}
 }
 
-func TestNewXRPLIssuedCanonicalFixtures(t *testing.T) {
-	const customLower = "03abcdefabcdefabcdefabcdefabcdefabcdefab"
-	const customUpper = "03ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFAB"
-
-	fixtures := []struct {
-		name     string
-		currency string
-		want     string
-		issuer   string
-	}{
-		{name: "ISO style", currency: "USD", want: "USD", issuer: fixtureXRPLIssuer1},
-		{name: "lowercase remains distinct", currency: "usd", want: "usd", issuer: fixtureXRPLIssuer1},
-		{name: "permitted symbols", currency: "?@|", want: "?@|", issuer: fixtureXRPLIssuer2},
-		{name: "custom 160-bit uppercase", currency: customUpper, want: customUpper, issuer: fixtureXRPLIssuer1},
-		{name: "custom 160-bit lowercase", currency: customLower, want: customUpper, issuer: fixtureXRPLIssuer2},
-	}
-
-	for _, fixture := range fixtures {
-		t.Run(fixture.name, func(t *testing.T) {
-			asset, err := NewXRPLIssued(fixture.currency, fixture.issuer)
-			if err != nil {
-				t.Fatalf("NewXRPLIssued() error = %v", err)
-			}
-			assertAsset(
-				t,
-				asset,
-				"xrpl:"+fixture.want+":"+fixture.issuer,
-				StandardXRPLIssued,
-				`{"currency":"`+fixture.want+`","issuer":"`+fixture.issuer+`"}`,
-			)
-		})
-	}
-}
-
-func TestNewXRPLIssuedRejectsInvalidCurrencies(t *testing.T) {
-	invalid := []string{
-		"",
-		"US",
-		"USDD",
-		"USD ",
-		"U:D",
-		"U_D",
-		"€",
-		"XRP",
-		"xrp",
-		"XrP",
-		strings.Repeat("0", 40),
-		"00" + strings.Repeat("A", 38),
-		"03" + strings.Repeat("A", 37),
-		"03" + strings.Repeat("A", 39),
-		"03" + strings.Repeat("G", 38),
-	}
-
-	for _, currency := range invalid {
-		t.Run(currency, func(t *testing.T) {
-			_, err := NewXRPLIssued(currency, fixtureXRPLIssuer1)
-			if !errors.Is(err, ErrInvalidXRPLCurrency) {
-				t.Fatalf("NewXRPLIssued(%q, issuer) error = %v, want ErrInvalidXRPLCurrency", currency, err)
-			}
-		})
-	}
-}
-
-func TestNewXRPLIssuedRejectsInvalidClassicIssuers(t *testing.T) {
-	badChecksum := fixtureXRPLIssuer1[:len(fixtureXRPLIssuer1)-1] + "8"
-	invalid := []string{
-		"",
-		" " + fixtureXRPLIssuer1,
-		fixtureXRPLIssuer1 + " ",
-		badChecksum,
-		"X7qvLs7gSnNoKvZzNWUT2e8st17QPY64PPe7zriLNuJszeg",
-		fixtureTronZero,
-		"0x0000000000000000000000000000000000000000",
-		// xrpl-go's decoder panicked on these.
-		"r" + string(rune(0x100)) + fixtureXRPLIssuer1[2:],
-		"r\xff" + fixtureXRPLIssuer1[2:],
-	}
-
-	for _, issuer := range invalid {
-		t.Run(issuer, func(t *testing.T) {
-			defer func() {
-				if recovered := recover(); recovered != nil {
-					t.Fatalf("NewXRPLIssued(USD, %q) panicked: %v", issuer, recovered)
-				}
-			}()
-			_, err := NewXRPLIssued("USD", issuer)
-			if !errors.Is(err, ErrInvalidXRPLIssuer) {
-				t.Fatalf("NewXRPLIssued(USD, %q) error = %v, want ErrInvalidXRPLIssuer", issuer, err)
-			}
-		})
-	}
-}
-
-func TestXRPLIdentityCollisionRules(t *testing.T) {
-	upper, err := NewXRPLIssued("USD", fixtureXRPLIssuer1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lower, err := NewXRPLIssued("usd", fixtureXRPLIssuer1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherIssuer, err := NewXRPLIssued("USD", fixtureXRPLIssuer2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hexLower, err := NewXRPLIssued("03abcdefabcdefabcdefabcdefabcdefabcdefab", fixtureXRPLIssuer1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hexUpper, err := NewXRPLIssued("03ABCDEFABCDEFABCDEFABCDEFABCDEFABCDEFAB", fixtureXRPLIssuer1)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if upper.Key() == lower.Key() {
-		t.Fatalf("case-sensitive 3-byte XRPL currencies collided at %q", upper.Key())
-	}
-	if upper.Key() == otherIssuer.Key() {
-		t.Fatalf("different XRPL issuers collided at %q", upper.Key())
-	}
-	if hexLower.Key() != hexUpper.Key() {
-		t.Fatalf("hex case variants did not canonicalize: %q != %q", hexLower.Key(), hexUpper.Key())
-	}
-}
-
 func TestCanonicalKeysDoNotCollideAcrossSupportedNonNativeAssets(t *testing.T) {
 	evm, err := NewEVMERC20("0x0000000000000000000000000000000000000000")
 	if err != nil {
@@ -377,12 +249,8 @@ func TestCanonicalKeysDoNotCollideAcrossSupportedNonNativeAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	xrpl, err := NewXRPLIssued("USD", fixtureXRPLIssuer1)
-	if err != nil {
-		t.Fatal(err)
-	}
 
-	assets := []CanonicalAsset{NewNative(), evm, tron, spl, token2022, xrpl}
+	assets := []CanonicalAsset{NewNative(), evm, tron, spl, token2022}
 	seen := make(map[AssetKey]Standard, len(assets))
 	for _, asset := range assets {
 		if previous, exists := seen[asset.Key()]; exists {
@@ -399,7 +267,6 @@ func TestStandardValuesMatchTheAssetConstraint(t *testing.T) {
 		"tron_trc20":        true,
 		"solana_spl":        true,
 		"solana_token_2022": true,
-		"xrpl_issued":       true,
 	}
 	standards := []Standard{
 		StandardNative,
@@ -407,7 +274,6 @@ func TestStandardValuesMatchTheAssetConstraint(t *testing.T) {
 		StandardTronTRC20,
 		StandardSolanaSPL,
 		StandardSolanaToken2022,
-		StandardXRPLIssued,
 	}
 
 	for _, standard := range standards {

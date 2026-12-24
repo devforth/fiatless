@@ -1013,14 +1013,6 @@ func validateExactEffects(transactions []Transaction, specs map[uuid.UUID]assetS
 					if err != nil || amount.Cmp(effect.Amount) != 0 {
 						return fmt.Errorf("%w: effect %q exact amount differs from raw atomic amount", ErrInvalidBatch, effect.EffectKey)
 					}
-				case ledger.AmountModelXRPLDecimal:
-					if spec.Decimals != nil {
-						return fmt.Errorf("%w: XRPL decimal asset %s unexpectedly has decimals", ErrInvalidBatch, spec.ID)
-					}
-					amount, err := ledger.ParseExactAmount(effect.RawAmount)
-					if err != nil || amount.String() != effect.RawAmount || amount.Cmp(effect.Amount) != 0 {
-						return fmt.Errorf("%w: effect %q exact amount differs from raw XRPL decimal", ErrInvalidBatch, effect.EffectKey)
-					}
 				default:
 					return fmt.Errorf("%w: asset %s has unsupported amount model %q", ErrInvalidBatch, spec.ID, spec.AmountModel)
 				}

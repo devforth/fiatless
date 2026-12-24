@@ -42,7 +42,6 @@ const STANDARDS: Record<string, string> = {
   tron_trc20: "TRC-20",
   solana_spl: "SPL",
   solana_token_2022: "Token-2022",
-  xrpl_issued: "Issued",
 };
 
 /** BSC calls ERC-20 BEP-20; a standard this console does not know keeps its own spelling. */

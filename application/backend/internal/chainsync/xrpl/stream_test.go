@@ -67,7 +67,7 @@ func TestALedgerWhoseHashIsLateOrTwofoldIsRefused(t *testing.T) {
 	}
 }
 
-// An offer or a directory a transaction crosses moves no balance the decoder reads, and is not carried.
+// A trust line, an offer or a directory a transaction crosses moves no XRP, and is not carried.
 func TestOnlyTheEntriesTheDecoderReadsAreCarried(t *testing.T) {
 	header := testBlockHeader()
 	meta := `{"TransactionIndex":0,"TransactionResult":"tesSUCCESS","AffectedNodes":[` +
@@ -75,6 +75,7 @@ func TestOnlyTheEntriesTheDecoderReadsAreCarried(t *testing.T) {
 		`","Balance":"99999988"},"PreviousFields":{"Balance":"100000000"}}},` +
 		`{"DeletedNode":{"LedgerEntryType":"Offer","FinalFields":{"Account":"` + recipientAddress +
 		`","TakerGets":"0"}}},` +
+		`{"ModifiedNode":{"LedgerEntryType":"RippleState","FinalFields":{"Balance":{"currency":"USD","value":"5"}}}},` +
 		`{"ModifiedNode":{"LedgerEntryType":"DirectoryNode","FinalFields":{"Owner":"` + recipientAddress + `"}}}]}`
 	entry := fmt.Sprintf(`{"Account":%q,"Fee":"12","TransactionType":"OfferCreate","hash":"%064X","metaData":%s}`,
 		senderAddress, 9, meta)

@@ -63,8 +63,6 @@ func TestObservationNamesTheWalletInEveryField(t *testing.T) {
 		{"destination", chainxrpl.Observation{Account: otherAddress, Destination: &destination}, true},
 		{"affected account root", chainxrpl.Observation{Account: otherAddress,
 			AffectedNodes: []chainxrpl.AffectedNode{{Account: walletAddress}}}, true},
-		{"trust line side", chainxrpl.Observation{Account: otherAddress,
-			AffectedNodes: []chainxrpl.AffectedNode{{LowAccount: thirdAddress, HighAccount: walletAddress}}}, true},
 		{"strangers only", chainxrpl.Observation{Account: otherAddress,
 			AffectedNodes: []chainxrpl.AffectedNode{{Account: thirdAddress}}}, false},
 	}

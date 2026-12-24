@@ -906,21 +906,21 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 	now := time.Date(2026, time.July, 12, 10, 0, 0, 0, time.UTC)
 
 	t.Run("asset", func(t *testing.T) {
-		store := &fakePublicAPIStore{codes: map[string]uuid.UUID{"xrpl": networkID}, assets: []repositories.ExternalAssetRecord{{
-			ID: assetID, Code: "usd", Network: "xrpl", NetworkID: networkID, AssetKey: "xrpl:USD:rIssuer",
-			Standard: models.AssetStandardXRPLIssued,
-			Identity: json.RawMessage(`{"currency":"USD","issuer":"rIssuer"}`), Name: "USD", Symbol: "USD",
+		store := &fakePublicAPIStore{codes: map[string]uuid.UUID{"solana": networkID}, assets: []repositories.ExternalAssetRecord{{
+			ID: assetID, Code: "usdc", Network: "solana", NetworkID: networkID, AssetKey: "solana:program:mint",
+			Standard: models.AssetStandardSolanaSPL, Decimals: new(6),
+			Identity: json.RawMessage(`{"token_program_id":"program","mint":"mint"}`), Name: "USDC", Symbol: "USDC",
 			State: models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
 			CreatedAt: now,
 		}}}
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/assets?network=xrpl&code=USD&limit=5", nil)
+		request := httptest.NewRequest(http.MethodGet, "/api/v1/assets?network=solana&code=USDC&limit=5", nil)
 		request = withPublicAPIPrincipal(t, request)
 		response := execute(t, newTestHandler(store).ListAssets, request)
 		if response.Code != http.StatusOK {
 			t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 		}
 		// Only an active asset is listed, whatever the request.
-		if store.assetQuery.NetworkID == nil || *store.assetQuery.NetworkID != networkID || store.assetQuery.Code != "USD" ||
+		if store.assetQuery.NetworkID == nil || *store.assetQuery.NetworkID != networkID || store.assetQuery.Code != "USDC" ||
 			store.assetQuery.State == nil || *store.assetQuery.State != models.ChainAssetStateActive ||
 			store.assetQuery.Limit != 6 {
 			t.Fatalf("asset query = %+v calls=%+v", store.assetQuery, store.calls)
@@ -928,11 +928,11 @@ func TestPublicAPIAssetAndWalletFiltersReachTheStore(t *testing.T) {
 		assertMatchesSpec(t, "listAssets", response.Code, response.Body.Bytes())
 		document := decodeJSONDocument(t, response)
 		asset := document["data"].([]any)[0].(map[string]any)
-		if asset["code"] != "usd" || asset["network"] != "xrpl" || asset["decimals"] != nil {
+		if asset["code"] != "usdc" || asset["network"] != "solana" || asset["decimals"] != json.Number("6") {
 			t.Fatalf("asset = %#v", asset)
 		}
-		if identity, _ := asset["onchain_identity"].(map[string]any); identity["currency"] != "USD" || identity["issuer"] != "rIssuer" {
-			t.Fatalf("issued identity = %#v", asset["onchain_identity"])
+		if identity, _ := asset["onchain_identity"].(map[string]any); identity["token_program_id"] != "program" || identity["mint"] != "mint" {
+			t.Fatalf("token identity = %#v", asset["onchain_identity"])
 		}
 		// The sweep switch is the operator's: the public object says nothing of it.
 		if capabilities := asset["capabilities"].(map[string]any); len(capabilities) != 2 ||

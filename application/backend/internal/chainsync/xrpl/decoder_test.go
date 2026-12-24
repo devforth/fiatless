@@ -248,7 +248,7 @@ func TestDecodeFailedTransactionPostsOnlyTheFee(t *testing.T) {
 	}
 }
 
-func TestDecodeIgnoresIssuedCurrencyNodes(t *testing.T) {
+func TestDecodeReadsAccountRootsAlone(t *testing.T) {
 	decoder, _ := testDecoder(t)
 	decoded, err := decoder.Decode(Observation{
 		TxHash: testHash(6), LedgerHash: testHash(7), LedgerIndex: 90_000_002,
@@ -257,11 +257,13 @@ func TestDecodeIgnoresIssuedCurrencyNodes(t *testing.T) {
 		AffectedNodes: []AffectedNode{
 			{EntryType: "RippleState", Account: issuerAddress},
 			{EntryType: "DirectoryNode"},
+			// A channel's Balance is the drops it has paid out, under the name of the account that opened it.
+			{EntryType: "PayChannel", Account: issuerAddress, PreviousBalance: new("0"), Balance: new("5000000")},
 			accountRoot(senderAddress, "100000000", "99999988"),
 		},
 	})
 	if err != nil {
-		t.Fatalf("decode issued-currency payment: %v", err)
+		t.Fatalf("decode a transaction of other entries: %v", err)
 	}
 	if len(decoded.Events) != 1 || len(decoded.Events[0].Effects) != 1 {
 		t.Fatalf("events = %#v", decoded.Events)

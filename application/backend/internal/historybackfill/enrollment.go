@@ -327,7 +327,7 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		createdJobs++
 	}
 	for _, asset := range assets {
-		// The one active standard no stream reads is an XRPL issued currency: a customer address has no trust line for it.
+		// A main wallet's ledger is complete only when every active asset has a stream that reads it.
 		if !assigned[asset.ChainAssetID] && target.isMainWallet() {
 			return &SafeError{
 				Code:          "history_asset_standard_unsupported",

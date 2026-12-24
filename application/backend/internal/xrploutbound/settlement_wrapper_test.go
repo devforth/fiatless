@@ -21,11 +21,6 @@ func (n settlementOnlyNode) NetworkReserve(context.Context) (NetworkReserve, err
 	return NetworkReserve{}, nil
 }
 
-func (n settlementOnlyNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	n.t.Error("settlement read a trust line; it is a database step")
-	return TrustLine{}, nil
-}
-
 func (n settlementOnlyNode) Submit(context.Context, string) (SendOutcome, string, error) {
 	n.t.Error("settlement submitted to the node; it is a database step")
 	return SendOutcome(""), "", nil

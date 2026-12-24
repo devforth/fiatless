@@ -19,7 +19,6 @@ const (
 	AssetStandardTronTRC20       AssetStandard = "tron_trc20"
 	AssetStandardSolanaSPL       AssetStandard = "solana_spl"
 	AssetStandardSolanaToken2022 AssetStandard = "solana_token_2022"
-	AssetStandardXRPLIssued      AssetStandard = "xrpl_issued"
 )
 
 func (s AssetStandard) Valid() bool {
@@ -29,8 +28,7 @@ func (s AssetStandard) Valid() bool {
 		AssetStandardTronTRC10,
 		AssetStandardTronTRC20,
 		AssetStandardSolanaSPL,
-		AssetStandardSolanaToken2022,
-		AssetStandardXRPLIssued:
+		AssetStandardSolanaToken2022:
 		return true
 	default:
 		return false

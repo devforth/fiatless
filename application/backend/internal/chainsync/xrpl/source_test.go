@@ -111,16 +111,13 @@ func TestObservationsOfAcceptsBothRippledLayouts(t *testing.T) {
 	if observation.DestinationTag == nil || *observation.DestinationTag != 42 {
 		t.Fatalf("destination tag = %v", observation.DestinationTag)
 	}
-	if len(observation.AffectedNodes) != 3 {
+	if len(observation.AffectedNodes) != 2 {
 		t.Fatalf("affected nodes = %#v", observation.AffectedNodes)
 	}
 	sender := observation.AffectedNodes[0]
 	if sender.Balance == nil || *sender.Balance != "98999988" ||
 		sender.PreviousBalance == nil || *sender.PreviousBalance != "100000000" {
 		t.Fatalf("sender node = %#v", sender)
-	}
-	if observation.AffectedNodes[2].Balance != nil {
-		t.Fatalf("issued-currency balance leaked as XRP: %#v", observation.AffectedNodes[2])
 	}
 
 	decoder, _ := testDecoder(t)

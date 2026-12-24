@@ -1,7 +1,6 @@
 package assets
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 
 	solanaaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/address"
 	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
-	xrpladdress "github.com/devforth/fiatless/application/backend/internal/blockchains/xrpl/address"
 )
 
 type AssetKey string
@@ -26,7 +24,6 @@ const (
 	StandardTronTRC20       Standard = "tron_trc20"
 	StandardSolanaSPL       Standard = "solana_spl"
 	StandardSolanaToken2022 Standard = "solana_token_2022"
-	StandardXRPLIssued      Standard = "xrpl_issued"
 )
 
 func (s Standard) String() string { return string(s) }
@@ -43,8 +40,6 @@ var (
 	ErrInvalidTronContractAddress    = errors.New("invalid TRON contract address")
 	ErrUnsupportedSolanaTokenProgram = errors.New("unsupported Solana token program")
 	ErrInvalidSolanaMint             = errors.New("invalid Solana mint")
-	ErrInvalidXRPLCurrency           = errors.New("invalid XRPL issued currency")
-	ErrInvalidXRPLIssuer             = errors.New("invalid XRPL classic issuer")
 )
 
 type CanonicalAsset struct {
@@ -121,28 +116,6 @@ func NewSolanaFungible(tokenProgramID, mint string) (CanonicalAsset, error) {
 	), nil
 }
 
-// Three-character codes keep their case (the ASCII bytes are the identity); 160-bit hex codes are uppercased.
-func NewXRPLIssued(currency, issuer string) (CanonicalAsset, error) {
-	canonicalCurrency, err := canonicalXRPLCurrency(currency)
-	if err != nil {
-		return CanonicalAsset{}, err
-	}
-
-	canonicalIssuer, err := canonicalXRPLIssuer(issuer)
-	if err != nil {
-		return CanonicalAsset{}, err
-	}
-
-	return newCanonicalAsset(
-		AssetKey("xrpl:"+canonicalCurrency+":"+canonicalIssuer),
-		StandardXRPLIssued,
-		struct {
-			Currency string `json:"currency"`
-			Issuer   string `json:"issuer"`
-		}{Currency: canonicalCurrency, Issuer: canonicalIssuer},
-	), nil
-}
-
 func newCanonicalAsset(key AssetKey, standard Standard, identity any) CanonicalAsset {
 	encoded, err := json.Marshal(identity)
 	if err != nil {
@@ -203,40 +176,4 @@ func canonicalSolanaMint(input string) (string, error) {
 	}
 
 	return canonical, nil
-}
-
-const xrplStandardCurrencyCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789?!@#$%^&*<>(){}[]|"
-
-func canonicalXRPLCurrency(input string) (string, error) {
-	switch len(input) {
-	case 3:
-		if strings.EqualFold(input, "XRP") {
-			return "", fmt.Errorf("%w: XRP is the native asset", ErrInvalidXRPLCurrency)
-		}
-		for i := range len(input) {
-			if !strings.ContainsRune(xrplStandardCurrencyCharacters, rune(input[i])) {
-				return "", fmt.Errorf("%w: unsupported character at byte %d", ErrInvalidXRPLCurrency, i)
-			}
-		}
-		return input, nil
-	case 40:
-		decoded, err := hex.DecodeString(input)
-		if err != nil {
-			return "", fmt.Errorf("%w: custom currency must be hexadecimal", ErrInvalidXRPLCurrency)
-		}
-		// XRPL: a leading 0x00 byte is the standard-currency encoding, not a custom code.
-		if decoded[0] == 0 {
-			return "", fmt.Errorf("%w: custom currency must start with a nonzero byte", ErrInvalidXRPLCurrency)
-		}
-		return strings.ToUpper(input), nil
-	default:
-		return "", fmt.Errorf("%w: expected a 3-character code or 40 hex characters", ErrInvalidXRPLCurrency)
-	}
-}
-
-func canonicalXRPLIssuer(input string) (string, error) {
-	if _, err := xrpladdress.AccountID(input); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrInvalidXRPLIssuer, err)
-	}
-	return input, nil
 }

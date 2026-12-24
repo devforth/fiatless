@@ -17,7 +17,7 @@ import (
 	"strings"
 )
 
-// Every command this lane sends is answered in kilobytes: one account, one peer's lines, one transaction.
+// Every command this lane sends is answered in kilobytes: one account, one ledger's header, one transaction.
 const maxResponseBytes = 4 << 20
 
 // rippled's actNotFound: for the treasury, an account never funded, which holds no XRP at all.
@@ -181,120 +181,6 @@ func feeFloorDrops(baseFee, loadFactor, loadBase uint64) uint64 {
 	}
 	scaled := baseFee * loadFactor
 	return scaled/loadBase + min(scaled%loadBase, 1)
-}
-
-type TrustLine struct {
-	// Present distinguishes "no such line" from a line with a zero limit.
-	Present bool
-	// Balance and Limit are exact decimal strings, never parsed into a float.
-	Balance string
-	Limit   string
-	// Frozen is this account's own freeze; PeerFrozen is the issuer's.
-	Frozen     bool
-	PeerFrozen bool
-	// Authorized matters only on an issuer that sets RequireAuth.
-	Authorized     bool
-	ObservedLedger uint32
-	// The issuer's AccountRoot at the same ledger; 0 and 1000000000 are no transfer fee.
-	IssuerGlobalFreeze bool
-	IssuerTransferRate uint32
-	// The issuer's NoRipple on this line; set on both lines of a payment, the payment cannot ripple through it.
-	IssuerNoRipple bool
-}
-
-const lsfGlobalFreeze = 0x00400000
-
-// Scoped by peer: by currency alone, another issuer's same-named currency would match.
-// rippled counts every owner-directory entry against a page, peer or not, so the marker is followed to the end.
-func (n *NodeRPC) TrustLine(
-	ctx context.Context, address, currency, issuer string,
-) (TrustLine, error) {
-	params := map[string]any{"account": address, "peer": issuer, "ledger_index": "validated", "limit": 400}
-	var ledger uint32
-	for {
-		var reply struct {
-			Result struct {
-				Lines []struct {
-					Account       string `json:"account"`
-					Currency      string `json:"currency"`
-					Balance       string `json:"balance"`
-					Limit         string `json:"limit"`
-					Freeze        bool   `json:"freeze"`
-					FreezePeer    bool   `json:"freeze_peer"`
-					PeerAuthorize bool   `json:"peer_authorized"`
-					NoRipplePeer  bool   `json:"no_ripple_peer"`
-				} `json:"lines"`
-				LedgerIndex        uint32          `json:"ledger_index"`
-				LedgerCurrentIndex uint32          `json:"ledger_current_index"`
-				Validated          bool            `json:"validated"`
-				Marker             json.RawMessage `json:"marker"`
-			} `json:"result"`
-		}
-		if err := n.call(ctx, "account_lines", params, &reply); err != nil {
-			return TrustLine{}, err
-		}
-		if !reply.Result.Validated {
-			return TrustLine{}, errors.New(
-				"XRPL account_lines did not answer from a validated ledger")
-		}
-		if ledger == 0 {
-			ledger = reply.Result.LedgerIndex
-			if ledger == 0 {
-				ledger = reply.Result.LedgerCurrentIndex
-			}
-			if ledger == 0 {
-				return TrustLine{}, errors.New("XRPL account_lines reported no ledger index")
-			}
-		}
-		for _, line := range reply.Result.Lines {
-			// Exact: addresses are case-significant and a currency's bytes are its identity.
-			if line.Account != issuer || line.Currency != currency {
-				continue
-			}
-			return n.withIssuerSettings(ctx, TrustLine{
-				Present: true, Balance: line.Balance, Limit: line.Limit,
-				Frozen: line.Freeze, PeerFrozen: line.FreezePeer,
-				Authorized: line.PeerAuthorize, ObservedLedger: ledger,
-				IssuerNoRipple: line.NoRipplePeer,
-			}, issuer)
-		}
-		// A proxy may send marker: null, which decodes to a 4-byte RawMessage, not an empty one.
-		marker := bytes.TrimSpace(reply.Result.Marker)
-		if len(marker) == 0 || bytes.Equal(marker, []byte("null")) {
-			return TrustLine{Present: false, ObservedLedger: ledger}, nil
-		}
-		if previous, ok := params["marker"].(json.RawMessage); ok && bytes.Equal(marker, previous) {
-			return TrustLine{}, fmt.Errorf("XRPL account_lines for %s returned the marker it was asked with", address)
-		}
-		// Every page from the first answer's ledger: "validated" moves on between calls.
-		params["ledger_index"], params["marker"] = ledger, json.RawMessage(marker)
-	}
-}
-
-// Global Freeze and a transfer fee live on the issuer's AccountRoot, which account_lines does not report.
-func (n *NodeRPC) withIssuerSettings(ctx context.Context, line TrustLine, issuer string) (TrustLine, error) {
-	var reply struct {
-		Result struct {
-			AccountData struct {
-				Account      string `json:"Account"`
-				Flags        uint32 `json:"Flags"`
-				TransferRate uint32 `json:"TransferRate"`
-			} `json:"account_data"`
-			Validated bool `json:"validated"`
-		} `json:"result"`
-	}
-	if err := n.call(ctx, "account_info", map[string]any{
-		"account": issuer, "ledger_index": line.ObservedLedger,
-	}, &reply); err != nil {
-		return TrustLine{}, fmt.Errorf("read the XRPL issuer %s: %w", issuer, err)
-	}
-	// An answer without the account would read as no freeze and no fee. Not Sequence: a pseudo-account (an AMM) has 0.
-	if !reply.Result.Validated || reply.Result.AccountData.Account != issuer {
-		return TrustLine{}, fmt.Errorf("XRPL account_info answered no validated account for the issuer %s", issuer)
-	}
-	line.IssuerGlobalFreeze = reply.Result.AccountData.Flags&lsfGlobalFreeze != 0
-	line.IssuerTransferRate = reply.Result.AccountData.TransferRate
-	return line, nil
 }
 
 // Only a definite never-applied result is rejected: a requeue re-signs, and two live transactions pay twice.

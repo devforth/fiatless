@@ -48,10 +48,6 @@ func (n *reserveNode) NetworkReserve(context.Context) (NetworkReserve, error) {
 	return NetworkReserve{BaseDrops: reserveBaseDrops, IncrementDrops: 2_000_000}, nil
 }
 
-func (n *reserveNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	return TrustLine{}, errors.New("a native payout reads no trust line")
-}
-
 func (n *reserveNode) Submit(context.Context, string) (SendOutcome, string, error) {
 	n.submitted++
 	return SendAccepted, "rippled-1", nil
@@ -367,100 +363,6 @@ func TestTwoRejectedPayoutsDoNotHoldEachOtherBackForever(t *testing.T) {
 	}
 	if node.submitted != 1 {
 		t.Fatalf("submitted %d times, want 1", node.submitted)
-	}
-}
-
-// The fee is XRP even when the payment is not.
-func TestAnIssuedPayoutThatCannotFundItsFeeWaitsWithoutSpendingAnAttempt(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	node := &issuedNode{
-		// Base 10 XRP and one object at 2 XRP, then one drop short of the fee.
-		account: AccountState{
-			Sequence: 7, ValidatedLedger: 900, BalanceDrops: 12_000_000 + testFeeDrops - 1, OwnerCount: 1,
-		},
-		line: TrustLine{
-			Present: true, Balance: exactIssuedAmount, Limit: "20000000000000000",
-			Authorized: true, ObservedLedger: 900,
-		},
-	}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := range 3 {
-			if err := worker.ProcessNext(context.Background()); err != nil {
-				t.Fatalf("an issued payout waiting on the reserve failed cycle %d: %v", cycle, err)
-			}
-		}
-		f.assertWaiting(t, f.withdrawalID)
-
-		node.account.BalanceDrops++
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("a funded fee: %v", err)
-		}
-	})
-	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast/1" {
-		t.Fatalf("status/attempts after funding = %s, want broadcast/1", got)
-	}
-}
-
-// The fence a replica that raced the gate meets: other payouts' XRP holds come off the fee's headroom.
-func TestAnIssuedPayoutsFeeComesOffWhatOtherPayoutsHold(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	f.payable(t)
-	// Its XRP fee hold counts; its issued amount is not XRP and must not.
-	inFlight := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id,
-			amount, destination_type, destination_address,
-			fee_policy, status, max_attempts, next_attempt_at,
-			requested_by, created_at, updated_at, external_id
-		) VALUES (?, ?, ?, 0.000001, 'address', ?,
-			'normal', 'queued', 10, now(), 'xrpl-test',
-			now() - interval '2 hours', now() - interval '2 hours', gen_random_uuid()::text)`,
-		inFlight, f.blockchainID, f.issuedAssetID, destinationAddress)
-	claimed, err := f.store.Claim(context.Background(), "issued-worker",
-		[]uuid.UUID{f.blockchainID}, 5*time.Minute)
-	if err != nil || claimed.Lease.WithdrawalID != inFlight {
-		t.Fatalf("claim the payout in flight: %v", err)
-	}
-	if _, err := f.prepare(t, claimed); err != nil {
-		t.Fatalf("prepare the payout in flight: %v", err)
-	}
-	other := f.withdrawalID
-	// The payout in flight holds part of the issued balance; this one needs all of it.
-	mustExec(t, f.db, `
-		WITH audit AS (
-		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-		    VALUES (gen_random_uuid(), 'admin_user', 'operator@example.test', 'outbound.balance.adjustment',
-		            'ledger_account', gen_random_uuid()::text, '{"safe":true}'::jsonb, now())
-		    RETURNING id)
-		INSERT INTO ledger_postings (
-			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
-			role, source_type, audit_event_id, created_by, effective_at)
-		SELECT gen_random_uuid(), account.id, account.blockchain_id, account.chain_asset_id, 'credit', 1,
-		       'adjustment', 'operator_adjustment', audit.id, 'operator@example.test', now()
-		  FROM ledger_accounts AS account, audit
-		 WHERE account.blockchain_id = ? AND account.chain_asset_id = ?`,
-		f.blockchainID, f.issuedAssetID)
-	// The reserve, the in-flight fee, and one drop short of this payout's.
-	f.reserve(t, treasuryAddress, 12_000_000+testFeeDrops+testFeeDrops-1)
-
-	execution, err := f.store.Claim(context.Background(), "other-replica",
-		[]uuid.UUID{f.blockchainID}, 5*time.Minute)
-	if err != nil {
-		t.Fatalf("claim ungated: %v", err)
-	}
-	if execution.Lease.WithdrawalID != other {
-		t.Fatalf("claimed %s, want %s", execution.Lease.WithdrawalID, other)
-	}
-	f.signer.seen = nil
-	if _, err := f.prepare(t, execution); !errors.Is(err, ErrReserveUnmet) {
-		t.Fatalf("prepare = %v, want ErrReserveUnmet", err)
-	}
-	if f.signer.seen != nil {
-		t.Fatal("the key signed a fee the reserve cannot fund")
 	}
 }
 

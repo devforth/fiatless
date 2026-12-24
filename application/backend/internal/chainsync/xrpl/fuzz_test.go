@@ -17,8 +17,7 @@ func FuzzALedgerAnswerNeverPanics(f *testing.F) {
 	f.Add(ledgerAnswer(header, []json.RawMessage{json.RawMessage(fmt.Sprintf(
 		v2Transaction, testHash(22), senderAddress, recipientAddress, metadata))}))
 	f.Add(ledgerAnswer(header, []json.RawMessage{json.RawMessage(feeReturnedOfferCreate)}))
-	decoder, err := NewDecoder(Asset{ChainAssetID: [16]byte{1}},
-		IssuedAsset{ChainAssetID: [16]byte{2}, Currency: "USD", Issuer: "rJAboiBdfD4dJJ8AboYwFdHWRH1sfkBtBw"})
+	decoder, err := NewDecoder(Asset{ChainAssetID: [16]byte{1}})
 	if err != nil {
 		f.Fatal(err)
 	}

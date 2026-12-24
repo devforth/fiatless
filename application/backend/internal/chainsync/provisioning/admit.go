@@ -128,7 +128,7 @@ func AdmitCanonicalAsset(
 			AssetKey:    assetKey,
 			Standard:    normalized.Asset.Standard().String(),
 			AmountModel: string(normalized.AmountModel),
-			Decimals:    admittedDecimals(normalized),
+			Decimals:    &normalized.Decimals,
 			Identity:    normalized.Asset.IdentityJSON(),
 		})
 		// The order is part of the bytes the content hash covers.
@@ -236,13 +236,12 @@ func lostLockRace(err error) bool {
 
 // Must mirror the runtime loader exactly: it uses DisallowUnknownFields.
 type manifestEntry struct {
-	AssetID     uuid.UUID `json:"asset_id"`
-	AssetKey    string    `json:"asset_key"`
-	Standard    string    `json:"standard"`
-	AmountModel string    `json:"amount_model"`
-	// Pointer: xrpl_decimal rows store NULL, and the loader compares manifest and row field by field.
-	Decimals *int            `json:"decimals"`
-	Identity json.RawMessage `json:"identity"`
+	AssetID     uuid.UUID       `json:"asset_id"`
+	AssetKey    string          `json:"asset_key"`
+	Standard    string          `json:"standard"`
+	AmountModel string          `json:"amount_model"`
+	Decimals    *int            `json:"decimals"`
+	Identity    json.RawMessage `json:"identity"`
 }
 
 type allowlistHead struct {
@@ -327,7 +326,7 @@ func insertAdmittedAsset(
 		ID: chainAssetID, CoinID: asset.CoinID, BlockchainID: asset.BlockchainID,
 		AssetKey:    assetKey,
 		Standard:    models.AssetStandard(asset.Asset.Standard().String()),
-		AmountModel: asset.AmountModel, Decimals: admittedDecimals(asset),
+		AmountModel: asset.AmountModel, Decimals: &asset.Decimals,
 		Identity: datatypes.JSON(asset.Asset.IdentityJSON()), RegisteredRevision: revision,
 		CreatedAt: now, State: models.ChainAssetStatePendingValidation, ReasonCode: &reason,
 		Verification: datatypes.JSON([]byte(`{"source":"asset_admission_v1"}`)), UpdatedAt: now,
@@ -335,15 +334,6 @@ func insertAdmittedAsset(
 		return fmt.Errorf("create canonical asset %s: %w", assetKey, err)
 	}
 	return nil
-}
-
-// One source for row and manifest; nil for xrpl_decimal (ck_chain_assets_amount_model).
-func admittedDecimals(asset AdmitAsset) *int {
-	if asset.AmountModel == ledger.AmountModelXRPLDecimal {
-		return nil
-	}
-	decimals := asset.Decimals
-	return &decimals
 }
 
 // LockAdmissionNetwork is the mutex of admissions and first checkpoints; false for an unknown network. NO KEY UPDATE:
@@ -377,23 +367,11 @@ func normalizeAdmission(asset AdmitAsset) (AdmitAsset, error) {
 		return AdmitAsset{}, fmt.Errorf(
 			"%w: the native asset is provisioned, not admitted", ErrInvalidAdmission)
 	}
-	// xrpl_decimal must carry no scale: any consumer scaling by it would truncate the amount.
 	switch asset.AmountModel {
 	case ledger.AmountModelAtomicInteger:
 		if asset.Decimals < 0 || asset.Decimals > 38 {
 			return AdmitAsset{}, fmt.Errorf(
 				"%w: decimals must be between 0 and 38", ErrInvalidAdmission)
-		}
-	case ledger.AmountModelXRPLDecimal:
-		if asset.Asset.Standard().String() != string(models.AssetStandardXRPLIssued) {
-			return AdmitAsset{}, fmt.Errorf(
-				"%w: only xrpl_issued assets use the xrpl_decimal amount model",
-				ErrInvalidAdmission)
-		}
-		if asset.Decimals != 0 {
-			return AdmitAsset{}, fmt.Errorf(
-				"%w: an xrpl_decimal asset has no fixed scale, so decimals must be omitted",
-				ErrInvalidAdmission)
 		}
 	default:
 		return AdmitAsset{}, fmt.Errorf(

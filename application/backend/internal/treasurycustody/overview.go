@@ -133,7 +133,6 @@ type overviewRow struct {
 	GateTreasury    *string    `gorm:"column:gate_treasury"`
 	RefusedAt       *time.Time `gorm:"column:refused_at"`
 	Token           bool       `gorm:"column:token"`
-	Unlimited       bool       `gorm:"column:unlimited"`
 	// The payout reservation guard's scanner rule, as the balances read it.
 	ScannerAdmits bool `gorm:"column:scanner_admits"`
 	// A restore's recovery the operator has not accepted: the claim's hold refuses every payout.
@@ -146,7 +145,7 @@ type overviewRow struct {
 var overviewSQL = `
 	SELECT meta.blockchain_id AS network_id, chain.name, COALESCE(runtime.namespace, '') AS namespace,
 	       asset.id AS asset_id, coin.symbol, asset.decimals,
-	       asset.standard IN ('native', 'evm_erc20', 'tron_trc20', 'solana_spl', 'xrpl_issued') AS payable,
+	       asset.standard IN ('native', 'evm_erc20', 'tron_trc20', 'solana_spl') AS payable,
 	       asset.standard = 'native' AS native, native.id AS native_asset_id, native.decimals AS native_decimals,
 	       custody.position, custody.block_hash, custody.read_at, custody.source,
 	       custody.treasury_balance::text AS treasury_balance, custody.staked_balance::text AS staked_balance,
@@ -202,15 +201,6 @@ var overviewSQL = `
 	                       / power(10::numeric, asset.decimals) + ` + takenAbove("reserve.observed_ledger") + `
 	                  FROM xrpl_account_reserves AS reserve
 	                 WHERE reserve.blockchain_id = asset.blockchain_id AND reserve.account_address = signer.main_address)
-	            -- A line refused for anything but its balance, such as the issuer's freeze, sends nothing.
-	            WHEN runtime.namespace = 'xrpl' THEN (
-	                SELECT CASE WHEN xrpl_trust_line_refusal(line.blockchain_id, line.account_address,
-	                                     line.chain_asset_id, 1, 'send') <> 'trust_line_balance_is_insufficient'
-	                            THEN 0
-	                            ELSE line.balance + ` + takenAbove("line.observed_ledger") + ` END
-	                  FROM xrpl_trust_lines AS line
-	                 WHERE line.blockchain_id = asset.blockchain_id AND line.account_address = signer.main_address
-	                   AND line.chain_asset_id = asset.id)
 	            -- Solana's pays a token from its associated account alone, which no reading records.
 	            WHEN runtime.namespace IN ('tron', 'solana', 'eip155') AND asset.standard <> 'solana_spl' THEN
 	                custody.treasury_balance + ` + takenAbove("custody.position") + `
@@ -219,7 +209,6 @@ var overviewSQL = `
 	       (SELECT refusal.refused_at FROM treasury_transfer_refusals AS refusal
 	         WHERE refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id) AS refused_at,
 	       asset.standard IN ('evm_erc20', 'tron_trc20') AS token,
-	       (asset.standard = 'xrpl_issued' AND asset.identity ->> 'issuer' = signer.main_address) AS unlimited,
 	       public.canonical_checkpoint_admits_spend(meta.blockchain_id) AS scanner_admits,
 	       (SELECT public.recovery_hold_open()) AS recovery_held
 	  FROM wallet_meta AS meta
@@ -461,7 +450,7 @@ func assetOverview(row overviewRow) (AssetOverview, error) {
 func payableFor(row, native overviewRow, ceiling PayoutCeiling, coins []int64) (decimal.Decimal, error) {
 	in := PayableInputs{
 		Namespace: row.Namespace, Payable: row.Payable, Native: row.Native, Ceiling: &ceiling,
-		Unlimited: row.Unlimited, Coins: coins,
+		Coins: coins,
 	}
 	if native.NativeDecimals == nil || row.RefusedAt != nil || !row.ScannerAdmits || row.RecoveryHeld {
 		return decimal.Zero, nil

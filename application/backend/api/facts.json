@@ -104,7 +104,6 @@
     "treasury_nonce_drift",
     "treasury_rent_exempt_minimum_insufficient",
     "treasury_reserve_insufficient",
-    "trust_line_unavailable",
     "validated_ledger_unchanged"
   ]
 }

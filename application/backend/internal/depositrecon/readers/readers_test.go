@@ -394,7 +394,6 @@ type xrplNode struct {
 	ledgers  []uint32
 	at       int
 	drops    map[string]int64
-	lines    map[string]xrploutbound.TrustLine
 	unfunded map[string]bool
 }
 
@@ -413,42 +412,23 @@ func (n *xrplNode) AccountState(_ context.Context, address string) (xrploutbound
 	return xrploutbound.AccountState{Sequence: 7, ValidatedLedger: 4200, BalanceDrops: n.drops[address]}, nil
 }
 
-func (n *xrplNode) TrustLine(_ context.Context, address, _, _ string) (xrploutbound.TrustLine, error) {
-	if n.unfunded[address] {
-		return xrploutbound.TrustLine{}, fmt.Errorf("%w: actNotFound", xrploutbound.ErrAccountNotFound)
-	}
-	return n.lines[address], nil
-}
-
-// At the validated ledger each answer names; a line owed to the issuer or never opened holds none of the currency,
-// and an account the ledger never funded holds nothing between the validated ledgers read around the cycle.
+// At the validated ledger each answer names; an account the ledger never funded holds nothing between the validated
+// ledgers read around the cycle.
 func TestXRPLReadsAtTheValidatedLedgerAndAnUnfundedAccountAsEmpty(t *testing.T) {
 	xrp := depositrecon.Asset{ID: uuid.New(), Native: true, Decimals: new(uint32(6))}
-	rlusd := depositrecon.Asset{ID: uuid.New(), Identity: map[string]string{
-		"currency": "524C555344000000000000000000000000000000", "issuer": "rQhWct2fv4Vc4KRjRgMrxa8xPN9Zx9iLKV"}}
 	funded := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"}
-	owing := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe"}
-	unopened := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "rGWrZyQqhTp9Xu7G5Pkayo7bXjH4k4QYpf"}
 	unfunded := depositrecon.Wallet{DepositWalletID: uuid.New(), Address: "rDsbeomae4FXwgQTJp9Rs64Qg9vDiTCdBv"}
 	node := &xrplNode{
-		ledgers: []uint32{4199, 4203},
-		drops:   map[string]int64{funded.Address: 25_000_000},
-		lines: map[string]xrploutbound.TrustLine{
-			funded.Address:   {Present: true, Balance: "12.5", ObservedLedger: 4201},
-			owing.Address:    {Present: true, Balance: "-3", ObservedLedger: 4201},
-			unopened.Address: {ObservedLedger: 4202},
-		},
+		ledgers:  []uint32{4199, 4203},
+		drops:    map[string]int64{funded.Address: 25_000_000},
 		unfunded: map[string]bool{unfunded.Address: true},
 	}
-	readings, err := read(t, XRPL(node), withAssets(funded, xrp, rlusd), withAssets(owing, rlusd),
-		withAssets(unopened, rlusd), withAssets(unfunded, xrp, rlusd))
+	readings, err := read(t, XRPL(node), withAssets(funded, xrp), withAssets(unfunded, xrp))
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		key(funded, xrp): "25@[4200,4200]", key(funded, rlusd): "12.5@[4201,4201]",
-		key(owing, rlusd): "0@[4201,4201]", key(unopened, rlusd): "0@[4202,4202]",
-		key(unfunded, xrp): "0@[4199,4203]", key(unfunded, rlusd): "0@[4199,4203]",
+		key(funded, xrp): "25@[4200,4200]", key(unfunded, xrp): "0@[4199,4203]",
 	}
 	if got := summary(readings); !maps.Equal(got, want) {
 		t.Fatalf("readings = %v, want %v", got, want)

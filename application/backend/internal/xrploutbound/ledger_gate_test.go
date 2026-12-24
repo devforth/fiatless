@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
@@ -202,7 +201,7 @@ func TestAPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.T) 
 // A freeze committed after the ledger check still reads as a freeze under the lock; a missing account as a shortfall.
 func TestLockAccountsTellsAFrozenAccountFromAMissingOne(t *testing.T) {
 	t.Parallel()
-	f := newIssuedFixture(t, false)
+	f := newFixture(t)
 	lock := func(lease outbound.Lease) (accounts map[uuid.UUID]uuid.UUID, err error) {
 		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 			err = runtime.Transaction(func(tx *gorm.DB) error {
@@ -213,14 +212,14 @@ func TestLockAccountsTellsAFrozenAccountFromAMissingOne(t *testing.T) {
 		})
 		return accounts, err
 	}
-	issued := outbound.Lease{BlockchainID: f.blockchainID, ChainAssetID: f.issuedAssetID}
+	native := outbound.Lease{BlockchainID: f.blockchainID, ChainAssetID: f.assetID}
 	f.setFrozen(t, f.assetID, true)
-	if _, err := lock(issued); !errors.Is(err, outbound.ErrAccountFrozen) {
-		t.Fatalf("LockAccounts with the fee account frozen = %v, want ErrAccountFrozen", err)
+	if _, err := lock(native); !errors.Is(err, outbound.ErrAccountFrozen) {
+		t.Fatalf("LockAccounts with the account frozen = %v, want ErrAccountFrozen", err)
 	}
 	f.setFrozen(t, f.assetID, false)
-	if accounts, err := lock(issued); err != nil || len(accounts) != 2 {
-		t.Fatalf("LockAccounts once thawed = %v, %v, want both accounts", accounts, err)
+	if accounts, err := lock(native); err != nil || len(accounts) != 1 {
+		t.Fatalf("LockAccounts once thawed = %v, %v, want the account", accounts, err)
 	}
 
 	unaccounted := outbound.Lease{BlockchainID: f.blockchainID, ChainAssetID: uuid.New()}
@@ -406,169 +405,6 @@ func TestAnUnfundedTreasuryStillFailsAPayoutTheLedgerCannotCover(t *testing.T) {
 	}
 	if got := f.outcome(t, covered); got != "queued/0/-/"+reserveHeldBackCode+"/0/0" {
 		t.Fatalf("the covered payout = %s, want queued/0/-/%s/0/0", got, reserveHeldBackCode)
-	}
-}
-
-// The treasury's own line is the issued money it can pay: short of it, a payout waits unclaimed and named.
-func TestAnIssuedPayoutTheTreasuryLineCannotCoverWaitsWithoutSpendingAnAttempt(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	node := &issuedNode{
-		// Reserve 10 + 2 XRP, 1 XRP above it: the issued fee fits, the 12.5 XRP native payout does not.
-		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 13_000_000, OwnerCount: 1},
-		line: TrustLine{
-			Present: true, Balance: "9999999999999998", Limit: "20000000000000000",
-			Authorized: true, ObservedLedger: 900,
-		},
-	}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := range 3 {
-			if err := worker.ProcessNext(context.Background()); err != nil {
-				t.Fatalf("an issued payout waiting on the treasury's line failed cycle %d: %v", cycle, err)
-			}
-		}
-		if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/treasury_funds_insufficient/0/0" {
-			t.Fatalf("outcome = %s, want queued/0/-/treasury_funds_insufficient/0/0", got)
-		}
-
-		node.line.Balance = exactIssuedAmount
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("a funded line: %v", err)
-		}
-	})
-	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast/1" {
-		t.Fatalf("status/attempts after funding = %s, want broadcast/1", got)
-	}
-}
-
-// Another in-flight issued payout's principal is money the line still shows but will not have.
-func TestAnotherIssuedPayoutsHoldComesOffTheTreasuryLine(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	f.payable(t)
-	first := f.withdrawalID
-	claimed := f.claimIssued(t)
-	if _, err := f.prepare(t, claimed); err != nil {
-		t.Fatalf("prepare the first issued payout: %v", err)
-	}
-	second := f.seedIssuedWithdrawal(t, "1")
-	// Enough issued money for either payout, not for both.
-	f.adjust(t, f.issuedAssetID, "credit", "1")
-	node := &issuedNode{
-		account: AccountState{Sequence: 8, ValidatedLedger: 900, BalanceDrops: 13_000_000, OwnerCount: 1},
-		line: TrustLine{
-			Present: true, Balance: exactIssuedAmount, Limit: "20000000000000000",
-			Authorized: true, ObservedLedger: 900,
-		},
-	}
-	f.asRuntime(t, node, func(store *Store, worker *Worker) {
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("a payout behind another's hold: %v", err)
-		}
-		if got := f.outcome(t, second); got != "queued/0/-/treasury_funds_insufficient/0/0" {
-			t.Fatalf("the second payout = %s, want queued/0/-/treasury_funds_insufficient/0/0", got)
-		}
-
-		// The fence: a replica whose gate raced the first signing claims it anyway.
-		execution, err := store.Claim(context.Background(), "other-replica",
-			[]uuid.UUID{f.blockchainID}, 5*time.Minute)
-		if err != nil || execution.Lease.WithdrawalID != second {
-			t.Fatalf("claim ungated = %v, %v, want the waiting payout", execution, err)
-		}
-		f.signer.seen = nil
-		if _, err := f.prepare(t, execution); !errors.Is(err, ErrIssuedFundsUnmet) {
-			t.Fatalf("prepare = %v, want ErrIssuedFundsUnmet", err)
-		}
-		if f.signer.seen != nil {
-			t.Fatal("the key signed a payout the line cannot fund")
-		}
-	})
-	if got := f.outcome(t, first); got != "signing/1/-/-/2/1" {
-		t.Fatalf("the first payout = %s, want signing/1/-/-/2/1", got)
-	}
-}
-
-// The issuer creates its own currency: as the treasury it holds no line, and nothing holds its payouts back, not even
-// its own Global Freeze or transfer fee, which bind only payments between holders.
-func TestATreasuryThatIssuesTheCurrencyIsNeverShortOfIt(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixtureOf(t, treasuryAddress, false)
-	node := &issuedNode{
-		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 13_000_000, OwnerCount: 1},
-		// Room at the destination; the issuer's own line is empty, as it always is.
-		line: TrustLine{
-			Present: true, Balance: "0", Limit: "20000000000000000",
-			Authorized: true, ObservedLedger: 900,
-			IssuerGlobalFreeze: true, IssuerTransferRate: 1_002_000_000,
-		},
-	}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("a payout of the treasury's own currency: %v", err)
-		}
-	})
-	if got := f.outcome(t, f.withdrawalID); got != "broadcast/1/-/-/2/1" {
-		t.Fatalf("outcome = %s, want broadcast/1/-/-/2/1", got)
-	}
-}
-
-// The XRP account pays the fee: frozen, it fences an issued payout as surely as the principal's own would.
-func TestAnIssuedPayoutWhoseXRPAccountIsFrozenWaitsUnclaimed(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	f.setFrozen(t, f.assetID, true)
-	node := &issuedNode{
-		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 50_000_000, OwnerCount: 1},
-		line: TrustLine{
-			Present: true, Balance: exactIssuedAmount, Limit: "20000000000000000",
-			Authorized: true, ObservedLedger: 900,
-		},
-	}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := range 2 {
-			if err := worker.ProcessNext(context.Background()); err != nil {
-				t.Fatalf("cycle %d: %v", cycle, err)
-			}
-		}
-		if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/-/0/0" {
-			t.Fatalf("while the XRP account is frozen = %s, want queued/0/-/-/0/0", got)
-		}
-		f.setFrozen(t, f.assetID, false)
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("once thawed: %v", err)
-		}
-	})
-	if got := f.outcome(t, f.withdrawalID); got != "broadcast/1/-/-/2/1" {
-		t.Fatalf("once thawed = %s, want broadcast/1/-/-/2/1", got)
-	}
-}
-
-// The fee hold is XRP: a ledger that cannot hold it fails the payout, however short the treasury's line.
-func TestAnIssuedPayoutTheXRPLedgerCannotCoverFailsAtOnce(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	// 1000 XRP less 999.999989: one drop short of the 12-drop fee.
-	f.adjust(t, f.assetID, "debit", "999.999989")
-	node := &issuedNode{
-		account: AccountState{Sequence: 7, ValidatedLedger: 900, BalanceDrops: 13_000_000, OwnerCount: 1},
-		line: TrustLine{
-			Present: true, Balance: "9999999999999998", Limit: "20000000000000000",
-			Authorized: true, ObservedLedger: 900,
-		},
-	}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := range 2 {
-			if err := worker.ProcessNext(context.Background()); err != nil {
-				t.Fatalf("cycle %d: %v", cycle, err)
-			}
-		}
-	})
-	if got := f.outcome(t, f.withdrawalID); got != "failed/1/insufficient_balance/insufficient_balance/0/0" {
-		t.Fatalf("outcome = %s, want failed/1/insufficient_balance/insufficient_balance/0/0", got)
-	}
-	if f.signer.seen != nil {
-		t.Fatal("the key signed a payout whose fee the ledger cannot hold")
 	}
 }
 

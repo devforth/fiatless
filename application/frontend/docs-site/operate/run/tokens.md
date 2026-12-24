@@ -74,8 +74,7 @@ Press **Add token** on **Networks** or **Assets**. It takes
 `custom:blockchains.configure`, which the operator role holds. Choose the network and paste the contract (on Solana
 the mint). The console asks the token itself for its decimals, symbol and name through the network's own node; choose
 the ledger coin it settles as and give a reason. Supported standards are `evm_erc20`, `tron_trc20` and `solana_spl`.
-Token-2022 mints are refused by name. XRPL and Bitcoin have no token the dialog can describe: an XRPL issued currency
-is an issuer and a currency code, not a contract a node describes, and Bitcoin has no tokens.
+Token-2022 mints are refused by name. XRPL holds XRP only and Bitcoin has no tokens, so neither has one to add.
 
 It lists nothing and names the cause when the contract cannot be read: no node is configured for the network, the
 node serves another network, no token answers at the address, or the node did not answer. Fix the cause and add it

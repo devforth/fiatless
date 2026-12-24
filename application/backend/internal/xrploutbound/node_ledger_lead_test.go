@@ -102,10 +102,6 @@ func (n *leadingNode) AccountState(ctx context.Context, address string) (Account
 	return state, err
 }
 
-func (n *leadingNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	return TrustLine{Present: true, Balance: "1", Limit: "10", ObservedLedger: n.validated}, nil
-}
-
 // Back-pressure: the payout waits queued, unclaimed, and no cycle fails, then goes out once the node and the scanner
 // agree again. Nothing the far node said is recorded: the forward-only readings would have stayed at its ledger.
 func TestAPayoutWaitsUnchargedWhileItsNodeIsFarPastTheScanner(t *testing.T) {
@@ -170,25 +166,5 @@ func TestAScannerThatMovesBackUnderASigningSpendsNoAttempt(t *testing.T) {
 	})
 	if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0/0" {
 		t.Fatalf("outcome = %s, want queued/0/-/canonical_checkpoint_unavailable/0/0", got)
-	}
-}
-
-// A trust line read far past the scanner is refused before the forward-only row could hold it there.
-func TestATrustLineReadFarPastTheScannerIsNotRecorded(t *testing.T) {
-	t.Parallel()
-	f := newIssuedFixture(t, false)
-	node := &leadingNode{validated: 4_000_000_000}
-	if _, err := observeLine(context.Background(), f.store, node, f.blockchainID, f.issuedAssetID,
-		treasuryAddress, "USD", issuerAddress); !errors.Is(err, ErrLedgerAheadOfScanner) {
-		t.Fatalf("a line read at ledger 4,000,000,000 = %v, want refused", err)
-	}
-	node.validated = 1000
-	if _, err := observeLine(context.Background(), f.store, node, f.blockchainID, f.issuedAssetID,
-		treasuryAddress, "USD", issuerAddress); err != nil {
-		t.Fatalf("a line read at the scanner's ledger: %v", err)
-	}
-	if got := f.scalar(t, `SELECT string_agg(observed_ledger::text, ',') FROM xrpl_trust_lines WHERE blockchain_id = ?`,
-		f.blockchainID); got != "1000" {
-		t.Fatalf("trust lines recorded at %s, want 1000 alone", got)
 	}
 }

@@ -185,7 +185,7 @@ verdict in `sweep_verdicts` when it queues nothing. Causes, cheapest first:
    While it refuses both, none of the token's wallets is planned, charged or set
    aside, the log says "a token's sweeps wait: it refuses the treasury's own
    transfer" at WARN, its payouts fail as `token_refuses_the_treasury`
-   ([WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), item 7), and "Ready to pay out" reads 0
+   ([WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), item 6), and "Ready to pay out" reads 0
    for it. Per token the launch checklist lists:
 
    | Token | What refuses the treasury | Its answer |

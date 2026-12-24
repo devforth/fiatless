@@ -69,11 +69,6 @@ func SeedExternalAssetFixture(t *testing.T, db *gorm.DB, chainCode string, decim
 	assetKey := "native"
 	standard := models.AssetStandardNative
 	identity := datatypes.JSON([]byte(`{"kind":"native"}`))
-	if amountModel == ledger.AmountModelXRPLDecimal {
-		assetKey = "xrpl:USD:rExternalIssuer"
-		standard = models.AssetStandardXRPLIssued
-		identity = datatypes.JSON([]byte(`{"currency":"USD","issuer":"rExternalIssuer"}`))
-	}
 	if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
 		ID: assetID, CoinID: coinID, BlockchainID: networkID, AssetKey: assetKey,
 		Standard: standard, AmountModel: amountModel, Decimals: decimals,

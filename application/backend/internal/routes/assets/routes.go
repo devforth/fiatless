@@ -352,8 +352,8 @@ func (h *Handler) describe(
 	describer, ok := h.describers[blockchainID]
 	if !ok {
 		return none, true, refuse(w, r, reasonNoDescriber,
-			"no running runtime in this process can describe tokens for this network; "+
-				"its node connection is what reads the contract, so enable the chain here first")
+			"no running runtime in this process can describe tokens for this network: XRPL holds XRP only and "+
+				"Bitcoin has no tokens; for another network, enable the chain here first")
 	}
 	description, err := describer.Describe(r.Context(), contract)
 	switch {

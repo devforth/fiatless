@@ -11,11 +11,6 @@ DECLARE
     configured_decimals INTEGER;
     configured_state text;
     configured_withdraw BOOLEAN;
-    integer_part TEXT;
-    fraction_part TEXT;
-    significant_digits TEXT;
-    first_nonzero INTEGER;
-    adjusted_exponent INTEGER;
 BEGIN
     SELECT asset.amount_model,
            asset.decimals,
@@ -47,31 +42,6 @@ BEGIN
         IF trunc(NEW.amount * power(10::numeric, configured_decimals))
            IS DISTINCT FROM NEW.amount * power(10::numeric, configured_decimals) THEN
             RAISE EXCEPTION 'withdrawal amount exceeds asset decimal precision'
-                USING ERRCODE = '23514';
-        END IF;
-    ELSIF configured_model = 'xrpl_decimal' THEN
-        integer_part := split_part(NEW.amount::text, '.', 1);
-        fraction_part := CASE
-            WHEN strpos(NEW.amount::text, '.') > 0 THEN split_part(NEW.amount::text, '.', 2)
-            ELSE ''
-        END;
-        significant_digits := regexp_replace(
-            rtrim(integer_part || fraction_part, '0'), '^0+', ''
-        );
-        IF length(significant_digits) = 0 OR length(significant_digits) > 16 THEN
-            RAISE EXCEPTION 'XRPL issued amount exceeds canonical significant-digit range'
-                USING ERRCODE = '23514';
-        END IF;
-
-        integer_part := ltrim(integer_part, '0');
-        IF integer_part <> '' THEN
-            adjusted_exponent := length(integer_part) - 1;
-        ELSE
-            first_nonzero := strpos(fraction_part, substr(significant_digits, 1, 1));
-            adjusted_exponent := -first_nonzero;
-        END IF;
-        IF adjusted_exponent < -81 OR adjusted_exponent > 95 THEN
-            RAISE EXCEPTION 'XRPL issued amount exceeds canonical exponent range'
                 USING ERRCODE = '23514';
         END IF;
     ELSE

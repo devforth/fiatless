@@ -157,32 +157,6 @@
             ]
           },
           {
-            "name": "approve-xrpl-issuer",
-            "description": "State that this deployment will hold an XRPL issuer's paper. Required before any of that issuer's currencies can be admitted.",
-            "flags": [
-              {
-                "flag": "-network <uuid>",
-                "meaning": "network id"
-              },
-              {
-                "flag": "-issuer <address>",
-                "meaning": "the issuer's exact classic address"
-              },
-              {
-                "flag": "-requires-authorization",
-                "meaning": "the issuer sets the RequireAuth flag"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "why this issuer's paper may be held"
-              }
-            ]
-          },
-          {
             "name": "reanchor",
             "description": "Move an EVM live scanner that waits on a block its node no longer keeps (evm_node_state_unavailable or evm_node_history_unavailable), or answers past the client's ceiling (evm_node_response_too_large), to a finalized block, skipping the blocks between. Refused unless the archive endpoint proves that nothing of this deployment moved in them: every tracked address has the same native balance, nonce and token balances at both ends, and no listed token's transfer touches one. Nothing in the skipped blocks is credited. Prefer a node that serves those blocks: the scanner then reads them all.",
             "flags": [

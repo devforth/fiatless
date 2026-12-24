@@ -10,10 +10,8 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/devforth/fiatless/application/backend/internal/assets"
-	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
@@ -58,54 +56,6 @@ func requireStoredAssetCapabilities(
 		t.Fatalf("persisted capabilities = deposit:%t withdraw:%t, want deposit:%t "+
 			"withdraw:%t — the fixture no longer sets up the override this test exists for",
 			stored.DepositEnabled, stored.WithdrawEnabled, deposit, withdraw)
-	}
-}
-
-// The withdraw: true assertion keeps this non-vacuous: a store publishing nothing fails it.
-func TestThePublishedListingNeverAdvertisesAnXRPLIssuedDeposit(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	nodeURL := xrplSweepTestNode(t)
-	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
-
-	running := provisionedXRPLChain(t, db, nodeURL, nil)
-
-	admitted := admitIssuedCurrency(t, db, networkID, "USD")
-	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{
-		BlockchainID: networkID, ChainAssetID: admitted.ChainAssetID,
-		Deposit: true, Withdraw: true,
-		Operator: "published-listing-test", Reason: "fixture",
-		VerificationSource: "test", SameCoinConfirmed: true,
-	}); err != nil {
-		t.Fatalf("enable the admitted issued currency: %v", err)
-	}
-	requireStoredAssetCapabilities(t, db, admitted.ChainAssetID, true, true)
-
-	// Before its scanner ticks: the listing is what this running process advertises.
-	published := listPublishedAssetCapabilities(t, storeFor(t, db, running))
-
-	native, listed := published[models.AssetStandardNative]
-	if !listed {
-		t.Fatal("the public listing published no native XRP asset at all")
-	}
-	if !native.DepositEnabled {
-		t.Fatal("the running deployment advertises no XRP deposit; the issued " +
-			"assertions below would then pass against a listing that publishes nothing")
-	}
-
-	issued, listed := published[models.AssetStandardXRPLIssued]
-	if !listed {
-		t.Fatal("the enabled issued currency is missing from the public listing")
-	}
-	if issued.DepositEnabled {
-		t.Fatal("GET /api/v1/assets advertised an XRPL issued deposit; the merchant " +
-			"would be handed an address every payment to it is rejected at, because " +
-			"no trust line exists and nothing in this process creates one")
-	}
-	if !issued.WithdrawEnabled {
-		t.Fatal("the published issued capability offers no withdrawal either, so the " +
-			"deposit assertion above proves nothing about the trust line")
 	}
 }
 

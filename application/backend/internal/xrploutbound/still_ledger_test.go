@@ -33,10 +33,6 @@ func (n *stillLedgerNode) NetworkReserve(context.Context) (NetworkReserve, error
 	return NetworkReserve{BaseDrops: 10_000_000, IncrementDrops: 2_000_000}, nil
 }
 
-func (n *stillLedgerNode) TrustLine(context.Context, string, string, string) (TrustLine, error) {
-	return TrustLine{}, errors.New("this lane pays XRP; no trust line is involved")
-}
-
 func (n *stillLedgerNode) Simulate(context.Context, map[string]any) (string, error) { return "", nil }
 
 func (n *stillLedgerNode) Submit(_ context.Context, blob string) (SendOutcome, string, error) {

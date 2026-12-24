@@ -123,7 +123,6 @@ func (h *PayoutFeeHandler) Estimate(w http.ResponseWriter, r *http.Request) erro
 	if err != nil {
 		return invalidField("destination", err)
 	}
-	// An issued XRPL currency has no atomic unit; its lane's fee is fixed whatever the amount.
 	atomic := new(big.Int)
 	if asset.Decimals != nil {
 		if atomic, err = amount.AtomicUnits(uint32(*asset.Decimals)); err != nil { //nolint:gosec // G115: chain_assets holds 0..255

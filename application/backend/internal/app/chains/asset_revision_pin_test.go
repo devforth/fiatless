@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -18,16 +17,12 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/assets"
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	xrplassets "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtimeassets"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
-
-const revisionPinIssuer = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
 
 // Real env -> Init -> Provision; a second call on the same database is a restart.
 func provisionedXRPLChain(
@@ -98,49 +93,6 @@ func capabilityFor(
 	return repositories.RuntimeAssetCapability{}
 }
 
-func admitIssuedCurrency(
-	t *testing.T, db *gorm.DB, networkID uuid.UUID, currency string,
-) provisioning.AdmissionResult {
-	t.Helper()
-	admitted, err := admitIssuedCurrencyErr(db, networkID, currency)
-	if err != nil {
-		t.Fatalf("admit the issued currency: %v", err)
-	}
-	return admitted
-}
-
-// No testing.T: it runs on an HTTP handler goroutine, where t.Fatalf is unreliable.
-func admitIssuedCurrencyErr(
-	db *gorm.DB, networkID uuid.UUID, currency string,
-) (provisioning.AdmissionResult, error) {
-	if err := db.Exec(`
-		INSERT INTO xrpl_supported_issuers (
-			blockchain_id, issuer_address, requires_authorization,
-			approved_by, reason, created_at
-		) VALUES (?, ?, false, 'revision-pin-test', 'fixture', now())
-		ON CONFLICT DO NOTHING
-	`, networkID, revisionPinIssuer).Error; err != nil {
-		return provisioning.AdmissionResult{}, fmt.Errorf("approve the XRPL issuer: %w", err)
-	}
-	var coinID uuid.UUID
-	if err := db.Raw(`
-		SELECT chain.native_coin_id FROM chains AS chain
-		  JOIN blockchains AS blockchain ON blockchain.chain_id = chain.id
-		 WHERE blockchain.id = ?`, networkID).Row().Scan(&coinID); err != nil {
-		return provisioning.AdmissionResult{}, fmt.Errorf("load the native coin: %w", err)
-	}
-	asset, err := assets.NewXRPLIssued(currency, revisionPinIssuer)
-	if err != nil {
-		return provisioning.AdmissionResult{}, fmt.Errorf("build the issued asset identity: %w", err)
-	}
-	return provisioning.AdmitCanonicalAsset(context.Background(), db,
-		provisioning.AdmitAsset{
-			BlockchainID: networkID, Asset: asset,
-			AmountModel: ledger.AmountModelXRPLDecimal, CoinID: coinID,
-			Owner: "revision-pin-test",
-		}, xrplassets.Binding())
-}
-
 // One wallet in its own transaction, as POST /wallets creates one in its own.
 func createWallet[W any](
 	ctx context.Context, db *gorm.DB, create func(context.Context, *gorm.DB, uuid.UUID) (W, error), id uuid.UUID,
@@ -170,94 +122,39 @@ func createDepositWallet(
 	return err
 }
 
-func createWithdrawal(
-	store *repositories.SQLExternalAPIStore, assetID uuid.UUID,
-) error {
-	_, err := store.CreateQueuedWithdrawal(
-		context.Background(), repositories.CreateWithdrawalParams{
-			ExternalID: testutil.NewExternalID(),
-			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
-			DestinationAddress: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
-			FeePolicy:          string(models.WithdrawalFeePolicyNormal),
-			RequestedBy:        "revision-pin-test",
-		})
-	return err
+const revisionPinPayee = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
+
+func revisionPinToken() listedToken {
+	return listedToken{
+		name: "Solana USDC", networkID: chainids.GetSolanaBlockchainID(models.SolanaDevnet),
+		standard: models.AssetStandardSolanaSPL, contract: splListingMint, coin: "usdc", decimals: 6,
+		tokenProgram: string(assets.SolanaOriginalTokenProgram),
+	}
 }
 
-// A listing on a running deployment is usable before its scanner ticks, and after a restart.
-func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
+// A token listed on a running deployment is paid by that process and by the next one.
+func TestAListedTokenIsPaidBeforeAndAfterARestart(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	nodeURL := xrplSweepTestNode(t)
-	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
-
-	chain := provisionedXRPLChain(t, db, nodeURL, nil)
-	issuedCapability := capabilityFor(t, chain, models.AssetStandardXRPLIssued)
-	if issuedCapability.DepositEnabled {
-		t.Fatal("XRPL advertised an issued deposit with no trust-line activation path")
-	}
-	if !issuedCapability.WithdrawalEnabled {
-		t.Fatal("a composed XRPL outbound lane advertised no issued withdrawal, so " +
-			"no issued payout could ever be created")
-	}
-
-	store := storeFor(t, db, chain)
-	if err := createDepositWallet(
-		store, networkID, "revision-pin-before-"+uuid.NewString(),
-	); err != nil {
-		t.Fatalf("a provisioned deployment refused its own native deposit: %v", err)
-	}
-
-	admitted := admitIssuedCurrency(t, db, networkID, "USD")
-	if admitted.Revision != 2 {
-		t.Fatalf("admission published revision %d, want 2", admitted.Revision)
-	}
-	var inert struct {
-		State           string `gorm:"column:state"`
-		DepositEnabled  bool   `gorm:"column:deposit_enabled"`
-		WithdrawEnabled bool   `gorm:"column:withdraw_enabled"`
-		SweepEnabled    bool   `gorm:"column:sweep_enabled"`
-	}
-	if err := db.Raw(`
-		SELECT state, deposit_enabled, withdraw_enabled,
-		       EXISTS (SELECT 1 FROM chain_sweep_policies WHERE chain_asset_id = asset.id)
-		           AS sweep_enabled
-		  FROM chain_assets AS asset WHERE asset.id = ?
-	`, admitted.ChainAssetID).Scan(&inert).Error; err != nil {
-		t.Fatalf("read the admitted asset state: %v", err)
-	}
-	if inert.State == string(models.ChainAssetStateActive) ||
-		inert.DepositEnabled || inert.WithdrawEnabled || inert.SweepEnabled {
-		t.Fatalf("admission was not inert: %+v", inert)
-	}
-	if _, err := ops.EnableAsset(context.Background(), db, ops.EnableAssetRequest{SameCoinConfirmed: true,
-		BlockchainID: networkID, ChainAssetID: admitted.ChainAssetID,
-		Withdraw: true, Operator: "revision-pin-test", Reason: "fixture",
-		VerificationSource: "test",
-	}); err != nil {
-		t.Fatalf("enable the admitted asset: %v", err)
-	}
-
-	// Every asset moved to revision 2 and this scanner has not ticked to adopt it: both commands are taken.
-	if err := createWithdrawal(store, admitted.ChainAssetID); err != nil {
-		t.Fatalf("a withdrawal for an asset admitted after this process started: %v", err)
-	}
-	if err := createDepositWallet(
-		store, networkID, "revision-pin-native-"+uuid.NewString()); err != nil {
-		t.Fatalf("a native deposit right after the listing: %v", err)
-	}
-
-	restarted := provisionedXRPLChain(t, db, nodeURL, nil)
-	restartedStore := storeFor(t, db, restarted)
-	if err := createWithdrawal(restartedStore, admitted.ChainAssetID); err != nil {
-		t.Fatalf("the restarted deployment still refused the enabled asset: %v", err)
-	}
-	if err := createDepositWallet(
-		restartedStore, networkID,
-		"revision-pin-native-after-"+uuid.NewString(),
-	); err != nil {
-		t.Fatalf("the restarted deployment refused the native deposit: %v", err)
+	node := solanaCompositionNode(t)
+	token := revisionPinToken()
+	var listed uuid.UUID
+	for _, process := range []string{"running", "restarted"} {
+		chain, err := provisionSolanaChain(t, db, node, map[string]string{"SOLANA_OUTBOUND_ENABLED": "true"})
+		if err != nil {
+			t.Fatalf("provision the %s Solana: %v", process, err)
+		}
+		store := storeFor(t, db, chain)
+		if listed == uuid.Nil {
+			listed = listWhileRunning(t, db, token)
+		}
+		if err := createListedPayout(store, listed, revisionPinPayee); err != nil {
+			t.Fatalf("the %s process refused a payout of the listed token: %v", process, err)
+		}
+		if err := createDepositWallet(store, token.networkID, "revision-pin-"+process); err != nil {
+			t.Fatalf("the %s process refused a deposit address: %v", process, err)
+		}
 	}
 }
 
@@ -266,12 +163,16 @@ func TestAnAdmissionDuringStartupLetsTheStartupFinish(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
+	token := revisionPinToken()
+	networkID := token.networkID
+	nodeURL := solanaCompositionNode(t)
 
 	// Admission needs a revision to supersede, so the race needs a deployment that already ran once.
-	provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
+	if _, err := provisionSolanaChain(t, db, nodeURL, nil); err != nil {
+		t.Fatalf("provision Solana once: %v", err)
+	}
 
-	target, err := url.Parse(xrplSweepTestNode(t))
+	target, err := url.Parse(nodeURL)
 	if err != nil {
 		t.Fatalf("parse the fake node URL: %v", err)
 	}
@@ -290,7 +191,13 @@ func TestAnAdmissionDuringStartupLetsTheStartupFinish(t *testing.T) {
 			once.Do(func() {
 				mutex.Lock()
 				defer mutex.Unlock()
-				admitted, admitErr = admitIssuedCurrencyErr(db, networkID, "USD")
+				// No testing.T here: this is an HTTP handler's goroutine.
+				admitted, admitErr = ops.AdmitAsset(context.Background(), db, ops.AdmitAssetRequest{
+					BlockchainID: networkID, Standard: token.standard, Contract: token.contract,
+					TokenProgram: token.tokenProgram, Decimals: token.decimals,
+					Describer: testutil.TokenContract{Decimals: token.decimals}, Coin: token.coin,
+					Operator: "revision-pin-test", Reason: "listed during a startup",
+				})
 			})
 		default:
 		}
@@ -298,23 +205,7 @@ func TestAnAdmissionDuringStartupLetsTheStartupFinish(t *testing.T) {
 	}))
 	t.Cleanup(racing.Close)
 
-	chain := &xrplChain{}
-	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
-			"XRPL_WALLET_MNEMONIC":  xrplSweepProvisionMnemonic,
-			"XRPL_NODE_URL":         racing.URL,
-			"XRPL_OUTBOUND_ENABLED": "true",
-		}),
-	}); err != nil {
-		t.Fatalf("process XRPL configuration: %v", err)
-	}
-	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
-		DB: db, Repos: repositories.NewRepositories(db),
-	})
-	if err != nil || !enabled {
-		t.Fatalf("initialize the XRPL chain: enabled=%v err=%v", enabled, err)
-	}
+	chain := loadSolanaChain(t, db, racing.URL, nil, config.ModeTestnet)
 	close(armed)
 
 	provisionErr := chain.Provision(context.Background())

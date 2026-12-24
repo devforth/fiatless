@@ -15,9 +15,9 @@ import (
 )
 
 // A family, namespace, protocol, chain-code or asset-standard literal, or a family's stream: what a rule for one family
-// is spelled with. Also two keys only one family writes: a UTXO decoder's spent-coin effect key and an XRPL issuer.
+// is spelled with. Also a key only one family writes: a UTXO decoder's spent-coin effect key.
 var familyLiteral = regexp.MustCompile("[\"'`]\\^?(?:eip155|bip122|evm|tron|bitcoin|solana|xrpl|ethereum|bsc)" +
-	"(?:_(?:erc20|trc10|trc20|spl|token_2022|issued))?[\"'`:-]|live:(?:evm|tron|bitcoin|solana|xrpl):|'in:'|'issuer'")
+	"(?:_(?:erc20|trc10|trc20|spl|token_2022|issued))?[\"'`:-]|live:(?:evm|tron|bitcoin|solana|xrpl):|'in:'")
 
 // A family's own package, file or SQL function: anything named after one family.
 var familyName = regexp.MustCompile(`^(?:evm|tron|bitcoin|solana|xrpl|ethereum)`)
@@ -34,7 +34,7 @@ var familyOwnedDirs = []string{
 // listed, and the lane report names it. A count that falls is lowered with it.
 var (
 	sharedGoFamilyLiterals = map[string]int{
-		"internal/assets/identity.go":                   9,
+		"internal/assets/identity.go":                   7,
 		"internal/builtins/chains.go":                   6,
 		"internal/chainhash/chainhash.go":               5,
 		"internal/confirmationworker/outbound_link.go":  1,
@@ -43,20 +43,20 @@ var (
 		"internal/depositrecon/recon.go":                3,
 		"internal/historybackfill/enrollment.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
-		"internal/models/chain_events.go":               6,
+		"internal/models/chain_events.go":               5,
 		"internal/ops/cli.go":                           3, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_payout.go":                   3,
 		"internal/ops/reanchor.go":                      1,
-		"internal/ops/recovery.go":                      7, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), the coin and issuer checks
+		"internal/ops/recovery.go":                      6, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), the coin check
 		"internal/ops/spent_payout.go":                  1,
 		"internal/outbound/claim.go":                    3,
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
-		"internal/sqlfrag/sqlfrag.go":                   2, // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
+		"internal/sqlfrag/sqlfrag.go":                   1,
 		"internal/sweeps/profile.go":                    8, // the sweep families by namespace: namespace and stream
 		"internal/treasurycustody/evaluate.go":          2,
-		"internal/treasurycustody/overview.go":          17, // treasuryPaysHold: Solana's treasury pays its sweeps' fees
+		"internal/treasurycustody/overview.go":          13, // treasuryPaysHold: Solana's treasury pays its sweeps' fees
 		"internal/treasurycustody/payable.go":           5,
 		"internal/treasuryreaders/record.go":            1,
 		"internal/withdrawaldestination/destination.go": 13,
@@ -97,8 +97,8 @@ var (
 		// EVM's bound-signer arm, and each family's name in the paired-transfer refusal
 		"validate_withdrawal_principal_posting(ledger_postings,text,uuid,numeric,uuid,boolean,text,text,text,text)": 7,
 		"validate_withdrawal_confirmation_ledger_link()":                                                            1,
-		"withdrawal_transfer_movement(uuid,uuid)":                                                                   5, // XRPL's tag arm, by name: xrpl_transfer_names_payout
-		"withdrawal_transfer_shortfall(uuid,uuid)":                                                                  5,
+		"withdrawal_transfer_movement(uuid,uuid)":                                                                   3, // XRPL's tag arm, by name: xrpl_transfer_names_payout
+		"withdrawal_transfer_shortfall(uuid,uuid)":                                                                  3,
 	}
 )
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
@@ -319,5 +321,105 @@ func enterXRPLNativeSweepPolicy(t *testing.T, db *gorm.DB, networkID uuid.UUID) 
 		 WHERE asset.blockchain_id = ? AND asset.standard = 'native'`,
 		networkID).Error; err != nil {
 		t.Fatalf("enter the XRPL native sweep policy: %v", err)
+	}
+}
+
+func TestXRPLAdvertisesExactlyTheComposedLanes(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	nodeURL := xrplSweepTestNode(t)
+
+	composed := provisionedXRPLChain(t, db, nodeURL, nil)
+	if composed.withdrawalWorker == nil || composed.sweepWorker == nil {
+		t.Fatal("XRPL_OUTBOUND_ENABLED=true composed no withdrawal or no sweep worker")
+	}
+	native := capabilityFor(t, composed, models.AssetStandardNative)
+	if !native.DepositEnabled || !native.WithdrawalEnabled || !native.SweepEnabled {
+		t.Fatalf("native capability = %#v, want deposit, withdrawal and sweep", native)
+	}
+	if keys := native.SweepAssetKeys(); !slices.Equal(keys, []string{"native"}) {
+		t.Fatalf("the sweep capability names %v, want XRP alone", keys)
+	}
+
+	depositOnly := provisionedXRPLChain(t, db, nodeURL, map[string]string{"XRPL_OUTBOUND_ENABLED": "false"})
+	if depositOnly.withdrawalWorker != nil {
+		t.Fatal("a deposit-only deployment composed a withdrawal worker")
+	}
+	if native := capabilityFor(t, depositOnly, models.AssetStandardNative); !native.DepositEnabled ||
+		native.WithdrawalEnabled {
+		t.Fatalf("deposit-only native capability = %#v, want deposit and no withdrawal", native)
+	}
+
+	bare := &xrplChain{cfg: xrplConfig{Mode: config.ModeTestnet}}
+	if capabilities := bare.PublicAssetCapabilities(); len(capabilities) != 0 {
+		t.Fatalf("an unprovisioned XRPL chain advertised %#v", capabilities)
+	}
+}
+
+// A person switched the native's default off on an earlier run: no restart turns it back on and nothing sweeps.
+func TestAComposedLaneWithNoPolicyYetStillStarts(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
+	provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
+	var native uuid.UUID
+	if err := db.Raw(`SELECT id FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'`, networkID).
+		Row().Scan(&native); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ops.RemoveSweepPolicy(context.Background(), db, ops.RemoveSweepPolicyRequest{
+		ChainAssetID: native, Operator: "operator:test", Reason: "stop sweeping XRP",
+	}); err != nil {
+		t.Fatalf("switch the native's default off: %v", err)
+	}
+	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
+	if chain.sweepWorker == nil {
+		t.Fatal("XRPL composed no lane, so this proves nothing")
+	}
+	var policies int64
+	if err := db.Raw(`SELECT count(*) FROM chain_sweep_policies WHERE blockchain_id = ? AND enabled`, networkID).
+		Scan(&policies).Error; err != nil || policies != 0 {
+		t.Fatalf("the lane turned on %d policies over a person's off (%v)", policies, err)
+	}
+
+	store, err := repositories.NewSQLExternalAPIStore(
+		db, []uuid.UUID{networkID}, nil, chain.PublicAssetCapabilities())
+	if err != nil {
+		t.Fatalf("the API store refused a lane with no sweep policy: %v", err)
+	}
+	listed, err := store.ListAssets(context.Background(), repositories.AssetListQuery{Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deposits := 0
+	for _, asset := range listed {
+		if asset.NetworkID != networkID {
+			continue
+		}
+		if asset.DepositEnabled {
+			deposits++
+		}
+		if asset.SweepEnabled {
+			t.Errorf("%s advertises a sweep no policy allows", asset.AssetKey)
+		}
+	}
+	if deposits == 0 {
+		t.Fatal("no XRPL asset takes deposits, so the store never applied the capability")
+	}
+
+	ran := 0
+	for _, task := range chain.Tasks() {
+		if !strings.Contains(task.Name, "-sweep-") {
+			continue
+		}
+		ran++
+		if err := task.Do(context.Background()); err != nil {
+			t.Errorf("%s failed with no policy: %v", task.Name, err)
+		}
+	}
+	if ran == 0 {
+		t.Fatal("the composed lane scheduled no sweep task")
 	}
 }

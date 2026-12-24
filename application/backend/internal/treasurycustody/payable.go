@@ -39,8 +39,6 @@ type PayableInputs struct {
 	Treasury, NativeTreasury *decimal.Decimal
 	// Held by payouts in flight and consolidation fees; the chain still shows that money.
 	Held, NativeHeld decimal.Decimal
-	// XRPL: an issuer's own currency is not limited by a line.
-	Unlimited bool
 	// Bitcoin: the treasury's selectable coins, in satoshis.
 	Coins []int64
 }
@@ -68,13 +66,10 @@ func Payable(in PayableInputs) decimal.Decimal {
 		if in.NativeLedger.LessThan(ledgerFee) || room.LessThan(atomic(in.Ceiling.TokenFee, in.NativeDecimals)) {
 			return decimal.Zero
 		}
-		bound = in.Ledger
-		if !in.Unlimited {
-			if in.Treasury == nil {
-				return decimal.Zero
-			}
-			bound = decimal.Min(bound, in.Treasury.Sub(in.Held))
+		if in.Treasury == nil {
+			return decimal.Zero
 		}
+		bound = decimal.Min(in.Ledger, in.Treasury.Sub(in.Held))
 	default:
 		return decimal.Zero
 	}

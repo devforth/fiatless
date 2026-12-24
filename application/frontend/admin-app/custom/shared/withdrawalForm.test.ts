@@ -89,7 +89,7 @@ test("a destination tag is an XRPL-only unsigned 32-bit integer; memo is never o
 test("a Solana token names the wallet owner; everything else is an address", () => {
   assert.equal(destinationTypeFor("solana_spl"), "wallet_owner");
   assert.equal(destinationTypeFor("solana_token_2022"), "wallet_owner");
-  for (const standard of ["native", "evm_erc20", "tron_trc20", "tron_trc10", "xrpl_issued", undefined]) {
+  for (const standard of ["native", "evm_erc20", "tron_trc20", "tron_trc10", undefined]) {
     assert.equal(destinationTypeFor(standard), "address", String(standard));
   }
 });
@@ -451,7 +451,7 @@ test("a balance the ledger holds back says which of the API's cases it is", () =
   assert.equal(notSpendableReason(unspendable("0.0005"), sol, []), "Below the 0.00089088 SOL the treasury must keep.");
   assert.equal(notSpendableReason(unspendable("10"), xrp, reserves), fenced, "exactly the reserve is not below it");
   assert.equal(
-    notSpendableReason(unspendable("5"), { ...xrp, standard: "xrpl_issued", symbol: "USD" }, reserves),
+    notSpendableReason(unspendable("5"), { ...sol, standard: "solana_spl", symbol: "USDC" }, reserves),
     fenced,
   );
   // An XRPL reserve never read, and one this console could not read.

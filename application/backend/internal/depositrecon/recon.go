@@ -42,7 +42,7 @@ type Asset struct {
 	Native bool
 	// Nil for an asset without a fixed scale.
 	Decimals *uint32
-	// contract_address, mint, or currency and issuer.
+	// contract_address or mint.
 	Identity map[string]string
 }
 

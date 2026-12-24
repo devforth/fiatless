@@ -19,7 +19,7 @@ restore of only some tables), and nothing repairs it by itself: until it is
 repaired, the payout gates and Home read the kept figure, not the history.
 
 Run the table's check (the account balances under
-[WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), item 12; the others under [A custody evaluation run cut by its
+[WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), item 11; the others under [A custody evaluation run cut by its
 deadline](lanes.md#a-custody-evaluation-run-cut-by-its-deadline)), save the rows it lists, report them, and rebuild the
 totals as each section says. The series reads 0 at the next pass after the
 repair.

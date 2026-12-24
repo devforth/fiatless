@@ -18,7 +18,7 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_movement(p_withdrawal_id u
                    AND event.finality IN ('confirmed', 'finalized')
                    AND (NOT payout.evm OR event.event_kind = CASE asset.standard WHEN 'native' THEN 'evm_native_transfer'
                                                                                 ELSE 'evm_erc20_transfer' END)
-                   AND (payout.issuer = withdrawal.destination_address OR EXISTS (
+                   AND EXISTS (
                         SELECT 1
                           FROM public.chain_effects AS credit
                          WHERE credit.event_id = event.id
@@ -30,8 +30,8 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_movement(p_withdrawal_id u
                                     ELSE credit.address = withdrawal.destination_address END
                            AND (payout.atomic IS NULL OR
                                 CASE WHEN credit.raw_amount ~ '^[1-9][0-9]*$' AND length(credit.raw_amount) <= 78
-                                     THEN credit.raw_amount::numeric END = payout.atomic)))
-                   AND (runtime.namespace = 'bip122' OR payout.issuer = payout.sender OR EXISTS (
+                                     THEN credit.raw_amount::numeric END = payout.atomic))
+                   AND (runtime.namespace = 'bip122' OR EXISTS (
                         SELECT 1
                           FROM public.chain_effects AS debit
                          WHERE debit.event_id = event.id
@@ -88,7 +88,6 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_movement(p_withdrawal_id u
         SELECT runtime.namespace IS NULL OR runtime.namespace = 'eip155' AS evm,
                -- A sweep's sender is its deposit address; everything else leaves the treasury.
                COALESCE(withdrawal.source_address, signer.main_address) AS sender,
-               CASE WHEN asset.standard = 'xrpl_issued' THEN asset.identity ->> 'issuer' END AS issuer,
                CASE WHEN asset.amount_model = 'atomic_integer'
                     THEN withdrawal.amount * power(10::numeric, asset.decimals) END AS atomic) AS payout
      WHERE withdrawal.id = p_withdrawal_id

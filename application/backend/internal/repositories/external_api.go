@@ -1268,7 +1268,7 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 // serve it, or a stop or the cycle's deadline cut its signing; the table withdrawal_refund_codes names each.
 var networkBackPressureCodes = []string{
 	"rpc_estimate_failed", "reference_block_unavailable", "blockhash_unavailable", "destination_token_account_unknown",
-	"trust_line_unavailable", outbound.CheckpointUnavailableCode, "send_outcome_unknown", "node_not_ready",
+	outbound.CheckpointUnavailableCode, "send_outcome_unknown", "node_not_ready",
 	"fee_below_node_floor", outbound.SigningInterruptedCode, "validated_ledger_unchanged", outbound.FeeAboveLimitCode,
 }
 
@@ -1951,21 +1951,6 @@ func validateAssetAmount(amount ledger.ExactAmount, model ledger.AmountModel, de
 		if atomic.Cmp(maxAtomic) > 0 {
 			return fmt.Errorf("%w: amount is %s atomic units, and one transfer carries at most %s", ErrExternalAPIInvalid,
 				atomic, maxAtomic)
-		}
-		return nil
-	case ledger.AmountModelXRPLDecimal:
-		coefficient := amount.Coefficient()
-		if coefficient.Sign() < 0 {
-			coefficient.Abs(coefficient)
-		}
-		digits := coefficient.String()
-		significant := strings.TrimRight(digits, "0")
-		if len(significant) == 0 || len(significant) > 16 {
-			return fmt.Errorf("%w: XRPL significant digits", ErrAmountPrecision)
-		}
-		adjustedExponent := int64(amount.Exponent()) + int64(len(digits)) - 1
-		if adjustedExponent < -81 || adjustedExponent > 95 {
-			return fmt.Errorf("%w: XRPL exponent", ErrAmountPrecision)
 		}
 		return nil
 	default:
