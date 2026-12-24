@@ -413,11 +413,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 // any flag after it would be dropped.
 func parseFlags(set *flag.FlagSet, args []string) error {
 	if err := set.Parse(args); err != nil {
-		// An old script's -chain is refused with its new name.
-		if err.Error() == "flag provided but not defined: -chain" && set.Lookup("network") != nil {
-			return fmt.Errorf("%s takes -network, the network's id, where it took -chain; nothing was changed",
-				set.Name())
-		}
 		return err
 	}
 	if set.NArg() > 0 {
