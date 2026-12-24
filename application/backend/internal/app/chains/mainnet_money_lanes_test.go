@@ -152,8 +152,7 @@ func requireMainnetMoneyLanes(
 
 	store := publicAPIStore(t, owner, []Chain{chain})
 	for _, networkID := range networks {
-		label := admissionChain{name: "mainnet-" + networkID.String()}
-		if err := admitWithdrawal(t, store, label, nativeAssetID(networkID), destination, "launch"); err != nil {
+		if err := admitWithdrawal(t, store, nativeAssetID(networkID), destination); err != nil {
 			t.Fatalf("mainnet refused a payout on %s: %v", networkID, err)
 		}
 	}

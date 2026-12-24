@@ -40,7 +40,6 @@ type docsFacts struct {
 	WebhookEndpointLimit    int    `json:"webhook_endpoint_limit"`
 	// What an endpoint may choose, in the catalog's order; the console's event picker reads it.
 	WebhookEventTypes     []string    `json:"webhook_event_types"`
-	IdempotencyTTLH       int         `json:"idempotency_ttl_h"`
 	WithdrawalTransitions [][2]string `json:"withdrawal_transitions"`
 	WithdrawalFinal       []string    `json:"withdrawal_final"`
 	// A queued payout's last_error while it waits, not fails: custom/shared/withdrawalState.ts WAITING says why for each.
@@ -87,7 +86,6 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 		WebhookHeaderKiB:        webhooks.MaxResponseHeaderBytes >> 10,
 		WebhookEndpointLimit:    limit,
 		WebhookEventTypes:       webhooks.EventTypes,
-		IdempotencyTTLH:         int(idempotencyTTL / time.Hour),
 		WithdrawalTransitions:   withdrawalTransitions,
 		WithdrawalFinal:         withdrawalFinal,
 		PayoutWaitingCodes:      waiting,

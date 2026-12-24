@@ -59,9 +59,8 @@ func TestTwoRacingWalletCreationsNeverShareAnIndex(t *testing.T) {
 	}
 	answers := make(chan answer, 2)
 	create := func(label string) {
-		response, err := store.CreateDepositWallet(context.Background(), admissionClaim(label),
-			repositories.CreateDepositWalletParams{NetworkID: chain.networkID, ExternalID: label,
-				RequestedBy: "race-test"})
+		response, err := store.CreateDepositWallet(context.Background(), repositories.CreateDepositWalletParams{
+			NetworkID: chain.networkID, ExternalID: label, RequestedBy: "race-test"})
 		answers <- answer{response, err}
 	}
 	go create("race-winner-" + uuid.NewString())

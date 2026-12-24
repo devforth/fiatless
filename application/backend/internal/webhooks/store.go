@@ -159,8 +159,6 @@ type Claim struct {
 	Payload       []byte
 	// A detection its payment's confirmation or revert came after, ended by the claim: never sent.
 	Superseded bool
-	// An outcome whose payment's older detection another replica is sending to this endpoint: it waits for that.
-	Held bool
 }
 
 // At-least-once delivery prefers a duplicate to a loss. A lease that expired on the last attempt dead-letters, where
@@ -293,44 +291,16 @@ func (s *Store) ClaimDue(
 		       taken.attempt_count, taken.max_attempts,
 		       event.id AS event_id, event.event_type, event.aggregate_type,
 		       event.aggregate_id, event.occurred_at,
-		       CASE WHEN NOT taken.superseded THEN event.payload::text END AS payload, taken.superseded,
-		       NOT taken.superseded AND event.event_type IN ('transaction.confirmed', 'transaction.reverted')
-		           AND EXISTS (`+detectionInFlight+`) AS held
+		       CASE WHEN NOT taken.superseded THEN event.payload::text END AS payload, taken.superseded
 		  FROM taken
 		  JOIN webhook_endpoints AS endpoint
 		    ON endpoint.id = taken.webhook_endpoint_id
 		  JOIN outbox_events AS event
 		    ON event.id = taken.outbox_event_id
-	`, endpointID, DetectedEvent, leaseDuration.Microseconds(), DetectedEvent).Scan(&claims).Error; err != nil {
+	`, endpointID, DetectedEvent, leaseDuration.Microseconds()).Scan(&claims).Error; err != nil {
 		return nil, fmt.Errorf("claim due webhook deliveries: %w", err)
 	}
 	return claims, nil
-}
-
-// The payment's detection older than the outcome, being sent to the endpoint; event names the outcome and
-// taken.webhook_endpoint_id its endpoint. A later generation's detection holds no earlier outcome. A claim's own
-// statement sees the rows it claims as they were, pending.
-const detectionInFlight = `
-	SELECT 1 FROM outbox_events AS detection
-	  JOIN webhook_deliveries AS flight ON flight.outbox_event_id = detection.id
-	 WHERE detection.aggregate_type = event.aggregate_type AND detection.aggregate_id = event.aggregate_id
-	   AND detection.event_type = ? AND detection.occurred_at < event.occurred_at
-	   AND flight.webhook_endpoint_id = taken.webhook_endpoint_id AND flight.status = 'delivering'`
-
-// Whether the claimed outcome's payment still has an older detection in flight to the same endpoint.
-func (s *Store) DetectionInFlight(ctx context.Context, claim Claim) (bool, error) {
-	if s == nil || s.db == nil || ctx == nil {
-		return false, ErrInvalidDelivery
-	}
-	var flying bool
-	if err := s.db.WithContext(ctx).Raw(`
-		SELECT EXISTS (`+detectionInFlight+`)
-		  FROM outbox_events AS event, (SELECT ?::uuid AS webhook_endpoint_id) AS taken
-		 WHERE event.id = ?
-	`, DetectedEvent, claim.EndpointID, claim.EventID).Scan(&flying).Error; err != nil {
-		return false, fmt.Errorf("look for the payment's detection in flight: %w", err)
-	}
-	return flying, nil
 }
 
 func (s *Store) MarkDelivered(

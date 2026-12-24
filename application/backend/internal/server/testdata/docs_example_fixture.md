@@ -63,7 +63,6 @@ curl -sS "$FIATLESS_URL/api/v1/assets?network=$NETWORK_ID" \
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/wallets" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
-  -H "Idempotency-Key: signup-8842" \
   --json @- <<JSON
 {"network": "$NETWORK_ID",
  "external_id": "8842"}
@@ -131,7 +130,6 @@ curl -sS "$FIATLESS_URL/api/v1/balances?network=$NETWORK_ID" \
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/payouts" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
-  -H "Idempotency-Key: payout-5521" \
   --json @- <<JSON
 {"asset": "$ASSET_ID",
  "amount": "0.1",

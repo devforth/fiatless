@@ -37,7 +37,6 @@ func TestABodyWithACaseVariantOrRepeatedMemberIsRefused(t *testing.T) {
 	post := func(handler apiHandler, path, body string) *httptest.ResponseRecorder {
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Idempotency-Key", "f10-"+uuid.NewString())
 		return execute(t, handler, withPublicAPIPrincipal(t, request))
 	}
 	for _, body := range []string{

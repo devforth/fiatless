@@ -324,7 +324,7 @@ type listingReply struct {
 	text string
 }
 
-func (api listingAPI) call(method, path, key string, body any) listingReply {
+func (api listingAPI) call(method, path string, body any) listingReply {
 	api.t.Helper()
 	var payload []byte
 	if body != nil {
@@ -335,9 +335,6 @@ func (api listingAPI) call(method, path, key string, body any) listingReply {
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
-	if key != "" {
-		request.Header.Set("Idempotency-Key", key)
-	}
 	response := httptest.NewRecorder()
 	api.router.ServeHTTP(response, request)
 	reply := listingReply{code: response.Code, text: response.Body.String()}
@@ -346,21 +343,21 @@ func (api listingAPI) call(method, path, key string, body any) listingReply {
 }
 
 func (api listingAPI) payout(key string, asset uuid.UUID, amount string) listingReply {
-	return api.call(http.MethodPost, "/api/v1/payouts", key, map[string]any{
+	return api.call(http.MethodPost, "/api/v1/payouts", map[string]any{
 		"asset": asset, "amount": amount, "external_id": key,
 		"destination": map[string]any{"address": listingDestination},
 	})
 }
 
 func (api listingAPI) wallet(key string, network uuid.UUID) listingReply {
-	return api.call(http.MethodPost, "/api/v1/wallets", key, map[string]any{
+	return api.call(http.MethodPost, "/api/v1/wallets", map[string]any{
 		"network": network, "external_id": key,
 	})
 }
 
 func (api listingAPI) withdrawable(network uuid.UUID) map[string]bool {
 	api.t.Helper()
-	reply := api.call(http.MethodGet, "/api/v1/assets?network="+network.String(), "", nil)
+	reply := api.call(http.MethodGet, "/api/v1/assets?network="+network.String(), nil)
 	if reply.code != http.StatusOK {
 		api.t.Fatalf("GET /api/v1/assets = %d %s", reply.code, reply.text)
 	}
@@ -535,7 +532,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	tick("adopts the listing")
 
 	// WithdrawalsNotLeavingTheQueue reads this series: the payouts are owed work it watches.
-	scrape := api.call(http.MethodGet, "/api/v1/admin/metrics", "", nil)
+	scrape := api.call(http.MethodGet, "/api/v1/admin/metrics", nil)
 	for _, series := range []string{`fiatless_withdrawals{kind="payout",status="queued"} 3`} {
 		if scrape.code != http.StatusOK || !strings.Contains(scrape.text, series) {
 			t.Fatalf("the metrics scrape (%d) lacks %s:\n%s", scrape.code, series, scrape.text)
@@ -582,7 +579,7 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	}
 	credited("the USDC deposit to the new wallet", usdcWallet, usdc, "10")
 	credited("the BNB deposit", bnbWallet, native, "5")
-	listed := api.call(http.MethodGet, "/api/v1/transactions?wallet_id="+usdcWallet.String(), "", nil)
+	listed := api.call(http.MethodGet, "/api/v1/transactions?wallet_id="+usdcWallet.String(), nil)
 	if data, _ := listed.body["data"].([]any); listed.code != http.StatusOK || len(data) != 1 ||
 		data[0].(map[string]any)["status"] != "confirmed" {
 		t.Fatalf("GET /api/v1/transactions for the USDC wallet = %d %s, want one confirmed deposit",

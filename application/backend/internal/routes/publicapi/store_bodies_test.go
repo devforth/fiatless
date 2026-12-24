@@ -69,10 +69,9 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	}
 	handler := newTestHandler(store)
 
-	create := func(operationID string, call apiHandler, path, key, body string, want int) map[string]any {
+	create := func(operationID string, call apiHandler, path, body string, want int) map[string]any {
 		t.Helper()
-		request := jsonRequest(http.MethodPost, path, body, true)
-		request.Header.Set("Idempotency-Key", key)
+		request := jsonRequest(http.MethodPost, path, body)
 		response := execute(t, call, withPublicAPIPrincipal(t, request))
 		if response.Code != want {
 			t.Fatalf("%s: status=%d body=%s, want %d", operationID, response.Code, response.Body.String(), want)
@@ -80,7 +79,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		assertMatchesSpec(t, operationID, response.Code, response.Body.Bytes())
 		return decodeJSONDocument(t, response)
 	}
-	wallet := create("createWallet", handler.CreateWallet, "/api/v1/wallets", "signup-8842",
+	wallet := create("createWallet", handler.CreateWallet, "/api/v1/wallets",
 		fmt.Sprintf(`{"network":%q,"external_id":"8842"}`, network), http.StatusCreated)
 	walletID := uuid.MustParse(wallet["id"].(string))
 	shown := execute(t, handler.GetWallet, withPublicAPIPrincipal(t,
@@ -89,7 +88,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	if got := decodeJSONDocument(t, shown); fmt.Sprint(got) != fmt.Sprint(wallet) {
 		t.Fatalf("getWallet answers %v, createWallet answered %v: a replay and a read must agree", got, wallet)
 	}
-	payout := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8842",
+	payout := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts",
 		fmt.Sprintf(`{"asset":%q,"amount":"0.1","destination":{"address":%q},"fee_policy":"normal",`+
 			`"external_id":"payout-8842"}`,
 			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
@@ -98,7 +97,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	}
 	payoutID := uuid.MustParse(payout["id"].(string))
 	// The default fee_policy is the one hashed: a retry under the same key that leaves it out replays, never a 409.
-	if again := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8842",
+	if again := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts",
 		fmt.Sprintf(`{"network":"bitcoin","asset":"btc","amount":"0.100","destination":{"address":%q},`+
 			`"external_id":"payout-8842"}`, testBitcoinSignetP2WPKH), http.StatusAccepted); again["id"] != payout["id"] {
 		t.Fatalf("a retry without the default fee_policy answered %v, want the first payout %v", again["id"], payout["id"])
@@ -159,7 +158,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 			main_address, main_derivation_path, activated_at, created_by, change_reason
 		) VALUES (?, 'local', 'bip86', 1, 'tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7',
 		          'm/86h/1h/0h/0/0', now(), 'test', 'fixture')`, network)
-	other := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts", "payout-8843",
+	other := create("createPayout", handler.CreateWithdrawal, "/api/v1/payouts",
 		fmt.Sprintf(`{"asset":%q,"amount":"0.2","destination":{"address":%q},"fee_policy":"normal",`+
 			`"external_id":"payout-8843"}`,
 			assetID, testBitcoinSignetP2WPKH), http.StatusAccepted)
@@ -178,7 +177,7 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	}
 	// A repeat by its external_id, with no key, answers with the payout as it is now: signing, not queued.
 	repeat := jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"network":"bitcoin","asset":"btc",`+
-		`"amount":"0.2","destination":{"address":%q},"external_id":"payout-8843"}`, testBitcoinSignetP2WPKH), false)
+		`"amount":"0.2","destination":{"address":%q},"external_id":"payout-8843"}`, testBitcoinSignetP2WPKH))
 	repeated := execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, repeat))
 	assertMatchesSpec(t, "createPayout", repeated.Code, repeated.Body.Bytes())
 	if now := decodeJSONDocument(t, repeated); repeated.Code != http.StatusAccepted || now["id"] != other["id"] ||

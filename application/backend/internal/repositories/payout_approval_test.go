@@ -94,12 +94,11 @@ type approvalOutcome struct {
 
 func (f approvalFixture) pay(t *testing.T, amount, destination string) approvalOutcome {
 	t.Helper()
-	stored, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("approval-"+uuid.NewString()),
-		repositories.CreateWithdrawalParams{
-			ExternalID: testutil.NewExternalID(), AssetID: f.asset,
-			Amount: testutil.MustParseExactAmount(amount), DestinationAddress: destination,
-			FeePolicy: "normal", RequestedBy: "approval-test",
-		})
+	stored, err := f.store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+		ExternalID: testutil.NewExternalID(), AssetID: f.asset,
+		Amount: testutil.MustParseExactAmount(amount), DestinationAddress: destination,
+		FeePolicy: "normal", RequestedBy: "approval-test",
+	})
 	if err != nil {
 		t.Fatalf("create a payout of %s: %v", amount, err)
 	}
@@ -506,12 +505,11 @@ func TestFiveConcurrentPayoutsPassTheHourlyLimitOneAtATime(t *testing.T) {
 		wg.Add(1)
 		go func(destination string) {
 			defer wg.Done()
-			_, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("race-"+uuid.NewString()),
-				repositories.CreateWithdrawalParams{
-					ExternalID: testutil.NewExternalID(), AssetID: f.asset,
-					Amount: testutil.MustParseExactAmount("4000"), DestinationAddress: destination,
-					FeePolicy: "normal", RequestedBy: "approval-race",
-				})
+			_, err := f.store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+				ExternalID: testutil.NewExternalID(), AssetID: f.asset,
+				Amount: testutil.MustParseExactAmount("4000"), DestinationAddress: destination,
+				FeePolicy: "normal", RequestedBy: "approval-race",
+			})
 			errs <- err
 		}(destination)
 	}
@@ -564,12 +562,11 @@ func TestACreateUnderAutoWaitsForAnUncommittedPayout(t *testing.T) {
 	}
 	done := make(chan created, 1)
 	go func() {
-		stored, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("behind-"+uuid.NewString()),
-			repositories.CreateWithdrawalParams{
-				ExternalID: testutil.NewExternalID(), AssetID: f.asset,
-				Amount: testutil.MustParseExactAmount("4000"), DestinationAddress: approvalDestination,
-				FeePolicy: "normal", RequestedBy: "approval-test",
-			})
+		stored, err := f.store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+			ExternalID: testutil.NewExternalID(), AssetID: f.asset,
+			Amount: testutil.MustParseExactAmount("4000"), DestinationAddress: approvalDestination,
+			FeePolicy: "normal", RequestedBy: "approval-test",
+		})
 		done <- created{stored.ResourceID, err}
 	}()
 	waitForAdvisoryWaiters(t, f.DB, 1)
@@ -883,11 +880,10 @@ func TestASettingsChangeWaitsForACreateThatReadThem(t *testing.T) {
 	}
 	created := make(chan error, 1)
 	go func() {
-		_, err := f.store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("read-"+uuid.NewString()),
-			repositories.CreateWithdrawalParams{
-				ExternalID: testutil.NewExternalID(), AssetID: f.asset, Amount: testutil.MustParseExactAmount("1"),
-				DestinationAddress: approvalDestination, FeePolicy: "normal", RequestedBy: "approval-reader",
-			})
+		_, err := f.store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+			ExternalID: testutil.NewExternalID(), AssetID: f.asset, Amount: testutil.MustParseExactAmount("1"),
+			DestinationAddress: approvalDestination, FeePolicy: "normal", RequestedBy: "approval-reader",
+		})
 		created <- err
 	}()
 	waitForAdvisoryWaiters(t, f.DB, 1)

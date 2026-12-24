@@ -224,13 +224,15 @@ test("evidence is written before the backend is called and carries every field",
   assert.equal(row.target_id, SUBMISSION_ID);
   assert.equal(row.actor_id, "ops@example.com");
   assert.deepEqual(row.after_state, {
-    idempotency_key: SUBMISSION_ID,
+    external_id: `console:${SUBMISSION_ID}`,
     asset_id: ASSET_ID,
     amount: "125.500000",
     destination: { address: ADDRESS, tag: null },
     fee_policy: "normal",
     reason: "payout batch 7",
   });
+  const sent = c.requests[0].body as { external_id: string };
+  assert.equal((row.after_state as { external_id: string }).external_id, sent.external_id);
 });
 
 test("when the evidence cannot be written, the backend is never called", async () => {
@@ -241,7 +243,7 @@ test("when the evidence cannot be written, the backend is never called", async (
   assert.deepEqual(c.order, ["audit"]);
 });
 
-test("the backend receives exactly the contract's request, with the key in the header", async () => {
+test("the backend receives exactly the contract's request", async () => {
   const c = consoleWith();
   await post(c, submission());
   assert.equal(c.requests.length, 1);
@@ -251,7 +253,6 @@ test("the backend receives exactly the contract's request, with the key in the h
   assert.deepEqual(request.headers, {
     Authorization: "Bearer console-service-key",
     "Content-Type": "application/json",
-    "Idempotency-Key": SUBMISSION_ID,
   });
   // The amount stays the operator's string, the console's own fields stay behind, and an absent tag is omitted, not null.
   assert.deepEqual(request.body, {
@@ -273,23 +274,24 @@ test("the backend receives exactly the contract's request, with the key in the h
   });
 });
 
-test("a retry of the same submission carries the same key; a new submission a new one; none is minted here", async () => {
+test("a retry of the same submission carries the same external_id; a new submission a new one; none is minted here", async () => {
   const c = consoleWith();
   await post(c, submission());
   // The double-click, or the retry after a lost response.
   await post(c, submission());
   assert.equal(c.requests.length, 2);
-  assert.equal(c.requests[0].headers["Idempotency-Key"], SUBMISSION_ID);
-  assert.equal(c.requests[1].headers["Idempotency-Key"], SUBMISSION_ID);
+  const externalId = `console:${SUBMISSION_ID}`;
+  const externalIds = () => c.requests.map((request) => (request.body as { external_id: string }).external_id);
+  assert.deepEqual(externalIds(), [externalId, externalId]);
   assert.deepEqual(c.requests[0].body, c.requests[1].body);
   assert.deepEqual(
-    c.rows.map((row) => (row.after_state as { idempotency_key: string }).idempotency_key),
-    [SUBMISSION_ID, SUBMISSION_ID],
+    c.rows.map((row) => (row.after_state as { external_id: string }).external_id),
+    [externalId, externalId],
   );
 
   const other = "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
   await post(c, { ...submission(), submission_id: other });
-  assert.equal(c.requests[2].headers["Idempotency-Key"], other);
+  assert.equal(externalIds()[2], `console:${other}`);
 
   for (const missing of [undefined, "", "not-a-uuid", 42]) {
     const outcome = await post(c, { ...submission(), submission_id: missing });
@@ -461,7 +463,7 @@ test("an extra header cannot replace the service credential or the content type"
     await proxyToFiatless({ body: {} }, res as never, "/api/v1/payouts", "POST", {
       Authorization: "Bearer stolen",
       "Content-Type": "text/plain",
-      "Idempotency-Key": SUBMISSION_ID,
+      "X-Extra": "kept",
     });
   } finally {
     globalThis.fetch = realFetch;
@@ -470,7 +472,7 @@ test("an extra header cannot replace the service credential or the content type"
   assert.deepEqual(c.requests[0].headers, {
     Authorization: "Bearer console-service-key",
     "Content-Type": "application/json",
-    "Idempotency-Key": SUBMISSION_ID,
+    "X-Extra": "kept",
   });
 });
 

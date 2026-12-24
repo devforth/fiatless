@@ -71,7 +71,7 @@ func TestTheConsoleDoorsAnswerOverHTTP(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	handler := NewConsoleDoorsHandler(db)
 	call := func(door apiHandler, method, path, body string) *httptest.ResponseRecorder {
-		request := jsonRequest(method, path, body, false)
+		request := jsonRequest(method, path, body)
 		request.SetPathValue("network_id", uuid.NewString())
 		return execute(t, door, withPublicAPIPrincipal(t, request))
 	}

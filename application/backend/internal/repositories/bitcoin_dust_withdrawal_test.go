@@ -10,8 +10,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-
-	"github.com/google/uuid"
 )
 
 // No node relays an output below its script's dust limit, so such a payout is refused before anything is stored.
@@ -21,13 +19,12 @@ func TestABitcoinPayoutBelowItsDestinationsDustLimitIsRefusedAtCreation(t *testi
 	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	create := func(destination string, sats int) error {
-		_, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("dust-"+uuid.NewString()),
-			repositories.CreateWithdrawalParams{
-				ExternalID: testutil.NewExternalID(),
-				AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount(fmt.Sprintf("0.%08d", sats)),
-				DestinationAddress: destination,
-				FeePolicy:          "normal", RequestedBy: "bootstrap-key",
-			})
+		_, err := store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+			ExternalID: testutil.NewExternalID(),
+			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount(fmt.Sprintf("0.%08d", sats)),
+			DestinationAddress: destination,
+			FeePolicy:          "normal", RequestedBy: "bootstrap-key",
+		})
 		return err
 	}
 	accepted := 0

@@ -542,7 +542,7 @@ function chooseFee(policy: string) {
 }
 
 // The submission is frozen at review: Send and Retry post this one body under its one id. Back drops it, since a
-// changed body under the old key is a 409.
+// changed body under the old id is a 409.
 const submission = ref<WithdrawalSubmission | null>(null);
 const own = ref<OwnAddress | null>(null);
 const sending = ref(false);

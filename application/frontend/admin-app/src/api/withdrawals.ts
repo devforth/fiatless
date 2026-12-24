@@ -31,7 +31,7 @@ import { sessionCan } from "../permissions.js";
 import { readShortfalls } from "./overview.js";
 import { reasonOf } from "../logSafe.js";
 
-// The withdrawal has no id yet: the submission id (the Idempotency-Key) joins this row to it via idempotency_keys.
+// The withdrawal has no id yet: external_id joins this row to it.
 export function withdrawalAudit(adminUser: IAdminUserExpressRequest["adminUser"], submission: WithdrawalSubmission) {
   return {
     adminUser: adminUser as never,
@@ -39,7 +39,7 @@ export function withdrawalAudit(adminUser: IAdminUserExpressRequest["adminUser"]
     targetType: "withdrawal",
     targetId: submission.submission_id,
     after: {
-      idempotency_key: submission.submission_id,
+      external_id: `console:${submission.submission_id}`,
       asset_id: submission.asset_id,
       amount: submission.amount,
       destination: { ...submission.destination },
@@ -233,8 +233,8 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
     },
   });
 
-  // The Idempotency-Key is minted once per submission in the dialog, so a retry reuses it; minting here would queue duplicates.
-  // So this route refuses a missing key instead of minting one, audits it first, and is the only caller of createPayout.
+  // The submission id is minted once in the dialog, so a retry sends the same external_id; minting here would pay twice.
+  // So this route refuses a missing id instead of minting one, audits it first, and is the only caller of createPayout.
   route(app, admin, {
     method: "post",
     path: "/withdrawals",

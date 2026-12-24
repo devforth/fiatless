@@ -82,7 +82,7 @@ export function validateTag(raw: unknown): Validation<number | null> {
 }
 
 export interface WithdrawalSubmission {
-  /** Minted once per submission; becomes the backend's Idempotency-Key. */
+  /** Minted once per submission; a Retry sends it again, so the payout's external_id stays the same. */
   submission_id: string;
   asset_id: string;
   amount: string;

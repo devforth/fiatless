@@ -35,9 +35,6 @@ const (
 
 	// Statements the lane runs at once whatever the endpoint count: the pool is the whole api's.
 	databaseConcurrency = 4
-
-	// How often an outcome looks again for its payment's detection in flight.
-	detectionPoll = 100 * time.Millisecond
 )
 
 // A run fans out and then claims for at most these, so a backlog drains in runs that come round again.
@@ -183,9 +180,6 @@ func (w *Worker) send(ctx context.Context, claim Claim) func() error {
 	if claim.Superseded {
 		return func() error { return nil }
 	}
-	if claim.Held {
-		w.awaitDetection(ctx, claim)
-	}
 	body, err := EnvelopeBody(claim)
 	if err != nil {
 		return func() error { return w.store.MarkAttemptFailed(ctx, claim, 0, "envelope_encode_failed") }
@@ -211,26 +205,6 @@ func (w *Worker) send(ctx context.Context, claim Claim) func() error {
 		return func() error { return w.store.MarkPermanentlyFailed(ctx, claim, statusCode, "endpoint_gone") }
 	default:
 		return func() error { return w.store.MarkAttemptFailed(ctx, claim, statusCode, "endpoint_rejected") }
-	}
-}
-
-// Until the payment's older detection another replica sends this endpoint is answered, for at most one request's
-// timeout: a replica that stopped mid-send leaves its claim until the lease runs out. The wait and the send fit in the
-// lease.
-func (w *Worker) awaitDetection(ctx context.Context, claim Claim) {
-	for deadline := time.Now().Add(min(w.timeout, w.lease-w.timeout)); time.Now().Before(deadline); {
-		var flying bool
-		if err := w.inTurn(ctx, func() (err error) {
-			flying, err = w.store.DetectionInFlight(ctx, claim)
-			return err
-		}); err != nil || !flying {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(detectionPoll):
-		}
 	}
 }
 

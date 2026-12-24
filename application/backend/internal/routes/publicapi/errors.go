@@ -21,8 +21,6 @@ const (
 	errorCodeUnsupportedMediaType   errorCode = "unsupported_media_type"
 	errorCodeNotFound               errorCode = "resource_not_found"
 	errorCodeConflict               errorCode = "resource_conflict"
-	errorCodeIdempotencyRequired    errorCode = "idempotency_key_required"
-	errorCodeIdempotencyConflict    errorCode = "idempotency_key_conflict"
 	errorCodeAssetUnavailable       errorCode = "asset_unavailable"
 	errorCodeInvalidAmountPrecision errorCode = "invalid_amount_precision"
 	errorCodeAmountBelowDustLimit   errorCode = "amount_below_dust_limit"
@@ -118,8 +116,6 @@ func mapStoreError(err error) *codedError {
 	switch {
 	case errors.Is(err, repositories.ErrExternalAPINotFound):
 		return apiError(http.StatusNotFound, errorCodeNotFound, "resource not found", err)
-	case errors.Is(err, repositories.ErrIdempotencyConflict):
-		return apiError(http.StatusConflict, errorCodeIdempotencyConflict, "idempotency key was already used for a different request", err)
 	case errors.Is(err, repositories.ErrWithdrawalExternalIDConflict):
 		return apiError(http.StatusConflict, errorCodeConflict,
 			"external_id was already used for a payout with another asset, amount, destination or fee_policy", err)

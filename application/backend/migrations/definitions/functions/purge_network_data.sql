@@ -2,8 +2,7 @@
 --   unfinished and no other network's row refers to them, and retires its payout references.
 -- Mechanism: table lock: share row exclusive on every table it deletes from, so no writer adds a row meanwhile; the
 --   triggers it must pass are switched off and on again inside the transaction.
--- Without it: a start-over could leave half a network behind, or let a replay reuse an address or a payout
---   reference.
+-- Without it: a start-over could leave half a network behind, or let a retry reuse a payout reference.
 CREATE OR REPLACE FUNCTION public.purge_network_data(target_network uuid, forget_custody boolean) RETURNS jsonb
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
@@ -34,10 +33,6 @@ BEGIN
     INSERT INTO public.retired_payout_references (external_id, blockchain_id, withdrawal_id)
     SELECT payout.external_id, payout.blockchain_id, payout.id FROM public.withdrawals AS payout
      WHERE payout.blockchain_id = target_network AND payout.external_id IS NOT NULL;
-    -- A replay must not hand out an address or a payout that is gone.
-    DELETE FROM public.idempotency_keys AS key
-     WHERE key.resource_id IN (SELECT id FROM public.deposit_wallets WHERE blockchain_id = target_network)
-        OR key.resource_id IN (SELECT id FROM public.withdrawals WHERE blockchain_id = target_network);
     FOR entry IN
         SELECT c.relname, t.tgname
           FROM pg_trigger AS t
@@ -95,7 +90,7 @@ COMMENT ON FUNCTION public.purge_network_data(target_network uuid, forget_custod
     ' unfinished and no other network''s row refers to them, and retires its payout references. Mechanism: table '
     'lock: share row exclusive on every table it deletes from, so no writer adds a row meanwhile; the triggers it '
     'must pass are switched off and on again inside the transaction. Without it: a start-over could leave half a '
-    'network behind, or let a replay reuse an address or a payout reference.';
+    'network behind, or let a retry reuse a payout reference.';
 
 REVOKE ALL ON FUNCTION public.purge_network_data(target_network uuid, forget_custody boolean) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.purge_network_data(target_network uuid, forget_custody boolean) TO fiatless_runtime;

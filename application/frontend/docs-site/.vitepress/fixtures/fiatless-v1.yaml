@@ -42,7 +42,6 @@ paths:
       x-required-scopes: [wallets:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -129,12 +128,6 @@ components:
       in: query
       required: false
       description: The previous page's `page.next_cursor`.
-      schema: { type: string }
-    IdempotencyKey:
-      name: Idempotency-Key
-      in: header
-      required: true
-      description: Unique per POST.
       schema: { type: string }
     ResourceID:
       name: id

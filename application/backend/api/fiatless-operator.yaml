@@ -2799,9 +2799,7 @@ components:
       description: |
         A malformed value or query string, an unknown field or query
         parameter, a body member sent twice or matching a field only in
-        another case, a bad cursor, or an `Idempotency-Key` header sent
-        empty or twice. The codes are `invalid_request` and
-        `idempotency_key_required`.
+        another case, or a bad cursor. The code is `invalid_request`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -3103,8 +3101,6 @@ components:
         - unsupported_media_type
         - resource_not_found
         - resource_conflict
-        - idempotency_key_required
-        - idempotency_key_conflict
         - asset_unavailable
         - invalid_amount_precision
         - amount_below_dust_limit
@@ -3122,8 +3118,6 @@ components:
         unsupported_media_type: The body was not sent as JSON; send it with `Content-Type` set to `application/json`.
         resource_not_found: Nothing has this id; check it.
         resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`, or a payout `external_id` used with another body.
-        idempotency_key_required: The `Idempotency-Key` header is empty or sent twice; send one value, or leave it out.
-        idempotency_key_conflict: The key was used with another body of this call; use a new key.
         asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
         invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
         amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2WSH or P2TR.

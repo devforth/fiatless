@@ -354,9 +354,9 @@ func TestANetworkAddedByItsSettingsReceivesThenSweepsAndPays(t *testing.T) {
 		return chain
 	}
 	const outside = "0x742d35Cc6634C0532925a3b844Bc454e4438f44e"
-	payout := func(state string) error {
+	payout := func() error {
 		t.Helper()
-		return admitWithdrawal(t, a.store, admissionChain{name: "evm-added"}, nativeAssetID(network), outside, state)
+		return admitWithdrawal(t, a.store, nativeAssetID(network), outside)
 	}
 
 	chain := start()
@@ -375,7 +375,7 @@ func TestANetworkAddedByItsSettingsReceivesThenSweepsAndPays(t *testing.T) {
 		"policy: it pays and sweeps nothing until its fee limits are set on its network page and the api restarts") {
 		t.Fatalf("the network that only receives says %q, want the fee limits it needs", skipped)
 	}
-	if err := payout("unpriced"); !errors.Is(err, repositories.ErrWithdrawalsOff) {
+	if err := payout(); !errors.Is(err, repositories.ErrWithdrawalsOff) {
 		t.Fatalf("a payout with no fee limits = %v, want payouts off", err)
 	}
 
@@ -385,7 +385,7 @@ func TestANetworkAddedByItsSettingsReceivesThenSweepsAndPays(t *testing.T) {
 	enterEVMNativeSweepPolicy(t, owner, network)
 	start()
 	a.until(t, "sweep:confirmed")
-	if err := payout("priced"); err != nil {
+	if err := payout(); err != nil {
 		t.Fatalf("a payout with the fee limits set: %v", err)
 	}
 	a.until(t, "sweep:confirmed", "payout:confirmed")

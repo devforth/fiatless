@@ -1,7 +1,6 @@
 package schemarules
 
 import (
-	"bytes"
 	"strings"
 	"testing"
 	"time"
@@ -13,65 +12,6 @@ import (
 	"gorm.io/datatypes"
 	"gorm.io/gorm/clause"
 )
-
-func TestIdempotencyClaimConstraints(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	now := time.Now().UTC()
-	claim := models.IdempotencyKey{
-		ID:  uuid.New(),
-		Key: "wallet-create-42", Operation: "POST /api/v1/wallets",
-		RequestHash: bytes.Repeat([]byte{0x12}, 32), ExpiresAt: now.Add(24 * time.Hour),
-	}
-	if err := db.Omit(clause.Associations).Create(&claim).Error; err != nil {
-		t.Fatalf("create idempotency claim: %v", err)
-	}
-
-	duplicate := claim
-	duplicate.ID = uuid.New()
-	duplicate.RequestHash = bytes.Repeat([]byte{0x13}, 32)
-	duplicate.CreatedAt = time.Time{}
-	if err := db.Omit(clause.Associations).Create(&duplicate).Error; err == nil ||
-		!strings.Contains(err.Error(), "uq_idempotency_keys_key") {
-		t.Fatalf("duplicate idempotency key error = %v, want uq_idempotency_keys_key", err)
-	}
-	// Another call's key of the same text is another key.
-	otherCall := duplicate
-	otherCall.ID = uuid.New()
-	otherCall.Operation = "POST /api/v1/withdrawals"
-	if err := db.Omit(clause.Associations).Create(&otherCall).Error; err != nil {
-		t.Fatalf("the same key text for another call was refused: %v", err)
-	}
-
-	// A response is whole and a success, or there is none: a status without its body, or an error status, is refused.
-	for name, partial := range map[string]models.IdempotencyKey{
-		"a status without a body": {ResponseStatus: new(202), ResponseHeaders: datatypes.JSON([]byte(`{}`))},
-		"an error status": {ResponseStatus: new(500), ResponseHeaders: datatypes.JSON([]byte(`{}`)),
-			ResponseBody: datatypes.JSON([]byte(`{"error":"unexpected"}`))},
-	} {
-		partial.ID, partial.Key, partial.Operation = uuid.New(), "partial-response", "POST /api/v1/wallets"
-		partial.RequestHash, partial.ExpiresAt = bytes.Repeat([]byte{0x14}, 32), now.Add(time.Hour)
-		if err := db.Omit(clause.Associations).Create(&partial).Error; err == nil ||
-			!strings.Contains(err.Error(), "ck_idempotency_keys_state") {
-			t.Fatalf("a claim with %s = %v, want ck_idempotency_keys_state", name, err)
-		}
-	}
-
-	resourceID := uuid.New()
-	if err := db.Model(&models.IdempotencyKey{}).Where("id = ?", claim.ID).Updates(map[string]any{
-		"resource_id":      resourceID,
-		"response_status":  201,
-		"response_headers": datatypes.JSON([]byte(`{"content-type":"application/json"}`)),
-		"response_body":    datatypes.JSON([]byte(`{"amount":"1.250000","id":"` + resourceID.String() + `"}`)),
-	}).Error; err != nil {
-		t.Fatalf("complete idempotency claim: %v", err)
-	}
-
-	if err := db.Model(&models.IdempotencyKey{}).Where("id = ?", claim.ID).
-		Update("response_body", datatypes.JSON([]byte(`{"id":"changed"}`))).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("terminal response mutation error = %v, want immutable trigger error", err)
-	}
-}
 
 func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 	t.Parallel()

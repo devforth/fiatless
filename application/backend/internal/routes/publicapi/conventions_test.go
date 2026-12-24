@@ -52,7 +52,7 @@ func TestAStoreFieldErrorNamesItsField(t *testing.T) {
 			message: "network is unknown or not enabled on this install", operationID: "createWallet",
 			call: func(handler *Handler, t *testing.T) *httptest.ResponseRecorder {
 				body := fmt.Sprintf(`{"network":%q,"external_id":"order-1"}`, uuid.NewString())
-				return execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets", body, true)))
+				return execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets", body)))
 			},
 		},
 	} {
@@ -76,7 +76,7 @@ func bitcoinPayoutHandler(descriptorErr error) *Handler {
 
 func postPayout(t *testing.T, handler *Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
-	return execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/payouts", body, true)))
+	return execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/payouts", body)))
 }
 
 // The commonest payout refusal is an end user's mistyped destination: the merchant's app must tell which member.
@@ -119,15 +119,9 @@ func TestARefusedParameterIsNamedAsTheField(t *testing.T) {
 		{"limit", "listNetworks", get(handler.ListNetworks, "/api/v1/networks?limit=1&limit=2")},
 		{"unknown", "listNetworks", get(handler.ListNetworks, "/api/v1/networks?unknown=1")},
 		{"cursor", "listTransactions", get(handler.ListTransactions, "/api/v1/transactions?cursor=not-base64")},
-		{"Idempotency-Key", "createWallet", func() *httptest.ResponseRecorder {
-			request := jsonRequest(http.MethodPost, "/api/v1/wallets",
-				fmt.Sprintf(`{"network":%q,"external_id":"order"}`, uuid.NewString()), true)
-			request.Header.Set("Idempotency-Key", "wallet-☃")
-			return execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, request))
-		}},
 		{"console_audit_event_id", "failPayout", func() *httptest.ResponseRecorder {
 			id := uuid.New()
-			request := jsonRequest(http.MethodPost, "/api/v1/admin/payouts/"+id.String()+"/fail", `{"reason":"never payable"}`, false)
+			request := jsonRequest(http.MethodPost, "/api/v1/admin/payouts/"+id.String()+"/fail", `{"reason":"never payable"}`)
 			request.SetPathValue("id", id.String())
 			return execute(t, NewFailPayoutHandler(nil).Fail, withPublicAPIPrincipal(t, request))
 		}},

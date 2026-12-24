@@ -8,10 +8,7 @@ While the operator recovers the install's database after a restore, `createWalle
 
 A halted network issues no new address: `createWallet` answers `409` with `network_halted`, since a payment to it would not be credited. Addresses it issued before stay as they are. Ask the operator.
 
-| Rule | Result |
-|---|---|
-| One address per network and `external_id` | A repeat answers `200` with the address as it is now, at any age |
-| The same `Idempotency-Key` and body | The first response again, not a second address. The key is optional |
+A network and `external_id` have one address: a repeat answers `200` with it as it is now, at any age.
 
 An address is issued to one customer only. EVM networks that share the install's seed give one address at an index, so
 your customer's address on one of them is no other customer's on another; a payment sent to it on the wrong EVM network

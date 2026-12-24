@@ -30,21 +30,19 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 
 	store := repositoriestest.NewExternalStore(t, outer, fixture.NetworkID)
 	key := uuid.NewString()
-	wallet, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim("clock-wallet-"+key),
-		repositories.CreateDepositWalletParams{
-			NetworkID: fixture.NetworkID, ExternalID: "clock-" + key,
-			RequestedBy: "bootstrap-key",
-		})
+	wallet, err := store.CreateDepositWallet(context.Background(), repositories.CreateDepositWalletParams{
+		NetworkID: fixture.NetworkID, ExternalID: "clock-" + key,
+		RequestedBy: "bootstrap-key",
+	})
 	if err != nil {
 		t.Fatalf("create wallet: %v", err)
 	}
-	payout, err := store.CreateQueuedWithdrawal(context.Background(), repositoriestest.ExternalClaim("clock-payout-"+key),
-		repositories.CreateWithdrawalParams{
-			ExternalID: testutil.NewExternalID(),
-			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
-			DestinationAddress: externalBitcoinSignetP2WPKH,
-			FeePolicy:          "normal", RequestedBy: "bootstrap-key",
-		})
+	payout, err := store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+		ExternalID: testutil.NewExternalID(),
+		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.1"),
+		DestinationAddress: externalBitcoinSignetP2WPKH,
+		FeePolicy:          "normal", RequestedBy: "bootstrap-key",
+	})
 	if err != nil {
 		t.Fatalf("create payout: %v", err)
 	}
@@ -91,55 +89,5 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 		if !record.CreatedAt.Equal(started) || (name == "payout" && !record.UpdatedAt.Equal(started)) {
 			t.Errorf("%s response stamps %s/%s, want %s", name, record.CreatedAt.UTC(), record.UpdatedAt.UTC(), started.UTC())
 		}
-	}
-}
-
-func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
-	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
-
-	for name, skew := range map[string]time.Duration{
-		"process clock three days slow": -72 * time.Hour,
-		"process clock three days fast": 72 * time.Hour,
-	} {
-		t.Run(name, func(t *testing.T) {
-			key := "clock-" + uuid.NewString()
-			claim := repositoriestest.ExternalClaim(key)
-			claim.ExpiresAt = time.Now().UTC().Add(24*time.Hour + skew)
-			params := repositories.CreateDepositWalletParams{
-				NetworkID: fixture.NetworkID, ExternalID: "skew-" + key,
-				RequestedBy: "bootstrap-key",
-			}
-			first, err := store.CreateDepositWallet(
-				context.Background(), claim, params,
-			)
-			if err != nil {
-				t.Fatalf("create wallet under a skewed caller clock: %v", err)
-			}
-			replay, err := store.CreateDepositWallet(
-				context.Background(), claim, params,
-			)
-			if err != nil || !replay.Replayed || replay.ResourceID != first.ResourceID {
-				t.Fatalf("replay = %#v, %v", replay, err)
-			}
-
-			var row struct {
-				NotEarly bool
-				NotLate  bool
-			}
-			if err := db.Raw(`
-				SELECT expires_at > clock_timestamp() + interval '24 hours' - interval '1 minute' AS not_early,
-				       expires_at <= clock_timestamp() + interval '24 hours'                    AS not_late
-				  FROM idempotency_keys
-				 WHERE idempotency_key = ?
-			`, key).Scan(&row).Error; err != nil {
-				t.Fatalf("read expiry against the database clock: %v", err)
-			}
-			if !row.NotEarly || !row.NotLate {
-				t.Fatalf("expiry was not decided by the database clock: %+v", row)
-			}
-		})
 	}
 }

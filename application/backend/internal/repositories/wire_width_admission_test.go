@@ -68,13 +68,12 @@ func TestAPayoutPastItsChainsWireWidthIsRefusedAtRequestTime(t *testing.T) {
 			store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 			pay := func(atomic *big.Int) (repositories.StoredCommandResponse, error) {
 				amount := atomicAsAmount(atomic, family.decimals)
-				return store.CreateQueuedWithdrawal(context.Background(), bodyClaim("k-"+amount, amount),
-					repositories.CreateWithdrawalParams{
-						ExternalID: testutil.NewExternalID(),
-						AssetID:    asset, Amount: testutil.MustParseExactAmount(amount),
-						DestinationAddress: family.destination, FeePolicy: "normal",
-						RequestedBy: "wire-width-test",
-					})
+				return store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+					ExternalID: testutil.NewExternalID(),
+					AssetID:    asset, Amount: testutil.MustParseExactAmount(amount),
+					DestinationAddress: family.destination, FeePolicy: "normal",
+					RequestedBy: "wire-width-test",
+				})
 			}
 			if stored, err := pay(new(big.Int).Add(family.max, one)); !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 				t.Fatalf("one atomic unit past the maximum = %+v, %v; want ErrExternalAPIInvalid", stored, err)

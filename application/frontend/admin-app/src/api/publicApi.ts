@@ -435,7 +435,7 @@ export function createPayoutRequest(submission: WithdrawalSubmission) {
     amount: submission.amount,
     destination: tag === null ? { address } : { address, tag },
     ...(submission.fee_policy === null ? {} : { fee_policy: submission.fee_policy }),
-    // console:<submission id>: the backend replays a reference at any age, the key for 24 hours only.
+    // The one retry key: the backend answers a repeat with the payout it made.
     external_id: `console:${submission.submission_id}`,
   };
 }
@@ -465,7 +465,7 @@ export function countTreasuryRequest(submission: CountSubmission, consoleAuditEv
 
 // ---- The calls ----
 
-type CallOptions = { id?: string; query?: URLSearchParams; body?: unknown; headers?: Record<string, string> };
+type CallOptions = { id?: string; query?: URLSearchParams; body?: unknown };
 
 async function call(operation: Operation, options: CallOptions = {}): Promise<Answer> {
   const { method, path } = OPERATIONS[operation];
@@ -473,7 +473,7 @@ async function call(operation: Operation, options: CallOptions = {}): Promise<An
   // Each path names one record, whatever its parameter is called.
   const url = `/api/v1${path.replace(/\{[a-z_]+\}/, encodeURIComponent(options.id ?? ""))}${search ? `?${search}` : ""}`;
   const timeout = "slow" in OPERATIONS[operation] ? BACKEND_TIMEOUT_MS.slow : BACKEND_TIMEOUT_MS.default;
-  const upstream = await callFiatless(url, method, options.body, options.headers, timeout);
+  const upstream = await callFiatless(url, method, options.body, {}, timeout);
   if (!upstream.ok) return { status: upstream.status, body: { error: upstream.error } };
   const { response } = upstream;
   const payload: Json = await response.json().catch(() => null);
@@ -557,12 +557,8 @@ export async function treasuryNetworks(): Promise<TreasuryNetwork[]> {
   return (await bodyOf<{ networks: TreasuryNetwork[] }>(treasury())).networks;
 }
 
-// The Idempotency-Key is the submission's id, minted once in the dialog, so a retry of that submission replays it.
 export const createPayout = (submission: WithdrawalSubmission) =>
-  call("createPayout", {
-    body: createPayoutRequest(submission),
-    headers: { "Idempotency-Key": submission.submission_id },
-  });
+  call("createPayout", { body: createPayoutRequest(submission) });
 
 // Priced by the network's payout lane as a dry run: nothing is signed or held.
 export const estimatePayoutFee = (question: Parameters<typeof payoutFeeQuery>[0]) =>

@@ -44,9 +44,8 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 			chain := testCase.build(t, db)
 			store := publicAPIStore(t, db, []Chain{chain.module})
 			label := "new-wallet-" + uuid.NewString()
-			if _, err := store.CreateDepositWallet(context.Background(), admissionClaim(label),
-				repositories.CreateDepositWalletParams{NetworkID: chain.networkID, ExternalID: label,
-					RequestedBy: "new-wallet-history-test"}); err != nil {
+			if _, err := store.CreateDepositWallet(context.Background(), repositories.CreateDepositWalletParams{
+				NetworkID: chain.networkID, ExternalID: label, RequestedBy: "new-wallet-history-test"}); err != nil {
 				t.Fatalf("create the deposit wallet: %v", err)
 			}
 			var walletID uuid.UUID

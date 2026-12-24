@@ -1,10 +1,8 @@
 package repositoriestest
 
 import (
-	"crypto/sha256"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -100,14 +98,6 @@ func RuntimeAssetCapabilities(t *testing.T, db *gorm.DB, networkIDs []uuid.UUID)
 		})
 	}
 	return capabilities
-}
-
-func ExternalClaim(label string) repositories.IdempotencyClaim {
-	hash := sha256.Sum256([]byte(label))
-	return repositories.IdempotencyClaim{
-		Key: label, Operation: "POST /api/v1/test", RequestHash: hash,
-		ExpiresAt: time.Now().UTC().Add(24 * time.Hour),
-	}
 }
 
 func CreationParams(network uuid.UUID, externalID string) repositories.CreateDepositWalletParams {

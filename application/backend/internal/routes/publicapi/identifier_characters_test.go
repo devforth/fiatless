@@ -54,7 +54,6 @@ func TestAnIdentifierRefusesDirectionalInvisibleAndControlCharacters(t *testing.
 		body := `{"network":"30000000-0000-0000-0000-000000000003","external_id":` + string(encoded) + `}`
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/wallets", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Idempotency-Key", "f26-"+uuid.NewString())
 		response := execute(t, newTestHandler(store).CreateWallet, withPublicAPIPrincipal(t, request))
 		if response.Code != http.StatusBadRequest || len(store.walletParams) != 0 {
 			t.Errorf("createWallet with %s = %d, stored %d, want 400 and nothing stored", name, response.Code,
@@ -80,7 +79,7 @@ func TestAReferenceTheDecoderWouldReplaceIsRefusedAtCreation(t *testing.T) {
 		handler := newTestHandler(store)
 		wallet := `{"network":"30000000-0000-0000-0000-000000000003","external_id":"` + reference + `"}`
 		assertFieldError(t, "createWallet", execute(t, handler.CreateWallet, withPublicAPIPrincipal(t,
-			jsonRequest(http.MethodPost, "/api/v1/wallets", wallet, true))), http.StatusBadRequest, "invalid_request",
+			jsonRequest(http.MethodPost, "/api/v1/wallets", wallet))), http.StatusBadRequest, "invalid_request",
 			"external_id")
 		payout := fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":%q},"external_id":"%s"}`,
 			uuid.NewString(), testBitcoinSignetP2WPKH, reference)

@@ -2,11 +2,9 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -45,7 +43,7 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 		}
 
 		// No BITCOIN_OUTBOUND_ENABLED, so withdrawals must be refused; otherwise an admit-everything store passes.
-		err = createWithdrawal(store, assetID, "composed")
+		err = createWithdrawal(store, assetID)
 		if err == nil {
 			t.Fatal("a deployment with no composed Bitcoin withdrawal lane accepted " +
 				"a withdrawal; nothing here would ever broadcast it")
@@ -76,19 +74,17 @@ func createDepositWallet(
 	store *repositories.SQLExternalAPIStore, networkID uuid.UUID, label string,
 ) (repositories.StoredCommandResponse, error) {
 	return store.CreateDepositWallet(
-		context.Background(), storeClaim("deposit-"+label),
-		repositories.CreateDepositWalletParams{
+		context.Background(), repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: "public-api-store-" + label,
 			RequestedBy: "public-api-store-test",
 		})
 }
 
 func createWithdrawal(
-	store *repositories.SQLExternalAPIStore, assetID uuid.UUID, label string,
+	store *repositories.SQLExternalAPIStore, assetID uuid.UUID,
 ) error {
 	_, err := store.CreateQueuedWithdrawal(
-		context.Background(), storeClaim("withdrawal-"+label),
-		repositories.CreateWithdrawalParams{
+		context.Background(), repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			// A valid signet address, so a wrong one cannot pass for a capability refusal.
@@ -97,14 +93,6 @@ func createWithdrawal(
 			RequestedBy:        "public-api-store-test",
 		})
 	return err
-}
-
-func storeClaim(label string) repositories.IdempotencyClaim {
-	return repositories.IdempotencyClaim{
-		Key: label, Operation: "POST /api/v1/test",
-		RequestHash: sha256.Sum256([]byte(label)),
-		ExpiresAt:   time.Now().UTC().Add(time.Hour),
-	}
 }
 
 type publishingChain struct {

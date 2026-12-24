@@ -253,7 +253,6 @@ function curl(doc, op, params, ctx) {
   const schema = body?.required ? body.content?.['application/json']?.schema : undefined
   const method = op.method === 'get' || schema ? '' : ` -X ${op.method.toUpperCase()}`
   const lines = [`curl -sS${method} "${url}"`, ctx.auth ?? '  -H "Authorization: Bearer $FIATLESS_KEY"']
-  if (params.some((p) => p.in === 'header' && p.name === 'Idempotency-Key')) lines.push('  -H "Idempotency-Key: $IDEMPOTENCY_KEY"')
   if (schema) lines.push('  --json @- <<JSON')
   const text = lines.join(' \\\n')
   return fence('sh', schema ? `${text}\n${JSON.stringify(sample(doc, schema), null, 2)}\nJSON` : text)
@@ -274,7 +273,7 @@ function operation(doc, op, ctx, level = 2) {
     '',
   ]
   if (op.description) out.push(prose(op.description.trim()), '')
-  for (const [where, title] of [['header', 'Headers'], ['path', 'Path'], ['query', 'Query']]) {
+  for (const [where, title] of [['path', 'Path'], ['query', 'Query']]) {
     const rows = params
       .filter((p) => p.in === where)
       .map((p) => {

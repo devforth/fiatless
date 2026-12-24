@@ -5,11 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
-	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -109,7 +107,7 @@ func TestTheApprovalCountsAtScaleInsideItsBudget(t *testing.T) {
 		pay := func(destination string) (string, time.Duration) {
 			started := time.Now()
 			stored, err := f.store.CreateQueuedWithdrawal(context.Background(),
-				repositoriestest.ExternalClaim("scale-"+uuid.NewString()), repositories.CreateWithdrawalParams{
+				repositories.CreateWithdrawalParams{
 					ExternalID: testutil.NewExternalID(), AssetID: f.asset, Amount: testutil.MustParseExactAmount("1"),
 					DestinationAddress: destination, FeePolicy: "normal", RequestedBy: "approval-scale-create",
 				})

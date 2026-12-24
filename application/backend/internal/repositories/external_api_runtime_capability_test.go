@@ -74,7 +74,6 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		before := commandArtifactCounts(t, db)
 		_, err := store.CreateQueuedWithdrawal(
 			context.Background(),
-			repositoriestest.ExternalClaim("runtime-rejected-withdrawal-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
 				ExternalID: testutil.NewExternalID(),
 				AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
@@ -90,7 +89,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 	}
 }
 
-func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing.T) {
+func TestADisabledRuntimeStillAnswersARetryOfWhatItCreated(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
@@ -108,19 +107,15 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		t.Fatal(err)
 	}
 
-	walletClaim := repositoriestest.ExternalClaim("runtime-disable-wallet-" + uuid.NewString())
 	walletParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "runtime-disable-replay",
 		RequestedBy: "runtime-capability-test",
 	}
-	wallet, err := enabled.CreateDepositWallet(
-		context.Background(), walletClaim, walletParams,
-	)
+	wallet, err := enabled.CreateDepositWallet(context.Background(), walletParams)
 	if err != nil {
 		t.Fatalf("create wallet before runtime disable: %v", err)
 	}
 
-	withdrawalClaim := repositoriestest.ExternalClaim("runtime-disable-withdrawal-" + uuid.NewString())
 	withdrawalParams := repositories.CreateWithdrawalParams{
 		ExternalID: testutil.NewExternalID(),
 		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -128,9 +123,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 		FeePolicy:          "normal",
 		RequestedBy:        "runtime-capability-test",
 	}
-	withdrawal, err := enabled.CreateQueuedWithdrawal(
-		context.Background(), withdrawalClaim, withdrawalParams,
-	)
+	withdrawal, err := enabled.CreateQueuedWithdrawal(context.Background(), withdrawalParams)
 	if err != nil {
 		t.Fatalf("create withdrawal before runtime disable: %v", err)
 	}
@@ -145,15 +138,11 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	walletReplay, err := disabled.CreateDepositWallet(
-		context.Background(), walletClaim, walletParams,
-	)
+	walletReplay, err := disabled.CreateDepositWallet(context.Background(), walletParams)
 	if err != nil || !walletReplay.Replayed || walletReplay.ResourceID != wallet.ResourceID {
 		t.Fatalf("wallet replay after runtime disable = %#v, %v", walletReplay, err)
 	}
-	withdrawalReplay, err := disabled.CreateQueuedWithdrawal(
-		context.Background(), withdrawalClaim, withdrawalParams,
-	)
+	withdrawalReplay, err := disabled.CreateQueuedWithdrawal(context.Background(), withdrawalParams)
 	if err != nil || !withdrawalReplay.Replayed || withdrawalReplay.ResourceID != withdrawal.ResourceID {
 		t.Fatalf("withdrawal replay after runtime disable = %#v, %v", withdrawalReplay, err)
 	}
@@ -190,7 +179,6 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 
 	_, err = store.CreateDepositWallet(
 		context.Background(),
-		repositoriestest.ExternalClaim("listed-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "listed-revision",
 			RequestedBy: "revision-gate-test",
@@ -200,7 +188,6 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 	}
 	_, err = store.CreateQueuedWithdrawal(
 		context.Background(),
-		repositoriestest.ExternalClaim("listed-revision-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -277,7 +264,6 @@ func commandArtifactCounts(t *testing.T, db *gorm.DB) externalCommandArtifactCou
 		"audit_events",
 		"history_backfill_jobs",
 		"history_backfill_job_assets",
-		"idempotency_keys",
 		"outbox_events",
 	} {
 		var count int64

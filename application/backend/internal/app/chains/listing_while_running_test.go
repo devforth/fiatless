@@ -53,22 +53,20 @@ func listWhileRunning(t *testing.T, db *gorm.DB, token listedToken) uuid.UUID {
 	return admitted.ChainAssetID
 }
 
-func createListedPayout(store *repositories.SQLExternalAPIStore, assetID uuid.UUID, destination, label string) error {
-	_, err := store.CreateQueuedWithdrawal(context.Background(), admissionClaim(label),
-		repositories.CreateWithdrawalParams{
-			ExternalID: testutil.NewExternalID(),
-			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
-			DestinationAddress: destination,
-			FeePolicy:          string(models.WithdrawalFeePolicyNormal), RequestedBy: "listing-while-running",
-		})
+func createListedPayout(store *repositories.SQLExternalAPIStore, assetID uuid.UUID, destination string) error {
+	_, err := store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
+		ExternalID: testutil.NewExternalID(),
+		AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
+		DestinationAddress: destination,
+		FeePolicy:          string(models.WithdrawalFeePolicyNormal), RequestedBy: "listing-while-running",
+	})
 	return err
 }
 
 func createListedWallet(store *repositories.SQLExternalAPIStore, networkID uuid.UUID, label string) error {
-	_, err := store.CreateDepositWallet(context.Background(), admissionClaim(label),
-		repositories.CreateDepositWalletParams{
-			NetworkID: networkID, ExternalID: label, RequestedBy: "listing-while-running",
-		})
+	_, err := store.CreateDepositWallet(context.Background(), repositories.CreateDepositWalletParams{
+		NetworkID: networkID, ExternalID: label, RequestedBy: "listing-while-running",
+	})
 	return err
 }
 
@@ -123,7 +121,7 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 				t.Fatalf("%s deposit wallet right after the listing: %v", token.name, err)
 			}
 			for label, assetID := range map[string]uuid.UUID{"native": native, "token": listed} {
-				if err := createListedPayout(store, assetID, token.destination, token.name+"-payout-"+label); err != nil {
+				if err := createListedPayout(store, assetID, token.destination); err != nil {
 					t.Fatalf("%s %s payout right after the listing: %v", token.name, label, err)
 				}
 			}
@@ -163,8 +161,7 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 		})
 	}
 
-	if err := createListedPayout(store, nativeAssetID(sepolia), "0x52908400098527886E0F7030069857D2E4169EE7",
-		"sepolia-after"); err != nil {
+	if err := createListedPayout(store, nativeAssetID(sepolia), "0x52908400098527886E0F7030069857D2E4169EE7"); err != nil {
 		t.Fatalf("a listing on BSC closed Sepolia: %v", err)
 	}
 }

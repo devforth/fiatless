@@ -227,13 +227,13 @@ test('{{ facts.key }} becomes its value, and a key facts.json lacks fails the pa
   assert.match(await page('a.md', 'Answer within {{ facts.webhook_timeout_s }} s.'), /Answer within 10 s\./)
   await assert.rejects(page('b.md', 'Wait {{ facts.webhook_timeout }} s.'), /b\.md: \{\{ facts\.webhook_timeout \}\} names no number or string/)
   await assert.rejects(page('c.md', '{{ facts.wallet_transitions }}'), /c\.md: \{\{ facts\.wallet_transitions \}\} names no number or string/)
-  await assert.rejects(page('d.md', '{{ facts["idempotency_ttl_h"] }}'), /d\.md: .* names no number or string/)
+  await assert.rejects(page('d.md', '{{ facts["webhook_timeout_s"] }}'), /d\.md: .* names no number or string/)
 })
 
 test('a backticked identifier must be a name the contracts define', async () => {
   const known = [
     'createWallet', 'external_id', 'page.next_cursor', 'data.address', 'failure.code', 'cursor', 'payout.failed',
-    'queued', 'reorged', 'resource_conflict', 'wallets:write', 'idempotency_ttl_h', 'insufficient_balance', 'null',
+    'queued', 'reorged', 'resource_conflict', 'wallets:write', 'webhook_timeout_s', 'insufficient_balance', 'null',
   ]
   await page('ok.md', known.map((name) => `\`${name}\``).join(' '))
   await page('shapes.md', '`202` `X-Request-ID` `status: "queued"` `$FIATLESS_URL` `2xx`')

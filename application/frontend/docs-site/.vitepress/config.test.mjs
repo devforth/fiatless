@@ -13,7 +13,7 @@ const page = (relativePath, src) => md.renderAsync(src, { path: join(siteRoot, r
 
 test('the site renders facts, refuses unknown names and highlights with the two-tone theme', async () => {
   const { facts, operator } = loadInputs()
-  assert.match(await page('a.md', 'Kept {{ facts.idempotency_ttl_h }} h.'), new RegExp(`Kept ${facts.idempotency_ttl_h} h\\.`))
+  assert.match(await page('a.md', 'Kept {{ facts.webhook_replay_days }} days.'), new RegExp(`Kept ${facts.webhook_replay_days} days\\.`))
   assert.match(await page('operate/a.md', 'After {{ facts.fail_payout_overdue_h }} h.'), new RegExp(`After ${operator.facts.fail_payout_overdue_h} h\\.`))
   await assert.rejects(page('b.md', '{{ facts.nope }}'), /b\.md: \{\{ facts\.nope \}\} names no number or string/)
   await assert.rejects(page('c.md', 'Call `createWalet`.'), /c\.md: `createWalet` is not an operationId/)

@@ -71,7 +71,6 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	call := func(method, path, body string) (int, string) {
 		request := httptest.NewRequest(method, path, strings.NewReader(body))
 		request.Header.Set("Authorization", "Bearer "+app.LeakCheckAPIKey)
-		request.Header.Set("Idempotency-Key", fmt.Sprintf("leak-check-%d", len(outputs)))
 		request.Header.Set("Content-Type", "application/json")
 		response := httptest.NewRecorder()
 		router.ServeHTTP(response, request)

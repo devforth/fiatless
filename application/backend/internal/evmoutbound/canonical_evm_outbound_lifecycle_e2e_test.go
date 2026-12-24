@@ -107,7 +107,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		fixture.nativeAssetID, storeDestination,
 	)
 
-	created := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/payouts", body, "outbound-lifecycle-1")
+	created := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/payouts", body)
 	if created.Code != http.StatusAccepted {
 		t.Fatalf("create withdrawal status=%d body=%s", created.Code, created.Body.String())
 	}
@@ -117,7 +117,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 		t.Fatalf("created withdrawal document = %#v", createdDocument)
 	}
 
-	replayed := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/payouts", body, "outbound-lifecycle-1")
+	replayed := outboundLifecycleRequest(t, router, principal, http.MethodPost, "/api/v1/payouts", body)
 	if replayed.Code != http.StatusAccepted || replayed.Header().Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("withdrawal replay status/header=%d/%q body=%s", replayed.Code, replayed.Header().Get("Idempotent-Replayed"), replayed.Body.String())
 	}
@@ -341,15 +341,12 @@ func outboundLifecycleRequest(
 	t *testing.T,
 	router http.Handler,
 	principal apiauth.Principal,
-	method, target, body, idempotencyKey string,
+	method, target, body string,
 ) *httptest.ResponseRecorder {
 	t.Helper()
 	request := httptest.NewRequest(method, target, strings.NewReader(body))
 	if body != "" {
 		request.Header.Set("Content-Type", "application/json")
-	}
-	if idempotencyKey != "" {
-		request.Header.Set("Idempotency-Key", idempotencyKey)
 	}
 	request = request.WithContext(reqctx.WithRequestID(
 		apiauth.WithPrincipal(request.Context(), principal), "outbound-lifecycle-e2e",
@@ -418,9 +415,6 @@ func assertOutboundLifecycleCommandCount(t *testing.T, fixture preparationFixtur
 	if got := count(t, fixture, &models.Withdrawal{}, "id = ?", withdrawalID); got != 1 {
 		t.Fatalf("durable withdrawal commands = %d, want 1", got)
 	}
-	if got := count(t, fixture, &models.IdempotencyKey{}, "idempotency_key = ?", "outbound-lifecycle-1"); got != 1 {
-		t.Fatalf("durable idempotency claims = %d, want 1", got)
-	}
 	if got := count(t, fixture, &models.OutboxEvent{}, "aggregate_id = ? AND event_type = 'payout.queued'", withdrawalID.String()); got != 1 {
 		t.Fatalf("payout.queued events = %d, want 1", got)
 	}
@@ -436,7 +430,7 @@ func assertOutboundLifecycleWithdrawalAPI(
 ) {
 	t.Helper()
 	response := outboundLifecycleRequest(
-		t, router, principal, http.MethodGet, "/api/v1/payouts/"+withdrawalID.String(), "", "",
+		t, router, principal, http.MethodGet, "/api/v1/payouts/"+withdrawalID.String(), "",
 	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("get outbound lifecycle withdrawal status=%d body=%s", response.Code, response.Body.String())
@@ -464,7 +458,7 @@ func assertOutboundLifecycleBalanceAPI(
 	t.Helper()
 	response := outboundLifecycleRequest(
 		t, router, principal, http.MethodGet,
-		"/api/v1/balances?network="+networkID.String(), "", "",
+		"/api/v1/balances?network="+networkID.String(), "",
 	)
 	if response.Code != http.StatusOK {
 		t.Fatalf("get outbound lifecycle balance status=%d body=%s", response.Code, response.Body.String())

@@ -27,8 +27,8 @@ type startOverNetwork struct {
 }
 
 // A Tron network with a row in most of what a running network writes: its root and wallets, a customer address and
-// the deposit credited to it, the ledger's account and posting, a failed payout, a history walk, the treasury's
-// readings and an idempotency key.
+// the deposit credited to it, the ledger's account and posting, a failed payout, a history walk and the
+// treasury's readings.
 func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	t.Helper()
 	id, asset := seedTronNetwork(t, db)
@@ -136,11 +136,6 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	}); err != nil {
 		t.Fatalf("seed the treasury's walk: %v", err)
 	}
-	exec(`
-		INSERT INTO idempotency_keys (id, idempotency_key, operation, request_hash, resource_id,
-			response_status, response_headers, response_body, expires_at, created_at)
-		VALUES (?, ?, 'create_wallet', sha256('start over'::bytea), ?, 201, '{}'::jsonb, '{}'::jsonb,
-		        now() + interval '1 day', now())`, uuid.New(), "key-"+suffix, n.deposit)
 	return n
 }
 
@@ -268,13 +263,5 @@ func TestStartingOverRemovesEveryRowOfTheNetworkAndNoOtherNetworksRow(t *testing
 			         'normal', 'queued', 'start-over-test', ? FROM chain_assets WHERE blockchain_id = ? LIMIT 1`,
 			network, reference, network).Error
 		testutil.RequireRefusal(t, err, "23505", "uq_withdrawals_external_id", "a retried payout reference")
-	}
-	// Nothing an idempotency key replays names a removed address.
-	var keys []string
-	if err := db.Raw(`SELECT idempotency_key FROM idempotency_keys ORDER BY 1`).Scan(&keys).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(keys, []string{"key-" + kept.id.String()[:8]}) {
-		t.Fatalf("idempotency keys left %v", keys)
 	}
 }

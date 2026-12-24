@@ -1,12 +1,11 @@
 package publicapi
 
 import (
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -21,14 +20,13 @@ func TestACustomerReferenceIsCountedInCharacters(t *testing.T) {
 	networkID := uuid.New()
 	store := &fakePublicAPIStore{stored: queuedStoredResponse(uuid.New(), false)}
 	handler := newTestHandler(store)
-	for index, c := range []struct {
+	for _, c := range []struct {
 		reference string
 		want      int
 	}{{strings.Repeat("é", 255), http.StatusAccepted}, {strings.Repeat("\U0001F4B8", 255), http.StatusAccepted},
 		{strings.Repeat("é", 256), http.StatusBadRequest}} {
 		request := jsonRequest(http.MethodPost, "/api/v1/wallets",
-			fmt.Sprintf(`{"network":%q,"external_id":%q}`, networkID, c.reference), true)
-		request.Header.Set("Idempotency-Key", fmt.Sprintf("wallet-characters-%d", index))
+			fmt.Sprintf(`{"network":%q,"external_id":%q}`, networkID, c.reference))
 		if code := execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, request)).Code; code != c.want {
 			t.Errorf("createWallet with %d characters (%d bytes) answered %d, want %d",
 				len([]rune(c.reference)), len(c.reference), code, c.want)
@@ -41,8 +39,8 @@ func TestACustomerReferenceIsCountedInCharacters(t *testing.T) {
 	}
 }
 
-// A payout needs its reference, which makes a retry safe at any age; the key is optional and a sent one is checked.
-func TestAPayoutNeedsItsReferenceAndTakesAKeyOptionally(t *testing.T) {
+// A payout needs its reference, the one retry key; an Idempotency-Key header is ignored like any other unknown one.
+func TestAPayoutNeedsItsReferenceAndIgnoresAKeyHeader(t *testing.T) {
 	assetID := uuid.MustParse("40000000-0000-0000-0000-000000000001")
 	networkID := uuid.MustParse("30000000-0000-0000-0000-000000000003")
 	store := &fakePublicAPIStore{
@@ -53,67 +51,52 @@ func TestAPayoutNeedsItsReferenceAndTakesAKeyOptionally(t *testing.T) {
 		},
 	}
 	handler := newTestHandler(store)
-	send := func(key, reference string) int {
+	send := func(reference string, keys ...string) int {
 		body := fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":%q},`+
 			`"fee_policy":"normal"%s}`, assetID, testBitcoinSignetP2WPKH, reference)
-		request := jsonRequest(http.MethodPost, "/api/v1/payouts", body, false)
-		if key != "" {
-			request.Header.Set("Idempotency-Key", key)
-		}
+		request := jsonRequest(http.MethodPost, "/api/v1/payouts", body)
+		request.Header["Idempotency-Key"] = keys
 		return execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, request)).Code
 	}
 	for _, missing := range []string{"", `,"external_id":null`} {
-		if code := send("reference-missing", missing); code != http.StatusBadRequest {
+		if code := send(missing); code != http.StatusBadRequest {
 			t.Fatalf("a payout without a reference (%q) answered %d, want 400", missing, code)
 		}
 	}
-	if code := send("reference-1", `,"external_id":"order-1"`); code != http.StatusAccepted {
-		t.Fatalf("a payout with a key answered %d", code)
+	// None, one, one that was malformed as a key, and two.
+	for _, keys := range [][]string{nil, {"key-1"}, {"payout ☃ key"}, {"key-1", "key-2"}} {
+		if code := send(`,"external_id":"order-1"`, keys...); code != http.StatusAccepted {
+			t.Fatalf("a payout with Idempotency-Key %q answered %d", keys, code)
+		}
 	}
-	if code := send("", `,"external_id":"order-2"`); code != http.StatusAccepted {
-		t.Fatalf("a payout without a key answered %d", code)
+	if params := store.withdrawalParams; len(params) != 4 || *params[0].ExternalID != "order-1" ||
+		!reflect.DeepEqual(params[0], params[1]) || !reflect.DeepEqual(params[0], params[2]) ||
+		!reflect.DeepEqual(params[0], params[3]) {
+		t.Fatalf("the header changed what reached the store: %+v", params)
 	}
-	if code := send("payout key", `,"external_id":"order-3"`); code != http.StatusBadRequest {
-		t.Fatalf("a malformed key answered %d, want 400", code)
-	}
-	// Hashed by the ids the request resolves to, with the default fee_policy it did not send.
-	withHash, err := json.Marshal(createWithdrawalRequest{Network: networkID.String(), Asset: assetID.String(),
-		Amount: "1", Destination: withdrawalDestinationRequest{Address: testBitcoinSignetP2WPKH},
-		FeePolicy: "normal", ExternalID: "order-1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claims, params := store.withdrawalClaims, store.withdrawalParams
-	if len(params) != 2 || claims[0].Key != "reference-1" || claims[0].RequestHash != sha256.Sum256(withHash) ||
-		claims[1].Key != "" || *params[0].ExternalID != "order-1" || *params[1].ExternalID != "order-2" {
-		t.Fatalf("the store got claims %+v and references %v, %v", claims, params[0].ExternalID, params[1].ExternalID)
-	}
-
 	for _, bad := range []string{`""`, `" order-1"`, `"order\u0001"`, `"` + strings.Repeat("r", 256) + `"`, `7`} {
-		if code := send("reference-bad", `,"external_id":`+bad); code != http.StatusBadRequest {
+		if code := send(`,"external_id":` + bad); code != http.StatusBadRequest {
 			t.Errorf("external_id %s answered %d, want 400", bad, code)
 		}
 	}
-	if len(store.withdrawalParams) != 2 {
+	if len(store.withdrawalParams) != 4 {
 		t.Fatalf("a refused reference reached the store: %d calls", len(store.withdrawalParams))
 	}
 
 	// The spec's maxLength counts characters, so 128 two-byte letters were refused as 256.
-	for index, reference := range []string{strings.Repeat("é", 255), strings.Repeat("\U0001F4B8", 255)} {
-		key := fmt.Sprintf("reference-characters-%d", index)
-		if code := send(key, `,"external_id":"`+reference+`"`); code != http.StatusAccepted {
+	for _, reference := range []string{strings.Repeat("é", 255), strings.Repeat("\U0001F4B8", 255)} {
+		if code := send(`,"external_id":"` + reference + `"`); code != http.StatusAccepted {
 			t.Errorf("a reference of 255 characters (%d bytes) answered %d, want 202", len(reference), code)
 		}
 	}
-	if code := send("reference-characters-256", `,"external_id":"`+strings.Repeat("é", 256)+`"`); code != http.StatusBadRequest {
+	if code := send(`,"external_id":"` + strings.Repeat("é", 256) + `"`); code != http.StatusBadRequest {
 		t.Errorf("a reference of 256 characters answered %d, want 400", code)
 	}
 
 	store.err = repositories.ErrWithdrawalExternalIDConflict
 	request := jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,`+
 		`"amount":"2","destination":{"address":%q},"fee_policy":"normal","external_id":"order-1"}`, assetID,
-		testBitcoinSignetP2WPKH), true)
-	request.Header.Set("Idempotency-Key", "reference-conflict")
+		testBitcoinSignetP2WPKH))
 	response := execute(t, handler.CreateWithdrawal, withPublicAPIPrincipal(t, request))
 	if body := response.Body.String(); !strings.Contains(body, "external_id was already used") {
 		t.Fatalf("the conflict does not name the reference: %s", body)

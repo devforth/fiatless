@@ -43,12 +43,6 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
 Queues a new address. It is ready after `wallet.activated`; a
 &lt;placeholder> outside code stays text.
 
-<p class="fl-label">Headers</p>
-
-| Name | Type | Note |
-|---|---|---|
-| `Idempotency-Key` | string | Required. Unique per POST. |
-
 <p class="fl-label">Body</p>
 
 | Field | Type | Note |
@@ -61,7 +55,6 @@ Queues a new address. It is ready after `wallet.activated`; a
 ```sh
 curl -sS "$FIATLESS_URL/api/v1/wallets" \
   -H "Authorization: Bearer $FIATLESS_KEY" \
-  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   --json @- <<JSON
 {
   "network_id": "$NETWORK_ID",

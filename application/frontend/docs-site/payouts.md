@@ -39,12 +39,15 @@ An XRPL address has no account until a payment of at least the network's base re
 
 ## Retry a payout safely
 
-A payout's `external_id` is kept for good and unique across the install, so a retry with the payout's `external_id` never queues a second payout. It names that one payout, unlike a customer address's `external_id`, which names a customer: give each payout its own. An `Idempotency-Key` is optional here, and the install keeps one for {{ facts.idempotency_ttl_h }} h only.
+Retry with the same `external_id`. You get the same payout back. A new `external_id` is a new payout, so a retry that sends one pays twice.
+
+A payout's `external_id` is kept for good and unique across the install. It names that one payout, unlike a customer address's `external_id`, which names a customer: give each payout its own.
 
 | You send | You get |
 |---|---|
-| The same `external_id` and body, at any age and with any key | The payout as it is now, with `Idempotent-Replayed: true`. Nothing new is queued. |
+| The same `external_id` and body, at any age | The payout as it is now, with `Idempotent-Replayed: true`. Nothing new is queued. |
 | The same `external_id` with another asset, amount, destination or `fee_policy` | `409` with `resource_conflict`. Nothing is queued. |
+| A new `external_id` | A new payout, paid as well. |
 
 `getPayout`, `listPayouts` and every `payout.*` event carry the `external_id`. Lost the `202`? `listPayouts` with `external_id` finds the payout.
 

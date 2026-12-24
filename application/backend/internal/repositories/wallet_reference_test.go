@@ -25,7 +25,7 @@ func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 	ctx := context.Background()
 	create := func() (repositories.StoredCommandResponse, []string) {
 		t.Helper()
-		response, err := store.CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, repositories.CreateDepositWalletParams{
+		response, err := store.CreateDepositWallet(ctx, repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "customer-1", RequestedBy: "key"})
 		if err != nil {
 			t.Fatal(err)
@@ -76,7 +76,7 @@ func TestACreateThatLostAReferenceRaceAnswersTheWinnersAddress(t *testing.T) {
 
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	first, err := repositoriestest.NewExternalStore(t, holder, fixture.NetworkID).CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, params)
+	first, err := repositoriestest.NewExternalStore(t, holder, fixture.NetworkID).CreateDepositWallet(ctx, params)
 	if err != nil {
 		t.Fatalf("the held create: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestACreateThatLostAReferenceRaceAnswersTheWinnersAddress(t *testing.T) {
 	var loser repositories.StoredCommandResponse
 	go func() {
 		var err error
-		loser, err = store.CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, params)
+		loser, err = store.CreateDepositWallet(ctx, params)
 		lost <- err
 	}()
 	for waits := 0; countRows(t, db, `SELECT count(*) FROM pg_locks AS lock JOIN pg_stat_activity AS session

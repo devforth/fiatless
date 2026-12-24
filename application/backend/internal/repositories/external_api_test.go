@@ -2,7 +2,6 @@ package repositories_test
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -225,12 +224,11 @@ func consumeBalanceReservation(
 	}
 }
 
-func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
+func TestConcurrentCreatesOfOneCustomerIssueOneAddress(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
-	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
-	claim := repositoriestest.ExternalClaim("wallet-concurrent-" + uuid.NewString())
+	store := repositoriestest.NewExternalStore(t, testutil.RuntimeRoleDB(t, db), fixture.NetworkID)
 	params := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "order-48291", RequestedBy: "bootstrap-key",
 	}
@@ -241,7 +239,7 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	var wg sync.WaitGroup
 	for range callers {
 		wg.Go(func() {
-			response, err := store.CreateDepositWallet(context.Background(), claim, params)
+			response, err := store.CreateDepositWallet(context.Background(), params)
 			responses <- response
 			errs <- err
 		})
@@ -258,13 +256,13 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	var resourceID uuid.UUID
 	fresh := 0
 	for response := range responses {
-		if response.StatusCode != 201 || response.Headers["Location"] == "" {
+		if response.StatusCode != map[bool]int{false: 201, true: 200}[response.Replayed] || response.Headers["Location"] == "" {
 			t.Fatalf("wallet response = %#v", response)
 		}
 		if resourceID == uuid.Nil {
 			resourceID = response.ResourceID
 		} else if response.ResourceID != resourceID {
-			t.Fatalf("idempotency allocated %s and %s", resourceID, response.ResourceID)
+			t.Fatalf("one customer got wallets %s and %s", resourceID, response.ResourceID)
 		}
 		if !response.Replayed {
 			fresh++
@@ -281,13 +279,12 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 		}
 	}
 	if fresh != 1 {
-		t.Fatalf("fresh idempotency responses = %d, want 1", fresh)
+		t.Fatalf("%d creates answered as the first, want 1", fresh)
 	}
 
 	for table, want := range map[string]int64{
-		"deposit_wallets":  1,
-		"idempotency_keys": 1,
-		"outbox_events":    0,
+		"deposit_wallets": 1,
+		"outbox_events":   0,
 		// The custody root and the one address it issued: replays reserve no index.
 		"wallets": 1,
 	} {
@@ -313,11 +310,6 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	)
 	if err != nil || len(transactions) != 0 {
 		t.Fatalf("new wallet transaction page = %#v, %v", transactions, err)
-	}
-	conflicting := claim
-	conflicting.RequestHash = sha256.Sum256([]byte("different wallet payload"))
-	if _, err := store.CreateDepositWallet(context.Background(), conflicting, params); !errors.Is(err, repositories.ErrIdempotencyConflict) {
-		t.Fatalf("different idempotency payload error = %v", err)
 	}
 }
 
@@ -417,9 +409,8 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	amount := testutil.MustParseExactAmount("1.23000000")
-	claim := repositoriestest.ExternalClaim("withdrawal-" + uuid.NewString())
 
-	response, err := store.CreateQueuedWithdrawal(context.Background(), claim, repositories.CreateWithdrawalParams{
+	response, err := store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
 		ExternalID: testutil.NewExternalID(),
 		AssetID:    fixture.AssetID, Amount: amount,
 		DestinationAddress: strings.ToUpper(externalBitcoinSignetP2WPKH),
@@ -450,8 +441,7 @@ func TestExternalAPIWithdrawalDerivesNetworkAndPreservesExactAmount(t *testing.T
 		withdrawal.DestinationAddress != externalBitcoinSignetP2WPKH || withdrawal.Transaction != nil {
 		t.Fatalf("stored withdrawal = %#v", withdrawal)
 	}
-	precisionClaim := repositoriestest.ExternalClaim("withdrawal-precision-" + uuid.NewString())
-	if _, err := store.CreateQueuedWithdrawal(context.Background(), precisionClaim, repositories.CreateWithdrawalParams{
+	if _, err := store.CreateQueuedWithdrawal(context.Background(), repositories.CreateWithdrawalParams{
 		ExternalID: testutil.NewExternalID(),
 		AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("0.000000001"),
 		DestinationAddress: externalBitcoinSignetP2WPKH,
@@ -467,7 +457,7 @@ func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testin
 	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 
-	tables := []string{"withdrawals", "idempotency_keys", "outbox_events"}
+	tables := []string{"withdrawals", "outbox_events"}
 	before := make(map[string]int64, len(tables))
 	for _, table := range tables {
 		var count int64
@@ -479,7 +469,6 @@ func TestExternalAPIInvalidDestinationCreatesNoDurableCommandArtifacts(t *testin
 
 	_, err := store.CreateQueuedWithdrawal(
 		context.Background(),
-		repositoriestest.ExternalClaim("invalid-destination-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    fixture.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -750,7 +739,6 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	allEnabledStore := repositoriestest.NewExternalStore(t, db, enabled.NetworkID, disabled.NetworkID)
 	existingDisabled, err := allEnabledStore.CreateDepositWallet(
 		context.Background(),
-		repositoriestest.ExternalClaim("pre-disable-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: disabled.NetworkID, ExternalID: "existing-disabled-wallet",
 			RequestedBy: "boundary-test",
@@ -771,7 +759,6 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	}
 	if _, err := emptyStore.CreateDepositWallet(
 		context.Background(),
-		repositoriestest.ExternalClaim("empty-runtime-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "empty-runtime-wallet",
 			RequestedBy: "boundary-test",
@@ -796,7 +783,6 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 
 	if _, err := store.CreateDepositWallet(
 		context.Background(),
-		repositoriestest.ExternalClaim("disabled-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: disabled.NetworkID, ExternalID: "disabled-network-wallet",
 			RequestedBy: "boundary-test",
@@ -806,7 +792,6 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	}
 	if _, err := store.CreateQueuedWithdrawal(
 		context.Background(),
-		repositoriestest.ExternalClaim("disabled-withdrawal-"+uuid.NewString()),
 		repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    disabled.AssetID, Amount: testutil.MustParseExactAmount("1"),
@@ -834,7 +819,6 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	}
 	if _, err := store.CreateDepositWallet(
 		context.Background(),
-		repositoriestest.ExternalClaim("inactive-chain-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "inactive-chain-wallet",
 			RequestedBy: "boundary-test",
@@ -844,7 +828,6 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 	}
 	if _, err := store.CreateDepositWallet(
 		context.Background(),
-		repositoriestest.ExternalClaim("unknown-network-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: uuid.New(), ExternalID: "unknown-network-wallet",
 			RequestedBy: "boundary-test",
@@ -868,7 +851,6 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 			label := configured + "-" + uuid.NewString()
 			created, err := store.CreateDepositWallet(
 				context.Background(),
-				repositoriestest.ExternalClaim("runtime-address-"+label),
 				repositories.CreateDepositWalletParams{
 					NetworkID: fixture.NetworkID, ExternalID: "runtime-address-" + label,
 					RequestedBy: "capability-test",
@@ -892,7 +874,6 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 	noCapability := repositoriestest.NewExternalStoreWithCapabilities(t, db, nil, fixture.NetworkID)
 	_, err := noCapability.CreateDepositWallet(
 		context.Background(),
-		repositoriestest.ExternalClaim("runtime-address-unavailable-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "runtime-address-unavailable",
 			RequestedBy: "capability-test",

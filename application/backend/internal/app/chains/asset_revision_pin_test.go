@@ -163,8 +163,7 @@ func createDepositWallet(
 	networkID uuid.UUID, label string,
 ) error {
 	_, err := store.CreateDepositWallet(
-		context.Background(), admissionClaim(label),
-		repositories.CreateDepositWalletParams{
+		context.Background(), repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,
 			RequestedBy: "revision-pin-test",
 		})
@@ -172,11 +171,10 @@ func createDepositWallet(
 }
 
 func createWithdrawal(
-	store *repositories.SQLExternalAPIStore, assetID uuid.UUID, label string,
+	store *repositories.SQLExternalAPIStore, assetID uuid.UUID,
 ) error {
 	_, err := store.CreateQueuedWithdrawal(
-		context.Background(), admissionClaim(label),
-		repositories.CreateWithdrawalParams{
+		context.Background(), repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
@@ -242,7 +240,7 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 	}
 
 	// Every asset moved to revision 2 and this scanner has not ticked to adopt it: both commands are taken.
-	if err := createWithdrawal(store, admitted.ChainAssetID, "revision-pin-enabled-"+uuid.NewString()); err != nil {
+	if err := createWithdrawal(store, admitted.ChainAssetID); err != nil {
 		t.Fatalf("a withdrawal for an asset admitted after this process started: %v", err)
 	}
 	if err := createDepositWallet(
@@ -252,9 +250,7 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 
 	restarted := provisionedXRPLChain(t, db, nodeURL, nil)
 	restartedStore := storeFor(t, db, restarted)
-	if err := createWithdrawal(
-		restartedStore, admitted.ChainAssetID, "revision-pin-after-"+uuid.NewString(),
-	); err != nil {
+	if err := createWithdrawal(restartedStore, admitted.ChainAssetID); err != nil {
 		t.Fatalf("the restarted deployment still refused the enabled asset: %v", err)
 	}
 	if err := createDepositWallet(

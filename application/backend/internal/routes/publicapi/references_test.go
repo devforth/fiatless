@@ -9,16 +9,16 @@ import (
 	"github.com/google/uuid"
 )
 
-// A customer address names its network by code or by id; either is stored and hashed as the id, so a replay may
+// A customer address names its network by code or by id; either reaches the store as the id, so a retry may
 // switch between them, and a code the install does not run answers 400 naming the field.
-func TestAWalletNamesItsNetworkByCodeOrIDAndHashesTheID(t *testing.T) {
+func TestAWalletNamesItsNetworkByCodeOrID(t *testing.T) {
 	networkID := uuid.New()
 	store := &fakePublicAPIStore{codes: map[string]uuid.UUID{"bitcoin": networkID}, stored: queuedStoredResponse(uuid.New(), false)}
 	handler := newTestHandler(store)
 	for _, network := range []string{"bitcoin", networkID.String()} {
 		body := fmt.Sprintf(`{"network":%q,"external_id":"order-1"}`, network)
 		response := execute(t, handler.CreateWallet,
-			withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets", body, true)))
+			withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets", body)))
 		if response.Code != http.StatusAccepted {
 			t.Fatalf("network %q: status %d %s", network, response.Code, response.Body.String())
 		}
@@ -26,12 +26,9 @@ func TestAWalletNamesItsNetworkByCodeOrIDAndHashesTheID(t *testing.T) {
 	if len(store.walletParams) != 2 || store.walletParams[0].NetworkID != networkID || store.walletParams[1].NetworkID != networkID {
 		t.Fatalf("stored networks %+v, want %s twice", store.walletParams, networkID)
 	}
-	if store.walletClaims[0].RequestHash != store.walletClaims[1].RequestHash {
-		t.Fatal("the code and the id hash apart: a replay naming the network the other way conflicts")
-	}
 
 	refused := execute(t, handler.CreateWallet, withPublicAPIPrincipal(t, jsonRequest(http.MethodPost, "/api/v1/wallets",
-		`{"network":"dogecoin","external_id":"order-2"}`, true)))
+		`{"network":"dogecoin","external_id":"order-2"}`)))
 	assertFieldError(t, "createWallet", refused, http.StatusBadRequest, "invalid_request", "network")
 	if len(store.walletParams) != 2 {
 		t.Fatal("a wallet on a network the install does not run reached the store")

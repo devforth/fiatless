@@ -1,6 +1,6 @@
 # API basics
 
-Send your API key as a bearer token, an `Idempotency-Key` on `createWallet`, and an `external_id` on `createPayout`. Page through lists with `cursor`, and branch on the error `code`.
+Send your API key as a bearer token, and your own `external_id` on `createWallet` and `createPayout`. Page through lists with `cursor`, and branch on the error `code`.
 
 ## Keys and scopes
 
@@ -19,21 +19,11 @@ Any valid key may call `getKey`, which returns that key's id and scopes, so a cl
 
 The install loads its keys when it starts. A new or removed key takes effect only after the operator restarts it ([API keys](./operate/run/access.md#api-keys) says how an operator makes one).
 
-## Idempotency
+## Retries
 
-`createWallet` and `createPayout` each take an optional `Idempotency-Key` header. The install keeps each key for {{ facts.idempotency_ttl_h }} h.
+Retry with the same `external_id`. You get the same payout or customer address back, as it is now, with `Idempotent-Replayed: true`. A new `external_id` is a new payout, so a retry that sends one pays twice. See [Retry a payout safely](./payouts.md#retry-a-payout-safely).
 
-| You send | You get |
-|---|---|
-| The same key and body again | The first response, with `Idempotent-Replayed: true` |
-| The same key while the first call runs | The first response, once it is stored |
-| The same key with another body | `409` with `idempotency_key_conflict` |
-| The same key on the other call | A new key: `createWallet` and `createPayout` keep separate keys |
-| An empty key, or two | `400` with `idempotency_key_required` |
-
-Neither call needs a key. A customer address's network and `external_id` make its retry safe at any age, answering `200` with the address as it is now. A payout's required `external_id` does the same, and a key is forgotten after {{ facts.idempotency_ttl_h }} h. A payout's repeat, by either, answers with the payout as it is now rather than the first response. See [Retry a payout safely](./payouts.md#retry-a-payout-safely).
-
-`registerWebhookEndpoint` takes no key: the same URL returns the same endpoint, without its secret.
+`registerWebhookEndpoint` takes no `external_id`: the same URL returns the same endpoint, without its secret.
 
 ## Lists
 

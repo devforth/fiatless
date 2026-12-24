@@ -25,20 +25,6 @@ const (
 	AuditActorTypeWorker    AuditActorType = "worker"
 )
 
-// Both the in-flight command claim and its terminal replay snapshot: a response makes it terminal.
-type IdempotencyKey struct {
-	ID              uuid.UUID  `gorm:"type:uuid;primaryKey"`
-	Key             string     `gorm:"column:idempotency_key;type:text"`
-	Operation       string     `gorm:"type:text"`
-	RequestHash     []byte     `gorm:"type:bytea;not null"`
-	ResourceID      *uuid.UUID `gorm:"type:uuid"`
-	ResponseStatus  *int
-	ResponseHeaders datatypes.JSON `gorm:"type:jsonb"`
-	ResponseBody    datatypes.JSON `gorm:"type:jsonb"`
-	ExpiresAt       time.Time
-	CreatedAt       time.Time
-}
-
 // OpaqueCursor belongs to the provider adapter; never interpret it here.
 type HistoryBackfillJob struct {
 	ID                  uuid.UUID  `gorm:"type:uuid;primaryKey"`

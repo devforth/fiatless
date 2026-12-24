@@ -22,7 +22,6 @@
     "payout.reorg_detected",
     "payout.reorg_resolved"
   ],
-  "idempotency_ttl_h": 24,
   "withdrawal_transitions": [
     [
       "broadcast",

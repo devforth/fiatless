@@ -2,7 +2,6 @@ package publicapi
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/jsonresponse"
@@ -179,53 +177,6 @@ func singleQueryValue(values map[string][]string, key string) (string, bool) {
 		return "", false
 	}
 	return entries[0], true
-}
-
-func canonicalRequestHash(request any) ([sha256.Size]byte, error) {
-	encoded, err := json.Marshal(request)
-	if err != nil {
-		return [sha256.Size]byte{}, fmt.Errorf("encode canonical request: %w", err)
-	}
-	return sha256.Sum256(encoded), nil
-}
-
-// No persistence: a bad key never reaches the database.
-func idempotencyKey(r *http.Request) (string, error) {
-	values := r.Header.Values("Idempotency-Key")
-	if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
-		return "", apiError(
-			http.StatusBadRequest,
-			errorCodeIdempotencyRequired,
-			"Idempotency-Key header is empty or sent twice",
-			nil,
-		)
-	}
-	key := values[0]
-	if key != strings.TrimSpace(key) || len(key) > 255 || !utf8.ValidString(key) {
-		return "", fieldError("Idempotency-Key", "Idempotency-Key must be a valid non-empty value of at most 255 bytes", nil)
-	}
-	for _, character := range key {
-		if character < 0x21 || character > 0x7e {
-			return "", fieldError("Idempotency-Key", "Idempotency-Key contains unsupported characters", nil)
-		}
-	}
-	return key, nil
-}
-
-// "" without the header; one sent is checked as a required one is.
-func optionalIdempotencyKey(r *http.Request) (string, error) {
-	if len(r.Header.Values("Idempotency-Key")) == 0 {
-		return "", nil
-	}
-	return idempotencyKey(r)
-}
-
-func newIdempotencyClaim(key, operation string, requestHash [sha256.Size]byte) repositories.IdempotencyClaim {
-	return repositories.IdempotencyClaim{
-		Key:         key,
-		Operation:   operation,
-		RequestHash: requestHash,
-	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) error {

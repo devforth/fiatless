@@ -153,7 +153,7 @@ test("a submission is re-validated at the boundary and becomes exactly the contr
     amount: "125.500000",
     destination: { address: "TVjsyZ7fYF3qLF6BQgPmTEZy1xrNNyVAAA" },
     fee_policy: "normal",
-    // The backend replays a reference at any age, so a Retry past the key's 24 hours cannot pay twice.
+    // The backend replays a reference at any age, so a Retry however late cannot pay twice.
     external_id: `console:${submission.submission_id}`,
   });
 
@@ -259,7 +259,7 @@ test("a send with no answer, or a lost backend, is unknown; a refusal is the bac
   });
 });
 
-test("a Retry after an unknown result reaches the backend under the first send's Idempotency-Key", async (t) => {
+test("a Retry after an unknown result reaches the backend under the first send's external_id", async (t) => {
   const posted: { url: string; body: unknown }[] = [];
   let calls = 0;
   const browser = async (url: string | URL | Request, init?: RequestInit) => {
@@ -279,7 +279,7 @@ test("a Retry after an unknown result reaches the backend under the first send's
     ["/admin/api/withdrawals", "/admin/api/withdrawals"],
   );
 
-  // Both bodies through the console's own route: the backend sees one key twice, so it queues one payout.
+  // Both bodies through the console's own route: the backend sees one external_id twice, so it queues one payout.
   const { initWithdrawalsApi } = await import("../../src/api/withdrawals.js");
   const routes: { method: string; path: string; handler: (req: unknown, res: unknown) => Promise<void> }[] = [];
   initWithdrawalsApi(
@@ -293,11 +293,11 @@ test("a Retry after an unknown result reaches the backend under the first send's
     } as never,
     "testnet",
   );
-  const keys: string[] = [];
+  const references: string[] = [];
   const realFetch = globalThis.fetch;
   useBackend({ url: "http://localhost:8080", key: "console-service-key" });
   globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
-    keys.push(String((init?.headers as Record<string, string>)["Idempotency-Key"]));
+    references.push(JSON.parse(String(init?.body)).external_id);
     return new Response(JSON.stringify({ id: "c17401b0-2256-438c-b9fd-4b860c9216a7", status: "queued" }), {
       status: 202,
     });
@@ -321,7 +321,7 @@ test("a Retry after an unknown result reaches the backend under the first send's
     globalThis.fetch = realFetch;
     useBackend(null);
   }
-  assert.deepEqual(keys, [sent.submission_id, sent.submission_id]);
+  assert.deepEqual(references, [`console:${sent.submission_id}`, `console:${sent.submission_id}`]);
 });
 
 test("the network and asset pickers group the payable assets by network, native first", () => {

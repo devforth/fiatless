@@ -103,9 +103,8 @@ func (a *sweepAcceptance) moves(t *testing.T) []string {
 func (a *sweepAcceptance) address(t *testing.T) string {
 	t.Helper()
 	label := "sweep-acceptance-" + uuid.NewString()
-	created, err := a.store.CreateDepositWallet(context.Background(), admissionClaim(label),
-		repositories.CreateDepositWalletParams{NetworkID: a.network, ExternalID: label,
-			RequestedBy: "sweep-acceptance"})
+	created, err := a.store.CreateDepositWallet(context.Background(), repositories.CreateDepositWalletParams{
+		NetworkID: a.network, ExternalID: label, RequestedBy: "sweep-acceptance"})
 	var wallet struct {
 		Address string `json:"address"`
 	}

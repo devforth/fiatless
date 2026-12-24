@@ -26,7 +26,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -35,7 +34,6 @@ var (
 	ErrExternalAPINotFound = errors.New("external API resource not found")
 	ErrExternalAPIConflict = errors.New("external API resource conflict")
 	ErrExternalAPIInvalid  = errors.New("invalid external API request")
-	ErrIdempotencyConflict = errors.New("idempotency key was used for a different request")
 	ErrAssetUnavailable    = errors.New("asset capability is unavailable")
 	ErrAmountPrecision     = errors.New("amount precision is unsupported by asset")
 	// A Bitcoin payout below its destination script's dust limit: no node relays such an output.
@@ -84,9 +82,6 @@ func refuseUnknownFilters(ctx context.Context, db *gorm.DB, filters ...idFilter)
 }
 
 const maxExternalAPIPageSize = 1000
-
-// Stamped and reaped with the database clock (clock_timestamp()), never the app clock.
-const idempotencyTTL = 24 * time.Hour
 
 type SQLExternalAPIStore struct {
 	db                       *gorm.DB
@@ -404,14 +399,6 @@ type WithdrawalDestinationDescriptor struct {
 	ChainCode     string
 	Network       models.BlockchainNetwork
 	AssetStandard models.AssetStandard
-}
-
-type IdempotencyClaim struct {
-	Key         string
-	Operation   string
-	RequestHash [32]byte
-	// Unread: expiry is stamped by the database clock (see idempotencyTTL).
-	ExpiresAt time.Time
 }
 
 type StoredCommandResponse struct {
@@ -1521,13 +1508,8 @@ func withdrawalDestinationDescriptor(db *gorm.DB, assetID uuid.UUID) (Withdrawal
 	return descriptor, nil
 }
 
-// claim.Key may be empty: the wallet's network and external_id replay a retry.
-func (s *SQLExternalAPIStore) CreateDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
-	if claim.Key != "" {
-		if err := validateIdempotencyClaim(claim); err != nil {
-			return StoredCommandResponse{}, err
-		}
-	}
+// The wallet's network and external_id replay a retry at any age.
+func (s *SQLExternalAPIStore) CreateDepositWallet(ctx context.Context, params CreateDepositWalletParams) (StoredCommandResponse, error) {
 	params.ExternalID = strings.TrimSpace(params.ExternalID)
 	params.RequestedBy = strings.TrimSpace(params.RequestedBy)
 	if params.NetworkID == uuid.Nil || params.ExternalID == "" || params.RequestedBy == "" {
@@ -1538,43 +1520,24 @@ func (s *SQLExternalAPIStore) CreateDepositWallet(ctx context.Context, claim Ide
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet field exceeds maximum length", ErrExternalAPIInvalid)
 	}
 
-	response, err := s.createDepositWallet(ctx, claim, params)
+	response, err := s.createDepositWallet(ctx, params)
 	// A concurrent create took the external_id first and committed: once more, its wallet answers.
 	if isConstraint(err, "uq_deposit_wallets_network_external") {
-		response, err = s.createDepositWallet(ctx, claim, params)
-	}
-	if isConstraint(err, "uq_idempotency_keys_key") {
-		return s.replayIdempotency(ctx, claim)
+		response, err = s.createDepositWallet(ctx, params)
 	}
 	return response, classifyExternalWriteError(err)
 }
 
 // One transaction: the index, the address, the wallet and the answer commit together, so an address is
 // answered only once the scanner's tracked set holds it.
-func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, params CreateDepositWalletParams) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
-	keyed := claim.Key != ""
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if keyed {
-			if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
-				return err
-			} else if found {
-				response = replay
-				return nil
-			}
-		}
 		if replay, found, err := loadWalletReference(tx, params); err != nil {
 			return err
 		} else if found {
 			response = replay
-			if !keyed {
-				return nil
-			}
-			// The presenting key keeps this answer, so it refuses another body as any used key does.
-			if err := createProcessingClaim(tx, claim); err != nil {
-				return err
-			}
-			return completeClaim(tx, claim, replay)
+			return nil
 		}
 		source, err := s.depositAddressSource(tx, params.NetworkID)
 		if err != nil {
@@ -1598,11 +1561,6 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 		if len(halts) > 0 {
 			return &ConflictError{Code: "network_halted", Message: "the network is halted (" + halts[0] + "), so a " +
 				"payment to a new address would not be credited; ask the operator, whose console names the halt"}
-		}
-		if keyed {
-			if err := createProcessingClaim(tx, claim); err != nil {
-				return err
-			}
 		}
 
 		// Database time: a host clock ahead would drag the address's later events to it.
@@ -1639,10 +1597,7 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 			return err
 		}
 		response, err = depositWalletResponse(tx, 201, walletID)
-		if err != nil || !keyed {
-			return err
-		}
-		return completeClaim(tx, claim, response)
+		return err
 	})
 	return response, err
 }
@@ -1701,15 +1656,10 @@ func (s *SQLExternalAPIStore) depositAddressSource(tx *gorm.DB, networkID uuid.U
 	return source, nil
 }
 
-// claim.Key may be empty: the payout's external_id, which the schema requires, replays a retry.
-func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
+// The payout's external_id, which the schema requires, replays a retry at any age.
+func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, params CreateWithdrawalParams) (StoredCommandResponse, error) {
 	if params.ExternalID == nil {
 		return StoredCommandResponse{}, fmt.Errorf("%w: a payout needs an external_id", ErrExternalAPIInvalid)
-	}
-	if claim.Key != "" {
-		if err := validateIdempotencyClaim(claim); err != nil {
-			return StoredCommandResponse{}, err
-		}
 	}
 	params.DestinationAddress = strings.TrimSpace(params.DestinationAddress)
 	params.FeePolicy = strings.TrimSpace(params.FeePolicy)
@@ -1732,42 +1682,23 @@ func (s *SQLExternalAPIStore) CreateQueuedWithdrawal(ctx context.Context, claim 
 		return StoredCommandResponse{}, fmt.Errorf("%w: invalid external_id", ErrExternalAPIInvalid)
 	}
 
-	response, err := s.createQueuedWithdrawal(ctx, claim, params)
+	response, err := s.createQueuedWithdrawal(ctx, params)
 	// A concurrent create took the external_id first and committed: once more, its payout answers.
 	if isConstraint(err, "uq_withdrawals_external_id") {
-		response, err = s.createQueuedWithdrawal(ctx, claim, params)
-	}
-	if isConstraint(err, "uq_idempotency_keys_key") {
-		return s.replayIdempotency(ctx, claim)
+		response, err = s.createQueuedWithdrawal(ctx, params)
 	}
 	return response, classifyExternalWriteError(err)
 }
 
-func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim IdempotencyClaim, params CreateWithdrawalParams) (StoredCommandResponse, error) {
+func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, params CreateWithdrawalParams) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
-	keyed := claim.Key != ""
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if keyed {
-			if replay, found, err := loadIdempotency(tx, claim, true); err != nil {
-				return err
-			} else if found {
-				response = replay
-				return nil
-			}
-		}
-		// Before the asset's checks, as a key's replay: a payout stays retrievable after its asset is turned off.
+		// Before the asset's checks: a payout stays retrievable after its asset is turned off.
 		if replay, found, err := loadWithdrawalReference(tx, params); err != nil {
 			return err
 		} else if found {
 			response = replay
-			if !keyed {
-				return nil
-			}
-			// The presenting key keeps this answer, so it refuses another body as any used key does.
-			if err := createProcessingClaim(tx, claim); err != nil {
-				return err
-			}
-			return completeClaim(tx, claim, replay)
+			return nil
 		}
 		asset, err := loadWithdrawalAsset(tx, params.AssetID, s.enabledNetworkIDs, s.runtimeAssetCapabilities)
 		if err != nil {
@@ -1786,11 +1717,6 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 		}
 		params.DestinationAddress = validatedDestination.CanonicalAddress
 		params.DestinationTag = validatedDestination.Tag
-		if keyed {
-			if err := createProcessingClaim(tx, claim); err != nil {
-				return err
-			}
-		}
 
 		// Database time: payout.queued takes updated_at, and the payout's later events read after it.
 		now, err := dbclock.Transaction(tx)
@@ -1831,12 +1757,9 @@ func (s *SQLExternalAPIStore) createQueuedWithdrawal(ctx context.Context, claim 
 			return err
 		}
 
-		response, err = queuedWithdrawalResponse(withdrawal, asset.ChainCode, asset.AssetCode)
-		if err != nil || !keyed {
-			return err
-		}
 		// No event here: the withdrawals outbox trigger emits payout.queued or payout.needs_approval in this transaction.
-		return completeClaim(tx, claim, response)
+		response, err = queuedWithdrawalResponse(withdrawal, asset.ChainCode, asset.AssetCode)
+		return err
 	})
 	return response, err
 }
@@ -1918,41 +1841,12 @@ func equalPointers[T comparable](a, b *T) bool {
 	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
-func (s *SQLExternalAPIStore) replayIdempotency(ctx context.Context, claim IdempotencyClaim) (StoredCommandResponse, error) {
-	var response StoredCommandResponse
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		loaded, found, err := loadIdempotency(tx, claim, true)
-		if err != nil {
-			return err
-		}
-		if !found {
-			return errors.New("idempotency race resolved without a persisted claim")
-		}
-		response = loaded
-		return nil
-	})
-	return response, err
-}
-
 func validatePageQuery(cursor *PageCursor, limit int) error {
 	if limit <= 0 || limit > maxExternalAPIPageSize {
 		return fmt.Errorf("%w: page limit must be between 1 and %d", ErrExternalAPIInvalid, maxExternalAPIPageSize)
 	}
 	if cursor != nil && (cursor.ID == uuid.Nil || cursor.CreatedAt.IsZero()) {
 		return fmt.Errorf("%w: incomplete page cursor", ErrExternalAPIInvalid)
-	}
-	return nil
-}
-
-func validateIdempotencyClaim(claim IdempotencyClaim) error {
-	if claim.Key == "" || strings.TrimSpace(claim.Key) != claim.Key || len(claim.Key) > 255 {
-		return fmt.Errorf("%w: invalid idempotency key", ErrExternalAPIInvalid)
-	}
-	if claim.Operation == "" || strings.TrimSpace(claim.Operation) != claim.Operation || len(claim.Operation) > 255 {
-		return fmt.Errorf("%w: invalid idempotency operation", ErrExternalAPIInvalid)
-	}
-	if claim.RequestHash == ([32]byte{}) {
-		return fmt.Errorf("%w: request hash is required", ErrExternalAPIInvalid)
 	}
 	return nil
 }
@@ -2094,83 +1988,6 @@ func uniqueUUIDs(values []uuid.UUID) ([]uuid.UUID, error) {
 	}
 	sort.Slice(result, func(i, j int) bool { return bytes.Compare(result[i][:], result[j][:]) < 0 })
 	return result, nil
-}
-
-// Timestamps come from the database clock, which the row's CHECKs and the reap compare against.
-func createProcessingClaim(tx *gorm.DB, claim IdempotencyClaim) error {
-	return tx.Model(&models.IdempotencyKey{}).Create(map[string]any{
-		"id":              uuid.New(),
-		"idempotency_key": claim.Key,
-		"operation":       claim.Operation,
-		"request_hash":    claim.RequestHash[:],
-		"expires_at":      gorm.Expr("clock_timestamp() + make_interval(secs => ?)", idempotencyTTL.Seconds()),
-	}).Error
-}
-
-// A key is one call's: a key holding another call's scope cannot take it first and refuse this call.
-func loadIdempotency(tx *gorm.DB, claim IdempotencyClaim, lock bool) (StoredCommandResponse, bool, error) {
-	query := tx.Where("idempotency_key = ? AND operation = ?", claim.Key, claim.Operation)
-	if lock {
-		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-	}
-	var row models.IdempotencyKey
-	if err := query.Take(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return StoredCommandResponse{}, false, nil
-		}
-		return StoredCommandResponse{}, false, err
-	}
-	if lock {
-		result := tx.Where(
-			"id = ? AND expires_at <= clock_timestamp()", row.ID,
-		).Delete(&models.IdempotencyKey{})
-		if result.Error != nil {
-			return StoredCommandResponse{}, false, result.Error
-		}
-		if result.RowsAffected == 1 {
-			return StoredCommandResponse{}, false, nil
-		}
-	}
-	if !bytes.Equal(row.RequestHash, claim.RequestHash[:]) {
-		return StoredCommandResponse{}, true, ErrIdempotencyConflict
-	}
-	if row.ResourceID == nil || row.ResponseStatus == nil || len(row.ResponseHeaders) == 0 || len(row.ResponseBody) == 0 {
-		return StoredCommandResponse{}, true, errors.New("terminal idempotency response is incomplete")
-	}
-	var headers map[string]string
-	if err := json.Unmarshal(row.ResponseHeaders, &headers); err != nil {
-		return StoredCommandResponse{}, true, fmt.Errorf("decode idempotency response headers: %w", err)
-	}
-	return StoredCommandResponse{
-		ResourceID: *row.ResourceID,
-		StatusCode: *row.ResponseStatus,
-		Headers:    headers,
-		Body:       append(json.RawMessage(nil), row.ResponseBody...),
-		Replayed:   true,
-	}, true, nil
-}
-
-func completeClaim(tx *gorm.DB, claim IdempotencyClaim, response StoredCommandResponse) error {
-	headers, err := json.Marshal(response.Headers)
-	if err != nil {
-		return err
-	}
-	status := response.StatusCode
-	result := tx.Model(&models.IdempotencyKey{}).
-		Where("idempotency_key = ? AND operation = ? AND response_status IS NULL", claim.Key, claim.Operation).
-		Updates(map[string]any{
-			"resource_id":      response.ResourceID,
-			"response_status":  status,
-			"response_headers": datatypes.JSON(headers),
-			"response_body":    datatypes.JSON(response.Body),
-		})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return errors.New("idempotency claim was not completed")
-	}
-	return nil
 }
 
 func newStoredResponse(status int, resourceID uuid.UUID, location string, body []byte) StoredCommandResponse {
@@ -2366,7 +2183,6 @@ func isConstraint(err error, constraint string) bool {
 
 func classifyExternalWriteError(err error) error {
 	if err == nil || errors.Is(err, ErrExternalAPINotFound) || errors.Is(err, ErrExternalAPIInvalid) ||
-		errors.Is(err, ErrIdempotencyConflict) ||
 		errors.Is(err, ErrAssetUnavailable) || errors.Is(err, ErrAmountPrecision) || errors.Is(err, ErrAmountBelowDust) ||
 		errors.Is(err, ErrServiceUnavailable) {
 		return err

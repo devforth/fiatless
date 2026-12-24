@@ -76,9 +76,8 @@ func TestACreateNamesTheReferenceItCannotUse(t *testing.T) {
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
 
-	_, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("unknown-network-"+uuid.NewString()),
-		repositories.CreateDepositWalletParams{NetworkID: uuid.New(), ExternalID: "order-1",
-			RequestedBy: "conventions-test"})
+	_, err := store.CreateDepositWallet(ctx, repositories.CreateDepositWalletParams{NetworkID: uuid.New(), ExternalID: "order-1",
+		RequestedBy: "conventions-test"})
 	requireFieldError(t, "a wallet on an unknown network", err, "network", repositories.ErrExternalAPINotFound)
 
 	_, err = store.GetWithdrawalDestinationDescriptor(ctx, uuid.New())

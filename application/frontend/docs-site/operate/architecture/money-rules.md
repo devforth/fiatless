@@ -66,7 +66,7 @@ What it stops:
    commits underneath, and returns to the queue a payout that holds a live signed transaction. In the project's tests a
    lane with a transition trigger refused this; one without let it through, and then gained one.
 4. **Duplicates from check-then-insert.** Parallel API calls create two payouts for one request, or give one address to
-   two customers. Unique keys, and an idempotency key written in the same transaction, close these.
+   two customers. A unique `external_id`, on each payout and per network on each customer address, closes these.
 5. **Two sends from one address.** Two sends take the same nonce. Every send takes one database lock per sending
    address, and the schema allows one unfinished nonce allocation per address. A sweep is a withdrawal on the same
    lanes as a payout, so one rule about sending holds for both.

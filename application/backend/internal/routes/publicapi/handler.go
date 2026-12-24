@@ -22,12 +22,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// The operations idempotency keys are stored under; a payout's keeps its first path, so a stored key still replays.
-const (
-	createWalletOperation     = "POST /api/v1/wallets"
-	createWithdrawalOperation = "POST /api/v1/withdrawals"
-)
-
 var httpAmountPattern = regexp.MustCompile(`^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$`)
 
 type Store interface {
@@ -36,14 +30,14 @@ type Store interface {
 	ResolveAsset(ctx context.Context, field, reference string, networkID *uuid.UUID) (uuid.UUID, error)
 	ListNetworks(context.Context, repositories.NetworkListQuery) ([]repositories.ExternalNetworkRecord, error)
 	ListAssets(context.Context, repositories.AssetListQuery) ([]repositories.ExternalAssetRecord, error)
-	CreateDepositWallet(context.Context, repositories.IdempotencyClaim, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
+	CreateDepositWallet(context.Context, repositories.CreateDepositWalletParams) (repositories.StoredCommandResponse, error)
 	GetDepositWallet(context.Context, uuid.UUID) (*repositories.DepositWalletRecord, error)
 	GetLedgerBalances(context.Context, uuid.UUID) ([]repositories.ExternalLedgerBalanceRecord, error)
 	GetAllLedgerBalances(context.Context) ([]repositories.ExternalLedgerBalanceRecord, error)
 	ListDepositWallets(context.Context, repositories.DepositWalletListQuery) ([]repositories.DepositWalletRecord, error)
 	ListTransactions(context.Context, repositories.TransactionListQuery) ([]repositories.ExternalTransactionRecord, error)
 	GetTransaction(context.Context, uuid.UUID) (*repositories.ExternalTransactionRecord, error)
-	CreateQueuedWithdrawal(context.Context, repositories.IdempotencyClaim, repositories.CreateWithdrawalParams) (repositories.StoredCommandResponse, error)
+	CreateQueuedWithdrawal(context.Context, repositories.CreateWithdrawalParams) (repositories.StoredCommandResponse, error)
 	GetWithdrawalDestinationDescriptor(context.Context, uuid.UUID) (repositories.WithdrawalDestinationDescriptor, error)
 	GetWithdrawal(context.Context, uuid.UUID) (*repositories.WithdrawalRecord, error)
 	ListWithdrawals(context.Context, repositories.WithdrawalListQuery) ([]repositories.WithdrawalRecord, error)
@@ -176,27 +170,15 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 	if err := normalizeAndValidateWalletRequest(&request); err != nil {
 		return err
 	}
-	// Optional: the network and external_id replay a retry at any age, the key for 24 hours only.
-	key, err := optionalIdempotencyKey(r)
-	if err != nil {
-		return err
-	}
 	networkID, err := h.resolveNetwork(r.Context(), "network", request.Network)
 	if err != nil {
 		return err
 	}
-	// Hashed by the id: a replay naming the network by its code or by its id is the same request.
-	request.Network = networkID.String()
-	hash, err := canonicalRequestHash(request)
-	if err != nil {
-		return err
-	}
-	stored, err := h.store.CreateDepositWallet(r.Context(), newIdempotencyClaim(key, createWalletOperation, hash),
-		repositories.CreateDepositWalletParams{
-			NetworkID:   networkID,
-			ExternalID:  request.ExternalID,
-			RequestedBy: principal.KeyID(),
-		})
+	stored, err := h.store.CreateDepositWallet(r.Context(), repositories.CreateDepositWalletParams{
+		NetworkID:   networkID,
+		ExternalID:  request.ExternalID,
+		RequestedBy: principal.KeyID(),
+	})
 	if err != nil {
 		return err
 	}
@@ -389,11 +371,6 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	// Optional: the required external_id replays a retry at any age, the key for 24 hours only.
-	key, err := optionalIdempotencyKey(r)
-	if err != nil {
-		return err
-	}
 	var networkID *uuid.UUID
 	if request.Network != "" {
 		resolved, err := h.resolveNetwork(r.Context(), "network", request.Network)
@@ -428,20 +405,11 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return invalidField(destinationField(err), err)
 	}
-	request.Destination.Address = validatedDestination.CanonicalAddress
-	request.Destination.Tag = validatedDestination.Tag
-	// Hashed by the ids: naming the network and the asset by code, by id, or the network not at all is one request.
-	request.Network, request.Asset = descriptor.NetworkID.String(), assetID.String()
-	hash, err := canonicalRequestHash(request)
-	if err != nil {
-		return err
-	}
-	claim := newIdempotencyClaim(key, createWithdrawalOperation, hash)
-	stored, err := h.store.CreateQueuedWithdrawal(r.Context(), claim, repositories.CreateWithdrawalParams{
+	stored, err := h.store.CreateQueuedWithdrawal(r.Context(), repositories.CreateWithdrawalParams{
 		AssetID:            assetID,
 		Amount:             amount,
-		DestinationAddress: request.Destination.Address,
-		DestinationTag:     request.Destination.Tag,
+		DestinationAddress: validatedDestination.CanonicalAddress,
+		DestinationTag:     validatedDestination.Tag,
 		FeePolicy:          request.FeePolicy,
 		RequestedBy:        principal.KeyID(),
 		ExternalID:         &request.ExternalID,
@@ -449,7 +417,7 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 	if err != nil {
 		return err
 	}
-	// A repeat, by its key or its external_id, answers with the payout as it is now, as getPayout does.
+	// A repeat answers with the payout as it is now, as getPayout does.
 	if stored.Replayed {
 		record, err := h.store.GetWithdrawal(r.Context(), stored.ResourceID)
 		if err != nil {

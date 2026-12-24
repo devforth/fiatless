@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"slices"
 	"strconv"
@@ -281,18 +280,18 @@ func TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability(t *testing.
 			if err := admitDepositWallet(t, composedStore, chain, chain.networkID, "composed"); err != nil {
 				t.Fatalf("a composed %s runtime refused a deposit wallet: %v", chain.name, err)
 			}
-			if err := admitWithdrawal(t, composedStore, chain, assetID, chain.destination, "composed"); err != nil {
+			if err := admitWithdrawal(t, composedStore, assetID, chain.destination); err != nil {
 				t.Fatalf("a composed %s withdrawal lane refused a withdrawal: %v", chain.name, err)
 			}
 
 			if err := admitDepositWallet(t, depositOnlyStore, chain, chain.networkID, "deposit-only"); err != nil {
 				t.Fatalf("a deposit-only %s runtime refused a deposit wallet: %v", chain.name, err)
 			}
-			requireRuntimeRefusal(t, admitWithdrawal(t, depositOnlyStore, chain, assetID, chain.destination, "deposit-only"),
+			requireRuntimeRefusal(t, admitWithdrawal(t, depositOnlyStore, assetID, chain.destination),
 				chain.name+" withdrawal without a composed lane")
 
 			if state.bare != nil {
-				requireRuntimeRefusal(t, admitWithdrawal(t, bareStore, chain, assetID, chain.destination, "bare"),
+				requireRuntimeRefusal(t, admitWithdrawal(t, bareStore, assetID, chain.destination),
 					chain.name+" withdrawal without a canonical runtime")
 			}
 
@@ -328,7 +327,7 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 				t.Fatalf("mainnet %s refused a deposit wallet: %v", chain.name, err)
 			}
 			requireRuntimeRefusal(t,
-				admitWithdrawal(t, store, chain, assetID, chain.mainnetDestination, "mainnet"),
+				admitWithdrawal(t, store, assetID, chain.mainnetDestination),
 				"mainnet "+chain.name+" withdrawal with no payout lane composed")
 
 			// Read from the module, so a family that published nothing fails instead of passing by absence.
@@ -619,8 +618,7 @@ func admitDepositWallet(
 	t.Helper()
 	label := chain.name + "-deposit-" + state
 	_, err := store.CreateDepositWallet(
-		context.Background(), admissionClaim(label),
-		repositories.CreateDepositWalletParams{
+		context.Background(), repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,
 			RequestedBy: "public-asset-admission-test",
 		})
@@ -628,14 +626,11 @@ func admitDepositWallet(
 }
 
 func admitWithdrawal(
-	t *testing.T, store *repositories.SQLExternalAPIStore, chain admissionChain,
-	assetID uuid.UUID, destination, state string,
+	t *testing.T, store *repositories.SQLExternalAPIStore, assetID uuid.UUID, destination string,
 ) error {
 	t.Helper()
-	label := chain.name + "-withdrawal-" + state
 	_, err := store.CreateQueuedWithdrawal(
-		context.Background(), admissionClaim(label),
-		repositories.CreateWithdrawalParams{
+		context.Background(), repositories.CreateWithdrawalParams{
 			ExternalID: testutil.NewExternalID(),
 			AssetID:    assetID, Amount: testutil.MustParseExactAmount("1"),
 			DestinationAddress: destination,
@@ -656,13 +651,5 @@ func requireRuntimeRefusal(t *testing.T, err error, what string) {
 	}
 	if !strings.Contains(err.Error(), "runtime") {
 		t.Fatalf("%s was refused by the database rather than by the runtime capability: %v", what, err)
-	}
-}
-
-func admissionClaim(label string) repositories.IdempotencyClaim {
-	return repositories.IdempotencyClaim{
-		Key: label, Operation: "POST /api/v1/test",
-		RequestHash: sha256.Sum256([]byte(label)),
-		ExpiresAt:   time.Now().UTC().Add(time.Hour),
 	}
 }

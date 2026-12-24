@@ -28,28 +28,26 @@ func TestAWalletIsRefusedWhileARecoveryIsOpenAndCreatedOnceItIsAccepted(t *testi
 	seedCountHead(t, db, asset.NetworkID, 12)
 	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	accept := testutil.OpenRecoveryHold(t, db)
-	claim, params := repositoriestest.ExternalClaim("held-"+uuid.NewString()), repositoriestest.CreationParams(asset.NetworkID, "held-customer")
+	params := repositoriestest.CreationParams(asset.NetworkID, "held-customer")
 
-	if created, err := store.CreateDepositWallet(context.Background(), claim, params); !errors.Is(err, repositories.ErrServiceUnavailable) {
+	if created, err := store.CreateDepositWallet(context.Background(), params); !errors.Is(err, repositories.ErrServiceUnavailable) {
 		t.Fatalf("a wallet during an open recovery = %+v, %v; want ErrServiceUnavailable (503)", created, err)
 	}
-	var wallets, deposits, keys, issued int64
+	var wallets, deposits, issued int64
 	if err := db.Raw(`
 		SELECT (SELECT count(*) FROM wallets AS wallet JOIN wallet_meta AS meta ON meta.id = wallet.meta_id
 		         WHERE meta.blockchain_id = @network),
 		       (SELECT count(*) FROM deposit_wallets WHERE blockchain_id = @network),
-		       (SELECT count(*) FROM idempotency_keys WHERE idempotency_key = @key),
 		       (SELECT COALESCE(max(last_index), 0) FROM wallet_meta WHERE blockchain_id = @network)`,
-		map[string]any{"network": asset.NetworkID, "key": claim.Key}).Row().Scan(&wallets, &deposits, &keys, &issued); err != nil {
+		map[string]any{"network": asset.NetworkID}).Row().Scan(&wallets, &deposits, &issued); err != nil {
 		t.Fatal(err)
 	}
-	if wallets != 0 || deposits != 0 || keys != 0 || issued != 0 {
-		t.Fatalf("a refused wallet left %d address(es), %d wallet(s), %d key(s) and index %d; want nothing",
-			wallets, deposits, keys, issued)
+	if wallets != 0 || deposits != 0 || issued != 0 {
+		t.Fatalf("a refused wallet left %d address(es), %d wallet(s) and index %d; want nothing", wallets, deposits, issued)
 	}
 
 	accept()
-	created, err := store.CreateDepositWallet(context.Background(), claim, params)
+	created, err := store.CreateDepositWallet(context.Background(), params)
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("the same call after the recovery = %+v, %v; want 201", created, err)
 	}
@@ -64,8 +62,7 @@ func TestAHaltedNetworkIssuesNoAddressUntilItStartsOver(t *testing.T) {
 	seedCountHead(t, db, asset.NetworkID, 12)
 	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	create := func(customer string) (repositories.StoredCommandResponse, error) {
-		return store.CreateDepositWallet(context.Background(), repositories.IdempotencyClaim{},
-			repositoriestest.CreationParams(asset.NetworkID, customer))
+		return store.CreateDepositWallet(context.Background(), repositoriestest.CreationParams(asset.NetworkID, customer))
 	}
 	before, err := create("before the halt")
 	if err != nil || before.StatusCode != 201 {
@@ -132,8 +129,7 @@ func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	created, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim("committed-"+uuid.NewString()),
-		repositoriestest.CreationParams(asset.NetworkID, "committed-customer"))
+	created, err := store.CreateDepositWallet(context.Background(), repositoriestest.CreationParams(asset.NetworkID, "committed-customer"))
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("create the wallet = %+v, %v; want 201", created, err)
 	}
@@ -186,8 +182,7 @@ func TestCreatingAWalletNeverWaitsForTheScannerCheckpoint(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	created, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("unlocked-"+uuid.NewString()),
-		repositoriestest.CreationParams(asset.NetworkID, "unlocked-customer"))
+	created, err := store.CreateDepositWallet(ctx, repositoriestest.CreationParams(asset.NetworkID, "unlocked-customer"))
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("a wallet while the checkpoint is held = %+v, %v; it must not wait for the scanner", created, err)
 	}

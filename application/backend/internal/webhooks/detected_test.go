@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -154,32 +153,23 @@ func TestADetectionItsPaymentsOutcomeOvertookIsNeverSent(t *testing.T) {
 	}
 }
 
-// One replica sends a payment's detection to a slow endpoint while the payment confirms; another replica's
-// confirmation waits for that answer, so the detection never arrives after it.
-func TestAConfirmationWaitsForItsDetectionInFlightFromAnotherReplica(t *testing.T) {
+// One replica is still sending a payment's detection to a slow endpoint when the payment confirms: another replica
+// sends the confirmation at once, and both end delivered.
+func TestAConfirmationIsSentWhileItsDetectionIsOnTheWire(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	gate, inside := make(chan struct{}), make(chan struct{}, 1)
-	var mu sync.Mutex
-	var answered []string
+	gate, inside, confirmed := make(chan struct{}), make(chan struct{}, 1), make(chan struct{}, 1)
+	release := sync.OnceFunc(func() { close(gate) })
 	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		kind := request.Header.Get("X-Fiatless-Event-Type")
-		if kind == webhooks.DetectedEvent {
+		if request.Header.Get("X-Fiatless-Event-Type") == webhooks.DetectedEvent {
 			inside <- struct{}{}
 			<-gate
+		} else {
+			confirmed <- struct{}{}
 		}
-		mu.Lock()
-		answered = append(answered, kind)
-		mu.Unlock()
 		writer.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(server.Close)
-	t.Cleanup(func() {
-		select {
-		case <-gate:
-		default:
-			close(gate)
-		}
-	})
+	t.Cleanup(release)
 	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
 		server.URL+"/a")
 	first, _ := newLane(t, db, &merchant{Server: server})
@@ -191,92 +181,23 @@ func TestAConfirmationWaitsForItsDetectionInFlightFromAnotherReplica(t *testing.
 	go func() { sending <- first.ProcessNext(context.Background()) }()
 	<-inside
 	emitPaymentEvent(t, db, payment, "transaction.confirmed")
-	confirming := make(chan error, 1)
-	go func() { confirming <- second.ProcessNext(context.Background()) }()
+	runLane(t, second)
 	select {
-	case err := <-confirming:
-		t.Fatalf("the other replica finished its run (err %v) while the detection was still being answered", err)
-	case <-time.After(time.Second):
+	case <-confirmed:
+	default:
+		t.Fatal("the confirmation did not reach the endpoint while its detection was on the wire")
 	}
-	close(gate)
-	for _, done := range []chan error{sending, confirming} {
-		if err := <-done; err != nil {
-			t.Fatalf("a run: %v", err)
-		}
+	if got := deliveryStatuses(t, db, webhooks.DetectedEvent); !reflect.DeepEqual(got, []string{"delivering"}) {
+		t.Fatalf("the detection is %v once the confirmation is sent, want it still on the wire", got)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if want := []string{webhooks.DetectedEvent, "transaction.confirmed"}; !reflect.DeepEqual(answered, want) {
-		t.Fatalf("the endpoint answered %v, want %v", answered, want)
-	}
-}
-
-// A reorg took back a confirmed payment and the next fork included it again: the retried reversal goes out while the
-// next generation's detection is still being answered, never held behind it.
-func TestAnOlderOutcomeIsNotHeldBehindTheNextGenerationsDetection(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	gate, inside := make(chan struct{}), make(chan struct{}, 1)
-	var refuse atomic.Bool
-	var mu sync.Mutex
-	var answered []string
-	server := httptest.NewTLSServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		kind := request.Header.Get("X-Fiatless-Event-Type")
-		if kind == "transaction.reverted" && refuse.Load() {
-			writer.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		if kind == webhooks.DetectedEvent {
-			inside <- struct{}{}
-			<-gate
-		}
-		mu.Lock()
-		answered = append(answered, kind)
-		mu.Unlock()
-		writer.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(server.Close)
-	t.Cleanup(func() {
-		select {
-		case <-gate:
-		default:
-			close(gate)
-		}
-	})
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
-		server.URL+"/a")
-	first, _ := newLane(t, db, &merchant{Server: server})
-	second, _ := newLane(t, db, &merchant{Server: server})
-
-	payment := uuid.New()
-	emitPaymentEvent(t, db, payment, "transaction.confirmed")
-	emitPaymentEvent(t, db, payment, "transaction.reverted")
-	refuse.Store(true)
-	runLane(t, first)
-	refuse.Store(false)
-	emitPaymentEvent(t, db, payment, webhooks.DetectedEvent)
-	sending := make(chan error, 1)
-	go func() { sending <- first.ProcessNext(context.Background()) }()
-	<-inside
-	testutil.MustExec(t, db, `UPDATE webhook_deliveries SET next_attempt_at = clock_timestamp() WHERE status = 'pending'`)
-	reverting := make(chan error, 1)
-	go func() { reverting <- second.ProcessNext(context.Background()) }()
-	select {
-	case err := <-reverting:
-		if err != nil {
-			t.Fatalf("the reversal's run: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the retried reversal waited for the next generation's detection")
-	}
-	close(gate)
+	release()
 	if err := <-sending; err != nil {
 		t.Fatalf("the detection's run: %v", err)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if want := []string{"transaction.confirmed", "transaction.reverted", webhooks.DetectedEvent}; !reflect.DeepEqual(
-		answered, want) {
-		t.Fatalf("the endpoint answered %v, want %v", answered, want)
+	for _, event := range []string{webhooks.DetectedEvent, "transaction.confirmed"} {
+		if got := deliveryStatuses(t, db, event); !reflect.DeepEqual(got, []string{"delivered"}) {
+			t.Fatalf("%s ended %v, want delivered", event, got)
+		}
 	}
 }
 

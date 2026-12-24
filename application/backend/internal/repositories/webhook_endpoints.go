@@ -25,8 +25,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// Not idempotency-keyed: a stored response would put the signing secret at rest; an active endpoint's url is unique.
-
 // Error wording only: the quota trigger owns the count under a lock; counting here would race.
 const maxWebhookEndpoints = 50
 

@@ -432,7 +432,6 @@ paths:
       x-required-scopes: [wallets:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
@@ -463,14 +462,12 @@ paths:
                   - btc
                 created_at: '2026-12-09T07:41:51.588304Z'
         '201':
-          description: The address, or a replay of the same key and body.
+          description: The address.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
             Location:
               $ref: '#/components/headers/WalletLocation'
-            Idempotent-Replayed:
-              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -991,15 +988,15 @@ paths:
         `external_id`, your own reference for the payout, makes a retry safe
         at any age: every payout keeps it for good, so a repeat with the same
         `external_id` and body queues nothing and answers with the payout as it
-        is now, with `Idempotent-Replayed`, however late it comes and whatever
-        its key. With another asset, amount, destination or `fee_policy` it
-        answers `409` with `resource_conflict`, and nothing is queued. A
-        payout's `external_id` names that one payout for good, unlike a
-        customer address's, which names a customer: give each payout its own.
+        is now, with `Idempotent-Replayed`, however late it comes. With another
+        asset, amount, destination or `fee_policy` it answers `409` with
+        `resource_conflict`, and nothing is queued. A new `external_id` is a
+        new payout: a retry that sends one pays twice. A payout's
+        `external_id` names that one payout for good, unlike a customer
+        address's, which names a customer: give each payout its own.
       x-required-scopes: [payouts:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/PayoutIdempotencyKey'
       requestBody:
         required: true
         content:
@@ -1161,9 +1158,8 @@ paths:
         an empty `?`; `url` returns the one spelling the install stores. The
         URL of a disabled endpoint registers a new endpoint, with its own `id`
         and `secret`. To replace a lost secret, call
-        `rotateWebhookEndpointSecret`. The call takes no `Idempotency-Key`,
-        because a stored response would keep the secret. The install records
-        which key registered an endpoint and which changed it.
+        `rotateWebhookEndpointSecret`. The install records which key
+        registered an endpoint and which changed it.
 
         The URL must be `http` or `https`, with no credentials and no fragment.
         Over `http` the event bodies cross the network in clear text; the
@@ -1818,36 +1814,6 @@ components:
         minLength: 1
         maxLength: 128
         pattern: '^[A-Za-z0-9._-]+$'
-    IdempotencyKey:
-      name: Idempotency-Key
-      in: header
-      required: false
-      description: |
-        Optional: the network and `external_id` already make a retry safe at
-        any age. A key is unique among this call's keys: `createWallet` and
-        `createPayout` keep separate keys, so the same text sent to each is two
-        keys. The same key with the same body returns the first response. With
-        another body it answers `409` with `idempotency_key_conflict`. The
-        install keeps a key for 24 hours; after that it is free again.
-      schema:
-        type: string
-        minLength: 1
-        maxLength: 255
-        pattern: '^[!-~]+$'
-    PayoutIdempotencyKey:
-      name: Idempotency-Key
-      in: header
-      required: false
-      description: |
-        Optional: the payout's `external_id` already makes a retry safe at any
-        age. A key sent works as on `createWallet`, except that a repeat answers
-        with the payout as it is now: another body answers `409` with
-        `idempotency_key_conflict`, and the install keeps the key for 24 hours.
-      schema:
-        type: string
-        minLength: 1
-        maxLength: 255
-        pattern: '^[!-~]+$'
     Cursor:
       name: cursor
       in: query
@@ -1904,10 +1870,8 @@ components:
         pattern: '^[A-Za-z0-9._-]+$'
     IdempotentReplayed:
       description: >-
-        `true` when the call repeats one already answered: by its key, or by an
-        `external_id`. A repeat by key returns the first response; one by a
-        wallet's network and `external_id`, or a payout's `external_id`, what it
-        names as it is now.
+        `true` when the call repeats a wallet's network and `external_id`, or a
+        payout's `external_id`: the answer is what it names, as it is now.
       required: false
       schema:
         type: boolean
@@ -1928,9 +1892,7 @@ components:
       description: |
         A malformed value or query string, an unknown field or query
         parameter, a body member sent twice or matching a field only in
-        another case, a bad cursor, or an `Idempotency-Key` header sent
-        empty or twice. The codes are `invalid_request` and
-        `idempotency_key_required`.
+        another case, or a bad cursor. The code is `invalid_request`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -1973,11 +1935,10 @@ components:
             $ref: '#/components/schemas/ErrorEnvelope'
     Conflict:
       description: |
-        The key was used for another request, or the resource's state refuses
-        the call, as for a payout `external_id` already used with another
-        body. The codes are `idempotency_key_conflict` and
-        `resource_conflict`, on `createWallet` `network_halted`, and on the
-        webhook calls `webhook_endpoint_limit_reached`,
+        The resource's state refuses the call, as for a payout `external_id`
+        already used with another body. The codes are `resource_conflict`, on
+        `createWallet` `network_halted`, and on the webhook calls
+        `webhook_endpoint_limit_reached`,
         `webhook_endpoint_disabled` and `webhook_delivery_not_failed`.
       headers:
         X-Request-ID:
@@ -3154,8 +3115,6 @@ components:
         - unsupported_media_type
         - resource_not_found
         - resource_conflict
-        - idempotency_key_required
-        - idempotency_key_conflict
         - asset_unavailable
         - invalid_amount_precision
         - amount_below_dust_limit
@@ -3173,8 +3132,6 @@ components:
         unsupported_media_type: The body was not sent as JSON; send it with `Content-Type` set to `application/json`.
         resource_not_found: Nothing has this id; check it.
         resource_conflict: The resource's state refuses the call, such as a second address for one `external_id`, or a payout `external_id` used with another body.
-        idempotency_key_required: The `Idempotency-Key` header is empty or sent twice; send one value, or leave it out.
-        idempotency_key_conflict: The key was used with another body of this call; use a new key.
         asset_unavailable: The asset cannot be used for this call; check its `capabilities`.
         invalid_amount_precision: The amount has more decimal places than the asset allows; round it.
         amount_below_dust_limit: A Bitcoin payout is below its destination's dust limit, which no node relays; send at least 546 sat to a P2PKH address, 540 to P2SH, 294 to P2WPKH or 330 to P2WSH or P2TR.
