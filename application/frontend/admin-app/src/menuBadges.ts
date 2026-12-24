@@ -39,8 +39,8 @@ export const FAILED_PAYOUTS_SQL = `
      AND (status = 'needs_approval' OR (status = 'failed' AND completed_at > now() - interval '24 hours'))
 `;
 
-// This mode's live scanners that are halted, failing or stale (an unknown staleness counts). A console-added EVM
-// network ('EVM') is always this mode's.
+// This mode's live scanners that are halted, failing or stale (an unknown staleness counts). An EVM network
+// added in the settings ('EVM') is always this mode's.
 export const NETWORKS_BEHIND_SQL = `
   SELECT count(*)::int AS n
     FROM public.chain_sync_checkpoints AS point

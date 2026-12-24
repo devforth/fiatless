@@ -77,7 +77,7 @@ test("an unfamiliar network reads as a testnet, never as mainnet", () => {
   assert.ok(isMainnetNetwork(MAINNET_NETWORK));
 });
 
-test("a console-added EVM network is the deployment's own in either mode", () => {
+test("an EVM network added in the settings is the deployment's own in either mode", () => {
   const added = { id: "evm-80002", network: DYNAMIC_EVM_NETWORK };
   assert.deepEqual(inModeBlockchainIds("mainnet", [...CATALOG, added]), [
     ...inModeBlockchainIds("mainnet", CATALOG),
@@ -94,8 +94,8 @@ test("a console-added EVM network is the deployment's own in either mode", () =>
     assert.equal(inDeploymentMode(other, true), false, String(other));
 });
 
-// Every read that keeps one mode's networks, SQL or not, keeps console-added EVM networks too.
-test("every mode fence in the console keeps console-added EVM networks", () => {
+// Every read that keeps one mode's networks, SQL or not, keeps the settings' EVM networks too.
+test("every mode fence in the console keeps the EVM networks the settings add", () => {
   const root = new URL("../../", import.meta.url);
   const files = ["src", "custom"]
     .flatMap((dir) =>

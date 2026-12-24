@@ -38,8 +38,8 @@ export const DOORS: readonly Door[] = [
   },
   {
     door: "blockchains.configure",
-    label: "Configure networks and assets",
-    description: "Admit a network, list or enable a token, and turn a token's deposits or payouts on or off.",
+    label: "Add tokens",
+    description: "Lists a token, switches its deposits and payouts.",
     risk: "high",
   },
   {

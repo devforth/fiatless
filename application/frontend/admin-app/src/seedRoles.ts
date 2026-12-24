@@ -29,8 +29,8 @@ const READ_ACTIONS: readonly ResourceAction[] = RESOURCE_ACTIONS.filter((action)
 // So are withdrawals.approve, which approver holds too, and payout_limits.configure: they decide what leaves the treasury
 // without a limit.
 // So is coins.price_sources: a coin's price decides what its payouts count against those limits.
-// fee_policy.configure: an operator adds an EVM network with its fee limits, so it changes them too. A migration grants it
-// to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
+// fee_policy.configure: an operator runs an EVM network's payouts and sweeps, so it sets their fee limits too. A
+// migration grants it to the seeded operator of an existing install that nobody saved, as one grants sweeps.interval.
 const OPERATOR_DOORS = [
   "reference.read",
   "balances.read",

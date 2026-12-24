@@ -45,7 +45,7 @@ test("amounts go to wei and back exactly, with no Number in between", () => {
 
 test("the network page reads the limits in gas, gwei and the network's coin", () => {
   assert.equal(feeLimitsText(ethereum, "ETH"), "200,000 gas · 50 gwei · 0.005 ETH");
-  assert.equal(feeLimitsText(null, "ETH"), "Not set");
+  assert.equal(feeLimitsText(null, "ETH"), "Not set: this network only receives");
 });
 
 test("the form starts from the newest limits and sends them in wei", () => {

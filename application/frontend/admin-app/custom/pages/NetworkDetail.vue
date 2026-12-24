@@ -621,7 +621,7 @@ const offTopBar = onTopBar(() => {
 const release = claimTitle();
 
 const status = ref<Status | null>(null);
-// An EVM network's newest fee policy revision; a network the console added may have none yet.
+// An EVM network's newest fee policy revision; one added in the settings may have none.
 const fees = ref<{ read: boolean; policy: FeePolicy | null }>({ read: false, policy: null });
 const symbol = computed(() => String(network.value?.symbol ?? ""));
 // null: the network has no rule; undefined: it was not read.

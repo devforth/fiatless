@@ -5,7 +5,7 @@ import { DEFAULT_DOCS_URL } from "./runbooks.js";
 
 export const PLAN_MODES_DOC = `${DEFAULT_DOCS_URL}/operate/connect/tron#small-plans`;
 
-// The door that adds a network and switches its assets also asks its node's plan again.
+// The door that adds tokens and switches them also asks the node's plan again.
 export const CHECK_PLAN_DOOR = "custom:blockchains.configure";
 
 export type ReadMode = {

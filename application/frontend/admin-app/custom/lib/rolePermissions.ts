@@ -115,11 +115,7 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
     label: "Blockchain",
     rows: [
       many("Networks", view("blockchains")),
-      one(
-        "Add networks and tokens",
-        "custom:blockchains.configure",
-        "Adds a network, lists a token, switches its deposits and payouts",
-      ),
+      one("Add tokens", "custom:blockchains.configure", "Lists a token, switches its deposits and payouts"),
       one("Clear a scanner halt", "custom:scanners.clear_halt", "Lets a halted scanner read on"),
       many("Confirmations", view("confirmation_policy_heads")),
       one("Set confirmations", "custom:confirmation_policy.configure", "Decides when a deposit is final"),

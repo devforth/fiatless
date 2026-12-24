@@ -9,7 +9,7 @@ export function isMainnetNetwork(network: unknown): boolean {
   return network === MAINNET_NETWORK;
 }
 
-// A console-added EVM network: only this deployment stages one, and the API refuses one staged for the other mode.
+// An EVM network added in the install's settings names no mode: it is always this deployment's own.
 export const DYNAMIC_EVM_NETWORK = "EVM";
 
 export function inDeploymentMode(network: unknown, mainnet: boolean): boolean {

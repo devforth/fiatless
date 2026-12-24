@@ -42,7 +42,7 @@ function hold(route: string): (answer: Answer | "unreachable") => void {
 async function filled() {
   const page = await mountPage("components/AddToken.vue", {
     keys: [],
-    props: { adminUser: { permissions: ["custom:blockchains.configure"] }, trigger: "button" },
+    props: { adminUser: { permissions: ["custom:blockchains.configure"] } },
     routes: {
       "GET /catalog": {
         body: {

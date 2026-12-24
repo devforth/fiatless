@@ -15,7 +15,7 @@ import {
   throughTrustedProxy,
   trustedProxiesOf,
 } from "./consoleAudit.js";
-import { blockchainConfigurationAudit } from "./api/fiatless.js";
+import { confirmationPolicyAudit } from "./api/fiatless.js";
 
 function sink(result: { ok: boolean; error?: string } = { ok: true }) {
   const rows: Array<Record<string, unknown>> = [];
@@ -82,11 +82,11 @@ test("a person's row names the account by its id too, which a rename cannot chan
 test("an already-namespaced action is not double-prefixed", () => {
   const row = buildConsoleAuditRow({
     adminUser: humanSession,
-    action: `${CONSOLE_AUDIT_ACTION_PREFIX}blockchains.configure`,
+    action: `${CONSOLE_AUDIT_ACTION_PREFIX}confirmation_policy.configure`,
     targetType: "blockchain",
     targetId: "56",
   });
-  assert.equal(row.action, "admin_console.blockchains.configure");
+  assert.equal(row.action, "admin_console.confirmation_policy.configure");
 });
 
 test("an unattributable session is refused rather than recorded as nobody", () => {
@@ -385,33 +385,23 @@ test("every field of the row is a column the audit resource actually has", async
   }
 });
 
-test("network configuration records which network, without its credentials", () => {
-  const entry = blockchainConfigurationAudit(humanSession as never, {
-    name: "Base Sepolia",
-    symbol: "ETH",
-    chain_id: 84532,
-    native_decimals: 18,
-    slip44: 60,
-    signer_profile: "treasury-testnet",
-    node_profile: "base-sepolia-primary",
+test("a door records what it knows and names the rest: a request's credential never reaches the row", () => {
+  const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
+  const entry = confirmationPolicyAudit(humanSession as never, NETWORK, {
+    required_confirmation_count: 70,
+    change_reason: "two epochs and a margin",
     rpc_bearer_token: "super-secret",
-    explorer_url: "https://sepolia.basescan.org",
   });
 
-  assert.equal(entry.targetId, "84532");
+  assert.equal(entry.targetId, NETWORK);
   assert.equal(entry.targetType, "blockchain");
-  const serialized = JSON.stringify(buildConsoleAuditRow(entry as never));
+  const serialized = JSON.stringify(buildConsoleAuditRow(entry));
   assert.ok(!serialized.includes("super-secret"), "a request credential reached the audit row");
   assert.deepEqual(entry.after, {
-    name: "Base Sepolia",
-    symbol: "ETH",
-    chain_id: 84532,
-    native_decimals: 18,
-    slip44: 60,
-    signer_profile: "treasury-testnet",
-    node_profile: "base-sepolia-primary",
+    required_confirmation_count: 70,
+    change_reason: "two epochs and a margin",
   });
-  assert.ok((entry.metadata.submitted_fields as string[]).includes("rpc_bearer_token"));
+  assert.ok(entry.metadata.submitted_fields.includes("rpc_bearer_token"));
 });
 
 test("the admin_users hooks refuse to mutate without writing evidence first", async () => {

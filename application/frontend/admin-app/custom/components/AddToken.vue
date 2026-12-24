@@ -1,9 +1,9 @@
 <template>
-  <!-- An item of the Networks page's Add menu, or the Assets page's top bar button: either is the dialog's trigger. -->
-  <span v-if="mayConfigure" :class="trigger === 'button' ? 'inline-flex' : 'block'">
+  <!-- The top bar button on Networks and Assets: it is the dialog's trigger. -->
+  <span v-if="mayConfigure" class="inline-flex">
     <Dialog class="w-[480px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
       <template #trigger>
-        <button v-if="trigger === 'button'" type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">
+        <button type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">
           <svg
             width="16"
             height="16"
@@ -19,7 +19,6 @@
           </svg>
           Add token
         </button>
-        <button v-else type="button" class="s-item" @click="openDialog">Add token</button>
       </template>
 
       <div class="space-y-4">
@@ -151,10 +150,7 @@ import {
 } from "../lib/addToken";
 import { consoleGet, consoleReply, errorMessageOf } from "../shared/api";
 
-const props = withDefaults(defineProps<{ adminUser?: unknown; trigger?: "item" | "button" }>(), {
-  adminUser: undefined,
-  trigger: "item",
-});
+const props = defineProps<{ adminUser?: unknown }>();
 // An admitted token: the page that holds this dialog re-reads what it lists.
 const emit = defineEmits<{ (e: "done"): void }>();
 

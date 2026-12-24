@@ -40,7 +40,7 @@ Payouts from the treasury: search by reference, filter by status (To approve, Qu
 One row per customer id and deposit address, with its network and status: Ready, Syncing, or Failed with its reason. A customer's page shows the address, each coin its network takes and any other it holds, with the amounts, and the newest payments. Nothing to press.
 
 ## Networks (/admin/resource/blockchains)
-This deployment's networks, each scanner's state and the confirmations each needs. Add lists a new EVM network or a token where the page offers it. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, its treasury and its payments in and payouts out per day (a day opens them on Transactions, Payments or Payouts), Receive, Sweep now with the last sweep, the Auto sweep switch, and Count… (or Start counting…) for money that reached the treasury outside Fiatless. A halted scanner shows under Needs attention with Clear halt, which lets it read the block it stopped at again. Its Details list the assets (on chain, a token's Deposits and Payouts switches, sweep minimum), one status row (scanner, last block, confirmations with Change, an EVM network's fee limits with Change, sweeping, last sweep, open cases), Recent sweeps (each sweep and gas top-up: Sweeping, Waiting for gas, Waiting with why, Done, Failed, or Cancelled when nothing left the address), and under Technical the sync, who set the confirmations and why, and the identifiers, the treasury among them. A network whose treasury had activity on chain before Fiatless bound it says Used before Fiatless: if anyone else ever held its seed, a permit or permission they signed can still move its money; nothing is refused, and the remedy is moving its money to a treasury nobody else has held.
+This deployment's networks, each scanner's state and the confirmations each needs. Add token lists a token where the page offers it. Networks come from the install's settings, a new EVM network too: nothing in the console adds one. A network's page, /admin/resource/blockchains/show/ followed by the network's id, shows what is in custody there, its treasury and its payments in and payouts out per day (a day opens them on Transactions, Payments or Payouts), Receive, Sweep now with the last sweep, the Auto sweep switch, and Count… (or Start counting…) for money that reached the treasury outside Fiatless. A halted scanner shows under Needs attention with Clear halt, which lets it read the block it stopped at again. Its Details list the assets (on chain, a token's Deposits and Payouts switches, sweep minimum), one status row (scanner, last block, confirmations with Change, an EVM network's fee limits with Change (with none set it only receives), sweeping, last sweep, open cases), Recent sweeps (each sweep and gas top-up: Sweeping, Waiting for gas, Waiting with why, Done, Failed, or Cancelled when nothing left the address), and under Technical the sync, who set the confirmations and why, and the identifiers, the treasury among them. A network whose treasury had activity on chain before Fiatless bound it says Used before Fiatless: if anyone else ever held its seed, a permit or permission they signed can still move its money; nothing is refused, and the remedy is moving its money to a treasury nobody else has held.
 
 ## Transactions (/admin/resource/wallet_transactions)
 Every movement on this deployment's addresses, the treasury's included: search by hash or id, filter by status (Reverted included), network, asset and time. A row opens its transaction's page. Nothing to press.
@@ -77,7 +77,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:balances.read`: balances, what can be paid out and what is arriving; observer, merchant and operator.
 - `custom:withdrawals.create`: New payout; merchant and operator.
 - `custom:treasury.receive`: Receive and Top up; merchant and operator.
-- `custom:blockchains.configure`: Add on Networks, Add token on Assets, and a token's Deposits and Payouts switches on a network's page; operator.
+- `custom:blockchains.configure`: Add token on Networks and Assets, and a token's Deposits and Payouts switches on a network's page; operator.
 - `custom:fee_policy.configure`: Change an EVM network's fee limits on its page; operator.
 - `custom:rate_sources.configure`: switch a source on Prices; operator.
 - `custom:coins.price_sources`: Edit price sources on a coin's page; operator.
@@ -190,7 +190,7 @@ Deposit gaps (`deposit_gaps`): `kind` is `deposit_gap` (the chain holds more tha
 
 # Networks
 
-The console runs in one mode, testnet or mainnet. `payments` and `wallet_transactions` list only that mode's networks, so a payment on another mode's network is out of scope, not missing. A network added from the console (its `network` is `EVM`) always belongs to this deployment's mode.
+The console runs in one mode, testnet or mainnet. `payments` and `wallet_transactions` list only that mode's networks, so a payment on another mode's network is out of scope, not missing. An EVM network added in the install's settings (its `network` is `EVM`) always belongs to this deployment's mode.
 
 # Answering
 

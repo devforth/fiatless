@@ -1,10 +1,10 @@
-// Pure logic of FeeLimits.vue and Add EVM chain's fee fields: gwei and the native coin to wei and back, exactly.
+// Pure logic of FeeLimits.vue: gwei and the native coin to wei and back, exactly.
 import { canonicalExactDecimal } from "../shared/exactDecimal.js";
 
 export const FEE_POLICY_DOOR = "custom:fee_policy.configure";
 
 const GWEI_PLACES = 9;
-// Every EVM network the console adds has 18 native decimals, as Ethereum's and BSC's coins do.
+// Every EVM network here has a native coin of 18 decimals, as Ethereum's and BSC's are.
 const NATIVE_PLACES = 18;
 const UINT256 = 2n ** 256n;
 
@@ -44,7 +44,7 @@ export function fromWei(wei: string, places: number): string {
 }
 
 export function feeLimitsText(policy: FeePolicy | null, symbol: string): string {
-  if (!policy) return "Not set";
+  if (!policy) return "Not set: this network only receives";
   return (
     `${Number(policy.maximum_gas_limit).toLocaleString("en-US")} gas · ` +
     `${fromWei(policy.maximum_fee_per_gas_atomic, GWEI_PLACES)} gwei · ` +

@@ -5,9 +5,7 @@
       <LiveUpdates :topics="['sweeps']" @change="refresh(true)" />
     </template>
     <PageHeader title="Assets">
-      <template v-if="mayAddToken" #actions
-        ><AddToken :admin-user="user" trigger="button" @done="refresh(true)"
-      /></template>
+      <template v-if="mayAddToken" #actions><AddToken :admin-user="user" @done="refresh(true)" /></template>
     </PageHeader>
     <div class="console-stack">
       <p v-if="!mayRead" class="s-muted m-0">Ask an administrator for access.</p>

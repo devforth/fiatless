@@ -54,7 +54,7 @@ export const RATE_SOURCES_SQL = `
 `;
 
 // The console's catalog of this mode's networks ($1: mainnet): names, family codes and the active confirmation rule.
-// A console-added EVM network ('EVM') is always this mode's, here and in the two asset reads.
+// An EVM network added in the settings ('EVM') is always this mode's, here and in the two asset reads.
 export const CATALOG_NETWORKS_SQL = `
   SELECT network.id, network.name, network.network, family.code AS chain_code, network.explorer_url,
          head.policy_version AS rule_version, policy.required_confirmation_count

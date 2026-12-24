@@ -29,7 +29,6 @@ export const OPERATIONS = {
   listAssets: { method: "GET", path: "/assets" },
   listCoins: { method: "GET", path: "/coins" },
   createCoin: { method: "POST", path: "/coins" },
-  addEVMNetwork: { method: "POST", path: "/networks" },
   listRates: { method: "GET", path: "/rates" },
   setRateSourceState: { method: "POST", path: "/admin/rates/sources" },
   listBalances: { method: "GET", path: "/balances" },
@@ -101,12 +100,6 @@ export function coinsOf(body: Json): { data: ListedCoin[] } {
 export function createdCoinOf(body: Json): { id: string } {
   if (typeof body?.id !== "string" || body.id === "") throw new Error("the backend named no new coin");
   return { id: body.id };
-}
-
-/** A network staged to run from the api's next start. */
-export function stagedNetworkOf(body: Json): { id: string; status: string; config_digest: string } {
-  if (typeof body?.id !== "string" || body.id === "") throw new Error("the backend named no staged network");
-  return { id: body.id, status: String(body.status), config_digest: String(body.config_digest) };
 }
 
 const RATE_STATUSES: readonly RateStatus[] = ["fresh", "degraded", "disputed", "stale", "unavailable"];
@@ -383,7 +376,6 @@ export const READERS = {
   listAssets: assetPageOf,
   listCoins: coinsOf,
   createCoin: createdCoinOf,
-  addEVMNetwork: stagedNetworkOf,
   listRates: ratesOf,
   setRateSourceState: doneOf,
   listBalances: balancesOf,
@@ -548,9 +540,6 @@ export const coins = () => call("listCoins");
 
 // The body is the door's checked command (api/assets.ts COIN_FIELDS), each field CreateCoinRequest's.
 export const createCoin = (body: Body) => call("createCoin", { body });
-
-// The body is the door's checked command (api/fiatless.ts BLOCKCHAIN_FIELDS), each field AddEVMNetworkRequest's.
-export const addEVMNetwork = (body: Body) => call("addEVMNetwork", { body });
 
 export const rates = () => call("listRates");
 

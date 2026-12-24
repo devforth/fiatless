@@ -70,7 +70,7 @@ transfer as Ethereum USDC can, named or held as above.
 
 ## 1. Add {#add}
 
-On **Networks**, press **Add**, then **Add token** (or **Add token** on **Assets**). It takes
+Press **Add token** on **Networks** or **Assets**. It takes
 `custom:blockchains.configure`, which the operator role holds. Choose the network and paste the contract (on Solana
 the mint). The console asks the token itself for its decimals, symbol and name through the network's own node; choose
 the ledger coin it settles as and give a reason. Supported standards are `evm_erc20`, `tron_trc20` and `solana_spl`.

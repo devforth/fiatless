@@ -1,7 +1,8 @@
 import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, settle } from "../standin/mount.js";
-import { adminForthApi } from "../standin/spa.js";
+import { adminForthApi, core } from "../standin/spa.js";
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const NET = "b5b50000-0000-4000-8000-0000000000e1";
@@ -405,6 +406,32 @@ test("A network with no rule says its deposits cannot be credited; one whose rul
   assert.equal((await open({ status: 500 })).text().includes(NO_RULE), false);
 });
 
+test("an EVM network with no fee limits says on its page that it only receives", async () => {
+  const open = async (policy: unknown) => {
+    const page = await mountPage("pages/NetworkDetail.vue", {
+      keys: ["blockchains:list", "blockchains:show", "custom:reference.read"],
+      params: { id: NET },
+      adminForth: { "/get_resource_data": { data: [{ id: NET, name: "Base", network: "EVM", symbol: "ETH" }] } },
+      routes: {
+        "GET /networks/status": { body: { checkpoints: [], history: [], lanes: null } },
+        [`GET /networks/${NET}/fee-policy`]: { body: { policy } },
+      },
+    });
+    await button(page, "Details")!.trigger("click");
+    return page.text();
+  };
+  const ONLY_RECEIVES = "Not set: this network only receives";
+  assert.ok((await open(null)).includes(ONLY_RECEIVES));
+  const limits = {
+    maximum_gas_limit: "200000",
+    maximum_fee_per_gas_atomic: "50000000000",
+    maximum_total_fee_atomic: "5000000000000000",
+  };
+  const set = await open(limits);
+  assert.ok(set.includes("200,000 gas · 50 gwei · 0.005 ETH"));
+  assert.equal(set.includes(ONLY_RECEIVES), false);
+});
+
 test("Fee limits holds its reason to the 200 characters the door takes", async () => {
   const limits = await mountPage("components/FeeLimits.vue", {
     keys: [],
@@ -461,4 +488,32 @@ test("Fee limits starts from the newest estimation and sends a changed percent i
       },
     },
   ]);
+});
+
+test("Networks adds a token for its key's holder, and links how the install's settings add an EVM network", async (t) => {
+  t.after(() => (core.config = null));
+  core.config = { loginPageInjections: { panelHeader: [{ meta: { mode: "testnet", docs: "https://docs.example" } }] } };
+  const open = (keys: string[]) =>
+    mountPage("pages/Blockchains.vue", {
+      keys,
+      adminForth: network,
+      routes: { "GET /networks/status": { body: status } },
+    });
+  const link = (found: Awaited<ReturnType<typeof open>>) =>
+    found
+      .findAll("a")
+      .find((anchor) => anchor.text() === "Add an EVM network")
+      ?.attributes("href");
+
+  const viewer = await open([]);
+  assert.equal(drawn(viewer, /^Add/), false);
+  assert.equal(link(viewer), "https://docs.example/operate/connect/evm-nodes#add-a-network");
+  const page = readFileSync(new URL("../../../docs-site/operate/connect/evm-nodes.md", import.meta.url), "utf8");
+  assert.match(page, /^##+ .* \{#add-a-network\}$/m);
+  viewer.unmount();
+
+  const holder = await open(["custom:blockchains.configure"]);
+  await button(holder, "Add token")!.trigger("click");
+  await settle();
+  assert.ok(button(openDialog(), "Look up"), "Add token did not open its dialog");
 });

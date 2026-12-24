@@ -215,22 +215,6 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
     rate_sources: { kraken: "USDXUSD" },
     console_audit_event_id: AUDIT,
   },
-  // The add-network door forwards its checked command: api/fiatless.ts BLOCKCHAIN_FIELDS.
-  addEVMNetwork: {
-    name: "Base",
-    symbol: "ETH",
-    chain_id: 8453,
-    explorer_url: "https://basescan.org",
-    native_name: "Ether",
-    native_symbol: "ETH",
-    native_decimals: 18,
-    slip44: 60,
-    signer_profile: "evm-hot-a",
-    node_profile: "base-node",
-    maximum_gas_limit: 200000,
-    maximum_fee_per_gas_atomic: "1000000000",
-    maximum_total_fee_atomic: "2000000000000000",
-  },
   setRateSourceState: rateSourceRequest(
     {
       coin_code: "btc",

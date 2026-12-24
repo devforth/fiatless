@@ -5,48 +5,8 @@
       <LiveUpdates :topics="['payouts', 'balances']" @change="refresh('short')" />
     </template>
     <PageHeader title="Networks">
-      <template v-if="mayAdd" #actions>
-        <button
-          ref="addButton"
-          type="button"
-          class="s-btn network-add"
-          popovertarget="network-add"
-          :aria-expanded="adding ? 'true' : 'false'"
-          aria-controls="network-add"
-        >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-          Add
-        </button>
-      </template>
+      <template v-if="mayAdd" #actions><AddToken :admin-user="user" /></template>
     </PageHeader>
-    <!-- Outside the bar, so the bar keeps one button; in the top layer, so nothing clips it. An item opens its dialog and
-         closes the list. -->
-    <div
-      v-if="mayAdd"
-      id="network-add"
-      ref="addList"
-      popover
-      class="s-pop network-add-list"
-      @toggle="adding = $event.newState === 'open'"
-      @click="chose"
-    >
-      <ul role="list" class="m-0 list-none p-0">
-        <li><AddEVMChain :admin-user="user" /></li>
-        <li><AddToken :admin-user="user" /></li>
-      </ul>
-    </div>
     <div class="console-stack">
       <p v-if="loading" role="status" class="s-card s-muted m-0 flex min-h-[72px] items-center px-4">Loading…</p>
       <div
@@ -226,6 +186,17 @@
             </div>
           </section>
         </div>
+
+        <p class="s-muted m-0">
+          Networks come from this install's settings.
+          <a
+            :href="addNetworkLink(runtimeDocsUrl(core.config))"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="s-link"
+            >Add an EVM network</a
+          >
+        </p>
       </template>
     </div>
   </main>
@@ -236,7 +207,6 @@ import { computed, onMounted, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import PageHeader from "../components/PageHeader.vue";
-import AddEVMChain from "../components/AddEVMChain.vue";
 import AddToken from "../components/AddToken.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import ChainDot from "../components/ChainDot.vue";
@@ -249,8 +219,9 @@ import { consoleCatalog } from "../lib/catalogData";
 import { inDeploymentMode } from "../shared/networkMode";
 import { resolveDeploymentMode, runtimeModeMeta } from "../shared/deploymentMode";
 import { chainAge, chainTimestamp, networkStatus, type ChainRow, type ConfirmationRule } from "../lib/chainStatus";
-import { confirmationsText, networkMark } from "../lib/networkPage";
+import { addNetworkLink, confirmationsText, networkMark } from "../lib/networkPage";
 import { consoleGet } from "../shared/api";
+import { runtimeDocsUrl } from "../shared/runbooks";
 import type { Shortfall } from "../shared/treasuryReceive";
 
 type Network = { id: string; name: string; network: string };
@@ -270,7 +241,7 @@ const otherMode = computed(() => (mode.value === "mainnet" ? "testnet" : "mainne
 const modeTitle = computed(() => (mode.value === "mainnet" ? "Mainnet" : "Testnet"));
 const otherTitle = computed(() => (mode.value === "mainnet" ? "Testnet" : "Mainnet"));
 const mayOpen = computed(() => can(user.value, "blockchains:show"));
-// The same gate each dialog keeps for itself: no Add without a door behind it.
+// The gate the dialog keeps for itself: without it the bar draws no empty place for a button.
 const mayAdd = computed(() => can(user.value, "custom:blockchains.configure"));
 
 const networks = ref<Network[]>([]);
@@ -281,9 +252,6 @@ const loading = ref(true);
 const error = ref(false);
 const warnings = ref<Record<string, string>>({});
 const showOther = ref(false);
-const adding = ref(false);
-const addButton = ref<HTMLButtonElement | null>(null);
-const addList = ref<HTMLElement | null>(null);
 const now = ref(Date.now());
 
 const inMode = (network: Network) => inDeploymentMode(network.network, mode.value === "mainnet");
@@ -305,13 +273,6 @@ const lastScan = (network: Network) => {
   const at = checkpointOf(network)?.last_successful_scan_at;
   return chainTimestamp(at) === null ? "—" : chainAge(at, now.value);
 };
-
-// The dialog takes focus from the Add button, so it returns there when the dialog closes.
-function chose(event: MouseEvent) {
-  if (!(event.target as HTMLElement).closest("button")) return;
-  addButton.value?.focus();
-  addList.value?.hidePopover();
-}
 
 async function loadNetworks() {
   const rows: Network[] = [];
@@ -428,22 +389,6 @@ a.network-go::after {
 }
 .network-label {
   display: none;
-}
-.network-add {
-  anchor-name: --network-add;
-}
-.network-add-list {
-  position-anchor: --network-add;
-  position-area: block-end span-inline-start;
-  position-try-fallbacks: flip-block;
-  inset: auto;
-  margin: 4px 0 0;
-  min-width: 184px;
-}
-@supports not (anchor-name: --a) {
-  .network-add-list {
-    inset: calc(var(--console-plate, 0px) + 52px) 16px auto auto;
-  }
 }
 @media (max-width: 1023px) {
   /* Rows take two lines: the name and status, then labelled values; the head stays for a screen reader. */

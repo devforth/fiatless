@@ -131,8 +131,8 @@ export const QUEUED_SQL = `
                  OR (payout.amount > headroom.fundable AND payout.amount <= headroom.covered))
 `;
 
-// Home's Latest: the newest six of each kind on this mode's networks ($1; a console-added EVM network is always this
-// mode's). No address, hash or destination: the list is read by every Home viewer, whatever its field keys.
+// Home's Latest: the newest six of each kind on this mode's networks ($1; an EVM network added in the settings is
+// always this mode's). No address, hash or destination: the list is read by every Home viewer, whatever its field keys.
 export const LATEST_NETWORKS_SQL = `
   SELECT id, name AS chain_name, network FROM public.blockchains WHERE network = 'EVM' OR (network = 'MAINNET') = $1::boolean
 `;

@@ -16,6 +16,7 @@ import {
   multiplyExactDecimals,
 } from "../shared/exactDecimal.js";
 import { agoText, homeHero, totalNote, usdText, type HomeRow } from "../shared/homeBalances.js";
+import { DEFAULT_DOCS_URL } from "../shared/runbooks.js";
 import type { SweepState } from "../shared/sweeps.js";
 import {
   countOffer,
@@ -27,6 +28,9 @@ import {
   type TreasuryNetwork,
 } from "../shared/treasuryCount.js";
 import type { Shortfall } from "../shared/treasuryReceive.js";
+
+/** The docs section that says how the install's settings add an EVM network. */
+export const addNetworkLink = (docs: string = DEFAULT_DOCS_URL) => `${docs}/operate/connect/evm-nodes#add-a-network`;
 
 export type Mark = { word: string; tone: "good" | "warn" | "bad" | "ok"; quiet: string };
 

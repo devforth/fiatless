@@ -108,7 +108,7 @@ Each account has one role. Five come seeded: `security_admin` (every permission,
 `operator` (treasury and network operations), `observer` (read only), `merchant` (payments, payouts and customers) and
 `approver` (sees payouts, and approves or rejects the ones that wait). An install that already has a role named
 `approver` keeps it as it is. Under Roles you can make others, ticking what each may do. The doors that move money or
-change the install each need their own permission, such as `custom:blockchains.configure` (networks and tokens),
+change the install each need their own permission, such as `custom:blockchains.configure` (tokens),
 `custom:withdrawals.approve` (approving payouts), `custom:payout_limits.configure` (the payout limits),
 `custom:treasury.rebind` (starting a network over) and `custom:sessions.manage` (signing accounts out). Roles shows what
 each role holds. A seeded role you delete (only one no account holds can be) comes back at the next console start with

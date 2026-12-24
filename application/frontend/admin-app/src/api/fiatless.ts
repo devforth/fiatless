@@ -4,7 +4,7 @@ import { auditSource } from "../consoleAudit.js";
 import { chainLogoFileName } from "../../custom/shared/chainLogo.js";
 import type { BackendConfig } from "../runtimeAdmission.js";
 import { exactCommand, isFlag, isText, isWhole, orNull } from "./command.js";
-import { addEVMNetwork, rates, send, setRateSourceState } from "./publicApi.js";
+import { rates, send, setRateSourceState } from "./publicApi.js";
 import { refused, route } from "./route.js";
 
 export { CONSOLE_API_BASE } from "./route.js";
@@ -15,41 +15,11 @@ export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
 
-// The proxy's service key cannot name a person, so the console audits the human before each call goes out.
-// These are the network-configuration fields safe to keep forever in that record.
-export const AUDITED_BLOCKCHAIN_FIELDS = [
-  "name",
-  "symbol",
-  "chain_id",
-  "native_symbol",
-  "native_decimals",
-  "slip44",
-  "signer_profile",
-  "node_profile",
-  "maximum_gas_limit",
-  "maximum_fee_per_gas_atomic",
-  "maximum_total_fee_atomic",
-] as const;
-
 const RATE_SOURCE_FIELDS = { coin_code: isText, provider: isText, enabled: orNull(isFlag), reason: isText };
-const BLOCKCHAIN_FIELDS = {
-  name: isText,
-  symbol: isText,
-  chain_id: isWhole,
-  explorer_url: isText,
-  native_name: isText,
-  native_symbol: isText,
-  native_decimals: orNull(isWhole),
-  slip44: orNull(isWhole),
-  signer_profile: isText,
-  node_profile: isText,
-  maximum_gas_limit: isWhole,
-  maximum_fee_per_gas_atomic: isText,
-  maximum_total_fee_atomic: isText,
-};
 const CONFIRMATION_POLICY_FIELDS = { required_confirmation_count: isWhole, change_reason: isText };
 
-// Recorded before the call: `after` is what was asked for, so a failed change still leaves a record.
+// The proxy's service key cannot name a person, so the console records the person before each call: `after` is what was
+// asked for, so a failed change still leaves a record.
 export function confirmationPolicyAudit(
   adminUser: IAdminUserExpressRequest["adminUser"],
   blockchainId: string,
@@ -64,24 +34,6 @@ export function confirmationPolicyAudit(
       required_confirmation_count: body.required_confirmation_count,
       change_reason: body.change_reason,
     },
-    metadata: { submitted_fields: Object.keys(body) },
-  };
-}
-
-export function blockchainConfigurationAudit(
-  adminUser: IAdminUserExpressRequest["adminUser"],
-  body: Record<string, unknown>,
-) {
-  const requested: Record<string, unknown> = {};
-  for (const field of AUDITED_BLOCKCHAIN_FIELDS) {
-    if (body[field] !== undefined) requested[field] = body[field];
-  }
-  return {
-    adminUser: adminUser as never,
-    action: "blockchains.configure",
-    targetType: "blockchain",
-    targetId: String(body.chain_id ?? body.name ?? "unspecified"),
-    after: requested,
     metadata: { submitted_fields: Object.keys(body) },
   };
 }
@@ -120,15 +72,6 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
 
   route(app, admin, {
     method: "post",
-    path: "/networks",
-    key: "custom:blockchains.configure",
-    parse: (req) => exactCommand(req.body, BLOCKCHAIN_FIELDS),
-    audit: (command, req) => blockchainConfigurationAudit(req.adminUser, command),
-    handle: async ({ res, value }) => send(res, await addEVMNetwork(value)),
-  });
-
-  route(app, admin, {
-    method: "post",
     path: "/networks/:networkId/confirmation-policy",
     key: "custom:confirmation_policy.configure",
     parse: (req) =>
@@ -145,13 +88,6 @@ export function initInternalApi(app: express.Application, admin: AdminForth) {
         `/api/v1/networks/${encodeURIComponent(String(req.params.networkId))}/confirmation-policy`,
         "POST",
       ),
-  });
-
-  route(app, admin, {
-    method: "get",
-    path: "/networks/evm/available",
-    key: "custom:blockchains.configure",
-    handle: ({ req, res }) => proxyToFiatless(req, res, "/api/v1/networks/evm/available", "GET"),
   });
 
   // Authorized even for logos: the handler carries the service key. <img> sends the cookie (same origin, under its path).
