@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
@@ -484,10 +483,6 @@ func (w abortingWriter) WriteTx(ctx context.Context, tx *gorm.DB, batch canonica
 	return result, errors.New("injected crash after canonical write")
 }
 
-func (w abortingWriter) PersistConflict(ctx context.Context, conflict *canonical.ContentConflictError) error {
-	return w.base.PersistConflict(ctx, conflict)
-}
-
 func TestCrashAfterCanonicalWriteRollsBackBlockAndCursor(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash2 := testHash(2)
@@ -734,7 +729,7 @@ func TestCanonicalChainGapHaltsWithoutAdvance(t *testing.T) {
 	}
 }
 
-func TestCanonicalContentConflictRollsBackPersistsEvidenceAndHalts(t *testing.T) {
+func TestACanonicalContentConflictRollsBackAndHalts(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash2, txHash := testHash(230), testHash(231)
 	nodeBlock := transferBlock(2, hash2, testHash(1), txHash)
@@ -745,7 +740,7 @@ func TestCanonicalContentConflictRollsBackPersistsEvidenceAndHalts(t *testing.T)
 		t.Fatal(err)
 	}
 	eventTime := nodeBlock.BlockTime
-	historyTransaction, err := CanonicalTransaction(decoded, nil, &eventTime, "test-indexer:block:"+hash2)
+	historyTransaction, err := CanonicalTransaction(decoded, nil, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -753,7 +748,6 @@ func TestCanonicalContentConflictRollsBackPersistsEvidenceAndHalts(t *testing.T)
 		BlockchainID: fixture.blockchainID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceIndexer, Provider: "test-indexer",
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservedAt: time.Now().UTC(), ObservationMeta: json.RawMessage(`{"fixture":true}`),
 		Transactions: []canonical.Transaction{historyTransaction},
 	}); err != nil {
 		t.Fatalf("seed conflicting history observation: %v", err)
@@ -763,19 +757,18 @@ func TestCanonicalContentConflictRollsBackPersistsEvidenceAndHalts(t *testing.T)
 
 	_, err = fixture.scanner.RunOnce(context.Background())
 	var conflict *canonical.ContentConflictError
-	if !errors.As(err, &conflict) || !conflict.Persisted {
+	if !errors.As(err, &conflict) || conflict.Stored != "-2" || conflict.Incoming != "-1" ||
+		!strings.Contains(err.Error(), `"-2"`) || !strings.Contains(err.Error(), `"-1"`) {
 		t.Fatalf("canonical conflict error = %#v / %v", conflict, err)
 	}
 	checkpoint := fixture.checkpoint(t)
 	if checkpoint.NextPosition != 2 || checkpoint.HaltReason == nil || *checkpoint.HaltReason != "canonical_content_conflict" {
 		t.Fatalf("conflict checkpoint = %#v", checkpoint)
 	}
-	var liveBlocks, conflicts, nodeObservations int64
+	var liveBlocks int64
 	fixture.db.Model(&models.ChainBlock{}).Where("blockchain_id = ? AND position = 2", fixture.blockchainID).Count(&liveBlocks)
-	fixture.db.Model(&models.ChainIngestConflict{}).Where("blockchain_id = ? AND event_key = ?", fixture.blockchainID, conflict.EventKey).Count(&conflicts)
-	fixture.db.Model(&models.ChainEventObservation{}).Where("blockchain_id = ? AND source = 'node'", fixture.blockchainID).Count(&nodeObservations)
-	if liveBlocks != 0 || conflicts != 1 || nodeObservations != 0 {
-		t.Fatalf("conflict rollback blocks/conflicts/node-observations = %d/%d/%d", liveBlocks, conflicts, nodeObservations)
+	if liveBlocks != 0 {
+		t.Fatalf("the conflicting block left %d rows", liveBlocks)
 	}
 }
 

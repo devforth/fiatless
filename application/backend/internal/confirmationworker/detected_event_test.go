@@ -139,7 +139,7 @@ func (n *detectedNetwork) pay(t *testing.T, hash string, position int64) uuid.UU
 	return writeAsScanner(t, n.db, n.blockchainID, canonical.Transaction{
 		TxHash: hash, Block: canonical.BlockReference{ID: &blockID, Position: position, Hash: blockHash},
 		Events: []canonical.Event{{
-			EventKey: hash + ":0", TxID: hash, EventKind: "native_transfer", ObservationKey: hash + ":0",
+			EventKey: hash + ":0", TxID: hash, EventKind: "native_transfer",
 			EventTime: &eventTime,
 			Effects: []canonical.Effect{
 				{EffectKey: "to:" + n.emitted, EffectIndex: 0, ChainAssetID: n.native, Address: n.emitted,

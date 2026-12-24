@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
-	"github.com/devforth/fiatless/application/backend/internal/models"
 )
 
 type feeRow struct {
@@ -111,14 +110,6 @@ func TestAReinclusionAtAnotherFeeKeepsTheChainScanning(t *testing.T) {
 		transfers[0].Status != "canonical" || transfers[0].BlockHash != hash3 {
 		t.Fatalf("transfer events = %+v, want the one event re-anchored at block 3", transfers)
 	}
-	var conflicts int64
-	if err := fixture.db.Model(&models.ChainIngestConflict{}).Where("blockchain_id = ?", fixture.blockchainID).
-		Count(&conflicts).Error; err != nil {
-		t.Fatal(err)
-	}
-	if conflicts != 0 {
-		t.Fatalf("the re-inclusion recorded %d ingest conflicts", conflicts)
-	}
 }
 
 // A chain halted at such a re-inclusion's block resumes once the halt is cleared, and never re-halts.
@@ -169,51 +160,84 @@ func TestAChainHaltedOnAReinclusionAtAnotherFeeResumesOnceCleared(t *testing.T) 
 	}
 }
 
-// Two observations of one block must agree: the same block served back with another fee is a conflict.
-func TestTheSameBlockServedWithAnotherFeeStillHalts(t *testing.T) {
+// A block's answer stands: orphaned and served back with another fee or outcome it halts, whatever events carry the
+// change, while the block that orphaned it may name the transaction otherwise.
+func TestABlockServedBackWithAnotherAnswerHalts(t *testing.T) {
+	type answer struct {
+		fee, value string
+		succeeded  bool
+	}
+	const ether, two, three = "1000000000000000000", "2000000000000000000", "3000000000000000000"
+	const fee, dearer = "21000000000000", "26250000000000"
+	first := &answer{fee, ether, true}
 	for _, test := range []struct {
-		name     string
-		feeAgain string
-		halts    bool
+		name                 string
+		first, between, back *answer
+		// The field that halts it, empty where nothing differs.
+		differs string
 	}{
-		{"the same fee", "21000000000000", false},
-		{"another fee", "26250000000000", true},
+		{"the same answer", first, nil, first, ""},
+		{"another fee", first, nil, &answer{dearer, ether, true}, "transaction fee"},
+		{"failed where it succeeded", first, nil, &answer{fee, ether, false}, "transaction succeeded"},
+		{"succeeded where it failed", &answer{fee, ether, false}, nil, first, "transaction succeeded"},
+		{"another amount", first, nil, &answer{fee, two, true}, "effect from:" + testAddress(1) + " amount"},
+		{"the same answer after a block charging another fee", first, &answer{dearer, ether, true}, first, ""},
+		{"the same answer after a block where it failed", first, &answer{dearer, ether, false}, first, ""},
+		{"the same answer after a block where it failed at the same fee", first, &answer{fee, ether, false}, first, ""},
+		{"the same answer after a block moving another amount", first, &answer{fee, two, true}, first, ""},
+		{"another amount and fee after a block moving a third", first, &answer{fee, two, true}, &answer{dearer, three, true}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := newScannerFixture(t, 8, nil)
-			hash1, old2, new2, hash3 := testHash(1), testHash(20), testHash(21), testHash(30)
+			hash1, old2, new2 := testHash(1), testHash(20), testHash(21)
 			txHash := testHash(202)
-			fixture.source.setBlock(transferBlock(2, old2, hash1, txHash))
-			fixture.source.setHeads(2, old2)
+			serve := func(hash string, given *answer) {
+				block := emptyBlock(2, hash, hash1)
+				if given != nil {
+					block = transferBlock(2, hash, hash1, txHash)
+					observation := &block.Observations[0]
+					observation.FeeAtomic, observation.ValueAtomic, observation.Succeeded = given.fee, given.value, given.succeeded
+				}
+				fixture.source.setBlock(block)
+				fixture.source.setHeads(2, hash)
+			}
+			serve(old2, test.first)
 			if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			// Away to an empty 2'...
-			fixture.source.setBlock(emptyBlock(2, new2, hash1))
-			fixture.source.setHeads(2, new2)
+			// Away to another block 2, and back to the first one.
+			serve(new2, test.between)
 			for step := range 2 {
 				if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
 					t.Fatalf("reorg away, step %d: %v", step, err)
 				}
 			}
-			// ...and back to the first block 2, whose node now reports test.feeAgain.
-			again := transferBlock(2, old2, hash1, txHash)
-			again.Observations[0].FeeAtomic = test.feeAgain
-			fixture.source.setBlock(again)
-			fixture.source.setBlock(emptyBlock(3, hash3, old2))
-			fixture.source.setHeads(3, hash3)
+			serve(old2, test.back)
 			var stepErr error
-			for step := 0; step < 3 && stepErr == nil; step++ {
+			for step := 0; step < 2 && stepErr == nil; step++ {
 				_, stepErr = fixture.scanner.RunOnce(context.Background())
 			}
 			var conflict *canonical.ContentConflictError
-			halted := errors.As(stepErr, &conflict)
-			if halted != test.halts || (halted && conflict.Reason != "event_content_mismatch") {
-				t.Fatalf("block 2 served back with fee %s: error %v, want halt=%v on event_content_mismatch",
-					test.feeAgain, stepErr, test.halts)
+			if (test.differs == "") != (stepErr == nil) ||
+				(test.differs != "" && (!errors.As(stepErr, &conflict) || conflict.Field != test.differs)) {
+				t.Fatalf("block 2 served back with %+v: error %v, want a halt over %q", *test.back, stepErr, test.differs)
 			}
-			if checkpoint := fixture.checkpoint(t); (checkpoint.HaltedAt != nil) != test.halts {
-				t.Fatalf("checkpoint halted=%v, want %v", checkpoint.HaltedAt != nil, test.halts)
+			if checkpoint := fixture.checkpoint(t); (checkpoint.HaltedAt != nil) != (test.differs != "") {
+				t.Fatalf("checkpoint halted=%v, want a halt over %q", checkpoint.HaltedAt != nil, test.differs)
+			}
+			if test.differs != "" {
+				return
+			}
+			// One live event, moving what block 2 now says.
+			var moved []string
+			if err := fixture.db.Raw(`
+				SELECT effect.raw_amount FROM chain_events AS event JOIN chain_effects AS effect ON effect.event_id = event.id
+				 WHERE event.blockchain_id = ? AND event.status = 'canonical' AND effect.effect_key = ?`,
+				fixture.blockchainID, "to:"+testAddress(2)).Scan(&moved).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(moved) != 1 || moved[0] != test.back.value {
+				t.Fatalf("the live events of block 2 move %v, want %s alone", moved, test.back.value)
 			}
 		})
 	}

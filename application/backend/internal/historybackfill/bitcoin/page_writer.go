@@ -111,17 +111,4 @@ func (w *PageWriter) recordBlocks(
 	return nil
 }
 
-func (w *PageWriter) HandleHistoryPageRollback(
-	ctx context.Context,
-	job historybackfill.Job,
-	page historybackfill.Page,
-	cause error,
-) error {
-	if w == nil || w.canonical == nil {
-		return errors.New("Bitcoin history page writer is not initialized")
-	}
-	return w.canonical.HandleHistoryPageRollback(ctx, job, page, cause)
-}
-
 var _ historybackfill.PageWriter = (*PageWriter)(nil)
-var _ historybackfill.PageRollbackHandler = (*PageWriter)(nil)

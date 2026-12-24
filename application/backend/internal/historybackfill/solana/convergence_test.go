@@ -55,14 +55,14 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 	}
 	// Use the decoder's coordinates: a CHECK ties inclusion to the cited block's exact position and hash.
 	shape, err := scan.CanonicalTransaction(
-		decoded, nil, &eventTime, "solana-jsonrpc:block:"+observation.BlockHash)
+		decoded, nil, &eventTime)
 	if err != nil {
 		t.Fatalf("build the live transaction shape: %v", err)
 	}
 	blockID := seedCanonicalBlock(
 		t, db, networkID, shape.Block.Position, shape.Block.Hash, eventTime)
 	liveTransaction, err := scan.CanonicalTransaction(
-		decoded, &blockID, &eventTime, "solana-jsonrpc:block:"+observation.BlockHash)
+		decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatalf("build the live transaction: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestLiveAndHistoryImportAnOverlapExactlyOnce(t *testing.T) {
 		BlockchainID: networkID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceNode, Provider: "solana-jsonrpc",
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservedAt: time.Now().UTC(), Transactions: []canonical.Transaction{liveTransaction},
+		Transactions: []canonical.Transaction{liveTransaction},
 	}); err != nil {
 		t.Fatalf("write the live batch: %v", err)
 	}

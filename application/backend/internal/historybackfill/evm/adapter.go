@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
@@ -55,7 +54,6 @@ type Adapter struct {
 	state  NodeStateReader
 	node   CanonicalSource
 	assets AssetLoader
-	now    func() time.Time
 }
 
 func NewAdapter(
@@ -67,7 +65,7 @@ func NewAdapter(
 	}
 	return &Adapter{
 		key: historybackfill.AdapterKey{BlockchainID: blockchainID, Provider: ProviderNode, Stream: StreamHistory},
-		db:  db, state: state, node: node, assets: assets, now: time.Now,
+		db:  db, state: state, node: node, assets: assets,
 	}, nil
 }
 
@@ -133,11 +131,9 @@ func (a *Adapter) FetchPage(ctx context.Context, job historybackfill.Job) (histo
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_cursor_encoding_failed", err)
 	}
-	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.observedAt())
-	if err != nil {
-		return historybackfill.Page{}, historybackfill.PermanentFailure("history_evm_batch_invalid", err)
-	}
-	return historybackfill.Page{OpaqueCursor: encoded, Payload: batch, Done: done, Read: read}, nil
+	return historybackfill.Page{
+		OpaqueCursor: encoded, Payload: historybackfill.NewBatch(job, transactions), Done: done, Read: read,
+	}, nil
 }
 
 type cursor struct {
@@ -153,13 +149,6 @@ func parseCursor(raw json.RawMessage) (cursor, error) {
 		return cursor{}, fmt.Errorf("decode cursor: %w", err)
 	}
 	return state, nil
-}
-
-func (a *Adapter) observedAt() time.Time {
-	if a == nil || a.now == nil {
-		return time.Time{}
-	}
-	return a.now().UTC()
 }
 
 func interfaceNil(value any) bool {

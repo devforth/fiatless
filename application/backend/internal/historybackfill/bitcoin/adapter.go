@@ -87,7 +87,6 @@ type Adapter struct {
 	discovery Discovery
 	blocks    BlockSource
 	decoder   *chainbitcoin.Decoder
-	now       func() time.Time
 }
 
 func NewAdapter(
@@ -107,7 +106,7 @@ func NewAdapter(
 		key: historybackfill.AdapterKey{
 			BlockchainID: blockchainID, Provider: ProviderEsplora, Stream: StreamHistory,
 		},
-		discovery: discovery, blocks: blocks, decoder: decoder, now: time.Now,
+		discovery: discovery, blocks: blocks, decoder: decoder,
 	}, nil
 }
 
@@ -206,10 +205,7 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, err
 	}
-	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
-	if err != nil {
-		return historybackfill.Page{}, historybackfill.PermanentFailure("history_bitcoin_batch_invalid", err)
-	}
+	batch := historybackfill.NewBatch(job, transactions)
 	payload := ImportedPage{Batch: batch, Blocks: blocks}
 
 	if discovered.Exhausted {
@@ -369,8 +365,7 @@ func (a *Adapter) importHeights(
 		}
 		eventTime := header.BlockTime
 		for _, decoded := range kept {
-			transaction, canonicalErr := scan.CanonicalTransaction(
-				decoded, nil, &eventTime, ProviderEsplora+":block:"+header.Hash)
+			transaction, canonicalErr := scan.CanonicalTransaction(decoded, nil, &eventTime)
 			if canonicalErr != nil {
 				return nil, nil, historybackfill.PermanentFailure("history_bitcoin_batch_invalid", canonicalErr)
 			}

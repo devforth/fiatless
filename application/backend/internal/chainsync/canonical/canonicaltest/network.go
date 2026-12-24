@@ -189,8 +189,6 @@ func (network Network) TransferBatch(
 		BlockchainID: network.BlockchainID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceNode, Provider: "geth:test",
 		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-		ObservedAt:      time.Now().UTC().Truncate(time.Microsecond),
-		ObservationMeta: []byte(`{"rpc":"eth_getBlockByNumber","attempt":1}`),
 		Transactions: []canonical.Transaction{{
 			TxHash:           txHash,
 			Block:            canonical.BlockReference{ID: &network.BlockID, Position: 100, Hash: network.BlockHash},
@@ -198,8 +196,7 @@ func (network Network) TransferBatch(
 			Succeeded: &succeeded, Metadata: []byte(`{"type":"legacy","nonce":7}`),
 			Events: []canonical.Event{{
 				EventKey: eventKey, TxID: txHash, EventKind: "evm_native_transfer",
-				ObservationKey: network.BlockHash + ":" + eventKey,
-				EventTime:      &eventTime, Metadata: []byte(`{"path":"root"}`),
+				EventTime: &eventTime, Metadata: []byte(`{"path":"root"}`),
 				Effects: []canonical.Effect{
 					{
 						EffectKey: "from:" + strings.ToLower(from), EffectIndex: 0,

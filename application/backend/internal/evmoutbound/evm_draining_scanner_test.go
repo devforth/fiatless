@@ -147,7 +147,7 @@ func (s *drainingScanner) include(tx *gorm.DB, block models.ChainBlock) error {
 			return fmt.Errorf("decode %s: %w", observation.TxHash, err)
 		}
 		eventTime := time.Unix(int64(s.world.Header(block.Position).Time), 0).UTC()
-		transaction, err := scan.CanonicalTransaction(decoded, &block.ID, &eventTime, "drain:block:"+*block.BlockHash)
+		transaction, err := scan.CanonicalTransaction(decoded, &block.ID, &eventTime)
 		if err != nil {
 			return err
 		}
@@ -157,9 +157,7 @@ func (s *drainingScanner) include(tx *gorm.DB, block models.ChainBlock) error {
 		BlockchainID: s.blockchainID, AllowlistRevision: s.revision,
 		Source: models.ChainEventSourceNode, Provider: "drain",
 		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-		ObservedAt:      time.Now().UTC().Truncate(time.Microsecond),
-		ObservationMeta: fmt.Appendf(nil, `{"block_position":%d}`, block.Position),
-		Transactions:    transactions,
+		Transactions: transactions,
 	})
 	if err != nil {
 		return fmt.Errorf("write block %d: %w", block.Position, err)

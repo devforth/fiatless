@@ -41,21 +41,19 @@ func TestCanonicalWriterExactReplayPolicyAndNetworkOwnershipIsolation(t *testing
 		t.Fatalf("write canonical batch: %v", err)
 	}
 	if result.TransactionsCreated != 1 || result.EventsCreated != 1 || result.EffectsCreated != 2 ||
-		result.ObservationsCreated != 1 || result.WalletEffects != 2 || result.LedgerLinksCreated != 1 {
+		result.WalletEffects != 2 || result.LedgerLinksCreated != 1 {
 		t.Fatalf("first canonical write result = %#v", result)
 	}
 
 	replay := primary.TransferBatch(t, "12", 7, from, to, "123456789012345678901234567890123456789")
-	// Key order and observation meta are provenance, not content: the replay must converge.
+	// Key order is not content: the replay must converge.
 	replay.Transactions[0].Metadata = []byte(`{"nonce":7,"type":"legacy"}`)
-	replay.ObservationMeta = []byte(`{"attempt":2,"rpc":"eth_getBlockByNumber"}`)
 	replayResult, err := writer.Write(context.Background(), replay)
 	if err != nil {
 		t.Fatalf("replay canonical batch: %v", err)
 	}
 	if replayResult.TransactionsCreated != 0 || replayResult.EventsCreated != 0 ||
-		replayResult.EffectsCreated != 0 || replayResult.ObservationsCreated != 0 ||
-		replayResult.LedgerLinksCreated != 0 {
+		replayResult.EffectsCreated != 0 || replayResult.LedgerLinksCreated != 0 {
 		t.Fatalf("replay created canonical rows: %#v", replayResult)
 	}
 	revisionTwoTime := time.Now().UTC().Truncate(time.Microsecond)
@@ -253,13 +251,12 @@ func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
 	testutil.NextVersionOfThePolicy(t, db, network.BlockchainID, 13)
 	reincluded := network.TransferBatch(t, "90", 1, from, to, "4000000000000000000")
 	reincluded.Transactions[0].Block = canonical.BlockReference{ID: &newBlockID, Position: 101, Hash: newBlockHash}
-	reincluded.Transactions[0].Events[0].ObservationKey = newBlockHash + ":" + reincluded.Transactions[0].Events[0].EventKey
 	reincluded.Transactions[0].Events[0].EventTime = &now
 	result, err := writer.Write(context.Background(), reincluded)
 	if err != nil {
 		t.Fatalf("write re-inclusion: %v", err)
 	}
-	if result.TransactionsCreated != 0 || result.EventsCreated != 0 || result.EffectsCreated != 0 || result.ObservationsCreated != 1 {
+	if result.TransactionsCreated != 0 || result.EventsCreated != 0 || result.EffectsCreated != 0 {
 		t.Fatalf("re-inclusion result = %#v", result)
 	}
 	if err := db.First(&transaction, "id = ?", transaction.ID).Error; err != nil {
@@ -281,21 +278,6 @@ func TestCanonicalWriterReinclusionChangesOnlyProvenance(t *testing.T) {
 		event.BlockPosition == nil || *event.BlockPosition != 101 || event.BlockHash == nil || *event.BlockHash != newBlockHash {
 		t.Fatalf("re-anchored event = %#v", event)
 	}
-	var observations []models.ChainEventObservation
-	if err := db.Where("chain_event_id = ?", event.ID).Order("block_position").Find(&observations).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(observations) != 2 || observations[0].BlockPosition != 100 || observations[1].BlockPosition != 101 ||
-		string(observations[0].ContentHash) != string(observations[1].ContentHash) {
-		t.Fatalf("re-inclusion observations = %#v", observations)
-	}
-	var conflictCount int64
-	if err := db.Model(&models.ChainIngestConflict{}).Where("blockchain_id = ?", network.BlockchainID).Count(&conflictCount).Error; err != nil {
-		t.Fatal(err)
-	}
-	if conflictCount != 0 {
-		t.Fatalf("provenance-only re-inclusion created %d conflicts", conflictCount)
-	}
 }
 
 func TestCanonicalWriterAllowsZeroEffectEventsAndEmptyBatches(t *testing.T) {
@@ -313,14 +295,14 @@ func TestCanonicalWriterAllowsZeroEffectEventsAndEmptyBatches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("write zero-effect event: %v", err)
 	}
-	if result.TransactionsCreated != 1 || result.EventsCreated != 1 || result.EffectsCreated != 0 || result.ObservationsCreated != 1 {
+	if result.TransactionsCreated != 1 || result.EventsCreated != 1 || result.EffectsCreated != 0 {
 		t.Fatalf("zero-effect result = %#v", result)
 	}
 	empty := canonical.Batch{
 		BlockchainID: network.BlockchainID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceIndexer, Provider: "etherscan_v2",
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservationMeta: []byte(`{"page":99}`), Transactions: []canonical.Transaction{},
+		Transactions: []canonical.Transaction{},
 	}
 	emptyResult, err := writer.Write(context.Background(), empty)
 	if err != nil {
@@ -331,7 +313,7 @@ func TestCanonicalWriterAllowsZeroEffectEventsAndEmptyBatches(t *testing.T) {
 	}
 }
 
-func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
+func TestAChangedAmountAtTheSameBlockIsAConflictThatNamesBoth(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	network := canonicaltest.NewNetwork(t, db, "writer-conflict")
@@ -352,8 +334,22 @@ func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
 	conflictBatch.Transactions = append(newBeforeConflict.Transactions, conflicting.Transactions...)
 	_, err = writer.Write(context.Background(), conflictBatch)
 	var conflict *canonical.ContentConflictError
-	if !errors.As(err, &conflict) || !errors.Is(err, canonical.ErrContentConflict) || !conflict.Persisted {
+	if !errors.As(err, &conflict) || !errors.Is(err, canonical.ErrContentConflict) {
 		t.Fatalf("content conflict error = %#v, %v", conflict, err)
+	}
+	// Nothing else keeps the two answers, so the text names the event, the block, the provider and both amounts.
+	event := incumbent.Transactions[0].Events[0]
+	want := canonical.ContentConflictError{BlockchainID: network.BlockchainID, EventKey: event.EventKey,
+		Field: "effect " + event.Effects[0].EffectKey + " amount", Stored: "-2", Incoming: "-9",
+		Block: conflicting.Transactions[0].Block, Provider: conflicting.Provider}
+	if *conflict != want {
+		t.Fatalf("the conflict = %+v, want %+v", *conflict, want)
+	}
+	for _, named := range []string{network.BlockchainID.String(), want.EventKey, want.Field, `"-2"`, `"-9"`,
+		"block=100", want.Block.Hash, want.Provider} {
+		if !strings.Contains(err.Error(), named) {
+			t.Errorf("the conflict's text does not name %q: %v", named, err)
+		}
 	}
 
 	var rolledBackTransactions int64
@@ -383,18 +379,6 @@ func TestCanonicalWriterConflictPersistsAfterMonetaryRollback(t *testing.T) {
 	}
 	if storedCredit.RawAmount != "2000000000000000000" || storedCredit.Amount.String() != "2" {
 		t.Fatalf("incumbent monetary effect changed: %#v", storedCredit)
-	}
-	// The scanner meets the same disagreement on every retry of its block: one row an event.
-	if err := writer.PersistConflict(context.Background(), conflict); err != nil {
-		t.Fatalf("persist the conflict again: %v", err)
-	}
-	var conflicts []models.ChainIngestConflict
-	if err := db.Where("blockchain_id = ? AND event_key = ?", network.BlockchainID, incumbent.Transactions[0].Events[0].EventKey).
-		Find(&conflicts).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(conflicts) != 1 || string(conflicts[0].IncumbentContentHash) == string(conflicts[0].ObservedContentHash) {
-		t.Fatalf("durable conflict evidence = %#v", conflicts)
 	}
 }
 

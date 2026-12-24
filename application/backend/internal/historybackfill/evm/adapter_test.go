@@ -268,7 +268,6 @@ func testAdapter(t *testing.T, chain *nodeChain, snapshot AssetSnapshot, state N
 	if err != nil {
 		t.Fatalf("new adapter: %v", err)
 	}
-	adapter.now = func() time.Time { return testNow }
 	return adapter, loader
 }
 

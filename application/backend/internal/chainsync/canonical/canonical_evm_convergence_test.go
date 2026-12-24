@@ -79,29 +79,12 @@ func TestCanonicalWriterConvergesEVMTokenHistoryAndNodeInEitherOrder(t *testing.
 				t.Fatalf("converged token event = %#v", tokenEvent)
 			}
 
-			var observations []models.ChainEventObservation
-			if err := db.Where("chain_event_id = ?", tokenEvent.ID).Order("source").Find(&observations).Error; err != nil {
-				t.Fatal(err)
-			}
-			if len(observations) != 2 || observations[0].Source == observations[1].Source ||
-				string(observations[0].ContentHash) != string(observations[1].ContentHash) {
-				t.Fatalf("converged token observations = %#v", observations)
-			}
-
 			var effects []models.ChainEffect
 			if err := db.Where("blockchain_id = ?", network.BlockchainID).Order("raw_amount").Find(&effects).Error; err != nil {
 				t.Fatal(err)
 			}
 			if len(effects) != 3 {
 				t.Fatalf("converged effects = %#v", effects)
-			}
-			var conflicts int64
-			if err := db.Model(&models.ChainIngestConflict{}).
-				Where("blockchain_id = ?", network.BlockchainID).Count(&conflicts).Error; err != nil {
-				t.Fatal(err)
-			}
-			if conflicts != 0 {
-				t.Fatalf("cross-stream convergence created %d content conflicts", conflicts)
 			}
 		})
 	}
@@ -176,11 +159,11 @@ func canonicalEVMTokenBatches(
 		t.Fatalf("decode node token observation: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	historyTx, err := scan.CanonicalTransaction(nodeDecoded, nil, &eventTime, "indexer:etherscan_v2:7")
+	historyTx, err := scan.CanonicalTransaction(nodeDecoded, nil, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodeTx, err := scan.CanonicalTransaction(nodeDecoded, &network.BlockID, &eventTime, "node:geth:4")
+	nodeTx, err := scan.CanonicalTransaction(nodeDecoded, &network.BlockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,12 +171,12 @@ func canonicalEVMTokenBatches(
 		BlockchainID: network.BlockchainID, AllowlistRevision: 2,
 		Source: models.ChainEventSourceIndexer, Provider: "etherscan_v2",
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservationMeta: []byte(`{"stream":"evm_tokentx"}`), Transactions: []canonical.Transaction{historyTx},
+		Transactions: []canonical.Transaction{historyTx},
 	}, canonical.Batch{
 		BlockchainID: network.BlockchainID, AllowlistRevision: 2,
 		Source: models.ChainEventSourceNode, Provider: "geth:test",
 		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-		ObservationMeta: []byte(`{"rpc":"eth_getBlockByNumber"}`), Transactions: []canonical.Transaction{nodeTx},
+		Transactions: []canonical.Transaction{nodeTx},
 	}
 }
 
@@ -235,28 +218,13 @@ func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
 		t.Fatalf("credited total went %s -> %s on a repeated page",
 			before.creditedTotal, after.creditedTotal)
 	}
-	if after.observations != before.observations {
-		t.Fatalf("observations went %d -> %d; one source that repeats itself has "+
-			"still seen the event once", before.observations, after.observations)
-	}
 	if after.events != before.events {
 		t.Fatalf("events went %d -> %d on a repeated page", before.events, after.events)
-	}
-
-	var conflicts int64
-	if err := db.Model(&models.ChainIngestConflict{}).
-		Where("blockchain_id = ?", network.BlockchainID).Count(&conflicts).Error; err != nil {
-		t.Fatal(err)
-	}
-	if conflicts != 0 {
-		t.Fatalf("a page repeating itself raised %d content conflicts; identical "+
-			"bytes from one source are not a disagreement", conflicts)
 	}
 }
 
 type canonicalEVMLedger struct {
 	events        int64
-	observations  int64
 	effects       int64
 	creditedTotal string
 }
@@ -269,14 +237,11 @@ func canonicalEVMLedgerSnapshot(
 	if err := db.Raw(`
 		SELECT
 			(SELECT count(*) FROM chain_events WHERE blockchain_id = ?) AS events,
-			(SELECT count(*) FROM chain_event_observations AS o
-			   JOIN chain_events AS e ON e.id = o.chain_event_id
-			  WHERE e.blockchain_id = ?) AS observations,
 			(SELECT count(*) FROM chain_effects WHERE blockchain_id = ?) AS effects,
 			(SELECT coalesce(sum(raw_amount::numeric), 0)::text
 			   FROM chain_effects WHERE blockchain_id = ?) AS credited_total
-	`, blockchainID, blockchainID, blockchainID, blockchainID).Row().Scan(
-		&snapshot.events, &snapshot.observations, &snapshot.effects, &snapshot.creditedTotal,
+	`, blockchainID, blockchainID, blockchainID).Row().Scan(
+		&snapshot.events, &snapshot.effects, &snapshot.creditedTotal,
 	); err != nil {
 		t.Fatalf("snapshot the canonical ledger: %v", err)
 	}
@@ -338,22 +303,11 @@ func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 			"two writers both read 'absent' and both inserted", len(tokenEvents))
 	}
 
-	var observations []models.ChainEventObservation
-	if err := db.Where("chain_event_id = ?", tokenEvents[0].ID).
-		Order("source").Find(&observations).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(observations) != 2 || observations[0].Source == observations[1].Source {
-		t.Fatalf("concurrent arrival recorded %d observations (%+v); both sources "+
-			"saw this event and both must be recorded", len(observations), observations)
-	}
-
 	// By count and total: two half-value rows would keep the count honest and the balance wrong.
 	var effects []models.ChainEffect
 	if err := db.Where("event_id = ?", tokenEvents[0].ID).Find(&effects).Error; err != nil {
 		t.Fatal(err)
 	}
-	sequential := canonicalEVMLedgerSnapshot(t, db, network.BlockchainID)
 	if int64(len(effects)) == 0 {
 		t.Fatal("concurrent arrival wrote no effects at all")
 	}
@@ -368,15 +322,5 @@ func TestHistoryAndLiveArriveConcurrentlyOnOneTransaction(t *testing.T) {
 		t.Fatalf("one effect key was written %d times; a duplicated movement doubles "+
 			"the customer's credited balance and every row still looks correct",
 			perEffect)
-	}
-
-	var conflicts int64
-	if err := db.Model(&models.ChainIngestConflict{}).
-		Where("blockchain_id = ?", network.BlockchainID).Count(&conflicts).Error; err != nil {
-		t.Fatal(err)
-	}
-	if conflicts != 0 {
-		t.Fatalf("concurrent arrival raised %d content conflicts; the two sources "+
-			"agree about this transaction (ledger %+v)", conflicts, sequential)
 	}
 }

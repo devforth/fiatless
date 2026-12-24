@@ -129,12 +129,7 @@ func CanonicalTransaction(
 	decoded DecodedTransaction,
 	blockID *uuid.UUID,
 	eventTime *time.Time,
-	observationPrefix string,
 ) (canonical.Transaction, error) {
-	observationPrefix = strings.TrimSpace(observationPrefix)
-	if observationPrefix == "" {
-		return canonical.Transaction{}, errors.New("canonical observation prefix is required")
-	}
 	if decoded.BlockNumber > math.MaxInt64 || decoded.TransactionIndex > math.MaxInt64 {
 		return canonical.Transaction{}, errors.New("decoded position exceeds persistence range")
 	}
@@ -170,13 +165,12 @@ func CanonicalTransaction(
 			return canonical.Transaction{}, err
 		}
 		event := canonical.Event{
-			EventKey:       decodedEvent.EventKey,
-			TxID:           decodedEvent.TxID,
-			EventKind:      decodedEvent.EventKind,
-			ObservationKey: observationPrefix + ":" + decodedEvent.EventKey,
-			EventTime:      eventTime,
-			Metadata:       eventMetadata,
-			Effects:        make([]canonical.Effect, 0, len(decodedEvent.Effects)),
+			EventKey:  decodedEvent.EventKey,
+			TxID:      decodedEvent.TxID,
+			EventKind: decodedEvent.EventKind,
+			EventTime: eventTime,
+			Metadata:  eventMetadata,
+			Effects:   make([]canonical.Effect, 0, len(decodedEvent.Effects)),
 		}
 		for _, decodedEffect := range decodedEvent.Effects {
 			event.Effects = append(event.Effects, canonical.Effect{

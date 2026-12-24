@@ -275,7 +275,3 @@ func (w leaseReadingWriter) WriteTx(ctx context.Context, tx *gorm.DB, batch cano
 	*w.renewed = append(*w.renewed, renewed)
 	return w.base.WriteTx(ctx, tx, batch)
 }
-
-func (w leaseReadingWriter) PersistConflict(ctx context.Context, conflict *canonical.ContentConflictError) error {
-	return w.base.PersistConflict(ctx, conflict)
-}

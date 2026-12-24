@@ -1,8 +1,6 @@
 package schemarules
 
 import (
-	"bytes"
-	"crypto/sha256"
 	"errors"
 	"strings"
 	"testing"
@@ -13,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -95,74 +92,5 @@ func TestCanonicalCheckpointHeadsAndHealthConstraints(t *testing.T) {
 		"halted_at": now, "halt_reason": "reorg_depth_exceeded", "scanner_stale": true,
 	}).Error; err != nil {
 		t.Fatalf("persist scanner halt: %v", err)
-	}
-}
-
-func TestCanonicalObservationAndConflictEvidenceAreFenced(t *testing.T) {
-	t.Parallel()
-	fixture := testutil.NewCanonicalIngestFixture(t)
-	event := models.ChainEvent{
-		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
-		BlockPosition: new(int64(100)), BlockHash: new("0xblock100"),
-		EventKey: "evm:0xabc:native:root", TxID: "0xabc", EventKind: "native_transfer",
-		Source: models.ChainEventSourceIndexer, Status: models.ChainEventStatusObserved,
-		Finality: models.ChainFinalityProvisional, AllowlistRevision: 1,
-		Metadata: datatypes.JSON([]byte(`{}`)),
-	}
-	if err := fixture.DB.Omit(clause.Associations).Create(&event).Error; err != nil {
-		t.Fatalf("seed canonical event: %v", err)
-	}
-	digest := sha256.Sum256([]byte("canonical-event-content"))
-	observation := models.ChainEventObservation{
-		ID: uuid.New(), BlockchainID: fixture.BlockchainID, ChainEventID: event.ID,
-		Source: models.ChainEventSourceIndexer, Provider: "etherscan_v2",
-		ObservationKey: "evm_txlist:0xblock100", BlockPosition: 100, BlockHash: "0xblock100",
-		ContentHash: digest[:], Metadata: datatypes.JSON([]byte(`{"page":1}`)),
-	}
-	if err := fixture.DB.Omit(clause.Associations).Create(&observation).Error; err != nil {
-		t.Fatalf("insert event observation: %v", err)
-	}
-	otherDigest := sha256.Sum256([]byte("different-content"))
-	if err := fixture.DB.Model(&models.ChainEventObservation{}).
-		Where("id = ?", observation.ID).Update("content_hash", otherDigest[:]).Error; err == nil ||
-		!strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("observation content mutation error = %v", err)
-	}
-
-	invalidConflict := models.ChainIngestConflict{
-		ID: uuid.New(), BlockchainID: fixture.BlockchainID, EventKey: event.EventKey,
-		IncumbentSource: models.ChainEventSourceIndexer, ObservedSource: models.ChainEventSourceNode,
-		IncumbentContentHash: digest[:], ObservedContentHash: digest[:], Details: datatypes.JSON([]byte(`{}`)),
-	}
-	if err := fixture.DB.Omit(clause.Associations).Create(&invalidConflict).Error; err == nil {
-		t.Fatal("conflict with identical digests unexpectedly succeeded")
-	} else if got := testutil.PostgresConstraint(err); got != "ck_chain_ingest_conflicts_contents_differ" {
-		t.Fatalf("identical-digest conflict was refused by %q, want ck_chain_ingest_conflicts_contents_differ: %v", got, err)
-	}
-	conflict := invalidConflict
-	conflict.ID = uuid.New()
-	conflict.ObservedContentHash = otherDigest[:]
-	if err := fixture.DB.Omit(clause.Associations).Create(&conflict).Error; err != nil {
-		t.Fatalf("insert ingest conflict: %v", err)
-	}
-	// Evidence the runtime only appends: one row an event, never changed or removed.
-	duplicate := conflict
-	duplicate.ID = uuid.New()
-	if err := fixture.DB.Omit(clause.Associations).Create(&duplicate).Error; err == nil {
-		t.Fatal("a second conflict for one event unexpectedly succeeded")
-	} else if got := testutil.PostgresConstraint(err); got != "uq_chain_ingest_conflicts_event" {
-		t.Fatalf("a second conflict for one event was refused by %q, want uq_chain_ingest_conflicts_event: %v", got, err)
-	}
-	var mutable bool
-	if err := fixture.DB.Raw(`SELECT has_table_privilege('fiatless_runtime', 'public.chain_ingest_conflicts', 'UPDATE')
-		OR has_table_privilege('fiatless_runtime', 'public.chain_ingest_conflicts', 'DELETE')`).Scan(&mutable).Error; err != nil {
-		t.Fatal(err)
-	}
-	if mutable {
-		t.Fatal("the runtime may change or remove ingest conflict evidence")
-	}
-
-	if bytes.Equal(digest[:], otherDigest[:]) {
-		t.Fatal("test digests unexpectedly equal")
 	}
 }

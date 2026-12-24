@@ -108,15 +108,9 @@ func (a admissionHistoryAdapter) FetchPage(
 	if err := a.loadAssets(ctx, a.db, job); err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_snapshot_unloadable", err)
 	}
-	boundary, err := historybackfill.ParseBoundary(json.RawMessage(job.FrozenUpperBoundary), a.stream)
-	if err != nil {
-		return historybackfill.Page{}, err
-	}
-	batch, err := historybackfill.NewBatch(job, boundary, nil, time.Now())
-	if err != nil {
-		return historybackfill.Page{}, err
-	}
-	return historybackfill.Page{OpaqueCursor: json.RawMessage(`{"walked":true}`), Payload: batch, Done: true}, nil
+	return historybackfill.Page{
+		OpaqueCursor: json.RawMessage(`{"walked":true}`), Payload: historybackfill.NewBatch(job, nil), Done: true,
+	}, nil
 }
 
 type admissionNetwork struct {

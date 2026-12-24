@@ -54,7 +54,7 @@ func withEvent(t *testing.T, n keptNetwork, batch canonical.Batch, name, from, t
 	key := "evm:" + transaction.TxHash + ":native:" + name
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	transaction.Events = append(append([]canonical.Event(nil), transaction.Events...), canonical.Event{
-		EventKey: key, TxID: transaction.TxHash, EventKind: "evm_native_transfer", ObservationKey: n.BlockHash + ":" + key,
+		EventKey: key, TxID: transaction.TxHash, EventKind: "evm_native_transfer",
 		EventTime: &at, Metadata: []byte(`{"path":"` + name + `"}`),
 		Effects: []canonical.Effect{
 			{EffectKey: "from:" + strings.ToLower(from), EffectIndex: 0, ChainAssetID: n.AssetID, Address: from,

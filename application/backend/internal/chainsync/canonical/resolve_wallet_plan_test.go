@@ -95,9 +95,11 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 	}
 	batch := preparedBatch{BlockchainID: blockchainID, mode: AddressCaseInsensitive}
 	session, statements := testutil.CaptureSQL(db)
-	owner, err := writer.resolveWallet(t.Context(), session, batch, Effect{Address: customer.Address, ChainAssetID: asset.ID})
+	one := []Effect{{Address: customer.Address, ChainAssetID: asset.ID}}
+	owners, err := writer.resolveOwners(t.Context(), session, batch, one)
+	owner := owners[ownerKey{address: customer.Address, asset: asset.ID}]
 	if err != nil || owner == nil || owner.WalletID != customer.WalletID || len(*statements) != 1 {
-		t.Fatalf("resolveWallet = %+v (err %v) in %d statements, want wallet %s in one",
+		t.Fatalf("resolveOwners of one address = %+v (err %v) in %d statements, want wallet %s in one",
 			owner, err, len(*statements), customer.WalletID)
 	}
 	first := (*statements)[0]
@@ -123,7 +125,7 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 		effects[index] = Effect{Address: address, ChainAssetID: asset.ID}
 	}
 	session, statements = testutil.CaptureSQL(db)
-	owners, err := writer.resolveOwners(t.Context(), session, batch, effects)
+	owners, err = writer.resolveOwners(t.Context(), session, batch, effects)
 	if err != nil || len(addresses) != wallets/100 || len(owners) != len(addresses) || len(*statements) != 1 {
 		t.Fatalf("resolveOwners found %d owners of %d addresses (err %v) in %d statements, want all in one",
 			len(owners), len(addresses), err, len(*statements))

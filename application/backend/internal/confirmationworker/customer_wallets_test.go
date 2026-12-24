@@ -175,7 +175,7 @@ func revertThroughTheScanner(t *testing.T, fixture lateLinkFixture) {
 			}
 			return tx.Exec(`
 				UPDATE chain_events SET status = 'orphaned', finality = 'provisional', updated_at = ?
-				 WHERE chain_transaction_id = ?`, now, fixture.transactionID).Error
+				 WHERE chain_transaction_id = ? AND status <> 'orphaned'`, now, fixture.transactionID).Error
 		}); err != nil {
 			t.Fatalf("revert the payment: %v", err)
 		}
@@ -292,8 +292,8 @@ func writeAsScanner(
 		if _, err := writer.Write(t.Context(), canonical.Batch{
 			BlockchainID: blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceNode,
 			Provider: "own-spend:test", Status: models.ChainEventStatusCanonical,
-			Finality: models.ChainFinalityProvisional, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
-			ObservationMeta: []byte(`{"rpc":"own-spend"}`), Transactions: []canonical.Transaction{transaction},
+			Finality:     models.ChainFinalityProvisional,
+			Transactions: []canonical.Transaction{transaction},
 		}); err != nil {
 			t.Fatalf("write the transaction: %v", err)
 		}

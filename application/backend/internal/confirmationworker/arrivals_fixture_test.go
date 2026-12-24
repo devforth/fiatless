@@ -82,7 +82,7 @@ func (f evmArrivals) observe(t *testing.T, position int64, observation chainevm.
 		t.Fatalf("decode: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, blockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +291,7 @@ func (f tronArrivals) observe(
 		t.Fatalf("decode: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, blockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -307,8 +307,8 @@ func (f tronArrivals) writeIn(tx *gorm.DB, transaction canonical.Transaction) er
 	_, err = writer.WriteTx(context.Background(), tx, canonical.Batch{
 		BlockchainID: f.blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceNode,
 		Provider: "writer-race:test", Status: models.ChainEventStatusCanonical,
-		Finality: models.ChainFinalityProvisional, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
-		ObservationMeta: []byte(`{"rpc":"writer-race"}`), Transactions: []canonical.Transaction{transaction},
+		Finality:     models.ChainFinalityProvisional,
+		Transactions: []canonical.Transaction{transaction},
 	})
 	return err
 }

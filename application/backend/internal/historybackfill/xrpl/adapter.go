@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -98,7 +97,6 @@ type Adapter struct {
 	ledgers   LedgerSource
 	decoder   *chainxrpl.Decoder
 	config    Config
-	now       func() time.Time
 }
 
 func NewAdapter(
@@ -124,7 +122,7 @@ func NewAdapter(
 			BlockchainID: blockchainID, Provider: ProviderRippled, Stream: StreamHistory,
 		},
 		discovery: discovery, ledgers: ledgers, decoder: decoder,
-		config: resolved, now: time.Now,
+		config: resolved,
 	}, nil
 }
 
@@ -217,10 +215,7 @@ func (a *Adapter) fetchPage(
 		return historybackfill.Page{}, err
 	}
 
-	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
-	if err != nil {
-		return historybackfill.Page{}, historybackfill.PermanentFailure("history_xrpl_batch_invalid", err)
-	}
+	batch := historybackfill.NewBatch(job, transactions)
 	// A proxy may send marker: null, which decodes to a 4-byte RawMessage, not an empty one.
 	if isAbsentMarker(discovered.Marker) {
 		// A terminal page must not advance the cursor; the worker allows it to repeat.
@@ -304,8 +299,7 @@ func (a *Adapter) importLedgers(
 		}
 		eventTime := header.BlockTime
 		for _, decoded := range kept {
-			transaction, canonicalErr := scan.CanonicalTransaction(
-				decoded, nil, &eventTime, ProviderRippled+":ledger:"+header.Hash)
+			transaction, canonicalErr := scan.CanonicalTransaction(decoded, nil, &eventTime)
 			if canonicalErr != nil {
 				return nil, historybackfill.PermanentFailure("history_xrpl_batch_invalid", canonicalErr)
 			}

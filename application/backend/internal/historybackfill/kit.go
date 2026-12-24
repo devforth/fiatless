@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -55,25 +54,13 @@ func ParseBoundary(raw json.RawMessage, stream string) (FrozenBoundary, error) {
 }
 
 // History batches stay provisional: only the confirmation worker promotes finality.
-func NewBatch(
-	job Job, boundary FrozenBoundary, transactions []canonical.Transaction, observedAt time.Time,
-) (canonical.Batch, error) {
-	if observedAt.IsZero() {
-		return canonical.Batch{}, errors.New("history observation time is missing")
-	}
-	metadata, err := json.Marshal(struct {
-		Stream         string `json:"stream"`
-		FrozenPosition int64  `json:"frozen_position"`
-	}{Stream: job.Stream, FrozenPosition: boundary.Position})
-	if err != nil {
-		return canonical.Batch{}, err
-	}
+func NewBatch(job Job, transactions []canonical.Transaction) canonical.Batch {
 	return canonical.Batch{
 		BlockchainID: job.BlockchainID, AllowlistRevision: job.AllowlistRevision,
 		Source: models.ChainEventSourceIndexer, Provider: job.Provider,
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservedAt: observedAt.UTC(), ObservationMeta: metadata, Transactions: transactions,
-	}, nil
+		Transactions: transactions,
+	}
 }
 
 // Compared exactly: base58 and bech32 are case significant.

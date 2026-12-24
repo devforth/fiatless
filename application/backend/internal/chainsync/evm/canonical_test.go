@@ -32,7 +32,7 @@ func TestCanonicalTransactionMapsSourceNeutralIdentityAndProvenance(t *testing.T
 	blockID := uuid.New()
 	eventTime := time.Date(2026, 7, 13, 12, 30, 0, 0, time.FixedZone("test", 7200))
 
-	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, "node:"+strings.ToLower(testBlockHash)+":2")
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,9 +53,6 @@ func TestCanonicalTransactionMapsSourceNeutralIdentityAndProvenance(t *testing.T
 		t.Fatalf("event count = %d, want 2", len(transaction.Events))
 	}
 	for _, event := range transaction.Events {
-		if !strings.HasPrefix(event.ObservationKey, "node:"+strings.ToLower(testBlockHash)+":2:evm:") {
-			t.Fatalf("observation key is not provenance-bound: %s", event.ObservationKey)
-		}
 		if event.EventTime == nil || !event.EventTime.Equal(eventTime) || event.EventTime.Location() != time.UTC {
 			t.Fatalf("event time is not an independent UTC copy: %v", event.EventTime)
 		}
@@ -77,15 +74,5 @@ func TestCanonicalTransactionMapsSourceNeutralIdentityAndProvenance(t *testing.T
 	decoded.Events[0].Effects[0].RawAmount = "mutated"
 	if transaction.Events[0].Effects[0].RawAmount == "mutated" {
 		t.Fatal("canonical transaction aliases mutable decoder effect data")
-	}
-}
-
-func TestCanonicalTransactionRequiresObservationIdentity(t *testing.T) {
-	decoded, err := mustDecoder(t, Asset{ChainAssetID: uuid.New(), Decimals: 18}, nil).Decode(baseObservation(true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := scan.CanonicalTransaction(decoded, nil, nil, "  "); err == nil {
-		t.Fatal("empty observation identity was accepted")
 	}
 }

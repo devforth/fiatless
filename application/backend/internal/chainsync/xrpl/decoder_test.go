@@ -212,7 +212,7 @@ func TestDecodeStoresTheDestinationTagThePaymentNamed(t *testing.T) {
 			t.Fatalf("metadata = %s, want %s", decoded.Metadata, want)
 		}
 		block := uuid.New()
-		if transaction, err := scan.CanonicalTransaction(decoded, &block, nil, "xrpl"); err != nil ||
+		if transaction, err := scan.CanonicalTransaction(decoded, &block, nil); err != nil ||
 			string(transaction.Metadata) != want {
 			t.Fatalf("the canonical transaction carries %s (%v), want %s", transaction.Metadata, err, want)
 		}

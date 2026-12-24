@@ -134,7 +134,7 @@ func liveWriteTronTransfer(
 		t.Fatalf("compose the canonical writer: %v", err)
 	}
 	blockID := seedTronCanonicalBlock(t, db, networkID, int64(observation.BlockNumber), observation.BlockHash, eventTime)
-	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, "tron-node:block:"+observation.BlockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatalf("build the live transaction: %v", err)
 	}
@@ -142,7 +142,7 @@ func liveWriteTronTransfer(
 		BlockchainID: networkID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceNode, Provider: "tron-node",
 		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-		ObservedAt: time.Now().UTC(), Transactions: []canonical.Transaction{transaction},
+		Transactions: []canonical.Transaction{transaction},
 	}); err != nil {
 		t.Fatalf("write the live batch: %v", err)
 	}
@@ -300,20 +300,6 @@ func TestTheOwnersTreasuryBalanceAfterBackfill(t *testing.T) {
 	discovery := &stubDiscovery{trx: map[int][]int64{0: {903, 902, 901, 802, 801}}}
 	walkTronHistory(t, db, networkID, assetID, discovery, blocks)
 
-	var indexerSightings int64
-	if err := db.Raw(`
-		SELECT COUNT(DISTINCT event.chain_transaction_id)
-		FROM chain_event_observations AS sighting
-		JOIN chain_events AS event ON event.id = sighting.chain_event_id
-		WHERE sighting.blockchain_id = ? AND sighting.source = 'indexer'
-		  AND sighting.block_position BETWEEN 901 AND 903
-	`, networkID).Scan(&indexerSightings).Error; err != nil {
-		t.Fatalf("count indexer observations: %v", err)
-	}
-	if indexerSightings != 3 {
-		t.Fatalf("history recorded %d indexer sightings of the live-stored credits, want 3; "+
-			"fewer means the overlap was never re-presented and the counts below prove nothing", indexerSightings)
-	}
 	var transactions int64
 	if err := db.Raw(`SELECT COUNT(*) FROM chain_transactions WHERE blockchain_id = ?`, networkID).
 		Scan(&transactions).Error; err != nil {

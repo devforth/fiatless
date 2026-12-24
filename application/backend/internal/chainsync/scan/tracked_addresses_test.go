@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -315,10 +314,6 @@ type activatingWriter struct {
 	err     error
 }
 
-func (w *activatingWriter) PersistConflict(ctx context.Context, conflict *canonical.ContentConflictError) error {
-	return w.inner.PersistConflict(ctx, conflict)
-}
-
 func (w *activatingWriter) WriteTx(ctx context.Context, tx *gorm.DB, batch canonical.Batch) (canonical.Result, error) {
 	backend := make(chan int, 1)
 	go func() {
@@ -409,17 +404,15 @@ func TestFilteringLeavesStoredForeignRowsUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventTime := time.Unix(1, 0).UTC()
-	transaction, err := CanonicalTransaction(decoded, &anchor.ID, &eventTime, "test-rpc:block:"+testHash(1))
+	transaction, err := CanonicalTransaction(decoded, &anchor.ID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
-	meta, _ := json.Marshal(map[string]any{"stream": testStream, "block_position": 1, "block_hash": testHash(1)})
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		_, err := fixture.writer.WriteTx(context.Background(), tx, canonical.Batch{
 			BlockchainID: fixture.blockchainID, AllowlistRevision: 1,
 			Source: models.ChainEventSourceNode, Provider: "test-rpc",
 			Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityFinalized,
-			ObservedAt: time.Now().UTC(), ObservationMeta: meta,
 			Transactions: []canonical.Transaction{transaction},
 		})
 		return err

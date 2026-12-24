@@ -1,11 +1,6 @@
 package models
 
-import (
-	"time"
-
-	"github.com/google/uuid"
-	"gorm.io/datatypes"
-)
+import "github.com/google/uuid"
 
 // Immutable snapshot, so a retry cannot reinterpret a different asset definition; the job holds the revision.
 type HistoryBackfillJobAsset struct {
@@ -13,33 +8,4 @@ type HistoryBackfillJobAsset struct {
 	DepositWalletID      uuid.UUID `gorm:"type:uuid"`
 	BlockchainID         uuid.UUID `gorm:"type:uuid"`
 	ChainAssetID         uuid.UUID `gorm:"type:uuid;primaryKey"`
-}
-
-// ContentHash digests the canonical event/effect payload, never the raw provider JSON.
-type ChainEventObservation struct {
-	ID              uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID    uuid.UUID `gorm:"type:uuid"`
-	ChainEventID    uuid.UUID `gorm:"type:uuid"`
-	Source          ChainEventSource
-	Provider        string
-	ObservationKey  string
-	BlockPosition   int64
-	BlockHash       string
-	ContentHash     []byte         `gorm:"type:bytea;not null"`
-	Metadata        datatypes.JSON `gorm:"type:jsonb;not null"`
-	FirstObservedAt time.Time
-	LastObservedAt  time.Time
-}
-
-// History and live disagree on one event key; the commit is rolled back and the cursor stays put.
-type ChainIngestConflict struct {
-	ID                   uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID         uuid.UUID `gorm:"type:uuid"`
-	EventKey             string
-	IncumbentSource      ChainEventSource
-	ObservedSource       ChainEventSource
-	IncumbentContentHash []byte         `gorm:"type:bytea;not null"`
-	ObservedContentHash  []byte         `gorm:"type:bytea;not null"`
-	Details              datatypes.JSON `gorm:"type:jsonb;not null"`
-	DetectedAt           time.Time
 }

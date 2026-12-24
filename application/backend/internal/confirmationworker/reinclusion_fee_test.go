@@ -91,7 +91,7 @@ func (f evmCustomers) observedAt(
 		t.Fatalf("decode: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, blockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,21 +122,11 @@ func (f evmCustomers) write(t *testing.T, transaction canonical.Transaction) err
 		_, writeErr = writer.Write(t.Context(), canonical.Batch{
 			BlockchainID: f.blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceNode,
 			Provider: "own-spend:test", Status: models.ChainEventStatusCanonical,
-			Finality: models.ChainFinalityProvisional, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
-			ObservationMeta: []byte(`{"rpc":"own-spend"}`), Transactions: []canonical.Transaction{transaction},
+			Finality:     models.ChainFinalityProvisional,
+			Transactions: []canonical.Transaction{transaction},
 		})
 	})
 	return writeErr
-}
-
-func (f evmCustomers) openConflicts(t *testing.T) int64 {
-	t.Helper()
-	var open int64
-	if err := f.db.Raw(`SELECT count(*) FROM chain_ingest_conflicts WHERE blockchain_id = ?`,
-		f.blockchainID).Scan(&open).Error; err != nil {
-		t.Fatal(err)
-	}
-	return open
 }
 
 // A stranger's EIP-1559 deposit is reorganised out and re-included a block later, where the base fee (so the
@@ -179,8 +169,74 @@ func TestAReincludedDepositAtAnotherFeeIsCreditedAgain(t *testing.T) {
 	if rawFee != "26250000000000" {
 		t.Fatalf("stored raw fee = %s, want the re-inclusion's", rawFee)
 	}
-	if open := f.openConflicts(t); open != 0 {
-		t.Fatalf("the re-inclusion left %d open ingest conflicts", open)
+}
+
+// A reorg moves a token deposit from block A to block B and back: it is credited once at each, at that block's amount,
+// and B's events are replaced by A's again when they differ.
+func TestADepositReorganisedThereAndBackIsCreditedOnce(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		name, fee string
+		atomic    int64
+		credited  string
+		retired   int64
+	}{
+		{"the same at B", "21000000000000", 10_000_000, "10", 0},
+		{"another amount and fee at B", "26250000000000", 25_000_000, "25", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			f := seedEVMCustomers(t)
+			hashA, hashB := "0x"+strings.Repeat("a1", 32), "0x"+strings.Repeat("a2", 32)
+			deposit := func(blockHash, fee string, atomic int64) canonical.Transaction {
+				contract := f.contract
+				return f.observedAt(t, 100, blockHash, chainevm.Observation{
+					TxHash: "0x" + strings.Repeat("da", 32), From: f.stranger, To: &contract,
+					ValueAtomic: "0", FeeAtomic: fee, Input: "0x", Succeeded: true,
+					Logs: []chainevm.LogObservation{
+						erc20TransferLog(3, f.contract, f.stranger, f.customerA, atomic)},
+				})
+			}
+			credited := func(at string, want string) {
+				t.Helper()
+				if got := f.ledger(t, f.token); got != want {
+					t.Fatalf("the token ledger %s reads %s, want %s", at, got, want)
+				}
+			}
+			atA := deposit(hashA, "21000000000000", 10_000_000)
+			transactionID, _ := confirmAndName(t, f.db, f.blockchainID, chainevm.Stream, atA, f.addressMode())
+			credited("at A", "10")
+			f.reorg(t, transactionID, hashA)
+			credited("after A left", "0")
+
+			atB := deposit(hashB, test.fee, test.atomic)
+			writeAsScanner(t, f.db, f.blockchainID, atB, f.addressMode())
+			confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, atB.Block)
+			credited("at B", test.credited)
+			f.reorg(t, transactionID, hashB)
+			credited("after B left", "0")
+
+			mustExec(t, f.db, `UPDATE chain_blocks SET status = 'canonical' WHERE blockchain_id = ? AND block_hash = ?`,
+				f.blockchainID, hashA)
+			writeAsScanner(t, f.db, f.blockchainID, atA, f.addressMode())
+			named := confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, transactionID, atA.Block)
+			credited("back at A", "10")
+			if confirmed := named["transaction.confirmed"]; len(confirmed) != 1 || confirmed[0].Amount != "10" {
+				t.Fatalf("back at A, transaction.confirmed names %+v, want customer-a1's 10", confirmed)
+			}
+			var events struct{ Live, Retired int64 }
+			if err := f.db.Raw(`
+				SELECT count(*) FILTER (WHERE event.status = 'canonical' AND event.block_hash = ?
+				                          AND effect.raw_amount = '10000000') AS live,
+				       count(*) FILTER (WHERE event.status = 'orphaned' AND event.event_key LIKE '%#superseded:%') AS retired
+				  FROM chain_events AS event JOIN chain_effects AS effect ON effect.event_id = event.id
+				 WHERE event.chain_transaction_id = ? AND effect.chain_asset_id = ? AND effect.amount > 0`,
+				hashA, transactionID, f.token).Scan(&events).Error; err != nil {
+				t.Fatal(err)
+			}
+			if events.Live != 1 || events.Retired != test.retired {
+				t.Fatalf("back at A, the transfer has %+v, want 1 live and %d retired", events, test.retired)
+			}
+		})
 	}
 }
 
@@ -355,9 +411,6 @@ func TestAReinclusionThatFailsKeepsItsCreditTakenBack(t *testing.T) {
 	if credited := f.ledger(t, f.token); credited != "0" {
 		t.Fatalf("the failed re-inclusion left the token ledger at %s, want 0", credited)
 	}
-	if open := f.openConflicts(t); open != 0 {
-		t.Fatalf("the re-inclusion left %d open ingest conflicts", open)
-	}
 }
 
 // Only a reverted transaction takes its new block's fee and events: while an inclusion stands, another block naming
@@ -365,11 +418,12 @@ func TestAReinclusionThatFailsKeepsItsCreditTakenBack(t *testing.T) {
 func TestAnotherBlockWhileTheInclusionStandsIsAConflict(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name, fee, value, reason string
+		name, fee, value, field string
 	}{
-		{"at another fee", "31500000000000", "1000000000000000000", "transaction_envelope_mismatch"},
+		{"at another fee", "31500000000000", "1000000000000000000", "transaction fee"},
 		// The live transfer event must never be retired as if orphaned.
-		{"moving another amount", "26250000000000", "2000000000000000000", "event_content_mismatch"},
+		{"moving another amount", "26250000000000", "2000000000000000000",
+			"effect from:0x" + strings.Repeat("5e", 20) + " amount"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := seedEVMCustomers(t)
@@ -390,8 +444,8 @@ func TestAnotherBlockWhileTheInclusionStandsIsAConflict(t *testing.T) {
 
 			writeErr := f.write(t, deposit(102, "0x"+strings.Repeat("f3", 32), test.fee, test.value))
 			var conflict *canonical.ContentConflictError
-			if !errors.As(writeErr, &conflict) || conflict.Reason != test.reason {
-				t.Fatalf("another block while the re-inclusion stands: %v, want a %s conflict", writeErr, test.reason)
+			if !errors.As(writeErr, &conflict) || conflict.Field != test.field {
+				t.Fatalf("another block while the re-inclusion stands: %v, want a conflict over the %s", writeErr, test.field)
 			}
 			var stored struct {
 				RawFee    string `gorm:"column:raw_fee"`
@@ -424,12 +478,12 @@ func (f evmCustomers) transferAt(
 func TestAReinclusionNamingAnotherPartyIsAConflict(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name              string
+		name, field       string
 		sender, recipient func(evmCustomers) string
 	}{
-		{"another sender", func(f evmCustomers) string { return f.caller },
+		{"another sender", "transaction sender_address", func(f evmCustomers) string { return f.caller },
 			func(f evmCustomers) string { return f.customerA }},
-		{"another recipient", func(f evmCustomers) string { return f.stranger },
+		{"another recipient", "transaction recipient_address", func(f evmCustomers) string { return f.stranger },
 			func(f evmCustomers) string { return f.customerB }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -442,8 +496,8 @@ func TestAReinclusionNamingAnotherPartyIsAConflict(t *testing.T) {
 			writeErr := f.write(t, f.transferAt(t, "d3", 101, "0x"+strings.Repeat("e2", 32),
 				test.sender(f), test.recipient(f), "26250000000000"))
 			var conflict *canonical.ContentConflictError
-			if !errors.As(writeErr, &conflict) || conflict.Reason != "transaction_envelope_mismatch" {
-				t.Fatalf("a re-inclusion naming %s: %v, want a transaction_envelope_mismatch conflict", test.name, writeErr)
+			if !errors.As(writeErr, &conflict) || conflict.Field != test.field {
+				t.Fatalf("a re-inclusion naming %s: %v, want a conflict over the %s", test.name, writeErr, test.field)
 			}
 		})
 	}
@@ -453,10 +507,11 @@ func TestAReinclusionNamingAnotherPartyIsAConflict(t *testing.T) {
 func TestAHistoryWalkNeverRetiresAnOrphanedEvent(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name, fee, value, reason string
+		name, fee, value, field string
 	}{
-		{"at another fee", "26250000000000", "1000000000000000000", "transaction_envelope_mismatch"},
-		{"moving another amount", "21000000000000", "2000000000000000000", "event_content_mismatch"},
+		{"at another fee", "26250000000000", "1000000000000000000", "transaction fee"},
+		{"moving another amount", "21000000000000", "2000000000000000000",
+			"effect from:0x" + strings.Repeat("5e", 20) + " amount"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := seedEVMCustomers(t)
@@ -483,14 +538,14 @@ func TestAHistoryWalkNeverRetiresAnOrphanedEvent(t *testing.T) {
 				_, writeErr = writer.Write(t.Context(), canonical.Batch{
 					BlockchainID: f.blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceIndexer,
 					Provider: "history:test", Status: models.ChainEventStatusObserved,
-					Finality: models.ChainFinalityProvisional, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
-					ObservationMeta: []byte(`{"rpc":"history"}`), Transactions: []canonical.Transaction{walked},
+					Finality:     models.ChainFinalityProvisional,
+					Transactions: []canonical.Transaction{walked},
 				})
 			})
 			var conflict *canonical.ContentConflictError
-			if !errors.As(writeErr, &conflict) || conflict.Reason != test.reason {
-				t.Fatalf("a history walk %s than the orphaned inclusion: %v, want a %s conflict",
-					test.name, writeErr, test.reason)
+			if !errors.As(writeErr, &conflict) || conflict.Field != test.field {
+				t.Fatalf("a history walk %s than the orphaned inclusion: %v, want a conflict over the %s",
+					test.name, writeErr, test.field)
 			}
 		})
 	}
@@ -512,8 +567,8 @@ func TestAnotherTransactionNeverRetiresAnOrphanedEvent(t *testing.T) {
 	}
 	writeErr := f.write(t, other)
 	var conflict *canonical.ContentConflictError
-	if !errors.As(writeErr, &conflict) || conflict.Reason != "event_content_mismatch" {
-		t.Fatalf("another transaction under the orphaned event's key: %v, want an event_content_mismatch conflict", writeErr)
+	if !errors.As(writeErr, &conflict) || conflict.Field != "chain_transaction_id" {
+		t.Fatalf("another transaction under the orphaned event's key: %v, want a conflict over its transaction", writeErr)
 	}
 }
 
@@ -552,7 +607,7 @@ func (f tronReorgFixture) payoutMovingAt(
 		t.Fatalf("decode the payout: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, blockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -92,7 +92,7 @@ func (f *bulkFixture) payment(hash string, n int) Transaction {
 	for index := range n {
 		key := fmt.Sprintf("evm:%s:log:%d", hash, index)
 		transaction.Events = append(transaction.Events, Event{EventKey: key, TxID: hash, EventKind: "transfer",
-			ObservationKey: "bulk:block:" + f.blockHash + ":" + key, EventTime: &f.eventTime, Effects: []Effect{
+			EventTime: &f.eventTime, Effects: []Effect{
 				{EffectKey: "from", EffectIndex: 0, ChainAssetID: f.assetID, Address: f.sender, Amount: f.minusOne,
 					RawAmount: "-1", Kind: models.ChainEffectKindBalanceDelta},
 				{EffectKey: "to", EffectIndex: 1, ChainAssetID: f.assetID, Address: f.deposit, Amount: f.one,
@@ -103,7 +103,7 @@ func (f *bulkFixture) payment(hash string, n int) Transaction {
 }
 
 // Writes the transaction and returns the result and how many statements it took.
-func (f *bulkFixture) write(t *testing.T, transaction Transaction, observedAt time.Time) (Result, int) {
+func (f *bulkFixture) write(t *testing.T, transaction Transaction) (Result, int) {
 	t.Helper()
 	writer, err := NewWriter(f.db, WithAddressMode(f.blockchainID, AddressCaseInsensitive))
 	if err != nil {
@@ -112,7 +112,7 @@ func (f *bulkFixture) write(t *testing.T, transaction Transaction, observedAt ti
 	var result Result
 	session, statements := testutil.CaptureSQL(f.db)
 	if err := session.Transaction(func(tx *gorm.DB) error {
-		result, err = writer.WriteTx(t.Context(), tx, f.batch(transaction, observedAt))
+		result, err = writer.WriteTx(t.Context(), tx, f.batch(transaction))
 		return err
 	}); err != nil {
 		t.Fatalf("write %s: %v", transaction.TxHash, err)
@@ -120,19 +120,19 @@ func (f *bulkFixture) write(t *testing.T, transaction Transaction, observedAt ti
 	return result, len(*statements)
 }
 
-func (f *bulkFixture) batch(transaction Transaction, observedAt time.Time) Batch {
+func (f *bulkFixture) batch(transaction Transaction) Batch {
 	return Batch{
 		BlockchainID: f.blockchainID, AllowlistRevision: f.revision, Source: models.ChainEventSourceNode,
 		Provider: "bulk-test", Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
-		ObservedAt: observedAt, Transactions: []Transaction{transaction},
+		Transactions: []Transaction{transaction},
 	}
 }
 
 type bulkState struct {
-	Events, Named, Unnamed, Observations, Refreshed, Roles int
+	Events, Named, Unnamed, Roles int
 }
 
-func (f *bulkFixture) state(t *testing.T, hash string, observedAt time.Time) bulkState {
+func (f *bulkFixture) state(t *testing.T, hash string) bulkState {
 	t.Helper()
 	var state bulkState
 	if err := f.db.Raw(`
@@ -142,16 +142,10 @@ func (f *bulkFixture) state(t *testing.T, hash string, observedAt time.Time) bul
 		         WHERE event.chain_transaction_id = payment.id AND effect.wallet_id = ?) AS named,
 		       (SELECT count(*) FROM chain_effects AS effect JOIN chain_events AS event ON event.id = effect.event_id
 		         WHERE event.chain_transaction_id = payment.id AND effect.wallet_id IS NULL) AS unnamed,
-		       (SELECT count(*) FROM chain_event_observations AS observation
-		          JOIN chain_events AS event ON event.id = observation.chain_event_id
-		         WHERE event.chain_transaction_id = payment.id) AS observations,
-		       (SELECT count(*) FROM chain_event_observations AS observation
-		          JOIN chain_events AS event ON event.id = observation.chain_event_id
-		         WHERE event.chain_transaction_id = payment.id AND observation.last_observed_at = ?) AS refreshed,
 		       (SELECT count(*) FROM ledger_chain_transaction_roles
 		         WHERE chain_transaction_id = payment.id AND role = 'deposit') AS roles
 		  FROM chain_transactions AS payment WHERE payment.blockchain_id = ? AND payment.tx_hash = ?`,
-		f.walletID, observedAt, f.blockchainID, hash).Scan(&state).Error; err != nil {
+		f.walletID, f.blockchainID, hash).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
 	return state
@@ -171,7 +165,7 @@ func TestAPaymentIsWrittenWhileADoorHoldsItsAsset(t *testing.T) {
 		UPDATE chain_assets SET withdraw_enabled = false, updated_at = clock_timestamp() WHERE id = ?`, f.assetID)
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		testutil.MustExec(t, tx, `SET LOCAL lock_timeout = '3s'`)
-		_, err := writer.WriteTx(t.Context(), tx, f.batch(f.payment("0x"+strings.Repeat("d0", 32), 1), f.eventTime))
+		_, err := writer.WriteTx(t.Context(), tx, f.batch(f.payment("0x"+strings.Repeat("d0", 32), 1)))
 		return err
 	}); err != nil {
 		t.Fatalf("the scanner's write waited for the door: %v", err)
@@ -184,38 +178,34 @@ func TestAPaymentIsWrittenWhileADoorHoldsItsAsset(t *testing.T) {
 func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T) {
 	f := seedBulkFixture(t)
 	small, large := f.payment("0x"+strings.Repeat("a1", 32), 20), f.payment("0x"+strings.Repeat("a2", 32), 450)
-	first := time.Now().UTC().Add(-30 * time.Second).Truncate(time.Microsecond)
 
 	// Added but not enabled: the deposit side stays unnamed.
 	testutil.MustExec(t, f.db, `UPDATE chain_assets SET state = 'pending_validation', reason_code = 'listed',
 		deposit_enabled = false, withdraw_enabled = false WHERE id = ?`, f.assetID)
 	for _, transaction := range []Transaction{small, large} {
-		result, _ := f.write(t, transaction, first)
+		result, _ := f.write(t, transaction)
 		n := len(transaction.Events)
-		if result.EventsCreated != n || result.EffectsCreated != 2*n || result.ObservationsCreated != n ||
+		if result.EventsCreated != n || result.EffectsCreated != 2*n ||
 			result.WalletEffects != 0 || result.LedgerLinksCreated != 0 {
 			t.Fatalf("first write of %d events: %+v", n, result)
 		}
-		if got := f.state(t, transaction.TxHash, first); got != (bulkState{Events: n, Unnamed: 2 * n, Observations: n,
-			Refreshed: n}) {
+		if got := f.state(t, transaction.TxHash); got != (bulkState{Events: n, Unnamed: 2 * n}) {
 			t.Fatalf("after the first write of %d events: %+v", n, got)
 		}
 	}
 
-	// Enabled now: writing the same block again names the stored deposit effects and refreshes the observations.
+	// Enabled now: writing the same block again names the stored deposit effects.
 	testutil.MustExec(t, f.db, `UPDATE chain_assets SET state = 'active', reason_code = NULL WHERE id = ?`, f.assetID)
-	second := first.Add(10 * time.Second)
 	var rewrites []int
 	for _, transaction := range []Transaction{small, large} {
-		result, statements := f.write(t, transaction, second)
+		result, statements := f.write(t, transaction)
 		rewrites = append(rewrites, statements)
 		n := len(transaction.Events)
-		if result.EventsCreated != 0 || result.EffectsCreated != 0 || result.ObservationsCreated != 0 ||
+		if result.EventsCreated != 0 || result.EffectsCreated != 0 ||
 			result.WalletEffects != n || result.LedgerLinksCreated != 1 {
 			t.Fatalf("second write of %d stored events: %+v", n, result)
 		}
-		if got := f.state(t, transaction.TxHash, second); got != (bulkState{Events: n, Named: n, Unnamed: n,
-			Observations: n, Refreshed: n, Roles: 1}) {
+		if got := f.state(t, transaction.TxHash); got != (bulkState{Events: n, Named: n, Unnamed: n, Roles: 1}) {
 			t.Fatalf("after the second write of %d stored events: %+v", n, got)
 		}
 	}
@@ -228,15 +218,14 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 	for _, transaction := range []Transaction{
 		f.payment("0x"+strings.Repeat("a3", 32), 20), f.payment("0x"+strings.Repeat("a4", 32), 450),
 	} {
-		result, statements := f.write(t, transaction, second)
+		result, statements := f.write(t, transaction)
 		fresh = append(fresh, statements)
 		n := len(transaction.Events)
-		if result.EventsCreated != n || result.EffectsCreated != 2*n || result.ObservationsCreated != n ||
+		if result.EventsCreated != n || result.EffectsCreated != 2*n ||
 			result.WalletEffects != n || result.LedgerLinksCreated != 1 {
 			t.Fatalf("write of %d new events of an enabled asset: %+v", n, result)
 		}
-		if got := f.state(t, transaction.TxHash, second); got != (bulkState{Events: n, Named: n, Unnamed: n,
-			Observations: n, Refreshed: n, Roles: 1}) {
+		if got := f.state(t, transaction.TxHash); got != (bulkState{Events: n, Named: n, Unnamed: n, Roles: 1}) {
 			t.Fatalf("after the write of %d new events of an enabled asset: %+v", n, got)
 		}
 	}
@@ -281,14 +270,9 @@ func TestAPaymentToAnAddressTwoCustomersHoldIsRefused(t *testing.T) {
 	}
 }
 
-// A reorg moves the payment to block 101, whose decoding names one event differently: that event is retired and
-// written anew, while the two that agree move with the transaction.
-func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
-	f := seedBulkFixture(t)
-	hash := "0x" + strings.Repeat("a6", 32)
-	first := time.Now().UTC().Add(-30 * time.Second).Truncate(time.Microsecond)
-	f.write(t, f.payment(hash, 3), first)
-	// As the scanner's rewind leaves block 100.
+// As the scanner's rewind leaves block 100.
+func (f *bulkFixture) rewind(t *testing.T) {
+	t.Helper()
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_transactions
 		   SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL, inclusion_block_hash = NULL,
@@ -302,6 +286,15 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 		f.blockID)
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_blocks SET status = 'orphaned', updated_at = now() WHERE id = ?`, f.blockID)
+}
+
+// A reorg moves the payment to block 101, whose decoding names one event differently: that event is retired and
+// written anew, while the two that agree move with the transaction.
+func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
+	f := seedBulkFixture(t)
+	hash := "0x" + strings.Repeat("a6", 32)
+	f.write(t, f.payment(hash, 3))
+	f.rewind(t)
 	moved, movedHash := uuid.New(), "0x"+strings.Repeat("b2", 32)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
@@ -310,14 +303,10 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 
 	reincluded := f.payment(hash, 3)
 	reincluded.Block = BlockReference{ID: &moved, Position: 101, Hash: movedHash}
-	for index := range reincluded.Events {
-		reincluded.Events[index].ObservationKey = "bulk:block:" + movedHash + ":" + reincluded.Events[index].EventKey
-	}
 	changed := reincluded.Events[1].EventKey
 	reincluded.Events[1].Metadata = []byte(`{"log_index":7}`)
-	result, _ := f.write(t, reincluded, first.Add(10*time.Second))
-	if result.TransactionsCreated != 0 || result.EventsCreated != 1 || result.EffectsCreated != 2 ||
-		result.ObservationsCreated != 3 {
+	result, _ := f.write(t, reincluded)
+	if result.TransactionsCreated != 0 || result.EventsCreated != 1 || result.EffectsCreated != 2 {
 		t.Fatalf("the re-inclusion with one event named differently: %+v, want that event alone written anew", result)
 	}
 	var got struct{ Moved, Rederived, Retired int64 }
@@ -336,72 +325,6 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 	}
 }
 
-// Only digests at the incoming block are fenced, and only one the incoming content converges with agrees or is
-// refreshed: a stored event that fails either takes the one-at-a-time path, which refuses it.
-func TestAStoredObservationAgreesOnlyWithADigestItsBlockConvergesWith(t *testing.T) {
-	batch := preparedBatch{BlockchainID: uuid.New(), Source: models.ChainEventSourceNode,
-		Provider: "bulk-test"}
-	succeeded, sender, raw := true, "0x"+strings.Repeat("5e", 20), "2"
-	two, err := ledger.ExactAmountFromAtomic(big.NewInt(2), 18)
-	if err != nil {
-		t.Fatal(err)
-	}
-	incoming := Transaction{TxHash: "0x" + strings.Repeat("a7", 32), Block: BlockReference{Position: 100,
-		Hash: "0x" + strings.Repeat("b1", 32)}, SenderAddress: &sender, Fee: &two, RawFee: &raw, Succeeded: &succeeded}
-	event := Event{EventKey: "evm:" + incoming.TxHash + ":native:root", TxID: incoming.TxHash, EventKind: "transfer",
-		ObservationKey: "bulk:block:" + incoming.Block.Hash + ":root", Metadata: []byte(`{}`)}
-	stored := models.ChainTransaction{Fee: &two, RawFee: &raw, Succeeded: &succeeded}
-	digest := func(fee *int64) []byte {
-		t.Helper()
-		transaction := incoming
-		transaction.Fee, transaction.RawFee = nil, nil
-		if fee != nil {
-			amount, err := ledger.ExactAmountFromAtomic(big.NewInt(*fee), 18)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rawFee := fmt.Sprint(*fee)
-			transaction.Fee, transaction.RawFee = &amount, &rawFee
-		}
-		hash, err := eventContentHash(batch, &transaction, &event)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return hash[:]
-	}
-	feeTwo, feeThree := int64(2), int64(3)
-	write := &eventWrite{incoming: &event, contentHash: [32]byte(digest(&feeTwo))}
-	unknownFee, otherFee := digest(nil), digest(&feeThree)
-	at := func(blockHash string, contentHash []byte) []models.ChainEventObservation {
-		return []models.ChainEventObservation{{ID: uuid.New(), Source: batch.Source, Provider: batch.Provider,
-			ObservationKey: event.ObservationKey, BlockHash: blockHash, ContentHash: contentHash}}
-	}
-
-	for _, check := range []struct {
-		name         string
-		observations []models.ChainEventObservation
-		agrees       bool
-	}{
-		{"taken before the fee was known", at(incoming.Block.Hash, unknownFee), true},
-		{"charging another fee at this block", at(incoming.Block.Hash, otherFee), false},
-		{"charging another fee at another block", at("0x"+strings.Repeat("b2", 32), otherFee), true},
-	} {
-		if agrees := observationsAgree(batch, write, check.observations, &stored, &incoming); agrees != check.agrees {
-			t.Errorf("an observation %s: agrees %v, want %v", check.name, agrees, check.agrees)
-		}
-	}
-
-	compatible := at(incoming.Block.Hash, unknownFee)
-	if refreshed, err := refreshedObservation(batch, write, compatible, &stored, &incoming); err != nil ||
-		refreshed != compatible[0].ID {
-		t.Errorf("refreshing an observation taken before the fee was known: %v, %v", refreshed, err)
-	}
-	if refreshed, err := refreshedObservation(batch, write, at("0x"+strings.Repeat("b2", 32), otherFee), &stored,
-		&incoming); err == nil {
-		t.Errorf("refreshing an observation charging another fee under the same key: refreshed %v", refreshed)
-	}
-}
-
 // A retired event's key ends in "#superseded:<id>": no incoming event may name one.
 func TestAnIncomingEventKeyNamingARetiredEventIsRefused(t *testing.T) {
 	blockID, hash := uuid.New(), "0x"+strings.Repeat("a8", 32)
@@ -410,7 +333,7 @@ func TestAnIncomingEventKeyNamingARetiredEventIsRefused(t *testing.T) {
 			Provider: "bulk-test", Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
 			Transactions: []Transaction{{TxHash: hash,
 				Block:  BlockReference{ID: &blockID, Position: 100, Hash: "0x" + strings.Repeat("b1", 32)},
-				Events: []Event{{EventKey: key, TxID: hash, EventKind: "transfer", ObservationKey: "bulk:" + key}}}}}
+				Events: []Event{{EventKey: key, TxID: hash, EventKind: "transfer"}}}}}
 	}
 	writer := &Writer{}
 	if _, err := writer.prepare(batch("evm:" + hash + ":log:1")); err != nil {
@@ -419,5 +342,84 @@ func TestAnIncomingEventKeyNamingARetiredEventIsRefused(t *testing.T) {
 	_, err := writer.prepare(batch("evm:" + hash + ":log:1#superseded:" + uuid.NewString()))
 	if !errors.Is(err, ErrInvalidBatch) || !strings.Contains(err.Error(), "suffix of a retired event") {
 		t.Fatalf("a key naming a retired event: %v, want it refused as one", err)
+	}
+}
+
+// Every row the writer keeps, less the events' updated_at, which each write of their block moves.
+func (f *bulkFixture) rows(t *testing.T) string {
+	t.Helper()
+	var rows string
+	if err := f.db.Raw(`
+		SELECT string_agg(kept.line, E'\n' ORDER BY kept.line) FROM (
+			SELECT to_jsonb(payment)::text AS line FROM chain_transactions AS payment WHERE blockchain_id = @network
+			UNION ALL SELECT (to_jsonb(event) - 'updated_at')::text FROM chain_events AS event WHERE blockchain_id = @network
+			UNION ALL SELECT to_jsonb(effect)::text FROM chain_effects AS effect WHERE blockchain_id = @network
+			UNION ALL SELECT to_jsonb(role)::text FROM ledger_chain_transaction_roles AS role
+			           WHERE blockchain_id = @network) AS kept`,
+		map[string]any{"network": f.blockchainID}).Scan(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// A block read again, after a crash or a cleared halt, changes no row; a fee and an outcome it did not know at first
+// are filled once and never taken back.
+func TestABlockWrittenAgainChangesNoRow(t *testing.T) {
+	f := seedBulkFixture(t)
+	unknown := f.payment("0x"+strings.Repeat("a8", 32), 2)
+	known, succeeded, raw := unknown, true, "1"
+	known.Fee, known.RawFee, known.Succeeded = &f.one, &raw, &succeeded
+	f.write(t, unknown)
+	first := f.rows(t)
+	f.write(t, known)
+	filled := f.rows(t)
+	var stored models.ChainTransaction
+	if err := f.db.First(&stored, "tx_hash = ?", known.TxHash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if filled == first || stored.Fee == nil || stored.Fee.Cmp(f.one) != 0 || stored.Succeeded == nil || !*stored.Succeeded {
+		t.Fatalf("the fee and the outcome were not filled: %+v", stored)
+	}
+	for name, again := range map[string]Transaction{"the same answer": known, "an answer without them": unknown} {
+		if result, _ := f.write(t, again); result != (Result{WalletEffects: 2}) {
+			t.Errorf("%s, written again: %+v, want nothing created", name, result)
+		}
+		if rows := f.rows(t); rows != filled {
+			t.Errorf("%s, written again, changed the rows from\n%s\nto\n%s", name, filled, rows)
+		}
+	}
+}
+
+// Another writer retires the event after this one's insert met its key and before it reads the row: nothing disagrees,
+// so the block fails without a conflict and is written on the next try.
+func TestAnEventGoneBeforeItsSecondReadIsWrittenOnTheNextTry(t *testing.T) {
+	f := seedBulkFixture(t)
+	hash := "0x" + strings.Repeat("a9", 32)
+	f.write(t, f.payment(hash, 1))
+	f.rewind(t)
+	retired := false
+	if err := f.db.Callback().Query().Before("gorm:query").Register("retire_first", func(tx *gorm.DB) {
+		if retired || tx.Statement.Table != "chain_events" {
+			return
+		}
+		retired = true
+		testutil.MustExec(t, f.db, `UPDATE chain_events SET event_key = event_key || '#superseded:' || id`)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := NewWriter(f.db, WithAddressMode(f.blockchainID, AddressCaseInsensitive))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testutil.MustExec(t, f.db, `UPDATE chain_blocks SET status = 'canonical' WHERE id = ?`, f.blockID)
+	_, err = writer.Write(t.Context(), f.batch(f.payment(hash, 1)))
+	if err == nil || errors.Is(err, ErrContentConflict) || !strings.Contains(err.Error(), "changed while its block was written") {
+		t.Fatalf("an event retired before its second read: %v, want an ordinary error", err)
+	}
+	if !retired {
+		t.Fatal("the event was never retired beside the write")
+	}
+	if result, _ := f.write(t, f.payment(hash, 1)); result.EventsCreated != 1 || result.EffectsCreated != 2 {
+		t.Fatalf("the next try wrote %+v, want the event", result)
 	}
 }

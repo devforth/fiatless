@@ -144,12 +144,10 @@ var runtimeWithheld = map[string]map[string]string{
 		"pending_own_spend_verdicts":     "a pending transaction's verdicts are kept once and dropped whole when their inputs change",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
-		// Nothing resolved a conflict; the row is the evidence a halt points to.
-		"chain_ingest_conflicts":   "an ingest conflict is evidence; the writer inserts it and nothing edits it",
-		"chain_address_balances":   keptTotal,
-		"ledger_account_balances":  keptTotal,
-		"treasury_posted_balances": keptTotal,
-		"wallet_movements":         keptTotal,
+		"chain_address_balances":         keptTotal,
+		"ledger_account_balances":        keptTotal,
+		"treasury_posted_balances":       keptTotal,
+		"wallet_movements":               keptTotal,
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -191,7 +189,7 @@ func deleteWithheld() map[string]string {
 	// An approval, a proof or a posting names its row by id: a row that could be erased could be written again for
 	// another address or amount. A network's start-over removes some, as the schema owner.
 	for _, table := range []string{
-		"asset_allowlist_revisions", "blockchains", "chain_assets", "chain_effects", "chain_event_observations",
+		"asset_allowlist_revisions", "blockchains", "chain_assets", "chain_effects",
 		"chain_events", "chain_runtime_identities", "chain_signer_bindings", "chain_sweep_policies",
 		"chain_sync_checkpoints", "chain_transactions", "chains", "coins", "confirmation_policies",
 		"confirmation_policy_heads", "deposit_wallets", "evm_account_nonce_states",
@@ -223,7 +221,6 @@ func deleteWithheld() map[string]string {
 		withheld[table] = keptTotal
 	}
 	withheld["audit_events"] = "the trail is append-only; the runtime inserts and nothing erases"
-	withheld["chain_ingest_conflicts"] = "an ingest conflict is evidence; the writer inserts it and nothing erases"
 	return withheld
 }
 

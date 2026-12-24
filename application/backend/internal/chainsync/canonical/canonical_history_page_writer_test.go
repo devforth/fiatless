@@ -99,7 +99,6 @@ func (fixture canonicalHistoryPageFixture) batch(t *testing.T, atomic string) ca
 	batch.Provider = fixture.job.Provider
 	batch.Status = models.ChainEventStatusObserved
 	batch.Finality = models.ChainFinalityProvisional
-	batch.ObservationMeta = []byte(`{"stream":"evm_txlist","page":1}`)
 	batch.Transactions[0].Block.ID = nil
 	return batch
 }
@@ -141,7 +140,7 @@ func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T)
 		BlockchainID: fixture.network.BlockchainID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceIndexer, Provider: fixture.job.Provider,
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservationMeta: []byte(`{"empty":true}`), Transactions: []canonical.Transaction{},
+		Transactions: []canonical.Transaction{},
 	}
 	if err := fixture.store.CommitPage(context.Background(), *fixture.job, historybackfill.Page{
 		OpaqueCursor: emptyCursor, Payload: empty,
@@ -188,22 +187,18 @@ func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T)
 	assertHistoryCursor(t, fixture.db, fixture.job.ID, `{"page":1}`)
 	fixture.nextDelivery(t)
 
-	var eventCount, effectCount, observationCount, visibilityCount int64
+	var eventCount, effectCount, visibilityCount int64
 	if err := fixture.db.Model(&models.ChainEvent{}).Where("blockchain_id = ?", fixture.network.BlockchainID).Count(&eventCount).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := fixture.db.Model(&models.ChainEffect{}).Where("blockchain_id = ?", fixture.network.BlockchainID).Count(&effectCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Model(&models.ChainEventObservation{}).Where("blockchain_id = ?", fixture.network.BlockchainID).Count(&observationCount).Error; err != nil {
-		t.Fatal(err)
-	}
 	if err := fixture.db.Model(&models.LedgerChainTransactionRole{}).Where("blockchain_id = ?", fixture.network.BlockchainID).Count(&visibilityCount).Error; err != nil {
 		t.Fatal(err)
 	}
-	if eventCount != 1 || effectCount != 2 || observationCount != 1 || visibilityCount != 1 {
-		t.Fatalf("canonical history rows event=%d effects=%d observations=%d visibility=%d",
-			eventCount, effectCount, observationCount, visibilityCount)
+	if eventCount != 1 || effectCount != 2 || visibilityCount != 1 {
+		t.Fatalf("canonical history rows event=%d effects=%d visibility=%d", eventCount, effectCount, visibilityCount)
 	}
 
 	pageTwoCursor := []byte(`{"page":2}`)
@@ -227,7 +222,8 @@ func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T)
 		OpaqueCursor: []byte(`{"page":3}`), Payload: conflicting,
 	})
 	var conflict *canonical.ContentConflictError
-	if !errors.As(err, &conflict) || !errors.Is(err, canonical.ErrContentConflict) || !conflict.Persisted {
+	if !errors.As(err, &conflict) || !errors.Is(err, canonical.ErrContentConflict) ||
+		conflict.Stored != "-2" || conflict.Incoming != "-9" {
 		t.Fatalf("history canonical conflict = %#v, %v", conflict, err)
 	}
 	assertHistoryCursor(t, fixture.db, fixture.job.ID, `{"page":2}`)
@@ -238,12 +234,5 @@ func TestCanonicalHistoryPageWriterAtomicReplayIdentityAndConflict(t *testing.T)
 	}
 	if credit.RawAmount != "2000000000000000000" || credit.Amount.String() != "2" {
 		t.Fatalf("conflicting page changed incumbent effect: %#v", credit)
-	}
-	var conflicts []models.ChainIngestConflict
-	if err := fixture.db.Where("blockchain_id = ?", fixture.network.BlockchainID).Find(&conflicts).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(conflicts) != 1 {
-		t.Fatalf("durable history conflict evidence = %#v", conflicts)
 	}
 }

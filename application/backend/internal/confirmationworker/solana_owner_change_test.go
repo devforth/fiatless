@@ -137,7 +137,7 @@ func (f solanaCustomers) transaction(
 		t.Fatalf("decode: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime, blockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}

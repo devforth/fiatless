@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -100,7 +99,6 @@ type Adapter struct {
 	decoder   *chainsolana.Decoder
 	assets    AssetLoader
 	config    Config
-	now       func() time.Time
 }
 
 func NewAdapter(
@@ -127,7 +125,7 @@ func NewAdapter(
 			BlockchainID: blockchainID, Provider: ProviderSolanaRPC, Stream: StreamHistory,
 		},
 		discovery: discovery, blocks: blocks, decoder: decoder,
-		assets: assets, config: resolved, now: time.Now,
+		assets: assets, config: resolved,
 	}, nil
 }
 
@@ -241,10 +239,7 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_cursor_encoding_failed", err)
 	}
-	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
-	if err != nil {
-		return historybackfill.Page{}, historybackfill.PermanentFailure("history_solana_batch_invalid", err)
-	}
+	batch := historybackfill.NewBatch(job, transactions)
 	if done {
 		if err := a.requireTrustworthyFloor(job); err != nil {
 			return historybackfill.Page{}, err
@@ -393,8 +388,7 @@ func (a *Adapter) importSlots(
 		}
 		eventTime := header.BlockTime
 		for _, decoded := range kept {
-			transaction, canonicalErr := scan.CanonicalTransaction(
-				decoded, nil, &eventTime, ProviderSolanaRPC+":block:"+header.Hash)
+			transaction, canonicalErr := scan.CanonicalTransaction(decoded, nil, &eventTime)
 			if canonicalErr != nil {
 				return nil, historybackfill.PermanentFailure("history_solana_batch_invalid", canonicalErr)
 			}

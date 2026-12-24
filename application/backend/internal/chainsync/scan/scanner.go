@@ -101,7 +101,6 @@ type Reloader[O any] func(ctx context.Context, revision int64) (Decoder[O], erro
 
 type Writer interface {
 	WriteTx(context.Context, *gorm.DB, canonical.Batch) (canonical.Result, error)
-	PersistConflict(context.Context, *canonical.ContentConflictError) error
 }
 
 type ReorgProjector interface {
@@ -411,9 +410,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	rows := 0
 	for _, decoded := range block.transactions {
 		eventTime := header.BlockTime
-		transaction, canonicalErr := CanonicalTransaction(
-			decoded, &blockID, &eventTime, s.config.Provider+":block:"+header.Hash,
-		)
+		transaction, canonicalErr := CanonicalTransaction(decoded, &blockID, &eventTime)
 		if canonicalErr != nil {
 			return Result{}, s.fail(ctx, lease, heads, "canonical_mapping_failed", canonicalErr)
 		}
@@ -435,15 +432,7 @@ func (s *Scanner[O]) RunOnce(ctx context.Context) (Result, error) {
 	defer cancelWrite()
 	result, conflict, err := s.commitBlock(writeCtx, lease, heads, header, blockID, transactions)
 	if conflict != nil {
-		cleanupCtx, cancel := s.cleanupContext(ctx)
-		defer cancel()
-		persistErr := s.writer.PersistConflict(cleanupCtx, conflict)
-		haltErr := s.haltWithContext(cleanupCtx, lease, heads, "canonical_content_conflict", conflict)
-		if persistErr != nil {
-			return Result{}, errors.Join(conflict, fmt.Errorf("persist canonical conflict: %w", persistErr), haltErr)
-		}
-		conflict.Persisted = true
-		return Result{}, errors.Join(conflict, haltErr)
+		return Result{}, errors.Join(conflict, s.halt(ctx, lease, heads, "canonical_content_conflict", conflict))
 	}
 	if err != nil {
 		if errors.Is(writeCtx.Err(), context.DeadlineExceeded) {
@@ -723,18 +712,11 @@ func (s *Scanner[O]) commitBlock(
 				transactions[index].Block.ID = &block.ID
 			}
 		}
-		observationMeta, marshalErr := json.Marshal(map[string]any{
-			"stream": s.config.Stream, "block_position": position, "block_hash": header.Hash,
-		})
-		if marshalErr != nil {
-			return marshalErr
-		}
 		// Empty blocks cross the policy fence too, or a policy change would go unseen until a monetary tx.
 		writeResult, err = s.writer.WriteTx(ctx, tx, canonical.Batch{
 			BlockchainID: s.config.BlockchainID, AllowlistRevision: s.Revision(),
 			Source: models.ChainEventSourceNode, Provider: s.config.Provider,
 			Status: models.ChainEventStatusCanonical, Finality: finality,
-			ObservedAt: heads.ObservedAt, ObservationMeta: observationMeta,
 			Transactions: transactions,
 		})
 		if errors.As(err, &conflict) {

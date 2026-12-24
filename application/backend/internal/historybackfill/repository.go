@@ -20,30 +20,6 @@ type PageWriter interface {
 	WriteHistoryPage(context.Context, *gorm.DB, Job, Page) error
 }
 
-// PageRollbackHandler keeps evidence a failed page transaction would lose; it must ignore other causes.
-type PageRollbackHandler interface {
-	HandleHistoryPageRollback(context.Context, Job, Page, error) error
-}
-
-// Retryable by design: a deterministic conflict must not go terminal before its evidence is durable.
-type pageRollbackHandlerError struct {
-	commitErr  error
-	handlerErr error
-}
-
-func (e *pageRollbackHandlerError) Error() string {
-	return "history page rollback evidence could not be persisted"
-}
-
-func (e *pageRollbackHandlerError) Unwrap() []error {
-	if e == nil {
-		return nil
-	}
-	return []error{e.commitErr, e.handlerErr}
-}
-
-const pageRollbackHandlerTimeout = 5 * time.Second
-
 type SQLStore struct {
 	db     *gorm.DB
 	writer PageWriter
@@ -306,7 +282,7 @@ func (s *SQLStore) CommitPage(ctx context.Context, job Job, page Page) error {
 	if err := page.validate(job.OpaqueCursor); err != nil {
 		return err
 	}
-	commitErr := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var locked int
 		if err := tx.Raw(`
 			SELECT 1
@@ -338,19 +314,6 @@ func (s *SQLStore) CommitPage(ctx context.Context, job Job, page Page) error {
 		}
 		return nil
 	})
-	if commitErr == nil {
-		return nil
-	}
-	handler, ok := s.writer.(PageRollbackHandler)
-	if !ok {
-		return commitErr
-	}
-	hookCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageRollbackHandlerTimeout)
-	defer cancel()
-	if hookErr := handler.HandleHistoryPageRollback(hookCtx, job, page, commitErr); hookErr != nil {
-		return &pageRollbackHandlerError{commitErr: commitErr, handlerErr: hookErr}
-	}
-	return commitErr
 }
 
 func (s *SQLStore) Yield(ctx context.Context, job Job) error {

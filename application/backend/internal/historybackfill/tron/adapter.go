@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -94,7 +93,6 @@ type Adapter struct {
 	revision int64
 	assets   AssetLoader
 	config   Config
-	now      func() time.Time
 }
 
 func NewAdapter(
@@ -122,7 +120,7 @@ func NewAdapter(
 			BlockchainID: blockchainID, Provider: ProviderTronscan, Stream: StreamHistory,
 		},
 		discovery: discovery, blocks: blocks, decoder: decoder, revision: revision,
-		assets: assets, config: resolved, now: time.Now,
+		assets: assets, config: resolved,
 	}, nil
 }
 
@@ -255,10 +253,7 @@ func (a *Adapter) fetchPage(
 	if err != nil {
 		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_cursor_encoding_failed", err)
 	}
-	batch, err := historybackfill.NewBatch(job, boundary, transactions, a.now().UTC())
-	if err != nil {
-		return historybackfill.Page{}, historybackfill.PermanentFailure("history_tron_batch_invalid", err)
-	}
+	batch := historybackfill.NewBatch(job, transactions)
 	if done {
 		// A terminal page must not advance the cursor; the worker allows it to repeat.
 		return historybackfill.Page{
@@ -448,8 +443,7 @@ func (a *Adapter) importBlocks(
 			if len(decoded.Events) == 0 || !historybackfill.TouchesAddress(decoded, job.Address) {
 				continue
 			}
-			transaction, canonicalErr := scan.CanonicalTransaction(
-				decoded, nil, &eventTime, ProviderTronscan+":block:"+envelope.Hash)
+			transaction, canonicalErr := scan.CanonicalTransaction(decoded, nil, &eventTime)
 			if canonicalErr != nil {
 				return nil, nil, historybackfill.PermanentFailure("history_tron_batch_invalid", canonicalErr)
 			}

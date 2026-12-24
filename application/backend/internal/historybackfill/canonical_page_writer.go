@@ -167,31 +167,6 @@ func historyBlockNotCanonical(diagnostic string) *SafeError {
 	}
 }
 
-// Called after the page transaction rolled back, so the conflict evidence outlives it.
-func (w *CanonicalPageWriter) HandleHistoryPageRollback(
-	ctx context.Context,
-	job Job,
-	_ Page,
-	cause error,
-) error {
-	if w == nil || w.writer == nil {
-		return errors.New("canonical history page writer is not initialized")
-	}
-	var conflict *canonical.ContentConflictError
-	if !errors.As(cause, &conflict) {
-		return nil
-	}
-	if conflict.BlockchainID != job.BlockchainID {
-		return fmt.Errorf("%w: conflict network %s differs from history job network %s",
-			ErrInvalidPage, conflict.BlockchainID, job.BlockchainID)
-	}
-	if err := w.writer.PersistConflict(ctx, conflict); err != nil {
-		return err
-	}
-	conflict.Persisted = true
-	return nil
-}
-
 type canonicalBoundary struct {
 	Position *int64 `json:"position"`
 }
@@ -230,4 +205,3 @@ func validateCanonicalBatchIdentity(job Job, batch canonical.Batch) error {
 }
 
 var _ PageWriter = (*CanonicalPageWriter)(nil)
-var _ PageRollbackHandler = (*CanonicalPageWriter)(nil)

@@ -19,8 +19,6 @@ type Batch struct {
 	Provider          string
 	Status            models.ChainEventStatus
 	Finality          models.ChainFinality
-	ObservedAt        time.Time
-	ObservationMeta   json.RawMessage
 	Transactions      []Transaction
 }
 
@@ -45,15 +43,14 @@ type Transaction struct {
 	Events           []Event
 }
 
-// EventKey and TxID must be source-independent; ObservationKey is provenance only.
+// EventKey and TxID must be source-independent.
 type Event struct {
-	EventKey       string
-	TxID           string
-	EventKind      string
-	ObservationKey string
-	EventTime      *time.Time
-	Metadata       json.RawMessage
-	Effects        []Effect
+	EventKey  string
+	TxID      string
+	EventKind string
+	EventTime *time.Time
+	Metadata  json.RawMessage
+	Effects   []Effect
 }
 
 // RawAmount is atomic units.
@@ -72,7 +69,6 @@ type Result struct {
 	TransactionsCreated int
 	EventsCreated       int
 	EffectsCreated      int
-	ObservationsCreated int
 	WalletEffects       int
 	LedgerLinksCreated  int
 }

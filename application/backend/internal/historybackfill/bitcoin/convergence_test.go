@@ -156,7 +156,7 @@ func enrollDepositWallet(
 	}
 }
 
-// A convergence test must tell "once" from "never": it asserts the summed amount and both sightings.
+// A convergence test must tell "once" from "never": it asserts the summed amount and a finished walk.
 func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
@@ -186,14 +186,14 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 		t.Fatalf("compose the canonical writer: %v", err)
 	}
 	shape, err := scan.CanonicalTransaction(
-		decoded, nil, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+		decoded, nil, &envelope.BlockTime)
 	if err != nil {
 		t.Fatalf("build the live transaction shape: %v", err)
 	}
 	blockID := seedLiveBlockAt(
 		t, db, networkID, shape.Block.Position, shape.Block.Hash, envelope.BlockTime)
 	liveTransaction, err := scan.CanonicalTransaction(
-		decoded, &blockID, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+		decoded, &blockID, &envelope.BlockTime)
 	if err != nil {
 		t.Fatalf("build the live transaction: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 		BlockchainID: networkID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceNode, Provider: "bitcoin-node",
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservedAt: time.Now().UTC(), Transactions: []canonical.Transaction{liveTransaction},
+		Transactions: []canonical.Transaction{liveTransaction},
 	}); err != nil {
 		t.Fatalf("write the live batch: %v", err)
 	}
@@ -235,22 +235,12 @@ func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) 
 		}
 	}
 
-	// Counting events proves nothing (a duplicate inserts no row); both sightings on one event do.
-	var observations []models.ChainEventObservation
-	if err := db.Where("blockchain_id = ?", networkID).
-		Order("source").Find(&observations).Error; err != nil {
-		t.Fatalf("read chain event observations: %v", err)
+	var deposit models.DepositWallet
+	if err := db.First(&deposit, "id = ?", depositWalletID).Error; err != nil {
+		t.Fatalf("read the deposit wallet: %v", err)
 	}
-	sources := map[models.ChainEventSource]int{}
-	for _, o := range observations {
-		sources[o.Source]++
-	}
-	if sources[models.ChainEventSourceIndexer] == 0 {
-		t.Fatalf("history recorded no indexer observation (sources=%v), so it "+
-			"imported nothing and the counts below prove nothing", sources)
-	}
-	if sources[models.ChainEventSourceNode] == 0 {
-		t.Fatalf("no node observation survived (sources=%v)", sources)
+	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
+		t.Fatalf("history_sync_status = %q, want completed", deposit.HistorySyncStatus)
 	}
 
 	after := countBitcoinCanonicalRows(t, db, networkID)
@@ -484,7 +474,7 @@ func writeBitcoinLiveBlock(
 		}
 		if blockID == uuid.Nil {
 			shape, shapeErr := scan.CanonicalTransaction(
-				decoded, nil, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+				decoded, nil, &envelope.BlockTime)
 			if shapeErr != nil {
 				t.Fatalf("build the live transaction shape: %v", shapeErr)
 			}
@@ -492,7 +482,7 @@ func writeBitcoinLiveBlock(
 				t, db, networkID, shape.Block.Position, shape.Block.Hash, envelope.BlockTime)
 		}
 		transaction, txErr := scan.CanonicalTransaction(
-			decoded, &blockID, &envelope.BlockTime, "bitcoin-node:block:"+envelope.Hash)
+			decoded, &blockID, &envelope.BlockTime)
 		if txErr != nil {
 			t.Fatalf("build the live transaction: %v", txErr)
 		}
@@ -506,7 +496,7 @@ func writeBitcoinLiveBlock(
 		BlockchainID: networkID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceNode, Provider: "bitcoin-node",
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservedAt: time.Now().UTC(), Transactions: transactions,
+		Transactions: transactions,
 	}); err != nil {
 		t.Fatalf("write the live batch for block %d: %v", envelope.Position, err)
 	}

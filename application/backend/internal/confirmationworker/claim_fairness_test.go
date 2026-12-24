@@ -413,7 +413,3 @@ type noWriter struct{}
 func (noWriter) WriteTx(context.Context, *gorm.DB, canonical.Batch) (canonical.Result, error) {
 	return canonical.Result{}, errors.New("no-work cycle writes nothing")
 }
-
-func (noWriter) PersistConflict(context.Context, *canonical.ContentConflictError) error {
-	return errors.New("no-work cycle has no conflicts")
-}

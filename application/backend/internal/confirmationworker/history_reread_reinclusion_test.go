@@ -7,7 +7,6 @@ package confirmationworker
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -46,8 +45,7 @@ func (f evmCustomers) historyWalk(t *testing.T, generation int64, observation ch
 		t.Fatal(err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Second)
-	transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime,
-		historyevm.ProviderNode+":block:"+observation.BlockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, nil, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,16 +62,9 @@ func (f evmCustomers) historyWalk(t *testing.T, generation int64, observation ch
 		FrozenUpperBoundary: historybackfill.Boundary(boundary), OpaqueCursor: json.RawMessage(`{}`),
 		AllowlistRevision: 1,
 	}
-	frozen, err := historybackfill.ParseBoundary(json.RawMessage(boundary), chainevm.Stream)
-	if err != nil {
-		t.Fatal(err)
-	}
-	batch, err := historybackfill.NewBatch(job, frozen, []canonical.Transaction{transaction}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	page := historybackfill.Page{OpaqueCursor: json.RawMessage(`{"relinked":true}`), Payload: batch,
-		Read: []canonical.BlockReference{{Position: 100, Hash: observation.BlockHash}}}
+	page := historybackfill.Page{OpaqueCursor: json.RawMessage(`{"relinked":true}`),
+		Payload: historybackfill.NewBatch(job, []canonical.Transaction{transaction}),
+		Read:    []canonical.BlockReference{{Position: 100, Hash: observation.BlockHash}}}
 	var pageErr error
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		writer, err := canonical.NewWriter(runtime, f.addressMode())
@@ -139,7 +130,7 @@ func TestAHistoryReReadOfATransactionReincludedAtAnotherFeeCommits(t *testing.T)
 		t.Fatal(err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	live, err := scan.CanonicalTransaction(decoded, &newID, &eventTime, "geth:block:"+fencedNew)
+	live, err := scan.CanonicalTransaction(decoded, &newID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,17 +149,5 @@ func TestAHistoryReReadOfATransactionReincludedAtAnotherFeeCommits(t *testing.T)
 		if roots, net := f.assetRoots(t, transactionID, asset); roots != 1 || net != want {
 			t.Errorf("asset %s has %d posting root(s) netting %s, want 1 and %s", asset, roots, net, want)
 		}
-	}
-	var blocks []string
-	if err := f.db.Raw(`
-		SELECT observation.block_hash FROM chain_event_observations AS observation
-		  JOIN chain_events AS event ON event.id = observation.chain_event_id
-		 WHERE event.event_key = ? AND observation.source = 'indexer'
-		 ORDER BY observation.first_observed_at, observation.id`,
-		"evm:"+fencedTxHash+":native:root").Scan(&blocks).Error; err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{fencedOld, fencedNew}; fmt.Sprint(blocks) != fmt.Sprint(want) {
-		t.Errorf("history observed the native transfer at %v, want once at each inclusion %v", blocks, want)
 	}
 }

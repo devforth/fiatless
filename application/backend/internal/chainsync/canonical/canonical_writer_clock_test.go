@@ -87,9 +87,8 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 			// A history page first: no block, no outcome, no fee.
 			history := network.TransferBatch(t, "73", 3, from, to, "1000000000000000000")
 			history.Source, history.Provider = models.ChainEventSourceIndexer, "indexer-db-clock"
-			history.Status, history.ObservedAt = models.ChainEventStatusObserved, time.Time{}
+			history.Status = models.ChainEventStatusObserved
 			history.Transactions[0].Block.ID, history.Transactions[0].Succeeded = nil, nil
-			history.Transactions[0].Events[0].ObservationKey = "history:" + history.Transactions[0].Events[0].EventKey
 			if _, err := writer.Write(ctx, history); err != nil {
 				t.Fatalf("write the history page: %v", err)
 			}
@@ -101,13 +100,11 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 				UNION ALL SELECT 'chain_events.created_at', created_at FROM chain_events WHERE blockchain_id = @b
 				UNION ALL SELECT 'chain_events.updated_at', updated_at FROM chain_events WHERE blockchain_id = @b
 				UNION ALL SELECT 'chain_effects.created_at', created_at FROM chain_effects WHERE blockchain_id = @b
-				UNION ALL SELECT 'chain_event_observations.first_observed_at', first_observed_at
-				            FROM chain_event_observations WHERE blockchain_id = @b
 				UNION ALL SELECT 'ledger_chain_transaction_roles.created_at', created_at
 				            FROM ledger_chain_transaction_roles WHERE blockchain_id = @b`,
 				map[string]any{"b": network.BlockchainID})
-			if len(inserted) != 9 {
-				t.Fatalf("read %d insert stamps, want 9 (two effects and an owned deposit's role)", len(inserted))
+			if len(inserted) != 8 {
+				t.Fatalf("read %d insert stamps, want 8 (two effects and an owned deposit's role)", len(inserted))
 			}
 			if err := processor.ProcessNext(ctx, network.BlockchainID, stream); err != nil {
 				t.Fatalf("the confirmation worker refused the writer's row: %v", err)
@@ -116,14 +113,12 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 
 			// The node's block anchors it and brings the receipt outcome and the fee.
 			live := network.TransferBatch(t, "73", 3, from, to, "1000000000000000000")
-			live.ObservedAt = time.Time{}
 			fee, err := ledger.ExactAmountFromAtomic(big.NewInt(21000), 18)
 			if err != nil {
 				t.Fatal(err)
 			}
 			rawFee := "21000"
 			live.Transactions[0].Fee, live.Transactions[0].RawFee = &fee, &rawFee
-			live.Transactions[0].Events[0].ObservationKey = "live:" + live.Transactions[0].Events[0].EventKey
 			if _, err := writer.Write(ctx, live); err != nil {
 				t.Fatalf("write the node's block: %v", err)
 			}
@@ -131,9 +126,7 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 				SELECT 'chain_transactions.updated_at' AS name, updated_at AS stamp
 				  FROM chain_transactions WHERE blockchain_id = @b AND inclusion_block_id IS NOT NULL
 				   AND succeeded AND fee IS NOT NULL
-				UNION ALL SELECT 'chain_events.updated_at', updated_at FROM chain_events WHERE blockchain_id = @b
-				UNION ALL SELECT 'live chain_event_observations.first_observed_at', first_observed_at
-				            FROM chain_event_observations WHERE blockchain_id = @b AND provider = 'geth:test'`,
+				UNION ALL SELECT 'chain_events.updated_at', updated_at FROM chain_events WHERE blockchain_id = @b`,
 				map[string]any{"b": network.BlockchainID}))
 
 			// The rewind reverts it on the database's clock, and the node re-includes it at block 101.
@@ -163,10 +156,8 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 				t.Fatal(err)
 			}
 			reincluded := network.TransferBatch(t, "73", 1, from, to, "1000000000000000000")
-			reincluded.ObservedAt = time.Time{}
 			reincluded.Transactions[0].Fee, reincluded.Transactions[0].RawFee = &fee, &rawFee
 			reincluded.Transactions[0].Block = canonical.BlockReference{ID: &newBlockID, Position: 101, Hash: newBlockHash}
-			reincluded.Transactions[0].Events[0].ObservationKey = newBlockHash + ":" + reincluded.Transactions[0].Events[0].EventKey
 			if _, err := writer.Write(ctx, reincluded); err != nil {
 				t.Fatalf("write the re-inclusion: %v", err)
 			}
@@ -175,9 +166,7 @@ func TestCanonicalWriterStampsEveryRowFromTheDatabaseClock(t *testing.T) {
 				  FROM chain_transactions WHERE blockchain_id = @b AND state = 'detected' AND inclusion_position = 101
 				UNION ALL SELECT 'chain_transactions.updated_at', updated_at FROM chain_transactions WHERE blockchain_id = @b
 				UNION ALL SELECT 'chain_events.updated_at', updated_at FROM chain_events
-				           WHERE blockchain_id = @b AND status = 'canonical' AND block_position = 101
-				UNION ALL SELECT 'block 101 chain_event_observations.first_observed_at', first_observed_at
-				            FROM chain_event_observations WHERE blockchain_id = @b AND block_position = 101`,
+				           WHERE blockchain_id = @b AND status = 'canonical' AND block_position = 101`,
 				map[string]any{"b": network.BlockchainID}))
 		})
 	}

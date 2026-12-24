@@ -34,10 +34,6 @@ func (w slowWriter) WriteTx(ctx context.Context, tx *gorm.DB, batch canonical.Ba
 	return w.base.WriteTx(ctx, tx, batch)
 }
 
-func (w slowWriter) PersistConflict(ctx context.Context, conflict *canonical.ContentConflictError) error {
-	return w.base.PersistConflict(ctx, conflict)
-}
-
 // A recovery compares when a block was stored with its opening, both on the database's clock: the application's clock,
 // here a day ahead, stamps nothing.
 func TestTheDatabaseClockStampsWhenABlockWasStored(t *testing.T) {

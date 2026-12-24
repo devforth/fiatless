@@ -79,8 +79,7 @@ func TestCanonicalWriterRejectsConflictingReceiptOutcome(t *testing.T) {
 	_, err = writer.Write(context.Background(), conflicting)
 	var conflict *canonical.ContentConflictError
 	if !errors.As(err, &conflict) || !errors.Is(err, canonical.ErrContentConflict) ||
-		!conflict.Persisted || conflict.Reason != "transaction_envelope_mismatch" ||
-		conflict.IncumbentContentHash == conflict.ObservedContentHash {
+		conflict.Field != "transaction succeeded" || conflict.Stored != "true" || conflict.Incoming != "false" {
 		t.Fatalf("receipt outcome conflict = %#v, %v", conflict, err)
 	}
 
@@ -111,28 +110,15 @@ func TestCanonicalWriterEnrichesUnknownReceiptOutcomeWithoutErasure(t *testing.T
 	history.Status = models.ChainEventStatusObserved
 	history.Transactions[0].Block.ID = nil
 	history.Transactions[0].Succeeded = nil
-	history.Transactions[0].Events[0].ObservationKey = "history:" + history.Transactions[0].Events[0].EventKey
 	if _, err := writer.Write(context.Background(), history); err != nil {
 		t.Fatalf("write outcome-unknown history observation: %v", err)
 	}
 
 	live := network.TransferBatch(t, "e5", 3, from, to, "3")
-	live.Transactions[0].Events[0].ObservationKey = "live:" + live.Transactions[0].Events[0].EventKey
 	if _, err := writer.Write(context.Background(), live); err != nil {
 		t.Fatalf("enrich outcome from receipt-proven live observation: %v", err)
 	}
 	assertPersistedReceiptOutcome(t, network, live.Transactions[0].TxHash, new(true))
-	var observations []models.ChainEventObservation
-	if err := db.Where("chain_event_id = (?)",
-		db.Model(&models.ChainEvent{}).Select("id").
-			Where("blockchain_id = ? AND event_key = ?", network.BlockchainID, live.Transactions[0].Events[0].EventKey)).
-		Order("source").Find(&observations).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(observations) != 2 || string(observations[0].ContentHash) == string(observations[1].ContentHash) {
-		t.Fatalf("unknown and proven observations lost distinct evidence: %#v", observations)
-	}
-
 	if _, err := writer.Write(context.Background(), history); err != nil {
 		t.Fatalf("known outcome rejected later unknown observation: %v", err)
 	}

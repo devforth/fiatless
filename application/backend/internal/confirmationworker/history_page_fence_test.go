@@ -60,7 +60,7 @@ func (f evmCustomers) fencedTransaction(
 		t.Fatalf("decode: %v", err)
 	}
 	eventTime := time.Now().UTC().Truncate(time.Microsecond)
-	transaction, err := scan.CanonicalTransaction(decoded, blockID, &eventTime, blockHash)
+	transaction, err := scan.CanonicalTransaction(decoded, blockID, &eventTime)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +117,8 @@ func (f evmCustomers) historyPage(t *testing.T, transaction canonical.Transactio
 			return pages.WriteHistoryPage(t.Context(), tx, job, historybackfill.Page{Payload: canonical.Batch{
 				BlockchainID: f.blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceIndexer,
 				Provider: "history:etherscan", Status: models.ChainEventStatusObserved,
-				Finality: models.ChainFinalityProvisional, ObservedAt: time.Now().UTC().Truncate(time.Microsecond),
-				ObservationMeta: []byte(`{"page":1}`), Transactions: []canonical.Transaction{transaction},
+				Finality:     models.ChainFinalityProvisional,
+				Transactions: []canonical.Transaction{transaction},
 			}})
 		})
 	})
@@ -336,11 +336,10 @@ func TestATreasuryPageFromABlockTheScannerDoesNotHoldPostsNothing(t *testing.T) 
 			return pages.WriteHistoryPage(t.Context(), tx, job, historybackfill.Page{Payload: canonical.Batch{
 				BlockchainID: f.blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceIndexer,
 				Provider: "tronscan", Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-				ObservedAt: time.Now().UTC().Truncate(time.Microsecond), ObservationMeta: []byte(`{}`),
 				Transactions: []canonical.Transaction{{
 					TxHash: inflow, Block: canonical.BlockReference{Position: 50, Hash: hash},
 					Events: []canonical.Event{{EventKey: "fixture:" + inflow, TxID: inflow, EventKind: "fixture_transfer",
-						ObservationKey: "tronscan:" + inflow, Effects: []canonical.Effect{{
+						Effects: []canonical.Effect{{
 							EffectKey: "to", ChainAssetID: f.assetID, Address: f.network.treasury,
 							Amount: amount, RawAmount: "12000000", Kind: models.ChainEffectKindBalanceDelta}}}},
 				}},

@@ -529,29 +529,22 @@ func TestCommitFailureTransitionsAreBoundedAndDeterministic(t *testing.T) {
 		wantCode  string
 		// A retry that spends no attempt.
 		wantBackPressure bool
+		// Only a conflict's text is kept whole: nothing else records its two versions.
+		wantDiagnostic string
 	}{
 		{
 			name: "canonical content conflict",
 			commitErr: &canonical.ContentConflictError{
 				BlockchainID: key.BlockchainID,
-				EventKey:     "secret-event-key",
-				Reason:       "secret-conflicting-provider-payload",
+				EventKey:     "evm:0xabc:native:root",
+				Field:        "effect to amount", Stored: "2", Incoming: "9",
+				Block: canonical.BlockReference{Position: 100, Hash: "0xblock100"}, Provider: key.Provider,
 			},
 			wantCall: "fail",
 			wantCode: "history_canonical_content_conflict",
-		},
-		{
-			name: "conflict evidence persistence failure",
-			commitErr: &pageRollbackHandlerError{
-				commitErr: &canonical.ContentConflictError{
-					BlockchainID: key.BlockchainID,
-					EventKey:     "secret-event-key",
-					Reason:       "secret-conflicting-provider-payload",
-				},
-				handlerErr: errors.New("database URL contained secret material"),
-			},
-			wantCall: "retry",
-			wantCode: "history_page_rollback_evidence_failed",
+			wantDiagnostic: `canonical event content conflict: network=00000000-0000-0000-0000-000000000001 ` +
+				`event="evm:0xabc:native:root" block=100 hash=0xblock100 provider=provider: ` +
+				`effect to amount is stored as "2" and came in as "9"`,
 		},
 		{
 			name:      "invalid canonical batch",
@@ -612,6 +605,9 @@ func TestCommitFailureTransitionsAreBoundedAndDeterministic(t *testing.T) {
 				}
 				if failure.Cause != nil || strings.Contains(failure.PublicMessage, "secret") {
 					t.Fatalf("persisted commit failure was not redacted: %#v", failure)
+				}
+				if test.wantDiagnostic != "" && failure.Diagnostic != test.wantDiagnostic {
+					t.Fatalf("commit diagnostic = %q, want %q", failure.Diagnostic, test.wantDiagnostic)
 				}
 				return nil
 			}

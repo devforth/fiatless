@@ -55,14 +55,14 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		t.Fatalf("compose the canonical writer: %v", err)
 	}
 	shape, err := scan.CanonicalTransaction(
-		decoded, nil, &closeTime, "rippled:ledger:"+observation.LedgerHash)
+		decoded, nil, &closeTime)
 	if err != nil {
 		t.Fatalf("build the live transaction shape: %v", err)
 	}
 	blockID := seedXRPLCanonicalLedger(
 		t, db, networkID, shape.Block.Position, shape.Block.Hash, closeTime)
 	liveTransaction, err := scan.CanonicalTransaction(
-		decoded, &blockID, &closeTime, "rippled:ledger:"+observation.LedgerHash)
+		decoded, &blockID, &closeTime)
 	if err != nil {
 		t.Fatalf("build the live transaction: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		BlockchainID: networkID, AllowlistRevision: 1,
 		Source: models.ChainEventSourceNode, Provider: "rippled",
 		Status: models.ChainEventStatusObserved, Finality: models.ChainFinalityProvisional,
-		ObservedAt: time.Now().UTC(), Transactions: []canonical.Transaction{liveTransaction},
+		Transactions: []canonical.Transaction{liveTransaction},
 	}); err != nil {
 		t.Fatalf("write the live batch: %v", err)
 	}
@@ -108,28 +108,6 @@ func TestLiveAndHistoryImportTheSameLedgerExactlyOnce(t *testing.T) {
 		t.Fatalf("history never re-read ledger %d (requested %v), so this proves "+
 			"nothing about convergence", ledgerIndex, ledgers.requested)
 	}
-	// Counting events proves nothing (a duplicate inserts no row); both sightings on one event do.
-	var observations []models.ChainEventObservation
-	if err := db.Where("blockchain_id = ?", networkID).
-		Order("source").Find(&observations).Error; err != nil {
-		t.Fatalf("read chain event observations: %v", err)
-	}
-	sources := map[models.ChainEventSource]int{}
-	events := map[string]struct{}{}
-	for _, observation := range observations {
-		sources[observation.Source]++
-		events[observation.ChainEventID.String()] = struct{}{}
-	}
-	if sources[models.ChainEventSourceIndexer] == 0 {
-		t.Fatalf("history recorded no indexer observation (sources=%v), so it "+
-			"imported nothing and the unchanged counts below prove nothing about "+
-			"importing the overlap exactly once", sources)
-	}
-	if sources[models.ChainEventSourceNode] == 0 {
-		t.Fatalf("no node observation survived (sources=%v), so the live half is "+
-			"not what history converged onto", sources)
-	}
-
 	var deposit models.DepositWallet
 	if err := db.First(&deposit, "id = ?", depositWalletID).Error; err != nil {
 		t.Fatalf("read the deposit wallet: %v", err)

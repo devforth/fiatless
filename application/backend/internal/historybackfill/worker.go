@@ -161,24 +161,18 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 }
 
 func commitPageFailure(err error) *SafeError {
-	if _, ok := errors.AsType[*pageRollbackHandlerError](err); ok {
-		return &SafeError{
-			Code:          "history_page_rollback_evidence_failed",
-			PublicMessage: "Wallet history synchronization could not preserve conflict evidence and will be retried.",
-			Retryable:     true,
-			Cause:         err,
-		}
-	}
 	// A page writer's own refusal already names its code and whether it spends an attempt.
 	if refused, ok := errors.AsType[*SafeError](err); ok {
 		return refused
 	}
-	if errors.Is(err, canonical.ErrContentConflict) {
+	if conflict, ok := errors.AsType[*canonical.ContentConflictError](err); ok {
 		return &SafeError{
 			Code:          "history_canonical_content_conflict",
 			PublicMessage: "Wallet history synchronization found conflicting provider data.",
 			Retryable:     false,
 			Cause:         err,
+			// Names both versions: nothing else keeps them.
+			Diagnostic: conflict.Error(),
 		}
 	}
 	if errors.Is(err, canonical.ErrInvalidBatch) || errors.Is(err, ErrInvalidPage) ||

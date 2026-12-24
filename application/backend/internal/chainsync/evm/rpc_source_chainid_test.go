@@ -239,7 +239,7 @@ func TestAnUnprotectedLegacyPaymentToATrackedAddressIsCredited(t *testing.T) {
 				"-10000000000000000", "10000000000000000", "-0.01", "0.01")
 
 			blockID := uuid.New()
-			transaction, err := scan.CanonicalTransaction(decoded, &blockID, &envelope.BlockTime, "node:"+sepoliaPaidHash+":78")
+			transaction, err := scan.CanonicalTransaction(decoded, &blockID, &envelope.BlockTime)
 			if err != nil {
 				t.Fatal(err)
 			}
