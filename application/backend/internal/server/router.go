@@ -11,6 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	asset_routes "github.com/devforth/fiatless/application/backend/internal/routes/assets"
 	blockchain_routes "github.com/devforth/fiatless/application/backend/internal/routes/blockchains"
@@ -65,7 +66,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	if a.Rates != nil {
 		rateStore = a.Rates
 	}
-	publicapi.NewRatesHandler(rateStore, a.Config.Rates.Policy(), a.Config.Rates.Enabled).Register(router)
+	publicapi.NewRatesHandler(rateStore, rates.DefaultPolicy(), a.Config.Rates.Enabled).Register(router)
 	publicapi.KeyHandler{}.Register(router)
 	// Here, not with the health probes, so the route-policy walk covers it.
 	metrics := newMetricsCollector(appDatabase(a), a.Scheduler, newReadinessProbe(a))

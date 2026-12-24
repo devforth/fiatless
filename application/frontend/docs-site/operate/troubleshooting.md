@@ -81,9 +81,8 @@ server's other processes: at the defaults one transaction can hold about 14,900 
 full, every session that needs a lock fails, on every network; each lane retries at its next run and nothing is
 half-written.
 
-Fiatless keeps its own share small. A block or history write takes one lock per asset it pays an address that did not
-request it, whatever the number of addresses, and a confirmation, a rewind or the arrivals pass takes at most 1,000
-wallet locks, then locks the arrivals' incidents table instead. So find who holds the locks:
+Fiatless keeps its own share small. A block or history write takes at most one lock per asset it writes at customer
+addresses, whatever their number. So find who holds the locks:
 
 ```sql
 SELECT lock.pid, count(*) AS locks, session.usename, session.state,

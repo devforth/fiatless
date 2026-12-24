@@ -86,12 +86,13 @@ none, since a `SET` clause stops the planner inlining it, and calls only built-i
 ## Planner settings
 
 Nine tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
-`wallet_movements`, `wallet_activity`, `late_work_transactions`, `late_work_addresses`, `webhook_delivery_totals` and `pending_own_spend_verdicts`. Their triggers write them in the transaction that writes the rows they sum, so a reader
+`wallet_movements`, `wallet_activity`, `late_work_transactions`, `late_work_addresses`, `webhook_delivery_totals` and
+`pending_own_spend_verdicts`. Their triggers write them in the transaction that writes the rows they sum, so a reader
 takes a balance or a queue by key instead of summing the history, and the console, the custody checks and the sweep
 planner stay fast at airdrop scale. `pending_own_spend_verdicts` alone is written from Go: the canonical writer's last
 statement of a batch keeps each pending transaction's verdicts, and five functions (`forget_pending_own_spends` and the
-four trigger functions that call it) drop a row whose inputs change. A missing row costs `customer_payments` time,
-never a wrong row.
+four trigger functions that call it) drop a row whose inputs change. A missing row costs `customer_payments` time, never
+a wrong row.
 
 Those triggers, and the readers that take kept rows by key, run inside the statements that write a block's
 thousands of rows, and three planner behaviours made them slow without the settings they carry:
@@ -101,7 +102,7 @@ thousands of rows, and three planner behaviours made them slow without the setti
 - **Sequential scans off** (26 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
-- **`OFFSET 0` fences** (13 function bodies and 6 views). On stale statistics, a lookup joined to its network
+- **`OFFSET 0` fences** (13 function bodies and 5 views). On stale statistics, a lookup joined to its network
   picked an index that leads with the network and read every row of the network once per row looked up. The fence
   makes the subquery look up by its own key first.
 
