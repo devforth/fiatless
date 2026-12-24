@@ -4,59 +4,33 @@ title: "Testnet"
 
 # Testnet
 
-Rehearse an install on test networks before it takes real money, and try the demo stack.
+Rehearse an install on test networks before it takes real money.
 
 ## Rehearse on testnet {#rehearse}
 
-A testnet install runs the same code as a mainnet one: every console door, every refusal at start and every default
-is the same in both modes ([MODE](configuration.md#mode)). So walk the whole install on testnet first, with the
-settings you mean to use on mainnet, only `MODE=testnet`, testnet seeds and testnet nodes in their place:
+A testnet install runs the same code as a mainnet one. Use the settings you mean to use on mainnet, with `MODE=testnet`,
+testnet seeds and testnet nodes:
 
 1. Run the one image as the [quick start](../index.md#quick-start) does, or the production composition as
    [Deploy](deploy.md) does.
-2. Follow the [launch checklist](launch-checklist.md) on the test networks: Nile for Tron, Sepolia for Ethereum, BSC
-   testnet for BSC. Fund the treasuries from a faucet.
+2. Follow the [launch checklist](launch-checklist.md) on Tron Nile, Ethereum Sepolia and BSC testnet. Fund the treasuries
+   from a faucet.
 3. Take test deposits, send test payouts, let the sweeps run, and watch each alert you route.
 4. Rehearse a restore ([Backups and recovery](../run/backups-and-recovery.md)) and a rollback
    ([Rollback](deploy.md#rollback)).
 
-Never reuse a testnet seed on mainnet: testnet seeds sit in more places than a mainnet seed may. Each network's
-testnet starts at the same confirmation depth as its mainnet: Sepolia at 64 takes about 13 minutes a deposit, so for a
-rehearsal you may lower the depth on the network's page ([Confirmation depths](../run/confirmation-depths.md)).
-
-One rule differs: on a test network a node URL may be plain `http://` to a public host
-([Transport](../connect/nodes.md#transport)). Use TLS there anyway.
-
-## Add an EVM network {#add-an-evm-network}
-
-One setting adds an EVM network, the same on mainnet and testnet, and none has run on mainnet yet: add it on its testnet
-first. The settings and how to check the network are under
-[Any other EVM network](../connect/evm-nodes.md#dynamic-networks).
+Never reuse a testnet seed on mainnet. A deposit on Sepolia takes about 13 minutes to confirm; for a rehearsal you may
+lower the depth on the network's page.
 
 ## The demo stack {#demo-stack}
 
-The repository's `application/deploy/local/compose.yml` runs Fiatless from source on one machine: PostgreSQL, the role
-bootstrap, the migrate job, the api and the console, each in its own container, built from the checkout. It is for a
-developer at that machine. Its API key, its database's superuser password and its role passwords are fixed and public,
-so keep it to testnet seeds and to your own machine:
+`application/deploy/local/compose.yml` runs Fiatless from source on a developer's own machine. Its API key and its
+database passwords are fixed and public, so use testnet seeds only, and never open it to others:
 
 ```sh
 docker compose -f application/deploy/local/compose.yml up --build
+docker compose -f application/deploy/local/compose.yml logs admin    # the console's first password
 ```
 
-Its console prints its first password to its log:
-
-```sh
-docker compose -f application/deploy/local/compose.yml logs admin
-```
-
-`nile.override.yml` beside it runs the public test networks (Tron Nile, Ethereum Sepolia, BSC testnet, XRPL testnet,
-and Bitcoin signet on a `bitcoind` of its own) with seeds from the gitignored `application/deploy/local/.env`. It
-hands those seeds to the container's environment, where `docker inspect` shows them, so never put a mainnet seed
-there. Its api runs under an init, with a health check Docker runs inside its container, both as the api's uid and
-holding every setting, so any process of that uid on the machine reads the seeds too: the demo stack is for test
-networks and trying Fiatless out only, and real funds run under the production composition
-([What it guarantees](deploy.md#guarantees)).
-
-Never use the demo stack's credentials anywhere else, and never turn it to mainnet. To run Fiatless anywhere but your
-own machine, run the image: it generates every credential on its own volume and prints none.
+`nile.override.yml` beside it runs the public test networks, with seeds from the gitignored
+`application/deploy/local/.env`. Those seeds show in `docker inspect`: never put a mainnet seed there.

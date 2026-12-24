@@ -5,20 +5,13 @@ external: [NAME_FILE]
 
 # Configuration
 
-How Fiatless reads its settings, and the rules every setting follows. Every setting, with its default, is on
-[Settings](../reference/settings.md).
+How Fiatless reads its settings. Every setting, with its default, is on [Settings](../reference/settings.md).
 
 ## Where settings live {#where-settings-live}
 
-**The one image** reads one file, the one you pass with `docker run --env-file`. On testnet it needs only your seeds and
-your node URLs; everything else has a default. What an install needs and you leave unset (the database roles'
-passwords, `WEBHOOK_SIGNING_KEY`, the console's `ADMINFORTH_SECRET` and its API key) the image generates on its first
-start and keeps on its volume, under `/var/lib/fiatless/secrets`, each file readable only by the part that uses it,
-and never prints ([Secrets](../connect/secrets.md)). Back the volume up with the database: a lost
-`WEBHOOK_SIGNING_KEY` changes every webhook endpoint's secret.
-
-Docker reads that file literally: each line is `NAME=value`, a line starting with `#` is a comment, and nothing else
-is interpreted. Quotes stay part of the value, and so do `$` and ` #`. Write every value bare:
+**The one image** reads one file, passed with `docker run --env-file`. It needs only your seeds and your node URLs;
+the image generates the rest on its volume ([Secrets](../connect/secrets.md#generated)). Docker takes each line as
+written, so use no quotes:
 
 ```sh
 MODE=testnet
@@ -26,47 +19,37 @@ ETHEREUM_WALLET_MNEMONIC=<a fresh testnet-only seed: its words, separated by sin
 ETHEREUM_NODE_URL=https://<your Sepolia node>
 ```
 
-A seed written in quotes is refused, naming its setting, but a wallet passphrase is not: written `'like this'`, it
-keeps its quotes and derives another treasury, which the first start binds. Check each treasury before you fund it
-([Treasuries](launch-checklist.md#bind-treasuries)).
+**The production composition** reads three files, all from one template,
+[production.env.reference](../../../../deploy/production/production.env.reference):
 
-**The production composition** reads three files: the deployment inputs you pass with `--env-file` (the image, the
-ports, the paths of the other two and of the secrets directories), the api's settings (`FIATLESS_API_ENV_FILE`) and
-the console's (`FIATLESS_ADMIN_ENV_FILE`). [production.env.reference](../../../../deploy/production/production.env.reference)
-is the template for all three, in sections A, B and C, and says what each setting does. Compose reads the api's and
-the console's files as env files, which it does interpret: it expands `$` in a value written bare or in double quotes
-(a `$name` it cannot resolve becomes empty, with only a warning) and cuts a bare value at ` #`. A secret holding either
-reaches the process changed, and nothing names the cause. Write each secret there single-quoted, `NAME='value'`,
-which compose passes as written, and keep `'` out of secrets: compose refuses a file with a stray quote and prints the
-value from it on, so treat that output as the secret and rotate it if it reached a shared log. Or generate every
-secret from `[A-Za-z0-9._-]` alone.
+| File | Holds |
+|---|---|
+| The operator file, passed with `--env-file` (section A) | The image, the ports, and the paths of the other files and directories |
+| `FIATLESS_API_ENV_FILE` (section B) | The api's settings |
+| `FIATLESS_ADMIN_ENV_FILE` (section C) | The console's settings |
+
+Compose expands `$` in the last two and cuts a bare value at ` #`, so write each secret there in single quotes:
+`NAME='value'`.
 
 ## Secrets {#secrets}
 
-Seeds, node URLs that carry a provider key, API key digests, database passwords and the console's secret come from
-your secret store, rendered into the settings at deploy time, never into a tracked file and never with `-e` on a
-command line, where the host's process list and your shell history keep it. A setting whose name ends in `_URL`,
-`_MNEMONIC`, `_PASSPHRASE`, `_PASSWORD`, `_API_KEY`, `_SECRET`, `_SIGNING_KEY`, `_HMAC_KEY`, `_KEYS_JSON`, `_DSN` or
-`_TOKEN` can
-instead name a file: `NAME_FILE=/run/secrets/<dir>/<file>`. `docker inspect` then shows the path, not the value, no
-quoting rule applies to the file, and a line break at its end is dropped. A setting and its `_FILE` form both set are
-refused. What each secret is, where it goes and how to rotate it is under
-[Secrets](../connect/secrets.md).
+Seeds, node URLs, keys and passwords come from your secret store. Never keep them in a tracked file, and never pass them
+with `-e`. A secret's setting can name a file instead: `NAME_FILE=/run/secrets/<dir>/<file>`. Set a setting or its
+`_FILE` form, not both. [Secrets](../connect/secrets.md) says what each one is and how to change it.
 
 ## MODE {#mode}
 
-`MODE` is `testnet` (the default) or `mainnet`, exactly. It chooses the networks and how each derives its addresses;
-any other value stops the api before it opens the database. Everything else works the same in both modes: every
-console door, every refusal at start, every default. One rule differs in this release: on mainnet a node, index or
-explorer URL must be `https://` unless it is a literal loopback or private address
-([Transport](../connect/nodes.md#transport)).
+`MODE` is `testnet` (the default) or `mainnet`. It chooses the networks and how addresses are derived. Everything else
+works the same, with one exception: on mainnet a node URL must be `https://` unless it names a loopback or private
+address ([Transport](../connect/nodes.md#transport)).
 
 ## Applying a change {#apply-a-change}
 
-Every part reads its settings once, when it starts. After a change, start a new container with the new settings:
+Every part reads its settings once, when it starts. After a change, create a new container: a restart keeps the old
+values.
 
-- **The one image:** remove the container and run it again with the same `docker run` line. The volume keeps the
-  database and the generated secrets.
+- **The one image.** Remove the container and run it again with the same line. The volume keeps the database and the
+  generated secrets.
 
   ```sh
   docker rm -f fiatless
@@ -76,28 +59,24 @@ Every part reads its settings once, when it starts. After a change, start a new 
     -v fiatless-data:/var/lib/fiatless --env-file fiatless.env <image>
   ```
 
-- **The production composition:** recreate the service whose settings changed:
+- **The production composition.** Recreate the service whose settings changed, `api` or `admin`:
 
   ```sh
   docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
   ```
 
-  Only `--force-recreate` applies every kind of change: a `restart` keeps the old environment file's values, and a
-  plain `up -d` sees no change when only a `NAME_FILE` secret file changed, answers `Running` and keeps the old value.
+  A plain `up -d` misses a change in a secret's file.
 
 ## Placeholders {#placeholders}
 
-`production.env.reference` writes each endpoint you must supply as `REPLACE-WITH-OPERATOR`. No process starts, on any
-network, while a setting still holds it: the refusal names every such setting. Set each to your own value, or empty
-the settings of a network you do not run, then start again.
+`production.env.reference` writes each endpoint you must supply as `REPLACE-WITH-OPERATOR`. Nothing starts while a
+setting still holds it, and the refusal names each one. Set each to your own value, or empty the settings of a network
+you do not run.
 
 ## A setting refused at start {#refusals}
 
-A setting written wrong stops the part that reads it, or leaves out only the network it belongs to:
-
-- **The whole api stops** on what every network needs: `MODE`, the database connection, `API_AUTH_KEYS_JSON`,
+- **The whole api stops** on what every network needs: `MODE`, the database, `API_AUTH_KEYS_JSON`,
   `WEBHOOK_SIGNING_KEY`, a placeholder. The log names the setting.
-- **One network is left out** on what only it needs: its seed, its node, its depth, its rate. The other networks
-  start, and `/readyz` answers `degraded`, its `chains` check naming the network, the setting and why to a key that
-  holds `admin:metrics` ([A network left out](deploy.md#a-network-left-out)).
+- **One network is left out** on what only it needs: its seed, node or rate. The others run, and `/readyz` names the
+  network and the setting ([A network left out](deploy.md#a-network-left-out)).
 - **The console stops** on its own settings: `DATABASE_URL`, `ADMINFORTH_SECRET`, a weak first password.

@@ -4,55 +4,38 @@ title: "AI clients"
 
 # AI clients
 
-Your own AI client (Claude Code or another MCP client on your people's network) can connect to the console over MCP.
-It acts as you: it reads what your role may read, and changes nothing unless you give it full access. The model runs
-in your client, under your account with your AI provider; Fiatless holds no provider key for it. For the assistant
-built into the console, see [The assistant](../run/access.md#the-assistant).
+Your own AI client, such as Claude Code, can connect to the console over MCP. It acts as you: it reads what your role
+may read, and changes nothing unless you give it full access. The model runs in your client, under your account with
+your AI provider. The assistant built into the console is another thing: see
+[Optional services](optional-services.md#assistant).
 
 ## What a client can do {#what-it-can-do}
 
-- **Read only, the default.** A client lists and reads the records your role may list or show, with the same columns
-  withheld, the same filters refused and the same bounds as the console; a read returns at most 100 rows. It reaches
-  no console page and no door: no payout, approval, sweep, count, credit or setting. What it reads goes to your AI
-  provider, and text in Fiatless data, such as a customer id, can steer a client that also has shell or browser tools.
-- **Full access.** A client may also make the record changes your role may make that need no authenticator code,
-  such as sign-outs and new coins without price sources. It never changes a user, a role, a two-factor sign-in or an AI
-  client's access: those change in the console only. A price source change asks for a code, which a client cannot
-  give. Full access needs the `custom:mcp.full` permission, which only `security_admin` holds unless an administrator
-  grants it, and it is given one connection at a time, after the warning below. It lasts 12 hours.
-
-Every connection reads only when it is made, a sign-in or a secret alike.
+- **Read only, the default.** It lists and reads the records your role may list or show, at most 100 rows a read. It
+  reaches no console page and no door: no payout, approval, sweep or setting.
+- **Full access.** It may also make the record changes your role may make that need no authenticator code. It needs the
+  `custom:mcp.full` permission, which only `security_admin` holds unless an administrator grants it. You give it to
+  one connection at a time, and it lasts 12 hours.
 
 ## Connect a client {#connect}
 
-Open **Settings** from your account menu, then **AI clients**. The page shows the server URL,
-`<origin>/admin/adminapi/v1/mcp`, where the origin is
-`CONSOLE_PUBLIC_ORIGIN` ([Settings](../reference/settings.md)): the https origin your TLS terminator serves.
-Unset, it is `http://localhost:3500`, which only the console's own host reaches.
+1. Set `CONSOLE_PUBLIC_ORIGIN` on the console to the https address your TLS terminator serves. Unset, it is
+   `http://localhost:3500`, which only the console's own host reaches.
+2. Let the proxy send the client's two sign-in addresses to the console, as the [nginx example](tls-proxy.md#nginx)
+   does.
+3. In the console, open **Settings** from your account menu, then **AI clients**. The page shows the server URL,
+   `<origin>/admin/adminapi/v1/mcp`.
+4. Connect:
+   - **Claude Code.** Run `claude mcp add --transport http fiatless <server URL>`, then `/mcp` in Claude Code, choose
+     fiatless and sign in. The console asks you to allow the client.
+   - **Another MCP client.** Choose Create an auth secret. The client sends `Authorization: Bearer <secret>` with every
+     request. The secret is shown once; use one per client.
 
-- **Claude Code.** Run `claude mcp add --transport http fiatless <server URL>`, then `/mcp` in Claude Code, choose
-  fiatless and sign in. The console asks you to allow the client.
-- **Not Claude Desktop or Claude on the web.** Their custom connectors reach the URL from Anthropic's servers, not from
-  your computer, so they work only with the console open to the internet. Keep it closed, and use Claude Code or
-  another client on your people's network.
-- **Another MCP client.** On the AI clients page, choose Create an auth secret. The client sends
-  `Authorization: Bearer <secret>` with every request to the server URL. The secret is shown once; use one secret per
-  client.
+Allowing a client, creating a secret and giving full access each ask for a code from your authenticator app. The
+console fetches the client's metadata from the https address the client names, so it needs outbound https to that host.
 
-Allowing a client, creating a secret and giving a connection full access each ask for a code from your authenticator
-app.
-
-A sign-in uses OAuth with PKCE. When you open the page that asks you to allow the client, the console fetches the
-client's metadata from the https address the client names, so it needs outbound https to that host; it refuses one on a
-private or local network. The console returns its answer only to an address that metadata lists, exactly as listed: an
-https address, or one on the client's own computer. Its access token lasts an hour and is checked against the
-connection on every request; its refresh token lasts seven days and changes at each use.
-
-Behind [your TLS proxy](tls-proxy.md), a client finds the sign-in under `/admin` and at two addresses outside it:
-`/.well-known/oauth-protected-resource/admin/adminapi/v1/mcp` and
-`/.well-known/oauth-authorization-server/admin/adminapi/v1/mcp`. Send those two to the console too. The proxy's example
-lets only your people's network reach the console: a client running there, such as Claude Code, connects; Claude
-Desktop and Claude on the web, which connect from Anthropic's servers, do not.
+Claude Desktop and Claude on the web cannot connect: they call from Anthropic's servers, and the console should be
+closed to the internet.
 
 ## The full-access warning {#full-access}
 
@@ -70,29 +53,14 @@ The AI clients page shows this before it gives a connection full access, and bes
 | Limit | Value |
 |---|---|
 | Rows a read returns | 10 unless the client asks for more, 100 at most |
-| Calls a client is told to make for one request before it asks you to go on | 10 |
 | One call's time | 15 seconds; a change it started may still complete after |
-| Calls one connection may make in a minute | 30; past that each call is refused until the minute frees. Each console process keeps its own count, which a restart clears |
-| Full access | 12 hours from when you give it; then the connection reads only until you give it again |
-| A connection | Signs in for 30 days from when it was made; then make a new one |
+| Calls a connection may make in a minute | 30 |
+| A connection | 30 days from when it was made, then make a new one |
 
-## Revoke a connection {#revoke}
+## Revoke and audit {#revoke}
 
-- **Revoke** on the AI clients page ends the connection at its client's next request.
-- Ending all of an account's sessions under Users, resetting its two-factor sign-in, changing its password or deleting
-  it ends all its connections at once.
-- Moving an account to a role without keys leaves its connections nothing to read, and taking `custom:mcp.full` from
-  its role makes them read-only, both at their next request. Giving the key back gives full access back to the
-  connections that had it.
+**Revoke** on the AI clients page ends the connection at its client's next request. Ending all of an account's sessions
+under Users, resetting its two-factor sign-in, changing its password or deleting it ends all its connections at once.
 
-## The audit log {#audit}
-
-Each call writes a row as its account before it runs: `admin_console.mcp.read` or `admin_console.mcp.write`, naming
-the connection, the tool and the record it names, never a value it read or sent. A call the limit refuses writes none,
-nor does a call of a tool the connection does not have, such as a write by one that reads only: neither runs.
-Making a connection, changing its access and revoking it are recorded too, as `admin_console.mcp_connections.create`,
-`admin_console.mcp_connections.access` and `admin_console.mcp_connections.revoke`. The console records the end of full
-access after 12 hours as `admin_console.mcp_connections.access_expired`, and the end of a connection after 30 days as
-`admin_console.mcp_connections.expired`. When a refresh token is used a second time, a sign that someone else
-holds it, the console ends the connection and records its own `admin_console.mcp_connections.revoke`. The console's
-Audit log shows them all under the **AI clients** action.
+Each call writes an audit row as its account before it runs, with the connection, the tool and the record, never a value.
+The console's Audit log shows them, and every change to a connection, under the **AI clients** action.

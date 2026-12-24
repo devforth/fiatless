@@ -71,7 +71,6 @@ const operate = [
     text: 'Start',
     items: [
       { text: 'Overview', link: '/operate/' },
-      { text: 'Requirements and costs', link: '/operate/requirements' },
       { text: 'Architecture', link: '/operate/architecture/' },
       { text: 'Money rules in PostgreSQL', link: '/operate/architecture/money-rules' },
       { text: 'Known debts and roadmap', link: '/operate/architecture/known-debts' },
@@ -96,7 +95,6 @@ const operate = [
   {
     text: 'Install',
     items: [
-      { text: 'Build the images', link: '/operate/install/build-images' },
       { text: 'Configuration', link: '/operate/install/configuration' },
       { text: 'Deploy', link: '/operate/install/deploy' },
       { text: 'Launch checklist', link: '/operate/install/launch-checklist' },
