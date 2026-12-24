@@ -95,7 +95,7 @@ linters:
       - path: internal/db/psql\.go
         linters: [errorlint]
         text: "type switch on error"
-      # Do sends to the node URL the operator configured; a console-added network's URL passes the restricted dial.
+      # Do sends to the node URL the operator configured.
       - path: internal/httpclient/endpoint\.go
         linters: [gosec]
         text: "G704:"
