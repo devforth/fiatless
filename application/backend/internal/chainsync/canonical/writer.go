@@ -657,7 +657,7 @@ func matchStoredEvents(
 		storedTransaction, transaction := &stored[write.transaction], &batch.Transactions[write.transaction]
 		agrees := eventHeaderMatches(&incumbent, storedTransaction, write.incoming) &&
 			effectsMatch(effects[incumbent.ID], write.incoming)
-		replaces := supersedes(batch, &incumbent, storedTransaction, transaction)
+		replaces := supersedes(batch, &incumbent, storedTransaction, transaction, agrees)
 		// A node batch re-anchors an orphan that agrees; a walk names no block row to anchor it at.
 		if agrees && (!replaces || batch.Source == models.ChainEventSourceNode) {
 			write.record, write.effects, write.matched = incumbent, effects[incumbent.ID], true
@@ -673,14 +673,16 @@ func matchStoredEvents(
 }
 
 // A node batch replaces an orphaned event of the same transaction, and so does a history walk once the scanner holds the
-// transaction in the block the walk read. RequireSameAnswer holds a block that comes back to what it said.
+// transaction in the block the walk read, unless it was orphaned there with other content. RequireSameAnswer holds a
+// block that comes back to what it said.
 func supersedes(
 	batch preparedBatch, incumbent *models.ChainEvent, storedTransaction *models.ChainTransaction,
-	incomingTransaction *Transaction,
+	incomingTransaction *Transaction, agrees bool,
 ) bool {
 	return incumbent.Status == models.ChainEventStatusOrphaned &&
 		incumbent.ChainTransactionID != nil && *incumbent.ChainTransactionID == storedTransaction.ID &&
-		(batch.Source == models.ChainEventSourceNode || sameInclusion(storedTransaction, incomingTransaction))
+		(batch.Source == models.ChainEventSourceNode || sameInclusion(storedTransaction, incomingTransaction) &&
+			(agrees || incumbent.BlockHash != nil && *incumbent.BlockHash != incomingTransaction.Block.Hash))
 }
 
 // A retired event's key: its own key, this suffix and its id.

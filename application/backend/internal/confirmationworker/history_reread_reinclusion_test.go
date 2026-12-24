@@ -1,12 +1,10 @@
 package confirmationworker
 
-// Round 18b HISTORYOBS: EVM history keyed an observation by its stream alone ("evm_txlist:<event key>"), so a re-walk
-// that read a transaction the node had re-included in another block, at another fee, collided with the first walk's
-// observation and failed with "event observation ... changed after content fencing" on every attempt. A walk now
-// re-reads only records no wallet owns, and keys each by its block, as the history adapter writes them here.
+// History walks beside a reorg: a walk that reads a payment in the block that took it back agrees with the scanner.
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -159,36 +157,17 @@ func TestAHistoryWalkRevivesATransferTheNewBlocksReadLacked(t *testing.T) {
 	t.Parallel()
 	for name, amount := range map[string]int64{"the same amount": 5_000_000, "another amount": 7_000_000} {
 		t.Run(name, func(t *testing.T) {
-			const fee = "21000000000000"
 			f := seedEVMCustomersOn(t, "97")
-			decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: f.native, Decimals: 18},
-				map[string]chainevm.Asset{f.contract: {ChainAssetID: f.token, Decimals: 6}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			scanned := func(block uuid.UUID, observation chainevm.Observation) {
-				decoded, err := decoder.Decode(observation)
-				if err != nil {
-					t.Fatal(err)
-				}
-				eventTime := time.Now().UTC().Truncate(time.Microsecond)
-				live, err := scan.CanonicalTransaction(decoded, &block, &eventTime)
-				if err != nil {
-					t.Fatal(err)
-				}
-				id := writeAsScanner(t, f.db, f.blockchainID, live, f.addressMode())
-				confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, id,
-					canonical.BlockReference{ID: &block, Position: 100, Hash: observation.BlockHash})
-			}
 			oldID := f.liveBlock(t, fencedOld, "canonical")
 			f.liveCheckpoint(t, oldID, fencedOld)
-			scanned(oldID, f.rereadObservation(fencedOld, fee))
+			f.scanned(t, oldID, f.rereadObservation(fencedOld, rereadFee))
 			f.rewindBlock100(t, oldID, fencedOld)
-			partial := f.rereadObservation(fencedNew, fee)
+			newID := f.liveBlock(t, fencedNew, "canonical")
+			full := f.rereadObservation(fencedNew, rereadFee)
+			partial := full
 			partial.Logs = nil
-			scanned(f.liveBlock(t, fencedNew, "canonical"), partial)
+			f.scanned(t, newID, partial)
 
-			full := f.rereadObservation(fencedNew, fee)
 			full.Logs = []chainevm.LogObservation{erc20TransferLog(3, f.contract, f.stranger, f.customerA, amount)}
 			for generation := range int64(2) {
 				if err := f.historyWalk(t, generation+1, full); err != nil {
@@ -203,4 +182,61 @@ func TestAHistoryWalkRevivesATransferTheNewBlocksReadLacked(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A transfer only a walk ever saw is orphaned and its block returns: the next walk revives it, and one that reads
+// another amount in that same block conflicts.
+func TestAHistoryWalkIsHeldToTheAnswerItGaveForABlockThatReturned(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomersOn(t, "97")
+	blockID := f.liveBlock(t, fencedOld, "canonical")
+	f.liveCheckpoint(t, blockID, fencedOld)
+	full := f.rereadObservation(fencedOld, rereadFee)
+	partial := full
+	partial.Logs = nil
+	f.scanned(t, blockID, partial)
+	if err := f.historyWalk(t, 1, full); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	f.rewindBlock100(t, blockID, fencedOld)
+	mustExec(t, f.db, `UPDATE chain_blocks SET status = 'canonical' WHERE id = ?`, blockID)
+	f.scanned(t, blockID, partial)
+
+	other := full
+	other.Logs = []chainevm.LogObservation{erc20TransferLog(3, f.contract, f.stranger, f.customerA, 7_000_000)}
+	if err := f.historyWalk(t, 2, other); !errors.Is(err, canonical.ErrContentConflict) {
+		t.Fatalf("another amount in the same block: %v, want a conflict", err)
+	}
+	if err := f.historyWalk(t, 3, full); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	if got := f.ledger(t, f.token); got != "5" {
+		t.Fatalf("the token is credited %s, want 5 once", got)
+	}
+}
+
+const rereadFee = "21000000000000"
+
+// scanned writes block 100 as the scanner and confirms the payment there.
+func (f evmCustomers) scanned(t *testing.T, block uuid.UUID, observation chainevm.Observation) {
+	t.Helper()
+	decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: f.native, Decimals: 18},
+		map[string]chainevm.Asset{f.contract: {ChainAssetID: f.token, Decimals: 6}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decoder.Decode(observation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventTime := time.Now().UTC().Truncate(time.Microsecond)
+	live, err := scan.CanonicalTransaction(decoded, &block, &eventTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := writeAsScanner(t, f.db, f.blockchainID, live, f.addressMode())
+	confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, id,
+		canonical.BlockReference{ID: &block, Position: 100, Hash: observation.BlockHash})
 }
