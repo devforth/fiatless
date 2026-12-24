@@ -13,7 +13,7 @@ has the detail behind each rule below; [ARCHITECTURE.md](ARCHITECTURE.md) maps t
 | `application/frontend/admin-app` | The operators' console (AdminForth: Node and Vue) |
 | `application/frontend/docs-site` | The docs site (VitePress); `operate/` is the operators' part |
 | `application/deploy` | The Dockerfile of the one image, the compose files, the alert rules |
-| `scripts`, `.github/ci` | The shared test server, the release contract, CI's helpers |
+| `scripts`, `.github/ci` | The shared test server, CI's helpers |
 
 ## Money rules
 
