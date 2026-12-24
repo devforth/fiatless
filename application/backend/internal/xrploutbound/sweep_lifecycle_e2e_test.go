@@ -195,8 +195,8 @@ func TestALandedXRPLSweepPostsFromItsEffectsThroughTheComposedRuntime(t *testing
 		                   FROM ledger_chain_transaction_roles AS role
 		                   JOIN chain_transactions AS landed ON landed.id = role.chain_transaction_id
 		                  WHERE landed.blockchain_id = ? AND landed.tx_hash = ?), '-')`,
-		id, id, s.blockchainID, hash); got != "0/network_fee:released:posted_from_chain_effects/sweep" {
-		t.Fatalf("the settled sweep left %s, want no settlement posting, its hold released and its sweep role", got)
+		id, id, s.blockchainID, hash); got != "0/network_fee:released:posted_from_chain_effects/deposit,sweep" {
+		t.Fatalf("the settled sweep left %s, want no settlement posting, its hold released and both its roles", got)
 	}
 	// Each effect's postings, netted: one line per effect, in byte order.
 	moves := func() string {

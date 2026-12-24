@@ -101,23 +101,6 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Operator: operator, Reason: reason})
 			return err
 		},
-		"resolve arrival": func(operator, reason string) error {
-			_, _, err := ResolveArrival(ctx, db, ResolveArrivalRequest{IncidentID: id, Outcome: ArrivalDismiss,
-				ExpectedAmount: "1", Review: "0123456789abcdef", Operator: operator, Reason: reason})
-			return err
-		},
-		"payment arrivals": func(operator, reason string) error {
-			_, _, err := ResolvePaymentArrivals(ctx, db, ResolvePaymentArrivalsRequest{TransactionID: id,
-				ChainAssetID: id, Outcome: ArrivalDismiss, ExpectedIncidents: 1, ExpectedAmount: "1",
-				Review: "0123456789abcdef", Operator: operator, Reason: reason})
-			return err
-		},
-		"console payment arrivals": func(operator, reason string) error {
-			_, _, err := ResolvePaymentArrivals(ctx, db, ResolvePaymentArrivalsRequest{TransactionID: id,
-				ChainAssetID: id, Outcome: ArrivalAccept, ExpectedIncidents: 1, ExpectedAmount: "1",
-				Review: "0123456789abcdef", Operator: operator, Reason: reason, ConsoleAuditEventID: id})
-			return err
-		},
 		"admit asset": func(operator, reason string) error {
 			_, err := AdmitAsset(ctx, db, AdmitAssetRequest{BlockchainID: id, Standard: models.AssetStandardEVMERC20,
 				Contract: "0x00000000000000000000000000000000000000be", Decimals: 6, Coin: "usdt",

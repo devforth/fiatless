@@ -330,8 +330,8 @@ func (f *fixture) runReader(t *testing.T, read Reader) error {
 	return err
 }
 
-// Another token on the network in state, which the deposit wallet requested while it was active, or not.
-func (f *fixture) addToken(t *testing.T, state string, requested bool) uuid.UUID {
+// Another token on the network in state.
+func (f *fixture) addToken(t *testing.T, state string) uuid.UUID {
 	t.Helper()
 	id, coinID := uuid.New(), uuid.New()
 	contract := "0x" + strings.ReplaceAll(id.String()+id.String(), "-", "")[:40]
@@ -344,11 +344,6 @@ func (f *fixture) addToken(t *testing.T, state string, requested bool) uuid.UUID
 		) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?,
 		          'active', true, 0)`,
 		id, f.network, "evm_erc20:"+contract, contract, coinID)
-	if requested {
-		testutil.MustExec(t, f.db, `
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-			VALUES (?, ?, ?)`, f.deposit, f.network, id)
-	}
 	if state != "active" {
 		testutil.MustExec(t, f.db, `
 			UPDATE chain_assets SET state = ?, reason_code = 'recon_test', deposit_enabled = false

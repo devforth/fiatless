@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/assets"
@@ -338,6 +339,9 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		if updated.RowsAffected != 1 {
 			return fmt.Errorf("%w: %s", ErrAssetAlreadyActive, request.ChainAssetID)
 		}
+		if err := nameArrivals(tx, request.BlockchainID, request.ChainAssetID); err != nil {
+			return err
+		}
 
 		auditID, err := recordAuditTx(tx, request.on(auditEntry{
 			Operator:   request.Operator,
@@ -364,11 +368,65 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 		}
 		return nil
 	})
+	var refused *pgconn.PgError
+	if errors.As(err, &refused) && refused.Code == "40P01" {
+		return EnableAssetResult{}, fmt.Errorf("%w: %w", ErrArrivalsBusy, err)
+	}
 	if err != nil {
 		return EnableAssetResult{}, err
 	}
 	return result, nil
 }
+
+// What the asset moved at the network's deposit addresses before it was active. By index per address: a token just
+// listed has no statistics yet. Binds the asset and the network.
+const unownedArrivals = `
+	  FROM deposit_wallets AS deposit
+	  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = deposit.blockchain_id
+	 CROSS JOIN LATERAL (
+	       SELECT effect.id, effect.event_id FROM chain_effects AS effect
+	        WHERE effect.chain_asset_id = ? AND effect.wallet_id IS NULL
+	          AND effect.address = effect_address_spelling(runtime.namespace, deposit.address)
+	       OFFSET 0) AS arrival
+	 WHERE deposit.blockchain_id = ?`
+
+// Names what the asset already moved at the network's deposit addresses as the customers' own, spends and fees
+// included, as a write of it now would (name_requested_effect_at_insert): the worker's late pass posts and announces it.
+func nameArrivals(tx *gorm.DB, networkID, assetID uuid.UUID) error {
+	// The transactions before the naming lock: a writer holds its transaction while it waits for that lock.
+	if err := tx.Exec(`
+		SELECT payment.id FROM chain_transactions AS payment
+		 WHERE payment.id IN (SELECT event.chain_transaction_id
+		                        FROM (SELECT arrival.event_id `+unownedArrivals+`) AS arrival
+		                        JOIN chain_events AS event ON event.id = arrival.event_id)
+		 ORDER BY payment.id
+		   FOR KEY SHARE`, assetID, networkID).Error; err != nil {
+		return fmt.Errorf("hold the transactions that moved the asset: %w", err)
+	}
+	// A write of the asset in flight commits first; a later one reads it active.
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(unrequested_arrival_naming_key(NULL, ?))`, assetID).
+		Error; err != nil {
+		return fmt.Errorf("wait for the asset's writes: %w", err)
+	}
+	if err := tx.Exec(`
+		WITH named AS (
+			UPDATE chain_effects AS effect SET wallet_id = arrival.wallet_id
+			  FROM (SELECT arrival.id, deposit.wallet_id `+unownedArrivals+`) AS arrival
+			 WHERE effect.id = arrival.id AND effect.wallet_id IS NULL
+			RETURNING effect.event_id
+		)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		SELECT DISTINCT event.chain_transaction_id, event.blockchain_id, 'deposit'
+		  FROM named JOIN chain_events AS event ON event.id = named.event_id
+		 WHERE event.chain_transaction_id IS NOT NULL
+		ON CONFLICT (chain_transaction_id, role) DO NOTHING`, assetID, networkID).Error; err != nil {
+		return fmt.Errorf("name what the asset moved at the customers' addresses: %w", err)
+	}
+	return nil
+}
+
+// The scanner was writing the asset's payments, and one of the two had to give way; nothing changed.
+var ErrArrivalsBusy = errors.New("a payment of the asset was being written")
 
 var ErrAssetNotActive = errors.New("asset is not active")
 
@@ -403,9 +461,9 @@ type AssetCapabilities struct {
 	DoorAnswer
 }
 
-// Turns a token's deposits or payouts on or off. Deposits off: no new address may ask for it; one that asked keeps
-// taking it, and one that takes every asset keeps it only if it already received it (deposit_wallet_accepted_assets).
-// Payouts off: no payout of it is requested or claimed. The network's own coin pays every fee there, so its own stay on.
+// Turns a token's deposits or payouts on or off. Deposits off only tells merchants not to offer it (GET /assets): a
+// payment of it is credited all the same. Payouts off: no payout of it is requested or claimed. The network's own coin
+// pays every fee there, so its own stay on.
 func SetAssetCapability(
 	ctx context.Context, db *gorm.DB, request SetAssetCapabilityRequest,
 ) (AssetCapabilities, error) {

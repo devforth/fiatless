@@ -82,8 +82,6 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/approve", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/reject", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/credit", []apiauth.Scope{apiauth.ScopeAdminChains}},
-	{http.MethodGet, "/api/v1/admin/transactions/{id}/unrequested-arrivals", []apiauth.Scope{apiauth.ScopeAdminChains}},
-	{http.MethodPost, "/api/v1/admin/transactions/{id}/unrequested-arrivals", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	// An operator scope: under webhooks:manage a merchant key could aim the api at the install's own network.
 	{http.MethodGet, "/api/v1/admin/webhooks/private-addresses", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/webhooks/private-addresses", []apiauth.Scope{apiauth.ScopeAdminChains}},

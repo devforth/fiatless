@@ -40,19 +40,16 @@ var (
 		"internal/confirmationworker/outbound_link.go":  1,
 		"internal/confirmationworker/outbound_reorg.go": 1,
 		"internal/confirmationworker/treasury.go":       3,
-		"internal/confirmationworker/unrequested.go":    1,
-		"internal/depositrecon/recon.go":                6,
+		"internal/depositrecon/recon.go":                3,
 		"internal/historybackfill/enrollment.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
 		"internal/models/chain_events.go":               6,
 		"internal/ops/cli.go":                           3, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_payout.go":                   3,
-		"internal/ops/payment_arrivals.go":              5,
 		"internal/ops/reanchor.go":                      1,
 		"internal/ops/recovery.go":                      7, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), the coin and issuer checks
 		"internal/ops/spent_payout.go":                  1,
-		"internal/ops/unrequested_arrival.go":           1,
 		"internal/outbound/claim.go":                    3,
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)

@@ -124,7 +124,7 @@ Anyone who holds the `secret` can sign events your server will trust. Keep it ou
 
 ## 3. Create a customer address
 
-Send the customer's reference as `external_id`. Without `assets` the address accepts every asset the network takes deposits in; `"assets": ["btc"]` would name them. The answer holds the address.
+Send the customer's reference as `external_id`. The answer holds the address and, in `assets`, the codes it accepts: every active asset of the network.
 
 <!-- run: createWallet 201 WALLET_ID=id -->
 ```sh
@@ -172,7 +172,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets/$WALLET_ID" \
 ```
 
 ::: warning
-Only the assets in the address's `assets` are credited automatically. Another asset sent to the address waits for the operator: see [Customer addresses](./customer-addresses.md).
+Every asset in the address's `assets` is credited. Anything else sent to the address is not: see [Customer addresses](./customer-addresses.md).
 :::
 
 **Done when** the customer's `address` is stored on your server.

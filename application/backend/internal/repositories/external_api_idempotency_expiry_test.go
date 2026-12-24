@@ -29,7 +29,7 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 	firstClaim := repositoriestest.ExternalClaim(key)
 	firstParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "before-expiry",
-		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
+		RequestedBy: "bootstrap-key",
 	}
 
 	first, err := store.CreateDepositWallet(
@@ -111,10 +111,9 @@ func TestExternalAPIIdempotencyReuseStartsAtDatabaseExpiry(t *testing.T) {
 		t.Fatalf("replacement claim = %#v, want resource %s", current, second.ResourceID)
 	}
 	for table, want := range map[string]int64{
-		"deposit_wallets":                 2,
-		"deposit_wallet_requested_assets": 2,
-		"idempotency_keys":                1,
-		"outbox_events":                   0,
+		"deposit_wallets":  2,
+		"idempotency_keys": 1,
+		"outbox_events":    0,
 	} {
 		var got int64
 		if err := db.Table(table).Count(&got).Error; err != nil {
@@ -135,7 +134,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	firstClaim := repositoriestest.ExternalClaim(key)
 	firstParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "rollback-old",
-		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
+		RequestedBy: "bootstrap-key",
 	}
 	first, err := store.CreateDepositWallet(
 		context.Background(), firstClaim, firstParams,
@@ -162,7 +161,7 @@ func TestExternalAPIIdempotencyExpiryReplacementRollsBackAtomically(t *testing.T
 	failedClaim.ExpiresAt = time.Now().UTC().Add(24 * time.Hour)
 	failedParams := firstParams
 	failedParams.ExternalID = "rollback-invalid"
-	failedParams.AssetIDs = []uuid.UUID{uuid.New()}
+	failedParams.NetworkID = uuid.New()
 	if _, err := store.CreateDepositWallet(
 		context.Background(), failedClaim, failedParams,
 	); err == nil {
@@ -206,7 +205,7 @@ func TestExternalAPIIdempotencyExpiryConcurrentRuntimeReuse(t *testing.T) {
 	firstClaim := repositoriestest.ExternalClaim(key)
 	firstParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "runtime-old",
-		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
+		RequestedBy: "bootstrap-key",
 	}
 	first, err := ownerStore.CreateDepositWallet(
 		context.Background(), firstClaim, firstParams,

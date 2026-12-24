@@ -308,15 +308,6 @@ func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T)
 	}
 	spend := f.landSpend(t, strings.Repeat("5e", 32), f.reservedCoins(t),
 		[]treasuryOutput{{address: f.treasury, sats: 990_000}})
-	// As the live writer stores it: the active deposit wallets own their inputs, and the transaction is visible.
-	mustExec(t, f.db, `
-		UPDATE chain_effects effect SET wallet_id = wallet.id
-		  FROM wallets wallet, chain_events event
-		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ?
-		   AND wallet.address = effect.address AND wallet.derivation_index > 0`, spend)
-	mustExec(t, f.db, `
-		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
-		VALUES (?, ?, 'deposit', now())`, spend, f.blockchainID)
 	f.drainConfirmations(t)
 
 	delta := f.scalar(t, `
@@ -431,14 +422,6 @@ func (f *outboundFixture) landVersion(
 ) uuid.UUID {
 	t.Helper()
 	landed := f.landSpend(t, txid, coins, []treasuryOutput{{address: f.treasury, sats: treasurySat}})
-	mustExec(t, f.db, `
-		UPDATE chain_effects effect SET wallet_id = wallet.id
-		  FROM wallets wallet, chain_events event
-		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ?
-		   AND wallet.address = effect.address AND wallet.derivation_index > 0`, landed)
-	mustExec(t, f.db, `
-		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
-		VALUES (?, ?, 'deposit', now())`, landed, f.blockchainID)
 	mustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99 WHERE blockchain_id = ?`,
 		f.blockchainID)

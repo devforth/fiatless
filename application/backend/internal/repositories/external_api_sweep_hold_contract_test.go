@@ -1,9 +1,11 @@
 package repositories_test
 
 import (
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -93,10 +95,13 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read wallet balance with sweep holds: %v", err)
 	}
-	if len(records) != 1 {
-		t.Fatalf("wallet balance rows = %#v, want one native asset", records)
+	native := slices.IndexFunc(records, func(row repositories.ExternalLedgerBalanceRecord) bool {
+		return row.ChainAssetID == fixture.NativeAssetID
+	})
+	if len(records) != 2 || native < 0 {
+		t.Fatalf("wallet balance rows = %#v, want the native asset and the token", records)
 	}
-	got := records[0]
+	got := records[native]
 	if got.NetworkID != fixture.BlockchainID || got.ChainAssetID != fixture.NativeAssetID ||
 		got.Confirmed.String() != "10" || got.Held.String() != "3" ||
 		got.Available.String() != "7" || !got.Spendable {

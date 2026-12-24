@@ -278,22 +278,20 @@ func TestTheAdversarialAdmissionMatrixAdmitsEveryPublishedCapability(t *testing.
 			state := runtimes[chain.name]
 			assetID := nativeAssetID(chain.networkID)
 
-			if err := admitDepositWallet(t, composedStore, chain, chain.networkID, assetID, "composed"); err != nil {
+			if err := admitDepositWallet(t, composedStore, chain, chain.networkID, "composed"); err != nil {
 				t.Fatalf("a composed %s runtime refused a deposit wallet: %v", chain.name, err)
 			}
 			if err := admitWithdrawal(t, composedStore, chain, assetID, chain.destination, "composed"); err != nil {
 				t.Fatalf("a composed %s withdrawal lane refused a withdrawal: %v", chain.name, err)
 			}
 
-			if err := admitDepositWallet(t, depositOnlyStore, chain, chain.networkID, assetID, "deposit-only"); err != nil {
+			if err := admitDepositWallet(t, depositOnlyStore, chain, chain.networkID, "deposit-only"); err != nil {
 				t.Fatalf("a deposit-only %s runtime refused a deposit wallet: %v", chain.name, err)
 			}
 			requireRuntimeRefusal(t, admitWithdrawal(t, depositOnlyStore, chain, assetID, chain.destination, "deposit-only"),
 				chain.name+" withdrawal without a composed lane")
 
 			if state.bare != nil {
-				requireRuntimeRefusal(t, admitDepositWallet(t, bareStore, chain, chain.networkID, assetID, "bare"),
-					chain.name+" deposit wallet without a canonical runtime")
 				requireRuntimeRefusal(t, admitWithdrawal(t, bareStore, chain, assetID, chain.destination, "bare"),
 					chain.name+" withdrawal without a canonical runtime")
 			}
@@ -326,7 +324,7 @@ func TestTheAdversarialAdmissionMatrixOnMainnet(t *testing.T) {
 	for index, chain := range families {
 		t.Run(chain.name, func(t *testing.T) {
 			assetID := nativeAssetID(chain.mainnetNetworkID)
-			if err := admitDepositWallet(t, store, chain, chain.mainnetNetworkID, assetID, "mainnet"); err != nil {
+			if err := admitDepositWallet(t, store, chain, chain.mainnetNetworkID, "mainnet"); err != nil {
 				t.Fatalf("mainnet %s refused a deposit wallet: %v", chain.name, err)
 			}
 			requireRuntimeRefusal(t,
@@ -616,7 +614,7 @@ func xrplMainnetCompositionNode(t *testing.T) string {
 
 func admitDepositWallet(
 	t *testing.T, store *repositories.SQLExternalAPIStore, chain admissionChain,
-	networkID, assetID uuid.UUID, state string,
+	networkID uuid.UUID, state string,
 ) error {
 	t.Helper()
 	label := chain.name + "-deposit-" + state
@@ -624,7 +622,7 @@ func admitDepositWallet(
 		context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,
-			AssetIDs: []uuid.UUID{assetID}, RequestedBy: "public-asset-admission-test",
+			RequestedBy: "public-asset-admission-test",
 		})
 	return err
 }

@@ -19,7 +19,7 @@ one page per rule group:
 | [Recovery](recovery.md) | An open recovery after a restore, and a network halted by its treasury binding |
 | [Payouts](payouts.md) | Payouts that do not go out, land or settle, the treasury cases behind them, and approvals |
 | [Sweeps](sweeps.md) | Deposits not swept, and Bitcoin's consolidation runs |
-| [Deposits](deposits.md) | Customer addresses whose chain balance disagrees with the ledger, balance checks that fall behind, and unrequested deposits |
+| [Deposits](deposits.md) | Customer addresses whose chain balance disagrees with the ledger, and balance checks that fall behind |
 | [Ledger totals](ledger.md) | The totals the ledger keeps, checked against its history |
 | [Webhooks](webhooks.md) | Events not published, and deliveries late or refused |
 
@@ -87,8 +87,7 @@ orchestrator that routes on readiness keeps it out of rotation.
 Bitcoin is left out while `BITCOIN_CANONICAL_MAX_REORG_DEPTH` reaches the
 count the network's confirmation policy stores: a reorg that deep takes back
 a confirmed coin, which may be reserved or spent by then. The refusal names
-both numbers. `BITCOIN_CANONICAL_CONFIRMATIONS` only seeds a new network's
-policy, so raising it with the depth changes nothing. Either lower the depth
+both numbers. Either lower the depth
 below the stored count and recreate the `api` (`docker compose --env-file
 /path/to/operator.env -f compose.yml up -d --force-recreate api`; a `restart`
 keeps the old environment file), or raise the count above the depth on the
@@ -179,7 +178,6 @@ pages name is one this build exports.
 | Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` | Parked payout, sweep and gas top-up cases; on EVM only the exact signed transaction landing closes one without a human. |
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
 | Balance checks | `max by (network_id) (fiatless_deposit_balance_check_oldest_due_seconds)` | How long the balance check due longest has waited past its time; near 0 while the checks keep up, a ramp is one never read. |
-| Unrequested arrivals | `sum by (network_id) (fiatless_unrequested_arrivals_open)` | Customer addresses holding an asset they did not request; each waits for an operator. |
 | Webhooks | `fiatless_outbox_events_unpublished` and `fiatless_outbox_oldest_unpublished_seconds` | Count for volume, age for health. |
 | Deliveries | `sum by (status) (fiatless_webhook_deliveries)` and `max(fiatless_webhook_oldest_due_delivery_seconds)` | Receiver-side failures, and how far the delivery lane is behind; a few seconds is healthy. `failed` and `superseded` count every delivery that ever ended so; `pending` and `delivering` are what waits now. Delivered deliveries are not counted. |
 | Set-aside items | `sum by (lane) (fiatless_lane_items_quarantined)` | Items a lane stopped retrying after the same failure five times; any non-zero value is human work. |

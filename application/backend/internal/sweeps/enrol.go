@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// The deposit wallets a pass plans an asset for, the ones that accept it, an all-assets address included.
+// The deposit wallets a pass plans an asset for, the ones that accept it.
 const requestedWallets = `deposit_wallet_accepted_assets AS requested
 	 CROSS JOIN LATERAL (SELECT * FROM deposit_wallets WHERE id = requested.deposit_wallet_id OFFSET 0) AS deposit`
 
@@ -58,7 +58,7 @@ const walletEffects = `(SELECT effect.amount, effect.kind, effect.address, effec
 	         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id OFFSET 0) AS chain_tx`
 
 // The wallet's verdict while it holds, else NULL. Only news since the verdict releases it: an effect, a
-// confirmation or reorg of one, a credited gap, an accepted arrival, the request or a changed policy. A balance verdict
+// confirmation or reorg of one, a credited gap or a changed policy. A balance verdict
 // holds as long as the wallet had been still, from one quiet period to a week of them; any other one quiet period, but
 // fee_payer_short, the treasury's, which every pass asks again.
 var verdictHold = `(
@@ -70,10 +70,7 @@ var verdictHold = `(
 	                       WHERE effect.wallet_id = deposit.wallet_id AND effect.chain_asset_id = verdict.chain_asset_id),
 	                     (SELECT max(gap.closed_at) FROM deposit_gap_incidents AS gap
 	                       WHERE gap.deposit_wallet_id = deposit.id AND gap.chain_asset_id = verdict.chain_asset_id
-	                         AND gap.status = 'credited'),
-	                     (SELECT max(arrival.closed_at) FROM unrequested_arrival_incidents AS arrival
-	                       WHERE arrival.deposit_wallet_id = deposit.id AND arrival.chain_asset_id = verdict.chain_asset_id
-	                         AND arrival.status = 'accepted')) AS at) AS last_move
+	                         AND gap.status = 'credited')) AS at) AS last_move
 	        WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = requested.chain_asset_id
 	          AND verdict.verdict <> 'fee_payer_short' AND last_move.at <= verdict.decided_at
 	          AND NOT EXISTS (SELECT 1 FROM ` + fmt.Sprintf(walletEffects, "deposit.wallet_id", "verdict.chain_asset_id") + `

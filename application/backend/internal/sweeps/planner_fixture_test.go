@@ -220,6 +220,13 @@ func (f *plannerFixture) policy(t *testing.T, asset uuid.UUID, minimum, retain s
 		asset, f.network, minimum, retain)
 }
 
+// Every other asset's policy off: a pass plans asset alone at addresses that accept every asset.
+func (f *plannerFixture) sweepOnly(t *testing.T, asset uuid.UUID) {
+	t.Helper()
+	testutil.MustExec(t, f.db, `UPDATE chain_sweep_policies SET enabled = false
+		WHERE blockchain_id = ? AND chain_asset_id <> ?`, f.network, asset)
+}
+
 // The ledger's native account, posted by an operator: what every plan's fees and top-up come out of.
 func (f *plannerFixture) fund(t *testing.T, amount string) {
 	t.Helper()
@@ -242,7 +249,7 @@ func (f *plannerFixture) fund(t *testing.T, amount string) {
 		uuid.New(), f.network, f.native, amount, audit, f.network, f.native)
 }
 
-// A fresh deposit wallet, its history certified, requesting assets; none for an all-assets one.
+// A fresh deposit wallet, its history certified; it accepts every active asset, whatever assets it is given here.
 func (f *plannerFixture) wallet(t *testing.T, assets ...uuid.UUID) (uuid.UUID, string) {
 	t.Helper()
 	f.wallets++

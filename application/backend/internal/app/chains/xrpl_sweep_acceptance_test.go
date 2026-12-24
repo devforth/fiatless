@@ -231,7 +231,7 @@ func TestAnXRPLDepositReachesTheTreasuryThroughItsComposedSchedule(t *testing.T)
 	a := &sweepAcceptance{db: owner, node: node, chain: chain, network: network, store: publicAPIStore(t, db, []Chain{chain})}
 	treasury := chain.reserveTreasury(t, owner, network)
 
-	deposit := a.address(t, nativeAssetID(network))
+	deposit := a.address(t)
 	a.round(t)
 	node.pay(deposit, 100_000_000)
 	a.until(t, "sweep:confirmed")

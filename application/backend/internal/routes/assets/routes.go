@@ -332,6 +332,9 @@ func (h *Handler) Enable(w http.ResponseWriter, r *http.Request) error {
 			"the network has no usable checkpoint to record the verification point: the chain must be "+
 				"scanning, so restart the backend after admission and wait for the scanner to ingest a "+
 				"block (a halted chain needs its halt cleared first)")
+	case errors.Is(err, ops.ErrArrivalsBusy):
+		return refuse(w, r, reasonScannerBusy,
+			"the scanner was writing a payment of the token; nothing changed, try again in a moment")
 	case err != nil:
 		return apperr.E(apperr.Internal, "could not enable the asset", err)
 	}

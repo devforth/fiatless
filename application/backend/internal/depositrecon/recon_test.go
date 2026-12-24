@@ -239,6 +239,31 @@ func TestTheLedgerAboveTheChainIsItsOwnIncident(t *testing.T) {
 	f.requireOpen(t, f.deposit, f.native, KindLedgerAboveChain, 5, "2", "5", "-3")
 }
 
+// An effect that names no wallet is on chain and in no ledger, as a dismissed payment is: 5 received so is a gap of 5.
+func TestAPaymentNamingNoWalletIsADepositGap(t *testing.T) {
+	f := seed(t)
+	f.scanThrough(t, 6)
+	f.movement(t, 2, f.native, depositAddress, "5", true)
+	f.movement(t, 3, f.native, depositAddress, "2", true)
+	testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE chain_effects SET wallet_id = NULL WHERE amount = 5`)
+	})
+	view := at(5, map[uuid.UUID]string{f.native: "7"})
+
+	f.mustRun(t, view)
+	f.age(t, "2 minutes")
+	f.mustRun(t, view)
+	gap := f.requireOpen(t, f.deposit, f.native, KindDepositGap, 5, "7", "2", "5")
+	// The credit door reads the ledger the comparison read.
+	var now struct {
+		Ledger string `gorm:"column:ledger"`
+	}
+	if err := f.db.Raw(`SELECT trim_scale(at_gap.ledger::numeric)::text AS ledger FROM (`+LedgerAtGapSQL+`) AS at_gap`,
+		gap.ID).Scan(&now).Error; err != nil || now.Ledger != "2" {
+		t.Fatalf("the credit door reads a ledger of %q (%v), want the comparison's 2", now.Ledger, err)
+	}
+}
+
 // One incident per wallet and asset while open: it follows the gap, resolves when the two agree, gives way to the
 // other kind, and the alarm resolves too.
 func TestAnIncidentFollowsTheGapAndResolvesWhenTheChainAgrees(t *testing.T) {
@@ -490,18 +515,21 @@ func TestAPairStillWaitingAfterADayIsReadAgain(t *testing.T) {
 	}
 }
 
-// The native asset and every active token the wallet requested are read; a token it never requested, or one no
-// longer active, is not.
-func TestOnlyTheNativeAssetAndTheActiveTokensAWalletRequestedAreRead(t *testing.T) {
+// Every active asset of the network is read at every address, one with its deposits off too; a token no longer active
+// is not.
+func TestEveryActiveAssetIsReadAtEveryAddress(t *testing.T) {
 	f := seed(t)
 	f.scanThrough(t, 6)
-	unrequested := f.addToken(t, "active", false)
-	quarantined := f.addToken(t, "quarantined", true)
+	off := f.addToken(t, "active")
+	testutil.MustExec(t, f.db, `UPDATE chain_assets SET deposit_enabled = false WHERE id = ?`, off)
+	quarantined := f.addToken(t, "quarantined")
 	view := at(5, nil)
 	f.mustRun(t, view)
-	if !slices.Equal(view.assets, []uuid.UUID{f.native, f.token}) {
-		t.Fatalf("read assets %v, want the native %s and the requested %s; not %s (never requested) or %s (quarantined)",
-			view.assets, f.native, f.token, unrequested, quarantined)
+	want := []uuid.UUID{f.token, off}
+	slices.SortFunc(want, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	if want = append([]uuid.UUID{f.native}, want...); !slices.Equal(view.assets, want) {
+		t.Fatalf("read assets %v, want the native, %s and %s (deposits off); not %s (quarantined)", view.assets,
+			f.token, off, quarantined)
 	}
 }
 

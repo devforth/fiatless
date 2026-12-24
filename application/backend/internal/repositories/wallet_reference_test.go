@@ -3,7 +3,6 @@ package repositories_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -16,86 +15,52 @@ import (
 	"github.com/google/uuid"
 )
 
-// The network and external_id replay a create at any age and without a key, as the address is now; other
-// assets, or every asset against a list, are refused naming the address. An asset an operator accepted later is not
-// part of the request.
+// The network and external_id replay a create at any age and without a key, as the address is now: it accepts every
+// active asset of its network, one enabled later and one with deposits off too, and the balances list each.
 func TestAWalletsNetworkAndReferenceReplayItsCreate(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	ctx := context.Background()
-	create := func(external string, all bool, assets ...uuid.UUID) (repositories.StoredCommandResponse, error) {
-		return store.CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, repositories.CreateDepositWalletParams{
-			NetworkID: fixture.NetworkID, ExternalID: external, AssetIDs: assets, AllAssets: all, RequestedBy: "key"})
-	}
-	assetsOf := func(response repositories.StoredCommandResponse) []string {
+	create := func() (repositories.StoredCommandResponse, []string) {
+		t.Helper()
+		response, err := store.CreateDepositWallet(ctx, repositories.IdempotencyClaim{}, repositories.CreateDepositWalletParams{
+			NetworkID: fixture.NetworkID, ExternalID: "customer-1", RequestedBy: "key"})
+		if err != nil {
+			t.Fatal(err)
+		}
 		var body struct{ Assets []string }
 		if err := json.Unmarshal(response.Body, &body); err != nil {
 			t.Fatal(err)
 		}
-		return body.Assets
+		return response, body.Assets
 	}
 
-	first, err := create("listed", false, fixture.AssetID)
-	if err != nil || first.StatusCode != 201 || first.Replayed {
-		t.Fatalf("create = %+v, %v", first, err)
+	first, accepted := create()
+	if first.StatusCode != 201 || first.Replayed || len(accepted) != 1 {
+		t.Fatalf("create = %+v accepting %v, want 201 and the network's coin", first, accepted)
 	}
-	listed := assetsOf(first)
-	again, err := create("listed", false, fixture.AssetID)
-	if err != nil || again.StatusCode != 200 || !again.Replayed || again.ResourceID != first.ResourceID ||
-		!slices.Equal(assetsOf(again), listed) {
-		t.Fatalf("a repeat = %+v, %v; want the address with 200", again, err)
-	}
-	for name, call := range map[string]func() (repositories.StoredCommandResponse, error){
-		"every asset": func() (repositories.StoredCommandResponse, error) { return create("listed", true) },
-	} {
-		if _, err := call(); !errors.Is(err, repositories.ErrExternalAPIConflict) {
-			t.Errorf("%s against a list: %v, want a conflict", name, err)
-		}
+	again, repeated := create()
+	if again.StatusCode != 200 || !again.Replayed || again.ResourceID != first.ResourceID || !slices.Equal(repeated, accepted) {
+		t.Fatalf("a repeat = %+v accepting %v; want the address with 200", again, repeated)
 	}
 
-	all, err := create("all", true)
-	if err != nil || all.StatusCode != 201 || len(assetsOf(all)) == 0 {
-		t.Fatalf("an all-assets create = %+v, %v; want the network's deposit assets", all, err)
-	}
-	if _, err := create("all", false, fixture.AssetID); !errors.Is(err, repositories.ErrExternalAPIConflict) {
-		t.Errorf("a list against every asset: %v, want a conflict", err)
-	}
-	if again, err := create("all", true); err != nil || again.StatusCode != 200 || again.ResourceID != all.ResourceID {
-		t.Fatalf("an all-assets repeat = %+v, %v", again, err)
-	}
-
-	// A token the network starts taking later: the all-assets address accepts it at once (a mode, not a snapshot).
 	token, coin := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'later-token', 'Later', 'LTR')`, coin)
 	testutil.MustExec(t, db, `INSERT INTO chain_assets (id, blockchain_id, coin_id, asset_key, standard, amount_model,
 		decimals, identity, registered_revision, state, deposit_enabled, withdraw_enabled, verified_position)
 		VALUES (?, ?, ?, 'evm:erc20:0x1212121212121212121212121212121212121212', 'evm_erc20', 'atomic_integer', 6,
-		'{"contract_address": "0x1212121212121212121212121212121212121212"}', 1, 'active', true, true, 0)`,
+		'{"contract_address": "0x1212121212121212121212121212121212121212"}', 1, 'active', false, true, 0)`,
 		token, fixture.NetworkID, coin)
-	if later, err := create("all", true); err != nil || !slices.Contains(assetsOf(later), "later-token") {
-		t.Fatalf("the all-assets address after a token was turned on = %+v, %v; want it listed", later, err)
+	if later, assets := create(); later.ResourceID != first.ResourceID || !slices.Contains(assets, "later-token") {
+		t.Fatalf("the address after a token was enabled = %+v accepting %v; want it listed", later, assets)
 	}
-	if again, err := create("listed", false, fixture.AssetID); err != nil || slices.Contains(assetsOf(again), "later-token") {
-		t.Fatalf("a listed address = %+v, %v; want the later token not listed", again, err)
-	}
-	// GET /balances lists every asset an address accepts, the all-assets one's included.
 	balances, err := store.GetLedgerBalances(ctx, fixture.NetworkID)
 	if err != nil || !slices.ContainsFunc(balances, func(row repositories.ExternalLedgerBalanceRecord) bool {
 		return row.ChainAssetID == token && row.Asset == "later-token" && row.Network == "ethereum"
 	}) {
-		t.Fatalf("balances = %+v, %v; want the later token, which the all-assets address accepts", balances, err)
-	}
-
-	// An operator accepts the token at the listed address: the address lists it, and the first request still replays.
-	testutil.MustExec(t, db, `INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id,
-		chain_asset_id, created_at) VALUES (?, ?, ?, clock_timestamp())`,
-		first.ResourceID, fixture.NetworkID, token)
-	accepted, err := create("listed", false, fixture.AssetID)
-	if err != nil || accepted.StatusCode != 200 || !slices.Contains(assetsOf(accepted), "later-token") ||
-		len(assetsOf(accepted)) != len(listed)+1 {
-		t.Fatalf("a repeat after an acceptance = %+v, %v; want 200 listing the accepted asset too", accepted, err)
+		t.Fatalf("balances = %+v, %v; want the later token, which the address accepts", balances, err)
 	}
 }
 
@@ -107,7 +72,7 @@ func TestACreateThatLostAReferenceRaceAnswersTheWinnersAddress(t *testing.T) {
 	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	ctx := context.Background()
 	params := repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: "order-race",
-		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "key"}
+		RequestedBy: "key"}
 
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })

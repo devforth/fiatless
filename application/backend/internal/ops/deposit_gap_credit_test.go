@@ -335,9 +335,8 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 	})
 }
 
-// A spend of 2 at the address names no wallet and the chain holds 1, so the gap reads 3; its credit made the
-// ledger count 3 there. The door refuses by name. Below the address's history floor its earlier life nets, and a
-// receipt naming no wallet (an arrival a reorg can take) never offsets a spend.
+// A spend at the address names no wallet, so another key signs for it: the door refuses the gap by name. Below the
+// address's history floor its earlier life nets, and a receipt naming no wallet never offsets a spend.
 func TestADepositGapCreditBesideASpendNoWalletNamesIsRefused(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -357,18 +356,10 @@ func TestADepositGapCreditBesideASpendNoWalletNamesIsRefused(t *testing.T) {
 				testutil.MustExec(t, f.db, `UPDATE deposit_wallets SET history_floor_position = 5 WHERE id = ?`,
 					f.deposit)
 			}
-			ledgerAt := 0
 			for _, amount := range tc.movement {
 				f.confirmedDeposit(t, 4, amount)
-				var value int
-				if _, err := fmt.Sscan(amount, &value); err != nil {
-					t.Fatal(err)
-				}
-				ledgerAt += value
 			}
-			testutil.MustExec(t, f.db, `
-				UPDATE deposit_gap_incidents SET chain_balance = ?::numeric + 3, ledger_balance = ?, delta = 3
-				 WHERE id = ?`, ledgerAt, ledgerAt, f.incident)
+			f.unname(t)
 			credit, credited, err := f.credit(t, f.request(t, f.incident, "3", ""))
 			if tc.want == "" {
 				if err != nil || !credited || credit.Delta != "3" {
@@ -561,6 +552,14 @@ func (f *gapFixture) recordDeposit(t *testing.T, position int64, amount string, 
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
 		) VALUES (?, ?, ?, 'to', 0, ?, lower(?), ?::numeric, ?, 'balance_delta')`,
 		uuid.New(), f.network, eventID, f.native, "0x2D23690a2960674D90E421DC123ed6FF022d5102", amount, amount)
+}
+
+// Every movement at the customer's address names no wallet, so the ledger counts none.
+func (f *gapFixture) unname(t *testing.T) {
+	t.Helper()
+	testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE chain_effects SET wallet_id = NULL WHERE blockchain_id = ?`, f.network)
+	})
 }
 
 // The console's balance is the ledger's: a credited gap counts beside the decoded deposits, and alone it lists the

@@ -64,11 +64,10 @@ func createListedPayout(store *repositories.SQLExternalAPIStore, assetID uuid.UU
 	return err
 }
 
-func createListedWallet(store *repositories.SQLExternalAPIStore, networkID, assetID uuid.UUID, label string) error {
+func createListedWallet(store *repositories.SQLExternalAPIStore, networkID uuid.UUID, label string) error {
 	_, err := store.CreateDepositWallet(context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
-			NetworkID: networkID, ExternalID: label, AssetIDs: []uuid.UUID{assetID},
-			RequestedBy: "listing-while-running",
+			NetworkID: networkID, ExternalID: label, RequestedBy: "listing-while-running",
 		})
 	return err
 }
@@ -119,23 +118,23 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 			native := nativeAssetID(token.networkID)
 			listed := listWhileRunning(t, db, token)
 
-			// Before the scanner's next tick: the commands take both assets.
+			// Before the scanner's next tick: the commands take both assets, and a new address accepts both.
+			if err := createListedWallet(store, token.networkID, token.name+"-wallet"); err != nil {
+				t.Fatalf("%s deposit wallet right after the listing: %v", token.name, err)
+			}
 			for label, assetID := range map[string]uuid.UUID{"native": native, "token": listed} {
 				if err := createListedPayout(store, assetID, token.destination, token.name+"-payout-"+label); err != nil {
 					t.Fatalf("%s %s payout right after the listing: %v", token.name, label, err)
 				}
-				if err := createListedWallet(store, token.networkID, assetID, token.name+"-wallet-"+label); err != nil {
-					t.Fatalf("%s %s deposit wallet right after the listing: %v", token.name, label, err)
-				}
 			}
 			var taken int64
 			if err := db.Raw(`SELECT (SELECT count(*) FROM withdrawals WHERE blockchain_id = @network) +
-				(SELECT count(*) FROM deposit_wallet_requested_assets WHERE blockchain_id = @network)`,
+				(SELECT count(*) FROM deposit_wallet_accepted_assets WHERE blockchain_id = @network)`,
 				map[string]any{"network": token.networkID}).Scan(&taken).Error; err != nil {
 				t.Fatal(err)
 			}
 			if taken != 4 {
-				t.Fatalf("%s took %d payouts and requested assets, want four", token.name, taken)
+				t.Fatalf("%s took %d payouts and accepted assets, want four", token.name, taken)
 			}
 
 			live, ok := taskNamed(token.chain.(TaskProvider).Tasks(), token.liveTask)

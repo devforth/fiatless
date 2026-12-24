@@ -202,15 +202,11 @@ tests:
       - eval_time: 41m
         alertname: KeptTotalDrifted
 
-  # A per-network alert names its network by the code the scrape writes beside the id, summed or not.
+  # A per-network alert names its network by the code the scrape writes beside the id.
   - interval: 1m
     input_series:
       - series: 'fiatless_withdrawals_over_the_fee_limit{kind="payout", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
         values: '2x40'
-      - series: 'fiatless_unrequested_arrivals_open{network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
-        values: '1x40'
-      - series: 'fiatless_unrequested_arrivals_open{network="bsc", network_id="n2", job="fiatless", instance="api-2"}'
-        values: '1x40'
     alert_rule_test:
       - eval_time: 15m
         alertname: PayoutsOverTheFeeLimit
@@ -219,13 +215,6 @@ tests:
             exp_annotations:
               summary: "Payouts on network tron wait unsigned: their network fee today is above what this deployment may sign."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#payoutsoverthefeelimit
-      - eval_time: 35m
-        alertname: UnrequestedArrivalsOpen
-        exp_alerts:
-          - exp_labels: {network: bsc, network_id: n2, severity: ticket}
-            exp_annotations:
-              summary: "A customer address on network bsc received an asset it did not request."
-              runbook: https://fiatless.devforth.io/operate/alerts/deposits#unrequestedarrivalsopen
 
   # A replica that never finishes a pass, or whose last pass is over an hour old, is named after 30 minutes.
   - interval: 1m

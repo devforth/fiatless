@@ -445,11 +445,6 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 				fixture.depositAddress, fixture.transactionID).Scan(&customer).Error; err != nil || customer.ID == "" {
 				t.Fatalf("load the fixture's customer address: %+v (err %v)", customer, err)
 			}
-			// As resolveWallet requires: the customer asked for the asset it is paid in.
-			mustExec(t, fixture.db, `
-				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-				SELECT ?::uuid, blockchain_id, id FROM chain_assets WHERE id = ?`,
-				customer.ID, fixture.assetID)
 			mustExec(t, fixture.db, `UPDATE chain_transactions SET sender_address = ? WHERE id = ?`,
 				tc.sender(fixture), fixture.transactionID)
 			if tc.payer != nil {

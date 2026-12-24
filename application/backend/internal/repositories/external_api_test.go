@@ -252,7 +252,7 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
 	claim := repositoriestest.ExternalClaim("wallet-concurrent-" + uuid.NewString())
 	params := repositories.CreateDepositWalletParams{
-		NetworkID: fixture.NetworkID, ExternalID: "order-48291", AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
+		NetworkID: fixture.NetworkID, ExternalID: "order-48291", RequestedBy: "bootstrap-key",
 	}
 
 	const callers = 12
@@ -305,10 +305,9 @@ func TestExternalAPIWalletIdempotencyConcurrency(t *testing.T) {
 	}
 
 	for table, want := range map[string]int64{
-		"deposit_wallets":                 1,
-		"deposit_wallet_requested_assets": 1,
-		"idempotency_keys":                1,
-		"outbox_events":                   0,
+		"deposit_wallets":  1,
+		"idempotency_keys": 1,
+		"outbox_events":    0,
 		// The custody root and the one address it issued: replays reserve no index.
 		"wallets": 1,
 	} {
@@ -807,7 +806,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		repositoriestest.ExternalClaim("pre-disable-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: disabled.NetworkID, ExternalID: "existing-disabled-wallet",
-			AssetIDs: []uuid.UUID{disabled.AssetID}, RequestedBy: "boundary-test",
+			RequestedBy: "boundary-test",
 		},
 	)
 	if err != nil {
@@ -828,7 +827,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		repositoriestest.ExternalClaim("empty-runtime-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "empty-runtime-wallet",
-			AssetIDs: []uuid.UUID{enabled.AssetID}, RequestedBy: "boundary-test",
+			RequestedBy: "boundary-test",
 		},
 	); !errors.Is(err, repositories.ErrServiceUnavailable) {
 		t.Fatalf("empty runtime wallet command error = %v, want 503's ErrServiceUnavailable", err)
@@ -853,7 +852,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		repositoriestest.ExternalClaim("disabled-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: disabled.NetworkID, ExternalID: "disabled-network-wallet",
-			AssetIDs: []uuid.UUID{disabled.AssetID}, RequestedBy: "boundary-test",
+			RequestedBy: "boundary-test",
 		},
 	); !errors.Is(err, repositories.ErrServiceUnavailable) {
 		t.Fatalf("disabled wallet command error = %v, want 503's ErrServiceUnavailable", err)
@@ -891,7 +890,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		repositoriestest.ExternalClaim("inactive-chain-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: enabled.NetworkID, ExternalID: "inactive-chain-wallet",
-			AssetIDs: []uuid.UUID{enabled.AssetID}, RequestedBy: "boundary-test",
+			RequestedBy: "boundary-test",
 		},
 	); !errors.Is(err, repositories.ErrServiceUnavailable) {
 		t.Fatalf("inactive chain wallet command error = %v, want 503's ErrServiceUnavailable", err)
@@ -901,7 +900,7 @@ func TestExternalAPIEnabledNetworkBoundaryFailsClosed(t *testing.T) {
 		repositoriestest.ExternalClaim("unknown-network-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: uuid.New(), ExternalID: "unknown-network-wallet",
-			AssetIDs: []uuid.UUID{enabled.AssetID}, RequestedBy: "boundary-test",
+			RequestedBy: "boundary-test",
 		},
 	); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("unknown network wallet command error = %v, want 404's ErrExternalAPINotFound", err)
@@ -925,7 +924,7 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 				repositoriestest.ExternalClaim("runtime-address-"+label),
 				repositories.CreateDepositWalletParams{
 					NetworkID: fixture.NetworkID, ExternalID: "runtime-address-" + label,
-					AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "capability-test",
+					RequestedBy: "capability-test",
 				},
 			)
 			if err != nil {
@@ -949,7 +948,7 @@ func TestExternalAPIDepositWalletUsesOnlyRuntimeAddressCapability(t *testing.T) 
 		repositoriestest.ExternalClaim("runtime-address-unavailable-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "runtime-address-unavailable",
-			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "capability-test",
+			RequestedBy: "capability-test",
 		},
 	)
 	if !errors.Is(err, repositories.ErrServiceUnavailable) {

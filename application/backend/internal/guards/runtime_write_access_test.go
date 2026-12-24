@@ -117,8 +117,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
-		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; the arrivals door inserts it and " +
-			"nothing edits it",
+		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; nothing edits it",
 		// The recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
 		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",

@@ -28,7 +28,7 @@ func TestAChangeCommittedWhileTheIdleTailLocksItsChunkIsNeverDropped(t *testing.
 		t.Fatal(err)
 	}
 	// Each one change from late work: the fixture's, not yet visible to the ledger; a visible one whose customer
-	// effect is not named yet, as an unrequested arrival is; a visible one already posted, before a token's late event.
+	// effect is not named yet, as one of a token not enabled yet; a visible one already posted, before a token's late event.
 	unnamed, unnamedEffect := f.confirmedCopy(t, "5a")
 	posted, _ := f.confirmedCopy(t, "5b")
 	mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)

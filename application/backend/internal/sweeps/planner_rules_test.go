@@ -36,6 +36,7 @@ func TestAPlanningRaceLeavesOneLiveSweepAndNoLoneTopUp(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
+			f.sweepOnly(t, f.token)
 			wallet, address := f.wallet(t, f.token)
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerEVMNode(f.seed.treasury)
@@ -142,6 +143,7 @@ func TestATokenRefusingTheTreasurySitsThePassOut(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
+			f.sweepOnly(t, f.token)
 			wallet, address := f.wallet(t, f.token)
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerEVMNode(f.seed.treasury)
@@ -211,6 +213,7 @@ func TestATronTokenOverTheFeeCapOrRefusedIsAnswered(t *testing.T) {
 func TestTheFreshGateHoldsEveryPassAndSweepNowSaysWhy(t *testing.T) {
 	t.Parallel()
 	f := newPlannerFixture(t, evmPlannerSeed())
+	f.sweepOnly(t, f.native)
 	node := newPlannerEVMNode(f.seed.treasury)
 	used, usedAddress := f.wallet(t, f.native)
 	unchecked, uncheckedAddress := f.wallet(t, f.native)
@@ -245,6 +248,7 @@ func TestAStillWalletWaitsForNews(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
+	f.sweepOnly(t, f.native)
 	wallet, address := f.wallet(t, f.native)
 	node := newPlannerEVMNode(f.seed.treasury)
 	planner := f.planner(t, f.evmFamily(node))
@@ -351,6 +355,7 @@ func TestASweepWhoseTopUpFailedEndsAndNoTopUpRepeats(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
+			f.sweepOnly(t, f.token)
 			wallet, address := f.wallet(t, f.token)
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerEVMNode(f.seed.treasury)
@@ -431,6 +436,7 @@ func TestAShortFeePayerAnswersEveryWalletAndThePassAfterItsFundingPlans(t *testi
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, solanaPlannerSeed())
+	f.sweepOnly(t, f.native)
 	wallet, address := f.wallet(t, f.native)
 	f.credit(t, wallet, f.native, "25")
 	// The rent-exempt minimum and two signatures at 5,000 lamports, one lamport short.
@@ -531,6 +537,7 @@ func TestAPolicyRowSwitchedOffPlansNothing(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
+	f.sweepOnly(t, f.native)
 	node := newPlannerEVMNode(f.seed.treasury)
 	planner := f.planner(t, f.evmFamily(node))
 	wallet, address := f.wallet(t, f.native)

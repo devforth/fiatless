@@ -150,8 +150,8 @@ func TestScannerAdoptsAConsoleAdmissionInProcess(t *testing.T) {
 	}
 
 	before := loadRuntimeCheckpoint(t, db, blockchainID)
-	holder := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "holder", 1,
-		time.Now().UTC().Add(-time.Minute), 0)
+	holder := seedRuntimeDepositWallet(t, db, blockchainID, "holder", 1,
+		time.Now().UTC().Add(-time.Minute))
 	var holderAddress string
 	if err := db.Raw(`SELECT address FROM deposit_wallets WHERE id = ?`, holder).Scan(&holderAddress).Error; err != nil {
 		t.Fatal(err)

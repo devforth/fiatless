@@ -33,7 +33,7 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	wallet, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim("clock-wallet-"+key),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "clock-" + key,
-			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
+			RequestedBy: "bootstrap-key",
 		})
 	if err != nil {
 		t.Fatalf("create wallet: %v", err)
@@ -60,8 +60,6 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	if err := db.Raw(`
 		SELECT 'wallet created_at' AS name, created_at AS at FROM deposit_wallets WHERE id = @wallet
 		UNION ALL SELECT 'wallet updated_at', updated_at FROM deposit_wallets WHERE id = @wallet
-		UNION ALL SELECT 'requested asset created_at', created_at
-		            FROM deposit_wallet_requested_assets WHERE deposit_wallet_id = @wallet
 		UNION ALL SELECT 'payout created_at', created_at FROM withdrawals WHERE id = @payout
 		UNION ALL SELECT 'payout updated_at', updated_at FROM withdrawals WHERE id = @payout
 		UNION ALL SELECT 'payout next_attempt_at', next_attempt_at FROM withdrawals WHERE id = @payout
@@ -73,8 +71,8 @@ func TestANewAddressAndPayoutAreStampedByTheDatabaseClock(t *testing.T) {
 	}).Scan(&stamps).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(stamps) != 7 {
-		t.Fatalf("read %d stamps, want 7: %+v", len(stamps), stamps)
+	if len(stamps) != 6 {
+		t.Fatalf("read %d stamps, want 6: %+v", len(stamps), stamps)
 	}
 	for _, stamp := range stamps {
 		if !stamp.At.Equal(started) {
@@ -112,7 +110,7 @@ func TestExternalAPIIdempotencyExpiryIsStampedByTheDatabaseClock(t *testing.T) {
 			claim.ExpiresAt = time.Now().UTC().Add(24*time.Hour + skew)
 			params := repositories.CreateDepositWalletParams{
 				NetworkID: fixture.NetworkID, ExternalID: "skew-" + key,
-				AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "bootstrap-key",
+				RequestedBy: "bootstrap-key",
 			}
 			first, err := store.CreateDepositWallet(
 				context.Background(), claim, params,

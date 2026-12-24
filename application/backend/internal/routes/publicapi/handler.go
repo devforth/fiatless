@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/config"
@@ -187,16 +185,8 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	assetIDs, err := h.walletAssets(r.Context(), networkID, request.Assets)
-	if err != nil {
-		return err
-	}
-	// Hashed by the ids: a replay naming the network or its assets by code or by id is the same request.
+	// Hashed by the id: a replay naming the network by its code or by its id is the same request.
 	request.Network = networkID.String()
-	request.Assets = nil
-	for _, assetID := range assetIDs {
-		request.Assets = append(request.Assets, assetID.String())
-	}
 	hash, err := canonicalRequestHash(request)
 	if err != nil {
 		return err
@@ -205,53 +195,12 @@ func (h *Handler) CreateWallet(w http.ResponseWriter, r *http.Request) error {
 		repositories.CreateDepositWalletParams{
 			NetworkID:   networkID,
 			ExternalID:  request.ExternalID,
-			AssetIDs:    assetIDs,
-			AllAssets:   len(assetIDs) == 0,
 			RequestedBy: principal.KeyID(),
 		})
 	if err != nil {
 		return err
 	}
 	return writeStoredCommand(w, stored)
-}
-
-// The ids of the assets a wallet request names on its network, sorted and each once; none for every asset.
-func (h *Handler) walletAssets(ctx context.Context, networkID uuid.UUID, references []string) ([]uuid.UUID, error) {
-	ids := make([]uuid.UUID, 0, len(references))
-	for _, reference := range references {
-		id, err := h.store.ResolveAsset(ctx, "assets", reference, &networkID)
-		if errors.Is(err, repositories.ErrUnknownCode) {
-			return nil, h.unknownWalletAsset(ctx, networkID, reference)
-		}
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	slices.SortFunc(ids, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
-	return slices.Compact(ids), nil
-}
-
-// A code naming no asset of the network: the refusal names the codes it takes deposits in.
-func (h *Handler) unknownWalletAsset(ctx context.Context, networkID uuid.UUID, reference string) error {
-	active := models.ChainAssetStateActive
-	assets, err := h.store.ListAssets(ctx, repositories.AssetListQuery{
-		NetworkID: &networkID, State: &active, Limit: maximumWalletAssets})
-	if err != nil {
-		return err
-	}
-	var codes []string
-	for _, asset := range assets {
-		if asset.DepositEnabled {
-			codes = append(codes, asset.Code)
-		}
-	}
-	slices.Sort(codes)
-	message := "assets names " + strconv.Quote(reference) + ", no asset this network takes deposits in"
-	if len(codes) > 0 {
-		message += "; it takes " + strings.Join(slices.Compact(codes), ", ")
-	}
-	return fieldError("assets", message, nil)
 }
 
 func (h *Handler) ListWallets(w http.ResponseWriter, r *http.Request) error {
@@ -605,21 +554,8 @@ func normalizeAndValidateWalletRequest(request *createWalletRequest) error {
 	if err := routes.PlainValue(request.ExternalID, 255); err != nil {
 		return invalidField("external_id", err)
 	}
-	if request.Assets != nil && len(request.Assets) == 0 {
-		return invalidField("assets", errors.New("name at least one asset, or leave assets out for every asset"))
-	}
-	if len(request.Assets) > maximumWalletAssets {
-		return invalidField("assets", errors.New("too many assets"))
-	}
-	for _, asset := range request.Assets {
-		if err := routes.PlainValue(asset, maximumCodeLength); err != nil {
-			return invalidField("assets", err)
-		}
-	}
 	return nil
 }
-
-const maximumWalletAssets = 100
 
 // The default fee_policy is applied here, before the request hash and the external_id comparison read it.
 func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (ledger.ExactAmount, error) {

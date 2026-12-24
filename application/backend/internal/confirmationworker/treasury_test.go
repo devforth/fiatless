@@ -295,9 +295,8 @@ func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testi
 		}
 	})
 
-	t.Run("an untracked deposit address to the treasury reads what the treasury gained", func(t *testing.T) {
+	t.Run("an untracked address of ours to the treasury reads what the treasury gained", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
-		f.depositAddress(t)
 		f.completeHistory(t, 1, f.assetID)
 		f.drain(t)
 		inflow, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
@@ -306,7 +305,7 @@ func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testi
 		}})
 		f.drain(t)
 		if got := f.posted(t, inflow); len(got) != 0 {
-			t.Fatalf("a payment to our deposit address posted %q, want nothing: no lane owns it", got)
+			t.Fatalf("a payment to our untracked address posted %q, want nothing: no lane owns it", got)
 		}
 		// The older deployment, or an operator's wallet app, recovers it into the treasury.
 		move, _ := f.record(t, treasuryTransaction{position: 21, pending: true, effects: []treasuryEffect{

@@ -188,7 +188,7 @@ func TestAHundredNewWalletsEnrollInOnePassWithinItsBudget(t *testing.T) {
 	for customer := range 100 {
 		label := fmt.Sprintf("burst-%d-%s", customer, uuid.NewString())
 		if created, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim(label),
-			repositoriestest.CreationParams(fixture.blockchainID, fixture.assetID, label)); err != nil || created.StatusCode != 201 {
+			repositoriestest.CreationParams(fixture.blockchainID, label)); err != nil || created.StatusCode != 201 {
 			t.Fatalf("create wallet %d = %+v, %v", customer, created, err)
 		}
 	}

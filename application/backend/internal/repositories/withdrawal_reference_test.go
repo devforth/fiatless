@@ -183,14 +183,14 @@ func TestAReferenceOf255CharactersIsKept(t *testing.T) {
 		}
 		wallet, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("wallet-"+uuid.NewString()),
 			repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: reference,
-				AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "reference-test"})
+				RequestedBy: "reference-test"})
 		if err != nil || wallet.StatusCode != 201 {
 			t.Fatalf("a customer reference of 255 characters (%d bytes) = %+v, %v", len(reference), wallet, err)
 		}
 	}
 	_, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{NetworkID: fixture.NetworkID, ExternalID: strings.Repeat("é", 256),
-			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "reference-test"})
+			RequestedBy: "reference-test"})
 	if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
 		t.Fatalf("a customer reference of 256 characters = %v, want ErrExternalAPIInvalid", err)
 	}

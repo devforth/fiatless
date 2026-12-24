@@ -151,10 +151,9 @@ type withdrawalResponse struct {
 }
 
 type createWalletRequest struct {
-	// Codes or ids; the handler stores and hashes the ids they resolve to. No assets: every asset, then and later.
-	Network    string   `json:"network"`
-	ExternalID string   `json:"external_id"`
-	Assets     []string `json:"assets,omitempty"`
+	// A code or an id; the handler stores and hashes the id it resolves to.
+	Network    string `json:"network"`
+	ExternalID string `json:"external_id"`
 }
 
 type withdrawalDestinationRequest struct {

@@ -19,7 +19,7 @@ func TestTreasuryDustBesideSelfTransfersConfirmsInTheFirstEVMRun(t *testing.T) {
 	testutil.Budget(t)
 	f := seedEVMCustomersOn(t, "97")
 	n := dustCount(5000)
-	seedCustomers(t, f, "c3", n, f.native, f.token)
+	seedCustomers(t, f, "c3", n)
 	mustExec(t, f.db, `INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)
 		VALUES (?, ?, 5)`, f.blockchainID, f.token)
 	// Production's autovacuum keeps statistics on the customers; the payment itself is fresh.
@@ -87,7 +87,7 @@ func TestTheBranchFindsAnEIP55AddressOfOursByItsLowercaseEffects(t *testing.T) {
 // within a quarter of one Tron run, which ends caught up instead of spent on it.
 func TestTreasuryDustBesideSelfTransfersConfirmsEarlyInATronRun(t *testing.T) {
 	testutil.Budget(t)
-	f := seedTronUnrequested(t)
+	f := seedTronArrivals(t)
 	seedTronCustomers(t, f, dustCount(20000))
 	mustExec(t, f.db, `INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)
 		VALUES (?, ?, 5)`, f.blockchainID, f.token)

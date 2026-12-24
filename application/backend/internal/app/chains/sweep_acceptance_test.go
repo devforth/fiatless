@@ -99,13 +99,13 @@ func (a *sweepAcceptance) moves(t *testing.T) []string {
 	return rows
 }
 
-// A customer's address through POST /wallets' own store, for the assets listed or, with none, for every asset.
-func (a *sweepAcceptance) address(t *testing.T, assets ...uuid.UUID) string {
+// A customer's address through POST /wallets' own store.
+func (a *sweepAcceptance) address(t *testing.T) string {
 	t.Helper()
 	label := "sweep-acceptance-" + uuid.NewString()
 	created, err := a.store.CreateDepositWallet(context.Background(), admissionClaim(label),
-		repositories.CreateDepositWalletParams{NetworkID: a.network, ExternalID: label, AssetIDs: assets,
-			AllAssets: len(assets) == 0, RequestedBy: "sweep-acceptance"})
+		repositories.CreateDepositWalletParams{NetworkID: a.network, ExternalID: label,
+			RequestedBy: "sweep-acceptance"})
 	var wallet struct {
 		Address string `json:"address"`
 	}

@@ -10,7 +10,6 @@ import (
 
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -82,8 +81,8 @@ func TestAMultiSendReincludedAtShiftedLogIndexesIsWrittenInStatementsThatDoNotGr
 	}
 }
 
-// Requested, unrequested and customer A's repeated transfers re-included at shifted log indexes: written inside the
-// BSC runs, then each requested transfer credited once; superseded keys keep their reversed credits, retired.
+// Transfers to many customers and customer A's repeated ones re-included at shifted log indexes: written inside the BSC
+// runs, then each transfer credited once; superseded keys keep their reversed credits, retired.
 func TestAMultiSendReincludedAtShiftedLogIndexesPostsOnce(t *testing.T) {
 	testutil.Budget(t)
 	multiSendReincludedAtShiftedLogIndexes(t)
@@ -99,11 +98,10 @@ func multiSendReincludedAtShiftedLogIndexes(t *testing.T) {
 	t.Helper()
 	f := seedEVMCustomersOn(t, "97")
 	n := dustCount(1000)
-	requested := seedCustomers(t, f, "c1", n, f.native, f.token)
-	unrequested := seedCustomers(t, f, "c2", n, f.native)
+	customers := seedCustomers(t, f, "c1", 2*n)
 	// Production's autovacuum keeps statistics on the customers; the payment itself is fresh.
 	mustExec(t, f.db, `ANALYZE`)
-	dust := dustTo(f, slices.Concat(requested, unrequested, slices.Repeat([]string{f.customerA}, n)))
+	dust := dustTo(f, slices.Concat(customers, slices.Repeat([]string{f.customerA}, n)))
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12, "b": 13},
 		payload: []chainevm.Observation{dust}, stamp: shiftedOnForkB, prefix: "0x",
 		started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
@@ -115,7 +113,7 @@ func multiSendReincludedAtShiftedLogIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credited := int64(2 * n)
+	credited := int64(3 * n)
 	confirmWithin(t, evmConfirmation(processor, f.blockchainID), 4, func() bool {
 		return postedFor(t, f.db, f.blockchainID, dust.TxHash).Roots == credited
 	})
@@ -154,22 +152,10 @@ func multiSendReincludedAtShiftedLogIndexes(t *testing.T) {
 		f.token, f.blockchainID, dust.TxHash).Scan(&got).Error; err != nil {
 		t.Fatal(err)
 	}
-	// Every requested and unrequested key now names the transfer before it; customer A's equal ones agree.
+	// Every other customer's key now names the transfer before it; customer A's equal ones agree.
 	if got.Live != credited || got.Stale != 0 || got.Twice != 0 || got.Retired != int64(2*n) || got.Net != credited {
 		t.Fatalf("after the re-inclusion at shifted log indexes: %+v (payment %+v); want %d transfers credited once "+
 			"at canonical events, netting %d units, and %d events retired", got,
 			postedFor(t, f.db, f.blockchainID, dust.TxHash), credited, credited, 2*n)
-	}
-	raised := unitIncidents(t, f.db, f.blockchainID, f.token)
-	if raised.Open != int64(n) || raised.Unit != int64(n) {
-		t.Fatalf("incidents %+v, want %d open, each holding its 1 unit", raised, n)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := depositrecon.RaiseArrivals(ctx, runtimeConnection(t, f.db), f.blockchainID); err != nil {
-		t.Fatalf("the raise pass after the re-inclusion: %v", err)
-	}
-	if after := unitIncidents(t, f.db, f.blockchainID, f.token); after != raised {
-		t.Fatalf("the raise pass moved the incidents from %+v to %+v", raised, after)
 	}
 }

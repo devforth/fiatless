@@ -51,7 +51,7 @@ func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 				t.Fatalf("the top-up settled %+v, want confirmed", result)
 			}
 			if trail := f.ledgerTrail(t, topUpID, landed); trail !=
-				"0/network_fee:released:posted_from_chain_effects,principal:released:posted_from_chain_effects/sweep" {
+				"0/network_fee:released:posted_from_chain_effects,principal:released:posted_from_chain_effects/deposit,sweep" {
 				t.Fatalf("the settled top-up left %s, want no posting and both holds released", trail)
 			}
 			if reorged {

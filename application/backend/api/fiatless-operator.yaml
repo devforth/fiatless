@@ -27,7 +27,7 @@ security:
   - BearerAuth: []
 tags:
   - name: Treasury
-    description: Custody against the ledger, the Count, deposit gaps and a payment's unrequested arrivals.
+    description: Custody against the ledger, the Count and deposit gaps.
   - name: Payouts
     description: Payouts only a person can end, and the payouts that wait for a person's approval.
   - name: Sweeping
@@ -408,173 +408,6 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /admin/transactions/{id}/unrequested-arrivals:
-    get:
-      operationId: reviewUnrequestedArrivals
-      tags: [Treasury]
-      summary: Review unrequested arrivals
-      description: |
-        For the operator console. The payment, and what it left undecided at
-        customer addresses per asset those addresses did not request: the open
-        incidents holding an undecided arrival of it, what is undecided at
-        those addresses, any payment's, and the `review` of exactly those
-        arrivals. `shared_incidents` counts the incidents that also hold
-        another payment's undecided arrivals and `shared_amount` sums them:
-        deciding this payment decides those too. An asset with nothing open is
-        left out.
-      x-required-scopes: [admin:chains]
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/ResourceID'
-      responses:
-        '200':
-          description: The payment's open arrivals, per asset.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-            Cache-Control:
-              schema:
-                type: string
-                const: no-store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/UnrequestedArrivalsReview'
-              example:
-                transaction_id: 3964161a-b33b-5f65-820d-1e524af04a31
-                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
-                tx_hash: '0xf5f866aab310c3cbb112d3a584a500269d21ab6717db798ce07eccffceca16c7'
-                arrivals:
-                  - asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
-                    symbol: USDT
-                    incidents: 1
-                    amount: '30'
-                    review: '6a242c65aa9c6f5b'
-                    shared_incidents: 0
-                    shared_amount: '0'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '500':
-          $ref: '#/components/responses/InternalError'
-    post:
-      operationId: resolveUnrequestedArrivals
-      tags: [Treasury]
-      summary: Decide unrequested arrivals
-      description: |
-        For the operator console. Decides every open incident the review lists
-        for one asset, in one call and all of them or none: `accept` credits
-        what is undecided at each address to its customer as a payment,
-        `dismiss` credits nothing.
-
-        Send back the asset's `asset_id`, `incidents`, `amount` and `review`
-        as the review showed them, the `decision`, a `reason`, and the id of
-        the audit event the console recorded for the person, a few minutes ago
-        at most, for this transaction, asset, decision, incidents, amount,
-        review and reason. Once the payment's arrivals are decided, the same
-        decision returns the first one with `200`, its
-        `console_audit_event_id` included, and writes nothing. The call is
-        refused with `409`, deciding nothing: `arrival_changed` when what is
-        undecided there is not what was reviewed, or when a payment reached one
-        of the addresses while an accept waited and is still being written or
-        confirmed (run it again), `arrival_not_open` when
-        nothing of the payment is open, `asset_not_depositable`,
-        `arrival_not_in_custody` and `arrival_history_incomplete` when one
-        address refuses, naming the first customer refused,
-        `arrivals_exceed_lock_table` when the database's lock table, which
-        every session shares, is full, and `arrivals_exceed_console` when an
-        accept would name more than 100,000 arrivals, which the console cannot
-        wait for.
-      x-required-scopes: [admin:chains]
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/ResourceID'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ResolveUnrequestedArrivalsRequest'
-      responses:
-        '200':
-          description: The arrivals were already decided; this is that decision.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-            Cache-Control:
-              schema:
-                type: string
-                const: no-store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ResolvedUnrequestedArrivals'
-              example:
-                transaction_id: 3964161a-b33b-5f65-820d-1e524af04a31
-                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
-                asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
-                status: accepted
-                incidents: 1
-                amount: '30'
-                by: owner@example.test
-                at: '2026-12-09T07:41:52.728657Z'
-                reason: The customer sent USDT by mistake; credit it
-                audit_event_id: 3a3885d3-aa28-5e2f-90b7-479fb7d2ac68
-                console_audit_event_id: 7ff18dda-b351-5a82-b802-96b9ff809b64
-                transactions: 1
-        '201':
-          description: The decision.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-            Cache-Control:
-              schema:
-                type: string
-                const: no-store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ResolvedUnrequestedArrivals'
-              example:
-                transaction_id: 3964161a-b33b-5f65-820d-1e524af04a31
-                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
-                asset_id: 5ebf5b52-2bfc-5709-b8ea-2eca209448d5
-                status: accepted
-                incidents: 1
-                amount: '30'
-                by: owner@example.test
-                at: '2026-12-09T07:41:52.728657Z'
-                reason: The customer sent USDT by mistake; credit it
-                audit_event_id: 3a3885d3-aa28-5e2f-90b7-479fb7d2ac68
-                console_audit_event_id: 7ff18dda-b351-5a82-b802-96b9ff809b64
-                transactions: 1
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: The decision was refused; `error.code` is `arrival_changed`, `arrival_not_open`, `asset_not_depositable`, `arrival_not_in_custody`, `arrival_history_incomplete`, `arrivals_exceed_lock_table` or `arrivals_exceed_console`.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Refusal'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
   /admin/treasury-bindings:
     get:
       operationId: listTreasuryBindings
@@ -730,7 +563,6 @@ paths:
                   chain_events: 3
                   chain_sync_checkpoints: 1
                   chain_transactions: 3
-                  deposit_wallet_requested_assets: 2
                   deposit_wallets: 1
                   evm_account_nonce_states: 1
                   evm_nonce_allocations: 2
@@ -744,9 +576,6 @@ paths:
                   signed_transaction_intents: 2
                   treasury_funding_gates: 2
                   treasury_posted_balances: 2
-                  unrequested_arrival_incidents: 1
-                  unrequested_arrival_payments: 1
-                  unswept_deposit_credits: 1
                   wallet_movements: 3
                   wallets: 1
                   withdrawal_reservations: 4
@@ -1200,12 +1029,10 @@ paths:
       summary: Switch a token capability
       description: |
         For the operator console. Switches one of an active token's
-        capabilities. Deposits off: no new customer address may ask for it;
-        one that asked for it keeps taking it, and one that takes every asset
-        keeps taking it only if it already received it, so what such an
-        address holds is still swept; a payment of it to any other address
-        waits as an unrequested arrival. Payouts off: a payout of it is
-        refused with `asset_unavailable`, and one already queued waits as
+        capabilities. Deposits off: `listAssets` answers its
+        `capabilities.deposit` as `false`, so merchants stop offering it; a
+        payment of it is still credited and swept. Payouts off: a payout of
+        it is refused with `asset_unavailable`, and one already queued waits as
         `needs_operator` until payouts are on again or it is failed. The
         network's own coin pays every fee there, so its deposits and payouts
         stay on; hold every payout with setPayoutSends instead.
@@ -2499,14 +2326,17 @@ paths:
         Turns on deposits, payouts or both for an admitted token, with an
         audit event naming where a person checked the contract
         (`verification_source`). The scanner's current block is recorded as the point
-        the check was made at.
+        the check was made at. Every customer address of the network accepts
+        an enabled token, and what the addresses received of it since it was
+        admitted is credited.
 
         Refused with `409` when the token is enabled already
         (`already_active`), is not waiting to be enabled
         (`asset_not_pending`), the network has no usable checkpoint yet
-        (`checkpoint_unusable`), or another asset of the token's coin is
+        (`checkpoint_unusable`), another asset of the token's coin is
         active on the network and `confirm_same_coin` is not `true`
-        (`coin_already_active`).
+        (`coin_already_active`), or the scanner was writing a payment of the
+        token (`scanner_busy`; send it again).
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -4656,150 +4486,6 @@ components:
         at:
           type: string
           format: date-time
-
-    UnrequestedArrivalsReview:
-      type: object
-      additionalProperties: false
-      required: [transaction_id, network_id, tx_hash, arrivals]
-      properties:
-        transaction_id:
-          type: string
-          format: uuid
-        network_id:
-          type: string
-          format: uuid
-        tx_hash:
-          type: string
-        arrivals:
-          type: array
-          description: Per asset; empty when the payment left nothing undecided.
-          items:
-            $ref: '#/components/schemas/UnrequestedArrivals'
-
-    UnrequestedArrivals:
-      type: object
-      additionalProperties: false
-      required:
-        - asset_id
-        - symbol
-        - incidents
-        - amount
-        - review
-        - shared_incidents
-        - shared_amount
-      properties:
-        asset_id:
-          type: string
-          format: uuid
-        symbol:
-          type: string
-        incidents:
-          type: integer
-          minimum: 1
-          description: The open incidents holding an undecided arrival of the payment in the asset.
-        amount:
-          allOf:
-            - $ref: '#/components/schemas/ExactAmountString'
-          description: What is undecided at those addresses, any payment's.
-        review:
-          type: string
-          pattern: '^[0-9a-f]{16}$'
-          description: A digest of exactly the arrivals undecided there; a decision must still find them.
-        shared_incidents:
-          type: integer
-          minimum: 0
-          description: The incidents that also hold another payment's undecided arrivals.
-        shared_amount:
-          allOf:
-            - $ref: '#/components/schemas/ExactAmountString'
-          description: What those other payments left there, decided with this one.
-
-    ResolveUnrequestedArrivalsRequest:
-      type: object
-      additionalProperties: false
-      required: [asset_id, decision, incidents, amount, review, reason, console_audit_event_id]
-      properties:
-        asset_id:
-          type: string
-          format: uuid
-        decision:
-          type: string
-          enum: [accept, dismiss]
-        incidents:
-          type: integer
-          minimum: 1
-          description: The asset's incidents as the review showed them.
-        amount:
-          allOf:
-            - $ref: '#/components/schemas/PositiveExactAmountString'
-          description: The asset's amount as the review showed it.
-        review:
-          type: string
-          pattern: '^[0-9a-f]{16}$'
-        reason:
-          type: string
-          minLength: 1
-          maxLength: 200
-        console_audit_event_id:
-          type: string
-          format: uuid
-          description: The audit event the console recorded for the person, before the call.
-
-    ResolvedUnrequestedArrivals:
-      type: object
-      additionalProperties: false
-      required:
-        - transaction_id
-        - network_id
-        - asset_id
-        - status
-        - incidents
-        - amount
-        - by
-        - at
-        - reason
-        - audit_event_id
-        - console_audit_event_id
-        - transactions
-      properties:
-        transaction_id:
-          type: string
-          format: uuid
-        network_id:
-          type: string
-          format: uuid
-        asset_id:
-          type: string
-          format: uuid
-        status:
-          type: string
-          enum: [accepted, dismissed]
-        incidents:
-          type: integer
-          minimum: 1
-        amount:
-          allOf:
-            - $ref: '#/components/schemas/ExactAmountString'
-          description: What the decisions credited or covered, together.
-        by:
-          type: string
-          description: Who decided; for the console, the person its audit event names.
-        at:
-          type: string
-          format: date-time
-        reason:
-          type: string
-        audit_event_id:
-          type: string
-          format: uuid
-        console_audit_event_id:
-          type: [string, 'null']
-          format: uuid
-          description: The decision's console audit event; null for one made before the console decided them.
-        transactions:
-          type: integer
-          minimum: 0
-          description: The transactions whose effects now name a customer's wallet; 0 for a dismissal.
 
     SweepRefusal:
       type: object

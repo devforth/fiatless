@@ -72,21 +72,7 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 			continue
 		}
 		before := commandArtifactCounts(t, db)
-		_, err := store.CreateDepositWallet(
-			context.Background(),
-			repositoriestest.ExternalClaim("runtime-rejected-wallet-"+string(standard)+"-"+uuid.NewString()),
-			repositories.CreateDepositWalletParams{
-				NetworkID: fixture.NetworkID, ExternalID: "runtime-rejected-" + string(standard),
-				AssetIDs: []uuid.UUID{assetID}, RequestedBy: "runtime-capability-test",
-			},
-		)
-		if !errors.Is(err, repositories.ErrAssetUnavailable) {
-			t.Fatalf("%s deposit error = %v, want ErrAssetUnavailable", standard, err)
-		}
-		assertCommandArtifactCounts(t, db, before)
-
-		before = commandArtifactCounts(t, db)
-		_, err = store.CreateQueuedWithdrawal(
+		_, err := store.CreateQueuedWithdrawal(
 			context.Background(),
 			repositoriestest.ExternalClaim("runtime-rejected-withdrawal-"+string(standard)+"-"+uuid.NewString()),
 			repositories.CreateWithdrawalParams{
@@ -102,20 +88,6 @@ func TestExternalAPIRuntimeAssetCapabilitiesFailClosedForEveryStandard(t *testin
 		}
 		assertCommandArtifactCounts(t, db, before)
 	}
-
-	before := commandArtifactCounts(t, db)
-	_, err = store.CreateDepositWallet(
-		context.Background(),
-		repositoriestest.ExternalClaim("runtime-empty-assets-"+uuid.NewString()),
-		repositories.CreateDepositWalletParams{
-			NetworkID: fixture.NetworkID, ExternalID: "empty-assets",
-			RequestedBy: "runtime-capability-test",
-		},
-	)
-	if !errors.Is(err, repositories.ErrExternalAPIInvalid) {
-		t.Fatalf("empty deposit asset set error = %v, want ErrExternalAPIInvalid", err)
-	}
-	assertCommandArtifactCounts(t, db, before)
 }
 
 func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing.T) {
@@ -139,7 +111,7 @@ func TestExternalAPIRuntimeDisablePreservesCompletedIdempotencyReplay(t *testing
 	walletClaim := repositoriestest.ExternalClaim("runtime-disable-wallet-" + uuid.NewString())
 	walletParams := repositories.CreateDepositWalletParams{
 		NetworkID: fixture.NetworkID, ExternalID: "runtime-disable-replay",
-		AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "runtime-capability-test",
+		RequestedBy: "runtime-capability-test",
 	}
 	wallet, err := enabled.CreateDepositWallet(
 		context.Background(), walletClaim, walletParams,
@@ -221,7 +193,7 @@ func TestExternalAPITakesAnAssetALaterListingMoved(t *testing.T) {
 		repositoriestest.ExternalClaim("listed-revision-wallet-"+uuid.NewString()),
 		repositories.CreateDepositWalletParams{
 			NetworkID: fixture.NetworkID, ExternalID: "listed-revision",
-			AssetIDs: []uuid.UUID{fixture.AssetID}, RequestedBy: "revision-gate-test",
+			RequestedBy: "revision-gate-test",
 		})
 	if err != nil {
 		t.Fatalf("a deposit wallet for an asset a later listing moved: %v", err)

@@ -1,9 +1,6 @@
--- Rule: a customer address's history job covers only an asset the address accepts: one it requested or, on an address
---   made for every asset, an active asset of its network that takes deposits or that the address received.
--- Mechanism: re-check only, before the insert: requested assets never change, and an asset turned off as a job is
---   written only widens what that job reads.
--- Without it: a walk could cover an asset its address does not accept, or an address made for every asset could never
---   enroll its history.
+-- Rule: a customer address's history job covers only an asset the address accepts: an active asset of its network.
+-- Mechanism: re-check only, before the insert: no door makes an active asset inactive again.
+-- Without it: a walk could credit an asset nobody enabled.
 CREATE OR REPLACE FUNCTION public.validate_new_history_backfill_job_asset() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -26,24 +23,18 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.validate_new_history_backfill_job_asset() IS
-    'Rule: a customer address''s history job covers only an asset the address accepts: one it requested or, on an '
-    'address made for every asset, an active asset of its network that takes deposits or that the address '
-    'received. Mechanism: re-check only, before the insert: requested assets never change, and an asset turned off '
-    'as a job is written only widens what that job reads. Without it: a walk could cover an asset its address does '
-    'not accept, or an address made for every asset could never enroll its history.';
+    'Rule: a customer address''s history job covers only an asset the address accepts: an active asset of its '
+    'network. Mechanism: re-check only, before the insert: no door makes an active asset inactive again. Without '
+    'it: a walk could credit an asset nobody enabled.';
 
 REVOKE ALL ON FUNCTION public.validate_new_history_backfill_job_asset() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_new_history_backfill_job_asset() TO fiatless_runtime;
 
--- Rule: a customer address's history job covers only an asset the address accepts: one it requested or, on an address
---   made for every asset, an active asset of its network that takes deposits or that the address received.
+-- Rule: a customer address's history job covers only an asset the address accepts: an active asset of its network.
 -- Mechanism: re-check only: BEFORE INSERT row trigger running validate_new_history_backfill_job_asset.
--- Without it: a walk could cover an asset its address does not accept, or an address made for every asset could never
---   enroll its history.
+-- Without it: a walk could credit an asset nobody enabled.
 CREATE OR REPLACE TRIGGER history_backfill_job_assets_validate_accepted BEFORE INSERT ON public.history_backfill_job_assets FOR EACH ROW EXECUTE FUNCTION public.validate_new_history_backfill_job_asset();
 COMMENT ON TRIGGER history_backfill_job_assets_validate_accepted ON public.history_backfill_job_assets IS
-    'Rule: a customer address''s history job covers only an asset the address accepts: one it requested or, on an '
-    'address made for every asset, an active asset of its network that takes deposits or that the address '
-    'received. Mechanism: re-check only: BEFORE INSERT row trigger running '
-    'validate_new_history_backfill_job_asset. Without it: a walk could cover an asset its address does not accept, '
-    'or an address made for every asset could never enroll its history.';
+    'Rule: a customer address''s history job covers only an asset the address accepts: an active asset of its '
+    'network. Mechanism: re-check only: BEFORE INSERT row trigger running validate_new_history_backfill_job_asset. '
+    'Without it: a walk could credit an asset nobody enabled.';

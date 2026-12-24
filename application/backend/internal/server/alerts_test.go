@@ -49,7 +49,6 @@ var requiredAlertDomains = map[string]string{
 	"set-aside":        "fiatless_lane_items_quarantined",
 	"nonce drift":      "fiatless_evm_treasury_nonce_drift",
 	"failed landings":  "fiatless_treasury_incidents_unacknowledged",
-	"unrequested":      "fiatless_unrequested_arrivals_open",
 	"sweep fee funds":  "fiatless_sweeps_waiting_for_native_funds",
 	"recovery hold":    "fiatless_recovery_hold_open",
 	"kept totals":      "fiatless_kept_totals_drifted",

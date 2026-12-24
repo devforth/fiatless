@@ -226,14 +226,6 @@ var metricsStateQueries = []stateCountQuery{
 		       GROUP BY deposit.blockchain_id`,
 	},
 	{
-		metric: "fiatless_unrequested_arrivals_open",
-		help: "Open incidents for money of an active asset at a customer address that did not request it, by " +
-			"network; nothing credits it until an operator accepts or dismisses it.",
-		label: "network_id",
-		sql: `SELECT blockchain_id::text, count(*) FROM unrequested_arrival_incidents
-		       WHERE status = 'open' GROUP BY blockchain_id`,
-	},
-	{
 		metric: "fiatless_treasury_incidents_unacknowledged",
 		help: "Treasury incidents no operator has acknowledged, by kind; failed_payout_landed is a failed payout " +
 			"the treasury paid after all.",

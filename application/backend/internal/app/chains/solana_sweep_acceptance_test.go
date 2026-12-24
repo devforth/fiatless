@@ -382,11 +382,11 @@ func TestSolanaDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) 
 	// The operator's SOL for fees and rent: a treasury that holds none sweeps nothing.
 	a.uncounted = 100_000_000
 	node.pay(t, treasury, "", 100_000_000)
-	sol := a.address(t, nativeAssetID(network))
+	sol := a.address(t)
 	a.round(t)
 	node.pay(t, sol, "", 1_000_000_000)
 	a.until(t, "sweep:confirmed")
-	// An address for every asset: a wallet that pays USDC there opens its token account itself.
+	// A wallet that pays USDC there opens its token account itself.
 	tokens := a.address(t)
 	a.round(t)
 	node.pay(t, tokens, splListingMint, 100_000_000)

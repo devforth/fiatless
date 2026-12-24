@@ -257,13 +257,13 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		`, target.BlockchainID, checkpoint.AllowlistRevision).Scan(&assets).Error
 	} else {
 		assetsErr = tx.Raw(`
-			SELECT requested.chain_asset_id, asset.standard
-			FROM deposit_wallet_accepted_assets AS requested
+			SELECT accepted.chain_asset_id, asset.standard
+			FROM deposit_wallet_accepted_assets AS accepted
 			JOIN chain_assets AS asset
-			  ON asset.id = requested.chain_asset_id
-			 AND asset.blockchain_id = requested.blockchain_id
-			WHERE requested.deposit_wallet_id = ? AND requested.blockchain_id = ?
-			ORDER BY requested.chain_asset_id
+			  ON asset.id = accepted.chain_asset_id
+			 AND asset.blockchain_id = accepted.blockchain_id
+			WHERE accepted.deposit_wallet_id = ? AND accepted.blockchain_id = ?
+			ORDER BY accepted.chain_asset_id
 		`, target.DepositWalletID, target.BlockchainID).Scan(&assets).Error
 	}
 	if assetsErr != nil {
@@ -271,7 +271,7 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 	}
 	if len(assets) == 0 {
 		return &SafeError{
-			Code: "history_assets_unavailable", PublicMessage: "No requested assets are available for wallet history synchronization.",
+			Code: "history_assets_unavailable", PublicMessage: "No assets are available for wallet history synchronization.",
 			Retryable: false,
 		}
 	}
@@ -327,10 +327,11 @@ func (b frozenBoundary) enqueue(tx *gorm.DB, target historyTarget) error {
 		createdJobs++
 	}
 	for _, asset := range assets {
-		if !assigned[asset.ChainAssetID] {
+		// The one active standard no stream reads is an XRPL issued currency: a customer address has no trust line for it.
+		if !assigned[asset.ChainAssetID] && target.isMainWallet() {
 			return &SafeError{
 				Code:          "history_asset_standard_unsupported",
-				PublicMessage: "A requested asset is not supported by this network's history provider.",
+				PublicMessage: "A listed asset is not supported by this network's history provider.",
 				Retryable:     false,
 			}
 		}

@@ -102,8 +102,8 @@ func TestANativeSweepFromItsLaneThroughTheScannerToSettlement(t *testing.T) {
 		f.blockchainID, strings.ToLower(signed.Hash().Hex())).Row().Scan(&landed); err != nil {
 		t.Fatal(err)
 	}
-	if trail := f.ledgerTrail(t, sweepID, landed); trail != "0/network_fee:released:posted_from_chain_effects/sweep" {
-		t.Fatalf("the settled sweep left %s, want no settlement posting, its hold released and its sweep role", trail)
+	if trail := f.ledgerTrail(t, sweepID, landed); trail != "0/network_fee:released:posted_from_chain_effects/deposit,sweep" {
+		t.Fatalf("the settled sweep left %s, want no settlement posting, its hold released and both its roles", trail)
 	}
 	fee := new(big.Int).Mul(big.NewInt(21_000), signed.GasPrice())
 	want := map[string]string{

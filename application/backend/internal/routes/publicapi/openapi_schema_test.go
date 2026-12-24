@@ -140,14 +140,10 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"creditDepositGap": {request: creditDepositGapRequest{}, responses: map[string]any{
 		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": refusalBody{},
 	}},
-	"reviewUnrequestedArrivals": {responses: map[string]any{"200": ops.PaymentReview{}}},
-	"listTreasuryBindings":      {responses: map[string]any{"200": treasuryBindingsResponse{}}},
+	"listTreasuryBindings": {responses: map[string]any{"200": treasuryBindingsResponse{}}},
 	// The door makes its removed counts before it reads them in.
 	"startNetworkOver": {madeMaps: true, request: startOverRequest{}, responses: map[string]any{
 		"200": ops.ReboundTreasury{}, "409": refusalBody{},
-	}},
-	"resolveUnrequestedArrivals": {request: resolvePaymentArrivalsRequest{}, responses: map[string]any{
-		"200": ops.ResolvedPaymentArrivals{}, "201": ops.ResolvedPaymentArrivals{}, "409": refusalBody{},
 	}},
 
 	"sweepNow": {request: sweeps.SweepNowRequest{}, responses: map[string]any{
@@ -296,14 +292,12 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 	for operationID, call := range map[string]apiHandler{
 		"getWallet": handler.GetWallet, "getTransaction": handler.GetTransaction, "getPayout": handler.GetWithdrawal,
 		"disableWebhookEndpoint": handler.DisableWebhookEndpoint, "rotateWebhookEndpointSecret": handler.RotateWebhookEndpointSecret,
-		"replayWebhookDelivery":      handler.ReplayWebhookDelivery,
-		"failConsumedNoncePayout":    NewConsumedPayoutHandler(nil).Fail,
-		"failPayout":                 NewFailPayoutHandler(nil).Fail,
-		"approvePayout":              NewPayoutApprovalHandler(nil, false).decide(true),
-		"rejectPayout":               NewPayoutApprovalHandler(nil, false).decide(false),
-		"creditDepositGap":           NewDepositGapHandler(nil).Credit,
-		"reviewUnrequestedArrivals":  NewPaymentArrivalsHandler(nil).Review,
-		"resolveUnrequestedArrivals": NewPaymentArrivalsHandler(nil).Resolve,
+		"replayWebhookDelivery":   handler.ReplayWebhookDelivery,
+		"failConsumedNoncePayout": NewConsumedPayoutHandler(nil).Fail,
+		"failPayout":              NewFailPayoutHandler(nil).Fail,
+		"approvePayout":           NewPayoutApprovalHandler(nil, false).decide(true),
+		"rejectPayout":            NewPayoutApprovalHandler(nil, false).decide(false),
+		"creditDepositGap":        NewDepositGapHandler(nil).Credit,
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/", nil)
 		request.SetPathValue("id", "not-a-uuid")

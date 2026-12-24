@@ -1,7 +1,6 @@
 package chains
 
 import (
-	"context"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
@@ -74,35 +73,6 @@ func TestSolanaProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {
 			t.Fatal("enabling outbound took the SPL deposit away")
 		}
 	})
-}
-
-// An address that names an enabled Solana token alone is created, as one that accepts every asset is.
-func TestASolanaAddressNamingOnlyAnEnabledTokenIsCreated(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), nil)
-	if err != nil {
-		t.Fatalf("provision testnet Solana: %v", err)
-	}
-	networkID := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
-	usdc := seedSolanaSPLAsset(t, db, networkID)
-	created, err := publicAPIStore(t, db, []Chain{chain}).CreateDepositWallet(context.Background(),
-		admissionClaim("solana-usdc-only"), repositories.CreateDepositWalletParams{
-			NetworkID: networkID, ExternalID: "solana-usdc-only", AssetIDs: []uuid.UUID{usdc},
-			RequestedBy: "token-capability-test",
-		})
-	if err != nil {
-		t.Fatalf("an address for the enabled USDC was refused: %v", err)
-	}
-	var requested []uuid.UUID
-	if err := db.Raw(`SELECT chain_asset_id FROM deposit_wallet_requested_assets WHERE deposit_wallet_id = ?`,
-		created.ResourceID).Scan(&requested).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(requested) != 1 || requested[0] != usdc {
-		t.Fatalf("the address accepts %v, want the USDC asset %s alone", requested, usdc)
-	}
 }
 
 func TestTronProvisionPublishesItsTokenCapabilityHonestly(t *testing.T) {

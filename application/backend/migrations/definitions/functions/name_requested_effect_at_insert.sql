@@ -1,8 +1,8 @@
--- Rule: a new effect at an active deposit address is linked to its wallet and its transaction gets the deposit
---   role, when the deposit accepts the effect's asset, as the writer would link it.
--- Mechanism: advisory lock (shared) per deposit and asset, the key a request for the asset takes, before reading
---   what the deposit accepts.
--- Without it: a deposit the writer missed would never be credited, or one to an asset it refused would be.
+-- Rule: a new effect of an active asset at an active deposit address is linked to its wallet and its transaction
+--   gets the deposit role, as the writer would link it.
+-- Mechanism: advisory lock (shared) per asset, the key enabling the asset takes exclusively, before reading what
+--   the deposit accepts.
+-- Without it: a payment written while its asset is enabled would never be credited.
 CREATE OR REPLACE FUNCTION public.name_requested_effect_at_insert() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -47,7 +47,7 @@ BEGIN
        FROM (SELECT DISTINCT public.unrequested_arrival_naming_key(held.deposit_wallet_id, held.chain_asset_id) AS key
                FROM unnest(deposits, assets) AS held(deposit_wallet_id, chain_asset_id)
               ORDER BY 1) AS naming;
-    -- Read after the locks, so a decision requesting the asset there has committed.
+    -- Read after the locks, so an enable of the asset has committed.
     SELECT array_agg(held.effect_id), array_agg(held.wallet_id) INTO named, owners
       FROM unnest(effects, deposits, wallet_ids, assets) AS held(effect_id, deposit_wallet_id, wallet_id, chain_asset_id)
      WHERE EXISTS (SELECT 1 FROM public.deposit_wallet_accepted_assets AS requested
@@ -73,21 +73,20 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.name_requested_effect_at_insert() IS
-    'Rule: a new effect at an active deposit address is linked to its wallet and its transaction gets the deposit '
-    'role, when the deposit accepts the effect''s asset, as the writer would link it. Mechanism: advisory lock '
-    '(shared) per deposit and asset, the key a request for the asset takes, before reading what the deposit '
-    'accepts. Without it: a deposit the writer missed would never be credited, or one to an asset it refused would '
-    'be.';
+    'Rule: a new effect of an active asset at an active deposit address is linked to its wallet and its '
+    'transaction gets the deposit role, as the writer would link it. Mechanism: advisory lock (shared) per asset, '
+    'the key enabling the asset takes exclusively, before reading what the deposit accepts. Without it: a payment '
+    'written while its asset is enabled would never be credited.';
 
 REVOKE ALL ON FUNCTION public.name_requested_effect_at_insert() FROM PUBLIC;
 
--- Rule: a new effect at an active deposit address is linked to its wallet and its transaction gets the deposit
---   role, when the deposit accepts the effect's asset, as the writer would link it.
+-- Rule: a new effect of an active asset at an active deposit address is linked to its wallet and its transaction
+--   gets the deposit role, as the writer would link it.
 -- Mechanism: advisory lock: AFTER INSERT statement trigger running name_requested_effect_at_insert.
--- Without it: a deposit the writer missed would never be credited, or one to an asset it refused would be.
+-- Without it: a payment written while its asset is enabled would never be credited.
 CREATE OR REPLACE TRIGGER chain_effects_name_requested_wallet AFTER INSERT ON public.chain_effects REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.name_requested_effect_at_insert();
 COMMENT ON TRIGGER chain_effects_name_requested_wallet ON public.chain_effects IS
-    'Rule: a new effect at an active deposit address is linked to its wallet and its transaction gets the deposit '
-    'role, when the deposit accepts the effect''s asset, as the writer would link it. Mechanism: advisory lock: '
-    'AFTER INSERT statement trigger running name_requested_effect_at_insert. Without it: a deposit the writer '
-    'missed would never be credited, or one to an asset it refused would be.';
+    'Rule: a new effect of an active asset at an active deposit address is linked to its wallet and its '
+    'transaction gets the deposit role, as the writer would link it. Mechanism: advisory lock: AFTER INSERT '
+    'statement trigger running name_requested_effect_at_insert. Without it: a payment written while its asset is '
+    'enabled would never be credited.';

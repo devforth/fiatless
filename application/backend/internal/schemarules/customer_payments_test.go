@@ -53,11 +53,6 @@ func seedPaymentFixtureOn(t *testing.T, db *gorm.DB, namespace, reference, treas
 			actual_address_type, address, status, requested_by
 		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'customer payments test')`,
 		f.depositID, f.blockchainID, f.depositWalletID, f.customer, depositAddress)
-	// The customer asked for the native asset: only a requested asset is a payment.
-	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, blockchain_id, id FROM chain_assets WHERE id = ?`,
-		f.depositID, f.assetID)
 	return f
 }
 
@@ -213,18 +208,6 @@ func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 		if !strings.Contains(view, rule) {
 			t.Errorf("an arm of customer_payments does not apply its rule verbatim:\nview: %s\nrule: %s", view, rule)
 		}
-	}
-}
-
-// The worker, the door and the view count by customer_payments' rule, on each payment's first arrival of the asset.
-func TestUnrequestedArrivalsApplySentByOwnWalletVerbatim(t *testing.T) {
-	view := viewFile(t, "unrequested_arrivals")
-	rule := "SELECT " + strings.Join(strings.Fields(
-		sqlfrag.OwnSpendAmong("payment", "arrival.chain_asset_id", "spent_event")), " ") +
-		" FROM chain_transactions AS payment WHERE payment.id = arrival.chain_transaction_id) END AS sent"
-	if !strings.Contains(view, rule) {
-		t.Errorf("unrequested_arrivals does not read each payment with sqlfrag.OwnSpendAmong:\nview: %s\nrule: %s",
-			view, rule)
 	}
 }
 

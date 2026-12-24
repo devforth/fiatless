@@ -284,8 +284,8 @@ func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
 	}
 }
 
-// n customer addresses, 0x<prefix>..01 on, each asking for the assets; another prefix seeds another set.
-func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ...uuid.UUID) []string {
+// n customer addresses, 0x<prefix>..01 on; another prefix seeds another set.
+func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int) []string {
 	t.Helper()
 	var meta uuid.UUID
 	if err := f.db.Raw(`SELECT id FROM wallet_meta WHERE blockchain_id = ?`, f.blockchainID).Row().Scan(&meta); err != nil {
@@ -309,15 +309,6 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ..
 		SELECT made.id, ?, made.id, 'full-' || made.address, 'evm_hex', made.address, 'active',
 		       'full-block-test'
 		  FROM made`, meta, addresses, meta, f.blockchainID)
-	requested := make([]string, len(assets))
-	for index, asset := range assets {
-		requested[index] = asset.String()
-	}
-	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT deposit.id, deposit.blockchain_id, asset
-		  FROM deposit_wallets AS deposit CROSS JOIN unnest(?::uuid[]) AS asset
-		 WHERE deposit.address = ANY(?::text[])`, "{"+strings.Join(requested, ",")+"}", addresses)
 	return customers
 }
 
@@ -325,7 +316,7 @@ func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int, assets ..
 func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
 	t.Helper()
 	f := seedEVMCustomersOn(t, "97")
-	customers := seedCustomers(t, f, "c5", 600, f.native, f.token)
+	customers := seedCustomers(t, f, "c5", 600)
 	mustExec(t, f.db, `ANALYZE`)
 
 	var traffic []chainevm.Observation
@@ -351,13 +342,13 @@ func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
 // One TRC-20 multi-send paying the Tron treasury 40000 times, through Tron's 60 s live run and 90 s lease.
 func TestATRC20MultiSendToTheTronTreasuryCommitsInsideTheTronRun(t *testing.T) {
 	testutil.Budget(t)
-	f := seedTronUnrequested(t)
+	f := seedTronArrivals(t)
 	_, treasuryTopic := tronAddress(t, 0x70)
 	writeTronMultiSend(t, f, slices.Repeat([]string{treasuryTopic}, dustCount(40000)))
 }
 
 // One TRC-20 multi-send paying each topic's address 1 unit, written by the live scanner as Tron's runs make it; its hash.
-func writeTronMultiSend(t *testing.T, f tronUnrequested, topics []string) string {
+func writeTronMultiSend(t *testing.T, f tronArrivals, topics []string) string {
 	t.Helper()
 	logs := make([]chaintron.LogObservation, 0, len(topics))
 	for index, topic := range topics {

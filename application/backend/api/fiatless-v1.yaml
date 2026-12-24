@@ -419,16 +419,14 @@ paths:
         Creates the address for one customer on one network and answers it in
         the same call.
 
-        Only the assets in `assets` are credited to the address. Leave `assets`
-        out and the address accepts every asset the network takes deposits in,
-        one the operator turns on later too.
+        Every active asset of the network paid to the address is credited, one
+        the operator enables later too. The body takes no `assets`: one that
+        names them answers `400`.
 
         The network and `external_id` make a retry safe at any age: a repeat
-        with the same `assets`, or again without them, creates nothing and
-        answers `200` with the address as it is now and `Idempotent-Replayed`.
-        A repeat with other `assets` answers `409` with `resource_conflict`,
-        naming the address. A halted network issues no new address and answers
-        `409` with `network_halted`. A network this install does not run now
+        creates nothing and answers `200` with the address as it is now and
+        `Idempotent-Replayed`. A halted network issues no new address and
+        answers `409` with `network_halted`. A network this install does not run now
         answers `503`, as does the call while the operator recovers the
         install's database after a restore. Keys and seeds are never returned.
       x-required-scopes: [wallets:write]
@@ -443,7 +441,7 @@ paths:
               $ref: '#/components/schemas/CreateWalletRequest'
       responses:
         '200':
-          description: The address the network's `external_id` already names, for the same `assets`.
+          description: The address the network's `external_id` already names.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -498,8 +496,6 @@ paths:
           $ref: '#/components/responses/Conflict'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
-        '422':
-          $ref: '#/components/responses/ChainRuleRejected'
         '500':
           $ref: '#/components/responses/InternalError'
         '503':
@@ -2399,23 +2395,6 @@ components:
             Your reference for the customer, unique per network. Control,
             format (such as bidirectional or zero-width), line separator and
             replacement (U+FFFD) characters are refused.
-        assets:
-          type: array
-          minItems: 1
-          maxItems: 100
-          description: |
-            The assets this address accepts; only these are credited. Each is an
-            asset's `code` on this network, in any case, or its `id`, from
-            `listAssets`, and must have `capabilities.deposit` set. A code that
-            names none of the network's assets answers `400` naming the codes
-            the network takes deposits in, one two assets share `400` naming
-            their ids. Leave it out for every asset the network takes deposits
-            in, one turned on later too.
-          items:
-            type: string
-            minLength: 1
-            maxLength: 100
-          examples: [[usdt], [usdt, trx]]
 
     AddressType:
       type: string
@@ -2460,10 +2439,9 @@ components:
         assets:
           type: array
           description: >-
-            The `code` of each asset the address accepts now, sorted: those it
-            was created for and any an operator accepted there since, or, when
-            created without `assets`, every asset the network takes deposits in.
-            Two assets of one network can share a code.
+            The `code` of each asset the address accepts now, sorted: every
+            active asset of its network. Two assets of one network can share a
+            code.
           items:
             type: string
             minLength: 1

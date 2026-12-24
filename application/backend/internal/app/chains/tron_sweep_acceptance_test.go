@@ -250,7 +250,7 @@ func TestTronDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
 	network := chainids.GetTronBlockchainID(models.TronTestnetNile)
-	usdt := listWhileRunning(t, db, listedToken{name: "Tron USDT", networkID: network, coin: "usdt", decimals: 6,
+	listWhileRunning(t, db, listedToken{name: "Tron USDT", networkID: network, coin: "usdt", decimals: 6,
 		standard: models.AssetStandardTronTRC20, contract: tronUSDT})
 	a := &sweepAcceptance{db: owner, node: node, chain: chain, network: network, store: publicAPIStore(t, db, []Chain{chain})}
 	mainWallet, err := chain.manager.GetMainWallet()
@@ -260,11 +260,11 @@ func TestTronDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) {
 	treasury := mainWallet.GetAddress().String()
 	a.round(t)
 
-	trx := a.address(t, nativeAssetID(network))
+	trx := a.address(t)
 	a.round(t)
 	node.pay(t, trx, "", 500_000_000)
 	a.until(t, "sweep:confirmed")
-	tokens := a.address(t, usdt)
+	tokens := a.address(t)
 	a.round(t)
 	node.pay(t, tokens, tronUSDT, 100_000_000)
 	a.until(t, "sweep:confirmed", "gas_top_up:confirmed", "sweep:confirmed")

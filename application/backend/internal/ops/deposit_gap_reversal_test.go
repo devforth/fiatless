@@ -129,13 +129,11 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapChanged},
 		"a spend at the address names no wallet": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			// Written beside an accept before the naming trigger: the spend names no wallet.
+			// The alarm still counts the credit twice; beside it a spend names no wallet.
 			f.confirmedDeposit(t, 4, "-3")
 			testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
 				testutil.MustExec(t, tx, `UPDATE chain_effects SET wallet_id = NULL WHERE amount < 0`)
 			})
-			testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET chain_balance = 5, ledger_balance = 8, delta = -3
-				WHERE id = ?`, alarm)
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapUncountedSpend},
 		"the block the alarm was read at left the chain": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {

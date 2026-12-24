@@ -70,8 +70,7 @@ func TestAReplicaThatFailsAChainDoesNotSilenceItForTheOthers(t *testing.T) {
 		t.Fatalf("build replica A's public API store: %v", err)
 	}
 	networkID := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
-	if _, err := createDepositWallet(store, networkID,
-		provisioning.DeriveCanonicalAssetID(networkID, "native"), "after-replica-b"); err != nil {
+	if _, err := createDepositWallet(store, networkID, "after-replica-b"); err != nil {
 		t.Fatalf("replica B's failed boot silenced Bitcoin for replica A: %v", err)
 	}
 }

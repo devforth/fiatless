@@ -352,9 +352,9 @@ func (api listingAPI) payout(key string, asset uuid.UUID, amount string) listing
 	})
 }
 
-func (api listingAPI) wallet(key string, network, asset uuid.UUID) listingReply {
+func (api listingAPI) wallet(key string, network uuid.UUID) listingReply {
 	return api.call(http.MethodPost, "/api/v1/wallets", key, map[string]any{
-		"network": network, "external_id": key, "assets": []string{asset.String()},
+		"network": network, "external_id": key,
 	})
 }
 
@@ -530,8 +530,8 @@ func TestAListedTokenIsPaidAndCreditedWithoutARestart(t *testing.T) {
 	}
 	bnb := requireAccepted(t, "a BNB payout right after the listing", api.payout("bnb-after-listing", native, "0.25"))
 	token := requireAccepted(t, "a USDC payout", api.payout("usdc-after-listing", usdc, "1.5"))
-	bnbWallet := requireCreated(t, "a BNB deposit wallet", api.wallet("bnb-wallet", network, native))
-	usdcWallet := requireCreated(t, "a USDC deposit wallet", api.wallet("usdc-wallet", network, usdc))
+	bnbWallet := requireCreated(t, "a BNB deposit wallet", api.wallet("bnb-wallet", network))
+	usdcWallet := requireCreated(t, "a USDC deposit wallet", api.wallet("usdc-wallet", network))
 	tick("adopts the listing")
 
 	// WithdrawalsNotLeavingTheQueue reads this series: the payouts are owed work it watches.

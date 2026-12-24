@@ -118,8 +118,8 @@ func untraceableRuntime(
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
 	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
-	holder := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "holder", 7,
-		time.Now().UTC().Add(-time.Minute), 0)
+	holder := seedRuntimeDepositWallet(t, db, blockchainID, "holder", 7,
+		time.Now().UTC().Add(-time.Minute))
 	var address string
 	if err := db.Raw(`SELECT address FROM deposit_wallets WHERE id = ?`, holder).Scan(&address).Error; err != nil {
 		t.Fatal(err)

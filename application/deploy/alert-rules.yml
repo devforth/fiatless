@@ -540,18 +540,6 @@ groups:
           summary: "A balance check on network {{ $labels.network }} has waited 6 hours past its time; a gap there shows late."
           runbook: https://fiatless.devforth.io/operate/alerts/deposits#depositbalancechecksbehind
 
-      - alert: UnrequestedArrivalsOpen
-        # Money of an active asset arrived at a customer address that did not request it. Nothing credits it by
-        # itself: an operator accepts it for the customer (the ledger never counting more there than the address still
-        # holds) or dismisses it.
-        expr: sum by (network, network_id) (fiatless_unrequested_arrivals_open) > 0
-        for: 30m
-        labels:
-          severity: ticket
-        annotations:
-          summary: "A customer address on network {{ $labels.network }} received an asset it did not request."
-          runbook: https://fiatless.devforth.io/operate/alerts/deposits#unrequestedarrivalsopen
-
   - name: fiatless-kept-totals
     rules:
       - alert: KeptTotalDrifted

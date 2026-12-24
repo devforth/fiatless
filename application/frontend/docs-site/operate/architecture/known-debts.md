@@ -39,10 +39,6 @@ Considered for later releases, in no fixed order:
 
 **The backend.**
 
-- **Two cores decide unrequested money.** Accepting or dismissing money that arrived at a customer address unasked has
-  one implementation per incident and one per payment, each with its own lock order; a fix to the lock order has been
-  needed in both. One set-based core, called with one incident or with a payment's, would hold one order. It changes a
-  money door's locking, so it waits for a release with room for its race tests.
 - **Old names for networks and payouts.** The schema calls a network a blockchain (`blockchains`, `blockchain_id`),
   `chain_id` means a network's chain on `blockchains` and the EIP-155 number elsewhere, and payouts live in
   `withdrawals`. The [glossary](index.md#glossary) maps them; the renames touch most of the code.

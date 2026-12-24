@@ -197,49 +197,39 @@ func TestANewWalletsHistoryIsPlannedWhileADoorHoldsItsAsset(t *testing.T) {
 	}
 }
 
-// The poisoned wallet is the oldest, so the scan selects it first (head of line).
-func TestOnePoisonedWalletCannotStarveTheEnrollmentQueue(t *testing.T) {
+// A network with no active asset: deterministic, and no retry can change it, so the wallet fails at once with the reason.
+func TestAPermanentEnrollmentRefusalFailsTheWalletAtOnce(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
-	base := time.Now().UTC().Add(-time.Hour)
-	// No requested assets: deterministic, and no retry can change it.
-	poisoned := fixture.seedWallet(t, "poisoned", base, 0)
-	healthy := []uuid.UUID{
-		fixture.seedWallet(t, "healthy-a", base.Add(time.Second), 1),
-		fixture.seedWallet(t, "healthy-b", base.Add(2*time.Second), 1),
-	}
+	refused := fixture.seedWallet(t, "refused", time.Now().UTC().Add(-time.Hour), 0)
+	testutil.MustExec(t, fixture.db, `UPDATE chain_assets SET state = 'quarantined', reason_code = 'test',
+		deposit_enabled = false, withdraw_enabled = false WHERE id = ?`, fixture.assetID)
 
 	result, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		context.Background(), fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
 	)
 	if err == nil || !strings.Contains(err.Error(), "history_assets_unavailable") {
-		t.Fatalf("pass error = %v, want the poisoned wallet's reason", err)
+		t.Fatalf("pass error = %v, want the wallet's reason", err)
 	}
-	if result.Processed != len(healthy) {
-		t.Fatalf("processed %d wallets, want %d: the poisoned wallet starved the queue",
-			result.Processed, len(healthy))
-	}
-	for index, walletID := range healthy {
-		if state := fixture.state(t, walletID); state.Jobs == 0 {
-			t.Fatalf("healthy wallet %d was never enrolled: %#v", index, state)
-		}
+	if result.Processed != 0 {
+		t.Fatalf("processed %d wallets, want none", result.Processed)
 	}
 
-	state := fixture.state(t, poisoned)
+	state := fixture.state(t, refused)
 	if state.Jobs != 0 {
-		t.Fatalf("poisoned wallet created %d jobs", state.Jobs)
+		t.Fatalf("refused wallet created %d jobs", state.Jobs)
 	}
 	if state.SyncStatus != "failed" {
-		t.Fatalf("poisoned wallet status = %q, want a truthful terminal state", state.SyncStatus)
+		t.Fatalf("refused wallet status = %q, want a truthful terminal state", state.SyncStatus)
 	}
 	if state.FailureCode == nil || *state.FailureCode != "history_assets_unavailable" {
-		t.Fatalf("poisoned wallet failure code = %v", state.FailureCode)
+		t.Fatalf("refused wallet failure code = %v", state.FailureCode)
 	}
 	if state.FailureMessage == nil || strings.TrimSpace(*state.FailureMessage) == "" {
-		t.Fatalf("poisoned wallet has no public failure message")
+		t.Fatalf("refused wallet has no public failure message")
 	}
 	// Reset by the failed transition, or a history-resume (which only re-pends the row) would be a no-op.
 	if state.Attempts != 0 {
-		t.Fatalf("poisoned wallet kept %d attempts after failing", state.Attempts)
+		t.Fatalf("refused wallet kept %d attempts after failing", state.Attempts)
 	}
 
 	next, err := fixture.enqueuer(t).EnqueueExistingWallets(
@@ -406,7 +396,7 @@ func (a *drainProbeAdapter) FetchPage(
 func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	base := time.Now().UTC().Add(-time.Hour)
-	fixture.seedWallet(t, "poisoned", base, 0)
+	poisonWalletEnrollment(t, fixture, fixture.seedWallet(t, "poisoned", base, 1))
 	healthy := fixture.seedWallet(t, "healthy", base.Add(time.Second), 1)
 
 	writer, err := canonical.NewWriter(fixture.db)
@@ -445,7 +435,7 @@ func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 	if err == nil {
 		t.Fatal("the task hid both an enrollment failure and a delivery failure")
 	}
-	if !strings.Contains(err.Error(), "history_assets_unavailable") {
+	if !strings.Contains(err.Error(), "poisoned wallet") {
 		t.Fatalf("task error lost the enrollment reason: %v", err)
 	}
 	if !strings.Contains(err.Error(), "history_drain_probe") {

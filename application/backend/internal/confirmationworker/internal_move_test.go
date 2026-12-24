@@ -241,7 +241,7 @@ func (m *moveFixture) visibleAtIngest(t *testing.T, transactionID uuid.UUID, eff
 	if slices.ContainsFunc(effects, func(effect treasuryEffect) bool { return effect.wallet != nil }) {
 		mustExec(t, m.db, `
 			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
-			VALUES (?, ?, 'deposit')`, transactionID, m.blockchainID)
+			VALUES (?, ?, 'deposit') ON CONFLICT DO NOTHING`, transactionID, m.blockchainID)
 	}
 }
 
@@ -390,9 +390,8 @@ func TestANativeSweepMovesTheLedgerByItsFeeAlone(t *testing.T) {
 	}
 }
 
-// A gas top-up to a deposit address that requests only a token, then the token's sweep. Neither has a
-// native effect any wallet names: both legs of the top-up and the sweep's fee post from effects alone, the token moves
-// nothing on the ledger, and native falls by the two fees.
+// A gas top-up to a deposit address, then its token's sweep: both legs of the top-up and the sweep's fee post, the token
+// moves nothing on the ledger, and native falls by the two fees.
 func TestAGasTopUpAndItsTokenSweepMoveTheLedgerByTheirFees(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -418,17 +417,14 @@ func TestAGasTopUpAndItsTokenSweepMoveTheLedgerByTheirFees(t *testing.T) {
 				treasuryEffect{address: treasury, amount: "-1.1"},
 				treasuryEffect{address: treasury, amount: "-0.27", fee: true},
 				treasuryEffect{address: ours, amount: "1.1"})
-			if roles := m.roles(t, gas); len(roles) != 0 {
-				t.Fatalf("premise: the top-up's transaction has roles %v at ingest, want none", roles)
-			}
 			m.confirm(t)
 			if got, want := m.posted(t, gas), []string{
 				treasury + " debit 1.1", treasury + " debit 0.27", ours + " credit 1.1",
 			}; !slices.Equal(got, want) {
 				t.Fatalf("the top-up's postings = %q, want %q", got, want)
 			}
-			if roles := m.roles(t, gas); !slices.Equal(roles, []string{"sweep"}) {
-				t.Fatalf("the top-up's transaction has roles %v, want sweep alone", roles)
+			if roles := m.roles(t, gas); !slices.Equal(roles, []string{"deposit", "sweep"}) {
+				t.Fatalf("the top-up's transaction has roles %v, want deposit and sweep", roles)
 			}
 
 			hash, _ = m.sign(t, sweep, m.network.ours)
@@ -500,10 +496,13 @@ func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
 	topUp, _ := m.topUp(t, token, "1.1", "5")
 	hash, _ := m.sign(t, topUp, treasury)
 	m.broadcast(t, topUp, hash)
+	// Unnamed at the deposit address, whose own role would post both legs.
+	mustExec(t, m.db, `ALTER TABLE chain_effects DISABLE TRIGGER chain_effects_name_requested_wallet`)
 	landed, _ := m.record(t, treasuryTransaction{position: 40, hash: hash, effects: []treasuryEffect{
 		{address: treasury, amount: "-1.1"}, {address: treasury, amount: "-0.27", fee: true},
 		{address: ours, amount: "1.1"},
 	}})
+	mustExec(t, m.db, `ALTER TABLE chain_effects ENABLE TRIGGER chain_effects_name_requested_wallet`)
 	m.atomic(t, landed)
 	m.requireIdle(t)
 	m.readTreasury(t, m.assetID, 60, "98.63")
@@ -545,7 +544,7 @@ func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
 	}
 }
 
-// A gas top-up to a deposit address that requests native lands as that address's credit, but the treasury, a
+// A gas top-up to a deposit address lands as that address's credit, but the treasury, a
 // wallet of ours, sent it: no confirmation names the address as paid, as a stranger's same payment beside it does.
 func TestAGasTopUpToANativeDepositAnnouncesNoCustomerPayment(t *testing.T) {
 	t.Parallel()

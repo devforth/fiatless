@@ -352,7 +352,7 @@ func TestADetectionOfAPaymentToThousandsOfCustomersIsWrittenInsideTheEVMRuns(t *
 				mustExec(t, f.db, `ANALYZE`)
 			}
 			n := dustCount(3000)
-			dust := dustTo(f, seedCustomers(t, f, "c8", n, f.native, f.token))
+			dust := dustTo(f, seedCustomers(t, f, "c8", n))
 			node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
 				payload: []chainevm.Observation{dust}, stamp: stampEVM, prefix: "0x",
 				started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}

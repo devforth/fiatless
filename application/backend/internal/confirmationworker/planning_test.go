@@ -16,7 +16,7 @@ func TestADecisionsStatementsKeepTheirPlans(t *testing.T) {
 	const payments = 12
 	f := seedEVMCustomersOn(t, "97")
 	var block []chainevm.Observation
-	for index, customer := range seedCustomers(t, f, "c9", payments, f.token) {
+	for index, customer := range seedCustomers(t, f, "c9", payments) {
 		paid := dustTo(f, []string{customer})
 		paid.TxHash, paid.TransactionIndex = fmt.Sprintf("0x%064x", 0xf1a0+index), uint64(index)
 		block = append(block, paid)
@@ -49,7 +49,7 @@ func TestADecisionsStatementsKeepTheirPlans(t *testing.T) {
 		 WHERE generic_plans + custom_plans >= ?`, payments).Scan(&asked).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"payment_event", "treasury_funding_gates gate", "holder AS", `UPDATE "chain_events"`} {
+	for _, name := range []string{"payment_event", "treasury_funding_gates gate", `UPDATE "chain_events"`} {
 		found := false
 		for _, statement := range asked {
 			if !strings.Contains(statement.Statement, name) {

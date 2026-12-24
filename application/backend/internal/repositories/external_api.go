@@ -45,8 +45,6 @@ var (
 	// A payout already holds this external_id with another asset, amount, destination or fee policy.
 	ErrWithdrawalExternalIDConflict = fmt.Errorf("%w: external_id was already used for another payout",
 		ErrExternalAPIConflict)
-	// A code that names no network or asset this install runs.
-	ErrUnknownCode = fmt.Errorf("%w: unknown code", ErrExternalAPIInvalid)
 	// The install cannot do the call now: its network does not run here, or a recovery is open; retry later.
 	ErrServiceUnavailable = errors.New("service unavailable")
 )
@@ -425,12 +423,8 @@ type StoredCommandResponse struct {
 }
 
 type CreateDepositWalletParams struct {
-	NetworkID  uuid.UUID
-	ExternalID string
-	// The assets credited at the address; none with AllAssets: every asset the network takes deposits in, then and
-	// later.
-	AssetIDs    []uuid.UUID
-	AllAssets   bool
+	NetworkID   uuid.UUID
+	ExternalID  string
 	RequestedBy string
 }
 
@@ -550,7 +544,7 @@ func oneMatch(field, names string, ids []uuid.UUID) (uuid.UUID, error) {
 		return ids[0], nil
 	case 0:
 		return uuid.Nil, &FieldError{Field: field, Message: field + " names no " + names + " this install runs",
-			Err: ErrUnknownCode}
+			Err: ErrExternalAPIInvalid}
 	default:
 		named := make([]string, 0, len(ids))
 		for _, id := range ids {
@@ -701,7 +695,7 @@ func (s *SQLExternalAPIStore) GetDepositWallet(ctx context.Context, id uuid.UUID
 	return &records[0], nil
 }
 
-// Lists every asset a customer address accepts, so a merchant sees a zero rather than a missing row.
+// Lists every active asset of a network with a customer address, so a merchant sees a zero rather than a missing row.
 func (s *SQLExternalAPIStore) GetLedgerBalances(
 	ctx context.Context,
 	networkID uuid.UUID,
@@ -747,16 +741,11 @@ func LedgerBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Ex
 			  FROM (SELECT ?::uuid AS id) AS network
 		),
 		balance_assets AS (
-			SELECT requested.chain_asset_id
-			  FROM deposit_wallet_requested_assets requested
-			 WHERE requested.blockchain_id = ?
-			UNION
-			-- deposit_wallet_accepted_assets' all-assets arm, once per asset rather than once per address.
-			SELECT asset.id
+			-- deposit_wallet_accepted_assets, once per asset rather than once per address.
+			SELECT asset.id AS chain_asset_id
 			  FROM chain_assets asset
-			 WHERE asset.blockchain_id = ? AND asset.state = 'active' AND asset.deposit_enabled
-			   AND EXISTS (SELECT 1 FROM deposit_wallets deposit
-			                WHERE deposit.blockchain_id = asset.blockchain_id AND deposit.accepts_all_assets)
+			 WHERE asset.blockchain_id = ? AND asset.state = 'active'
+			   AND EXISTS (SELECT 1 FROM deposit_wallets deposit WHERE deposit.blockchain_id = asset.blockchain_id)
 			UNION
 			SELECT account.chain_asset_id
 			  FROM ledger_accounts account
@@ -878,7 +867,7 @@ func LedgerBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Ex
 		 ORDER BY balance_assets.chain_asset_id ASC
 	`,
 		networkID, networkID, networkID, networkID, networkID,
-		networkID, networkID, networkID, networkID, networkID,
+		networkID, networkID, networkID, networkID,
 	).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("get ledger balances: %w", err)
 	}
@@ -1548,14 +1537,6 @@ func (s *SQLExternalAPIStore) CreateDepositWallet(ctx context.Context, claim Ide
 	if utf8.RuneCountInString(params.ExternalID) > 255 || len(params.RequestedBy) > 255 {
 		return StoredCommandResponse{}, fmt.Errorf("%w: wallet field exceeds maximum length", ErrExternalAPIInvalid)
 	}
-	if params.AllAssets != (len(params.AssetIDs) == 0) {
-		return StoredCommandResponse{}, fmt.Errorf("%w: a wallet takes a list of assets or every asset", ErrExternalAPIInvalid)
-	}
-	assetIDs, err := uniqueUUIDs(params.AssetIDs)
-	if err != nil {
-		return StoredCommandResponse{}, err
-	}
-	params.AssetIDs = assetIDs
 
 	response, err := s.createDepositWallet(ctx, claim, params)
 	// A concurrent create took the external_id first and committed: once more, its wallet answers.
@@ -1568,7 +1549,7 @@ func (s *SQLExternalAPIStore) CreateDepositWallet(ctx context.Context, claim Ide
 	return response, classifyExternalWriteError(err)
 }
 
-// One transaction: the index, the address, the wallet, its assets and the answer commit together, so an address is
+// One transaction: the index, the address, the wallet and the answer commit together, so an address is
 // answered only once the scanner's tracked set holds it.
 func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim IdempotencyClaim, params CreateDepositWalletParams) (StoredCommandResponse, error) {
 	var response StoredCommandResponse
@@ -1597,9 +1578,6 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 		}
 		source, err := s.depositAddressSource(tx, params.NetworkID)
 		if err != nil {
-			return err
-		}
-		if err := checkDepositAssets(tx, params.NetworkID, params.AssetIDs, s.runtimeAssetCapabilities); err != nil {
 			return err
 		}
 		// A restored database could hand out again an index it issued after its point.
@@ -1648,7 +1626,7 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 			BlockchainID:         params.NetworkID,
 			WalletID:             &walletID,
 			ExternalID:           params.ExternalID,
-			AcceptsAllAssets:     params.AllAssets,
+			AcceptsAllAssets:     true,
 			ActualAddressType:    &source.AddressType,
 			Address:              &address,
 			Status:               models.DepositWalletStatusActive,
@@ -1661,18 +1639,6 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 		if err := tx.Omit(clause.Associations).Create(&wallet).Error; err != nil {
 			return err
 		}
-		for _, assetID := range params.AssetIDs {
-			requested := models.DepositWalletRequestedAsset{
-				DepositWalletID: walletID,
-				BlockchainID:    params.NetworkID,
-				ChainAssetID:    assetID,
-				CreatedAt:       now,
-			}
-			if err := tx.Omit(clause.Associations).Create(&requested).Error; err != nil {
-				return err
-			}
-		}
-
 		response, err = depositWalletResponse(tx, 201, walletID)
 		if err != nil || !keyed {
 			return err
@@ -1682,36 +1648,17 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 	return response, err
 }
 
-// The wallet the network's external_id names, at any age: the same request gets it as it is now, another is refused.
-// The same request is the one that created it: its list as first sent, without assets an operator accepted later,
-// or every asset.
+// The wallet the network's external_id names, at any age, as it is now.
 func loadWalletReference(tx *gorm.DB, params CreateDepositWalletParams) (StoredCommandResponse, bool, error) {
-	var wallet struct {
-		ID               uuid.UUID
-		AcceptsAllAssets bool
-		CreatedAt        time.Time
-		Address          *string
-	}
-	if err := tx.Raw(`SELECT id, accepts_all_assets, created_at, address FROM deposit_wallets
-		WHERE blockchain_id = ? AND external_id = ?`, params.NetworkID, params.ExternalID).Scan(&wallet).Error; err != nil {
+	var walletIDs []uuid.UUID
+	if err := tx.Table("deposit_wallets").Where("blockchain_id = ? AND external_id = ?", params.NetworkID, params.ExternalID).
+		Pluck("id", &walletIDs).Error; err != nil {
 		return StoredCommandResponse{}, false, fmt.Errorf("find the external_id's wallet: %w", err)
 	}
-	if wallet.ID == uuid.Nil {
+	if len(walletIDs) == 0 {
 		return StoredCommandResponse{}, false, nil
 	}
-	// The create stamps its rows with the wallet's own created_at; a later acceptance, with its own transaction's.
-	var original []uuid.UUID
-	if err := tx.Raw(`SELECT chain_asset_id FROM deposit_wallet_requested_assets
-		WHERE deposit_wallet_id = ? AND created_at = ? ORDER BY chain_asset_id`, wallet.ID, wallet.CreatedAt).
-		Scan(&original).Error; err != nil {
-		return StoredCommandResponse{}, true, fmt.Errorf("read the wallet's first request: %w", err)
-	}
-	if wallet.Address == nil || wallet.AcceptsAllAssets != params.AllAssets || !slices.Equal(original, params.AssetIDs) {
-		return StoredCommandResponse{}, true, &FieldError{Field: "external_id", Err: ErrExternalAPIConflict,
-			Message: "external_id already names customer address " + wallet.ID.String() +
-				" on this network, created for other assets"}
-	}
-	response, err := depositWalletResponse(tx, 200, wallet.ID)
+	response, err := depositWalletResponse(tx, 200, walletIDs[0])
 	response.Replayed = true
 	return response, true, err
 }
@@ -2021,33 +1968,6 @@ func chainFamily(chainCode string) string {
 	return chainCode
 }
 
-func checkDepositAssets(tx *gorm.DB, networkID uuid.UUID, assetIDs []uuid.UUID, runtimeCapabilities map[runtimeAssetCapabilityKey]RuntimeAssetCapability) error {
-	if len(assetIDs) == 0 {
-		return nil
-	}
-	var standards []models.AssetStandard
-	if err := tx.Table("chain_assets AS asset").
-		Where(`asset.blockchain_id = ? AND asset.id IN ?
-			AND asset.state = 'active' AND asset.deposit_enabled`, networkID, assetIDs).
-		Pluck("asset.standard", &standards).Error; err != nil {
-		return err
-	}
-	if len(standards) != len(assetIDs) {
-		return &FieldError{Field: "assets", Message: "an asset in assets is not on this network or takes no deposits",
-			Err: ErrAssetUnavailable}
-	}
-	for _, standard := range standards {
-		capability := runtimeCapabilities[runtimeAssetCapabilityKey{
-			networkID: networkID,
-			standard:  standard,
-		}]
-		if !capability.DepositEnabled {
-			return fmt.Errorf("%w: deposit asset runtime", ErrAssetUnavailable)
-		}
-	}
-	return nil
-}
-
 // An asset naming no asset, or one that is not active on a network this install runs: one answer for both.
 var unknownPayoutAsset = &FieldError{Field: "asset", Message: "asset names no active asset on this install",
 	Err: ErrAssetUnavailable}
@@ -2165,10 +2085,10 @@ func uniqueUUIDs(values []uuid.UUID) ([]uuid.UUID, error) {
 	result := make([]uuid.UUID, 0, len(values))
 	for _, value := range values {
 		if value == uuid.Nil {
-			return nil, fmt.Errorf("%w: asset id is required", ErrExternalAPIInvalid)
+			return nil, fmt.Errorf("%w: network id is required", ErrExternalAPIInvalid)
 		}
 		if _, duplicate := seen[value]; duplicate {
-			return nil, fmt.Errorf("%w: duplicate asset id", ErrExternalAPIInvalid)
+			return nil, fmt.Errorf("%w: duplicate network id", ErrExternalAPIInvalid)
 		}
 		seen[value] = struct{}{}
 		result = append(result, value)

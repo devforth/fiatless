@@ -160,13 +160,13 @@ func nativeAssetID(networkID uuid.UUID) uuid.UUID {
 
 func createDepositWallet(
 	store *repositories.SQLExternalAPIStore,
-	networkID, assetID uuid.UUID, label string,
+	networkID uuid.UUID, label string,
 ) error {
 	_, err := store.CreateDepositWallet(
 		context.Background(), admissionClaim(label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: label,
-			AssetIDs: []uuid.UUID{assetID}, RequestedBy: "revision-pin-test",
+			RequestedBy: "revision-pin-test",
 		})
 	return err
 }
@@ -206,7 +206,7 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 
 	store := storeFor(t, db, chain)
 	if err := createDepositWallet(
-		store, networkID, nativeAssetID(networkID), "revision-pin-before-"+uuid.NewString(),
+		store, networkID, "revision-pin-before-"+uuid.NewString(),
 	); err != nil {
 		t.Fatalf("a provisioned deployment refused its own native deposit: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 		t.Fatalf("a withdrawal for an asset admitted after this process started: %v", err)
 	}
 	if err := createDepositWallet(
-		store, networkID, nativeAssetID(networkID), "revision-pin-native-"+uuid.NewString()); err != nil {
+		store, networkID, "revision-pin-native-"+uuid.NewString()); err != nil {
 		t.Fatalf("a native deposit right after the listing: %v", err)
 	}
 
@@ -258,7 +258,7 @@ func TestPublicCapabilityIsAssetExactAndAListingNeedsNoRestart(t *testing.T) {
 		t.Fatalf("the restarted deployment still refused the enabled asset: %v", err)
 	}
 	if err := createDepositWallet(
-		restartedStore, networkID, nativeAssetID(networkID),
+		restartedStore, networkID,
 		"revision-pin-native-after-"+uuid.NewString(),
 	); err != nil {
 		t.Fatalf("the restarted deployment refused the native deposit: %v", err)
@@ -338,7 +338,7 @@ func TestAnAdmissionDuringStartupLetsTheStartupFinish(t *testing.T) {
 		networkID).Scan(&checkpoint).Error; err != nil || checkpoint != 2 {
 		t.Fatalf("the checkpoint after the raced startup is at revision %d (%v), want the admitted 2", checkpoint, err)
 	}
-	if err := createDepositWallet(storeFor(t, db, chain), networkID, nativeAssetID(networkID),
+	if err := createDepositWallet(storeFor(t, db, chain), networkID,
 		"startup-race-"+uuid.NewString()); err != nil {
 		t.Fatalf("the started deployment refused a native deposit: %v", err)
 	}

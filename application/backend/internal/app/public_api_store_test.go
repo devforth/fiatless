@@ -38,7 +38,7 @@ func TestComposedApplicationServesItsOwnPublicAPIStore(t *testing.T) {
 		if err != nil {
 			t.Fatalf("a composed application could not build its own public API store: %v", err)
 		}
-		created, err := createDepositWallet(store, networkID, assetID, "composed")
+		created, err := createDepositWallet(store, networkID, "composed")
 		if err != nil || created.StatusCode != 201 {
 			t.Fatalf("a composed deployment refused a deposit wallet for its own "+
 				"provisioned network: %+v, %v", created, err)
@@ -73,13 +73,13 @@ func composeApplication(t *testing.T) *App {
 }
 
 func createDepositWallet(
-	store *repositories.SQLExternalAPIStore, networkID, assetID uuid.UUID, label string,
+	store *repositories.SQLExternalAPIStore, networkID uuid.UUID, label string,
 ) (repositories.StoredCommandResponse, error) {
 	return store.CreateDepositWallet(
 		context.Background(), storeClaim("deposit-"+label),
 		repositories.CreateDepositWalletParams{
 			NetworkID: networkID, ExternalID: "public-api-store-" + label,
-			AssetIDs: []uuid.UUID{assetID}, RequestedBy: "public-api-store-test",
+			RequestedBy: "public-api-store-test",
 		})
 }
 

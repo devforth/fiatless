@@ -90,8 +90,6 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/admin/payouts/" + id + "/approve", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/payouts/" + id + "/reject", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/" + id + "/credit", status: 401, want: public401},
-		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
-		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/admin/webhooks/private-addresses", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/webhooks/private-addresses", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/admin/treasury-bindings", status: 401, want: public401},
@@ -182,10 +180,6 @@ func TestRouteTable(t *testing.T) {
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/" + id + "/credit", secret: readOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/deposit-gaps/not-a-uuid/credit", secret: allScopes, status: 400,
 			want: invalidID, echoesID: true},
-		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", secret: readOnly, status: 403, want: public403, echoesID: true},
-		{method: "POST", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals", secret: readOnly, status: 403, want: public403, echoesID: true},
-		{method: "GET", path: "/api/v1/admin/transactions/not-a-uuid/unrequested-arrivals", secret: allScopes, status: 400,
-			want: invalidID, echoesID: true},
 		// Opening private ranges is the operator's: a merchant's webhooks:manage key may not read or set it.
 		{method: "GET", path: "/api/v1/admin/webhooks/private-addresses", secret: hooksOnly, status: 403, want: public403, echoesID: true},
 		{method: "POST", path: "/api/v1/admin/webhooks/private-addresses", secret: hooksOnly,
@@ -230,11 +224,9 @@ func TestRouteTable(t *testing.T) {
 
 		// Fixture handlers have no repositories: a request that decodes panics, and the recovered 500 proves the order.
 		{method: "GET", path: "/api/v1/coins?includeInactive=true", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},
-		// A call whose spec promises 400 for an unknown query parameter, and takes none, cursor and limit included. The
+		// A call whose spec promises 400 for an unknown query parameter, and takes none, cursor included. The
 		// single merchant reads through getByID are in publicapi's TestASingleReadRefusesAnyQuery.
 		{method: "GET", path: "/api/v1/webhook-deliveries/" + id + "?cursor=x", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},
-		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals?x=1", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},
-		{method: "GET", path: "/api/v1/admin/transactions/" + id + "/unrequested-arrivals?limit=1", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},
 		{method: "GET", path: "/api/v1/transactions/" + id + "/bitcoin-flow?x=1", secret: allScopes, status: 400, want: invalid("this call takes no query parameters"), echoesID: true},
 		{method: "GET", path: "/api/v1/coins", secret: allScopes, status: 500, want: internal, echoesID: true},
 		{method: "GET", path: "/api/v1/coins/" + id, secret: allScopes, status: 404},

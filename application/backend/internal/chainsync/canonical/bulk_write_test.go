@@ -186,7 +186,9 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 	small, large := f.payment("0x"+strings.Repeat("a1", 32), 20), f.payment("0x"+strings.Repeat("a2", 32), 450)
 	first := time.Now().UTC().Add(-30 * time.Second).Truncate(time.Microsecond)
 
-	// Unrequested: the deposit side stays unnamed, as an arrival of an asset the customer never asked for does.
+	// Added but not enabled: the deposit side stays unnamed.
+	testutil.MustExec(t, f.db, `UPDATE chain_assets SET state = 'pending_validation', reason_code = 'listed',
+		deposit_enabled = false, withdraw_enabled = false WHERE id = ?`, f.assetID)
 	for _, transaction := range []Transaction{small, large} {
 		result, _ := f.write(t, transaction, first)
 		n := len(transaction.Events)
@@ -200,10 +202,8 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 		}
 	}
 
-	// Requested now: writing the same block again names the stored deposit effects and refreshes the observations.
-	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?)`, f.depositID, f.blockchainID, f.assetID)
+	// Enabled now: writing the same block again names the stored deposit effects and refreshes the observations.
+	testutil.MustExec(t, f.db, `UPDATE chain_assets SET state = 'active', reason_code = NULL WHERE id = ?`, f.assetID)
 	second := first.Add(10 * time.Second)
 	var rewrites []int
 	for _, transaction := range []Transaction{small, large} {
@@ -223,7 +223,7 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 		t.Errorf("writing 20 stored events took %d statements, 450 took %d", rewrites[0], rewrites[1])
 	}
 
-	// New events at a requested address are named as they go in.
+	// New events of an enabled asset are named as they go in.
 	var fresh []int
 	for _, transaction := range []Transaction{
 		f.payment("0x"+strings.Repeat("a3", 32), 20), f.payment("0x"+strings.Repeat("a4", 32), 450),
@@ -233,11 +233,11 @@ func TestAPaymentsEventsAreWrittenInStatementsThatDoNotGrowWithThem(t *testing.T
 		n := len(transaction.Events)
 		if result.EventsCreated != n || result.EffectsCreated != 2*n || result.ObservationsCreated != n ||
 			result.WalletEffects != n || result.LedgerLinksCreated != 1 {
-			t.Fatalf("write of %d new events at a requested address: %+v", n, result)
+			t.Fatalf("write of %d new events of an enabled asset: %+v", n, result)
 		}
 		if got := f.state(t, transaction.TxHash, second); got != (bulkState{Events: n, Named: n, Unnamed: n,
 			Observations: n, Refreshed: n, Roles: 1}) {
-			t.Fatalf("after the write of %d new events at a requested address: %+v", n, got)
+			t.Fatalf("after the write of %d new events of an enabled asset: %+v", n, got)
 		}
 	}
 	if fresh[0] != fresh[1] {

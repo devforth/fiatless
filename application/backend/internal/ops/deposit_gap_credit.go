@@ -23,7 +23,7 @@ const (
 	DepositGapAlarm         = "ledger_above_chain"
 	DepositGapOrphaned      = "reading_orphaned"
 	DepositGapAccountFrozen = "account_frozen"
-	// A spend at the address names no wallet: the credit would count it as held.
+	// A spend at the address names no wallet.
 	DepositGapUncountedSpend = "unnamed_spend_at_address"
 )
 
@@ -183,12 +183,12 @@ func CreditDepositGap(
 				"the ledger counts %s at the gap's block now, not %s; wait for the next comparison", counted,
 				gap.LedgerBalance)}
 		}
-		// The gap is the chain less every recorded movement: a spend the ledger never debited would count as held.
+		// A key that is not this install's spends here: what the address holds is not the customer's to keep.
 		if now.UncountedSpend != nil {
 			return &DepositGapRefusal{Code: DepositGapUncountedSpend, Message: fmt.Sprintf(
 				"transaction %s spent from the address and names no wallet, so the ledger never debited it: a key "+
-					"outside this install signs for the address, and crediting the gap would count money that left "+
-					"it; do not credit the gap: see https://fiatless.devforth.io/operate/alerts/deposits#ledgerabovechain",
+					"outside this install signs for the address and can take the credited money too; do not credit "+
+					"the gap: see https://fiatless.devforth.io/operate/alerts/deposits#ledgerabovechain",
 				*now.UncountedSpend)}
 		}
 		// Below the floor the address's earlier life nets: only what it never received can be short.
@@ -199,7 +199,7 @@ func CreditDepositGap(
 		if beforeFloor.Coefficient().Sign() < 0 {
 			return &DepositGapRefusal{Code: DepositGapUncountedSpend, Message: fmt.Sprintf(
 				"before this install allocated the address, its movements that name no wallet spent %s more than "+
-					"they brought in, so crediting the gap would count that money as held; do not credit the gap: see "+
+					"they brought in, so its history here is incomplete; do not credit the gap: see "+
 					"https://fiatless.devforth.io/operate/alerts/deposits#ledgerabovechain", beforeFloor.Abs())}
 		}
 		// The hash sits under "transaction", null without one: the console redacts any key naming a hash. A repeat was
@@ -213,9 +213,6 @@ func CreditDepositGap(
 		person, err := consoleDoorActor(tx, ErrInvalidDepositGapCredit, "a console operator's deposit gap credit",
 			request.ConsoleAuditEventID, depositGapConsoleAction, request.IncidentID.String(), recorded, "")
 		if err != nil {
-			return err
-		}
-		if err := requestCreditedAsset(tx, gap.DepositWalletID, gap.NetworkID, gap.ChainAssetID); err != nil {
 			return err
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
@@ -261,30 +258,4 @@ func CreditDepositGap(
 		return DepositGapCredit{}, false, err
 	}
 	return credit, credited, nil
-}
-
-// Credited, an asset the address did not request is the customer's, as an accept makes it: later movements of it there
-// name the wallet, so the native sweep that counts the credit counts what spends it too.
-func requestCreditedAsset(tx *gorm.DB, depositWalletID, networkID, assetID uuid.UUID) error {
-	var requested bool
-	if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM deposit_wallet_accepted_assets
-	                                  WHERE deposit_wallet_id = ? AND chain_asset_id = ?)`, depositWalletID, assetID).
-		Row().Scan(&requested); err != nil {
-		return fmt.Errorf("read the address's requested assets: %w", err)
-	}
-	if requested {
-		return nil
-	}
-	if err := lockArrivalNaming(tx, depositWalletID, assetID); err != nil {
-		return err
-	}
-	if err := tx.Exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, asset.blockchain_id, asset.id
-		  FROM chain_assets AS asset
-		 WHERE asset.id = ? AND asset.blockchain_id = ? AND asset.state = 'active' AND asset.deposit_enabled
-		ON CONFLICT (deposit_wallet_id, chain_asset_id) DO NOTHING`, depositWalletID, assetID, networkID).Error; err != nil {
-		return fmt.Errorf("request the credited asset for the address: %w", err)
-	}
-	return nil
 }

@@ -984,8 +984,8 @@ func TestATokenBalanceIsProvedAtTheScannersTip(t *testing.T) {
 		code    string
 	}{
 		{"an untouched token balance", int64(boundary), 0, 0, 0, ""},
-		// Not requested: a native balance the ledger does not hold is not this wallet's to prove.
-		{"an unrequested native balance", int64(boundary), 0, 7, 0, ""},
+		// The job covers the token alone, so the native balance is not its to prove.
+		{"a native balance outside the job", int64(boundary), 0, 7, 0, ""},
 		{"a token balance the ledger does not hold", int64(boundary), 0, 0, 5_000_000, "history_evm_node_state_balance_mismatch"},
 		{"a later walk after the wallet has sent", 20, 3, 0, 0, "history_evm_node_state_nonce_nonzero"},
 	} {

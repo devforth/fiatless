@@ -26,8 +26,7 @@ type composedChain struct {
 
 // Through POST /wallets' own store and each family's own manager, then its history task: the address is answered at
 // once, and the history pass alone certifies it from the floor the creation wrote: EVM by its node-state job, every
-// other family by its node's freshness probe, which queues no job. An address created without assets, which accepts
-// every asset of its network, completes as one created for its native asset does.
+// other family by its node's freshness probe, which queues no job.
 func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 	t.Parallel()
 	for _, testCase := range []struct {
@@ -44,27 +43,20 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			chain := testCase.build(t, db)
 			store := publicAPIStore(t, db, []Chain{chain.module})
-			wallets := map[string]uuid.UUID{}
-			for _, all := range []bool{false, true} {
-				label := "new-wallet-" + uuid.NewString()
-				params := repositories.CreateDepositWalletParams{NetworkID: chain.networkID, ExternalID: label,
-					AllAssets: all, RequestedBy: "new-wallet-history-test"}
-				if !all {
-					params.AssetIDs = []uuid.UUID{nativeAssetID(chain.networkID)}
-				}
-				if _, err := store.CreateDepositWallet(context.Background(), admissionClaim(label), params); err != nil {
-					t.Fatalf("create the deposit wallet (every asset: %t): %v", all, err)
-				}
-				var walletID uuid.UUID
-				if err := db.Raw(`SELECT id FROM deposit_wallets WHERE external_id = ? AND address IS NOT NULL`, label).
-					Row().Scan(&walletID); err != nil || walletID == uuid.Nil {
-					t.Fatalf("the created wallet has no address: %s (%v)", walletID, err)
-				}
-				wallets[map[bool]string{false: "native", true: "every asset"}[all]] = walletID
-				if testCase.name == "tron" {
-					// The fixture's scanner anchors at genesis, a floor no probe can judge at; a real one sits far above.
-					testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_floor_position = 1 WHERE id = ?`, walletID)
-				}
+			label := "new-wallet-" + uuid.NewString()
+			if _, err := store.CreateDepositWallet(context.Background(), admissionClaim(label),
+				repositories.CreateDepositWalletParams{NetworkID: chain.networkID, ExternalID: label,
+					RequestedBy: "new-wallet-history-test"}); err != nil {
+				t.Fatalf("create the deposit wallet: %v", err)
+			}
+			var walletID uuid.UUID
+			if err := db.Raw(`SELECT id FROM deposit_wallets WHERE external_id = ? AND address IS NOT NULL`, label).
+				Row().Scan(&walletID); err != nil || walletID == uuid.Nil {
+				t.Fatalf("the created wallet has no address: %s (%v)", walletID, err)
+			}
+			if testCase.name == "tron" {
+				// The fixture's scanner anchors at genesis, a floor no probe can judge at; a real one sits far above.
+				testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_floor_position = 1 WHERE id = ?`, walletID)
 			}
 			ctx := context.Background()
 			for cycle := range 4 {
@@ -72,28 +64,24 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 					t.Fatalf("history cycle %d: %v", cycle, err)
 				}
 			}
-			for accepts, walletID := range wallets {
-				var jobs int64
-				if err := db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", walletID).
-					Count(&jobs).Error; err != nil || (jobs == 0) == (testCase.name == "evm") {
-					t.Fatalf("%s: the history pass queued %d job(s) (%v): only EVM's node-state proof is a job",
-						accepts, jobs, err)
-				}
-				var deposit models.DepositWallet
-				if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-					t.Fatalf("read the deposit wallet: %v", err)
-				}
-				if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
-					t.Fatalf("a new wallet for %s is still %q (%v); every consolidation query requires 'completed', "+
-						"so this address would never be swept", accepts, deposit.HistorySyncStatus,
-						deposit.HistorySyncFailureCode)
-				}
-				// The floor completion rests on; without it the adapters refuse to certify the wallet.
-				if deposit.HistoryFloorPosition == nil || *deposit.HistoryFloorPosition < 0 {
-					t.Fatalf("creation recorded the history floor %v, want a real chain position: completion would "+
-						"rest on a provider's short page that nothing tells from a truncated index",
-						deposit.HistoryFloorPosition)
-				}
+			var jobs int64
+			if err := db.Model(&models.HistoryBackfillJob{}).Where("deposit_wallet_id = ?", walletID).
+				Count(&jobs).Error; err != nil || (jobs == 0) == (testCase.name == "evm") {
+				t.Fatalf("the history pass queued %d job(s) (%v): only EVM's node-state proof is a job", jobs, err)
+			}
+			var deposit models.DepositWallet
+			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+				t.Fatalf("read the deposit wallet: %v", err)
+			}
+			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
+				t.Fatalf("a new wallet is still %q (%v); every consolidation query requires 'completed', "+
+					"so this address would never be swept", deposit.HistorySyncStatus, deposit.HistorySyncFailureCode)
+			}
+			// The floor completion rests on; without it the adapters refuse to certify the wallet.
+			if deposit.HistoryFloorPosition == nil || *deposit.HistoryFloorPosition < 0 {
+				t.Fatalf("creation recorded the history floor %v, want a real chain position: completion would "+
+					"rest on a provider's short page that nothing tells from a truncated index",
+					deposit.HistoryFloorPosition)
 			}
 		})
 	}

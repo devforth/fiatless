@@ -107,17 +107,18 @@ changes nothing), and a network that is halted or has scanned nothing yet.
 A second active token of one coin on a network, such as a second USDT, is refused until you tick **Beside the active**
 for it: a deposit of either reaches merchants as that coin.
 
-Adding already reads the token, so a payment of it to a customer address that did not request it, made while you were
-verifying, is recorded and credited to nobody. Within a minute of enabling, the deposit reconciliation raises each
-such address as an `UnrequestedArrivalsOpen` case; decide it in Cases (Arrivals).
+Every customer address of the network accepts an enabled token, whichever switches you chose. Adding already reads the
+token, so enabling also credits what the addresses received while you were verifying, and the merchant hears of each
+payment then. A token paid to an address before you added it is not recorded: it shows as a
+[deposit gap](../alerts/deposits.md#depositgapsopen), which you credit there. If the scanner was writing a payment of
+the token at that moment, enabling answers that nothing changed: run it again.
 
 No restart, and the network never closes. Adding moves the network's scanner to the new list in its own transaction,
 and the running scanner loads the new token before it reads its next block, so no block after the listing is read
 without it. The API takes payouts and new addresses on that network throughout. Payouts already queued keep the list
 they were created under and are paid: a list only adds assets. Sweeps queued before it finish the same way. If the
 scanner cannot load the new list, its live task fails every tick (the log says `could not adopt`, and
-LaneFailingEveryCycle pages) and the network's deposits wait until it can. A customer address made before the listing
-keeps the assets it asked for; its history is read against the newer list, which holds them all.
+LaneFailingEveryCycle pages) and the network's deposits wait until it can.
 
 ## Verifying {#verifying}
 
@@ -155,7 +156,7 @@ itself and refuses a request that disagrees.
    `verification_source` and `reason`, at least one capability on. 409 `checkpoint_unusable` means the network has
    scanned nothing yet or is halted; a token never added is 404, one already active 409 `already_active`, a quarantined
    or rejected one 409 `asset_not_pending`. `confirm_same_coin: true` enables a token beside an active one of its coin;
-   without it that answers 409 `coin_already_active`.
+   without it that answers 409 `coin_already_active`. 409 `scanner_busy` changed nothing: send it again.
 
 Every refusal answers the API's error envelope: a stable `error.code` and a sentence, `error.message`, saying what to
 do.
@@ -167,10 +168,8 @@ and on again with a reason (the same `custom:blockchains.configure`; each change
 the Audit log). The network's own coin has no switches: it pays every fee there. To stop every send at once, payouts,
 sweeps and gas top-ups, use **Hold sends** on Payouts.
 
-- **Deposits off.** No new address may ask for the token. An address made for every asset keeps taking it only if it
-  already received it, and an address that asked for it keeps taking it, so their payments still credit and sweep. A
-  payment of it to any other customer address is held as an unrequested arrival in Cases: accept it once deposits are
-  on again, or dismiss it.
+- **Deposits off.** Tells merchants to stop offering the token: the API lists it with `capabilities.deposit` false. A
+  payment of it to a customer address is still credited and swept.
 - **Payouts off.** New payouts of it are refused, and queued ones wait for an operator (the API names them
   `needs_operator`) until it is turned on again or each is failed. It refuses, changing nothing, while a payout of the
   token is being signed: try again once it is sent.

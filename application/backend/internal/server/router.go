@@ -92,8 +92,6 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	publicapi.NewPayoutApprovalHandler(appDatabase(a), a.Config.Rates.Enabled).Register(router)
 	// And crediting a deposit no decoder understood.
 	publicapi.NewDepositGapHandler(appDatabase(a)).Register(router)
-	// And deciding what one payment left at many customer addresses.
-	publicapi.NewPaymentArrivalsHandler(appDatabase(a)).Register(router)
 	// And which private addresses webhooks may reach.
 	publicapi.NewWebhookPrivateAddressesHandler(appDatabase(a)).Register(router)
 	// And moving a halted network to the treasury this seed derives.

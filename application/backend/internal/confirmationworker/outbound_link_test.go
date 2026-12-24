@@ -331,16 +331,6 @@ func landTronPayout(t *testing.T, fixture *tronReorgFixture, customer bool) uuid
 	}
 	fixture.transactionID = landTronPayoutPastTheCount(t, *fixture, prepared.TxHash, true, testutil.RecordPayoutTransfer)
 	fixture.txHash = prepared.TxHash
-	if customer {
-		mustExec(t, fixture.db, `
-			UPDATE chain_effects SET wallet_id = ?
-			 WHERE address = ? AND amount > 0
-			   AND event_id IN (SELECT id FROM chain_events WHERE chain_transaction_id = ?)`,
-			walletID, destination, fixture.transactionID)
-		mustExec(t, fixture.db, `
-			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role, created_at)
-			VALUES (?, ?, 'deposit', now())`, fixture.transactionID, fixture.blockchainID)
-	}
 	return walletID
 }
 

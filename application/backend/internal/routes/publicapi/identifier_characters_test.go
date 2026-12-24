@@ -51,8 +51,7 @@ func TestAnIdentifierRefusesDirectionalInvisibleAndControlCharacters(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		body := `{"network":"30000000-0000-0000-0000-000000000003","external_id":` + string(encoded) +
-			`,"assets":["40000000-0000-0000-0000-000000000004"]}`
+		body := `{"network":"30000000-0000-0000-0000-000000000003","external_id":` + string(encoded) + `}`
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/wallets", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("Idempotency-Key", "f26-"+uuid.NewString())

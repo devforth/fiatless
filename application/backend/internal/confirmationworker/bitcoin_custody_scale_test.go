@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"gorm.io/gorm"
@@ -79,12 +80,12 @@ func TestABitcoinCustodyTaskReadsEachTreasuryEffectsEventOnce(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), CustodyEvaluationInterval)
 	defer cancel()
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		_, before := effectAndEventReads(t, tx)
+		before := testutil.RowsRead(t, tx, "chain_events")
 		if err := treasurycustody.EvaluateDue(ctx, tx, f.blockchainID, PostingPaths(), f.processor.reorgDepth); err != nil {
 			return err
 		}
 		// The reading's sum and the evaluation's count each read every effect's event once.
-		_, events := effectAndEventReads(t, tx)
+		events := testutil.RowsRead(t, tx, "chain_events")
 		t.Logf("the custody task read %d events for %d treasury effects", events-before, dust+1)
 		if events-before > 3*dust {
 			t.Errorf("the custody task read %d events for %d treasury effects", events-before, dust+1)
@@ -111,14 +112,14 @@ func TestAnEffectsForeignKeyReadsItsEventByKey(t *testing.T) {
 	f.record(t, treasuryTransaction{position: 900, effects: []treasuryEffect{{address: f.network.treasury, amount: "1"}}})
 	f.dustTransactions(t, events)
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		_, before := effectAndEventReads(t, tx)
+		before := testutil.RowsRead(t, tx, "chain_events")
 		mustExec(t, tx, `
 			INSERT INTO chain_effects (
 				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind)
 			SELECT gen_random_uuid(), ?, md5('dust-event' || i)::uuid, 'dust:0', 0, ?, ?, 0.0000033, '0.0000033',
 			       'balance_delta'
 			  FROM generate_series(1, ?) AS i`, f.blockchainID, f.assetID, f.network.treasury, effects)
-		_, after := effectAndEventReads(t, tx)
+		after := testutil.RowsRead(t, tx, "chain_events")
 		t.Logf("%d effects' foreign keys read %d of the network's %d events", effects, after-before, events+1)
 		// The foreign key and the custody totals', wallet movements' and pending verdicts' triggers once each: an index
 		// entry and its row.

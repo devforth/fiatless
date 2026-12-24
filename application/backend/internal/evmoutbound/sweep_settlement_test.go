@@ -123,7 +123,7 @@ func (f *sweepFixture) settle(t *testing.T) CanonicalSettlementResult {
 	return result
 }
 
-// The ledger rows a withdrawal left: its settlement postings, its holds by status and release, and its role.
+// The ledger rows a withdrawal left: its settlement postings, its holds by status and release, and its roles.
 func (f *sweepFixture) ledgerTrail(t *testing.T, withdrawalID, transactionID uuid.UUID) string {
 	t.Helper()
 	var trail string
@@ -157,8 +157,8 @@ func TestASweepSettlesWithoutAPostingOnceItsFeeIsPosted(t *testing.T) {
 			if result := f.settle(t); result.Settled || !result.Linked {
 				t.Fatalf("an unposted fee settled the sweep: %+v", result)
 			}
-			if trail := f.ledgerTrail(t, sweepID, transactionID); trail != "0/network_fee:active:-/sweep" {
-				t.Fatalf("the waiting sweep left %s, want its hold active and its sweep role", trail)
+			if trail := f.ledgerTrail(t, sweepID, transactionID); trail != "0/network_fee:active:-/deposit,sweep" {
+				t.Fatalf("the waiting sweep left %s, want its hold active and both its roles", trail)
 			}
 			if result, err := f.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "evm-sweep-settlement"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
 				t.Fatalf("a sweep waiting for its fee's posting headed the queue again: %+v %v", result, err)
@@ -184,7 +184,7 @@ func TestASweepSettlesWithoutAPostingOnceItsFeeIsPosted(t *testing.T) {
 				t.Fatalf("the sweep settled %+v, want %s", result, want)
 			}
 			if trail := f.ledgerTrail(t, sweepID, transactionID); trail !=
-				"0/network_fee:released:posted_from_chain_effects/sweep" {
+				"0/network_fee:released:posted_from_chain_effects/deposit,sweep" {
 				t.Fatalf("the settled sweep left %s, want no posting and its hold released", trail)
 			}
 			var allocation string

@@ -17,8 +17,8 @@ import (
 
 const scaleWallets = 10_000
 
-// count fresh wallets requesting the native asset, each holding a confirmed dust credit at its minimum; no statistics
-// are gathered, and the node shows each one what the ledger does.
+// count fresh wallets, each holding a confirmed dust credit at its minimum; no statistics are gathered, and the node
+// shows each one what the ledger does.
 func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, count int) {
 	t.Helper()
 	seed := f.network.String()
@@ -33,11 +33,6 @@ func (f *plannerFixture) manyDustWallets(t *testing.T, node *plannerEVMNode, cou
 		SELECT gen_random_uuid(), ?, wallet.id, 'scale-' || wallet.address, 'seeded', wallet.address, 'active',
 		       'completed', now(), 'planner-test', now() - interval '1 minute', now()
 		  FROM wallets AS wallet WHERE wallet.meta_id = ? AND wallet.derivation_index >= 1000`, f.network, f.meta)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
-		       created_at)
-		SELECT deposit.id, deposit.blockchain_id, ?, now() - interval '1 minute'
-		  FROM deposit_wallets AS deposit WHERE deposit.blockchain_id = ?`, f.native, f.network)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position,
 		       inclusion_block_hash, state, effective_policy_id, effective_policy_version,
@@ -72,6 +67,7 @@ func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
 	testutil.Budget(t)
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
+	f.sweepOnly(t, f.native)
 	node := newPlannerEVMNode(f.seed.treasury)
 	f.manyDustWallets(t, node, scaleWallets)
 	owed := func() int64 {

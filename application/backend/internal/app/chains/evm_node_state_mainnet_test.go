@@ -173,7 +173,7 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	// Through the deployment's own creation path, so the floor is the one POST /wallets records; then the enrollment
 	// pass freezes the boundary before the scanner moves.
 	if err := createDepositWallet(publicAPIStore(t, db, []Chain{chain}),
-		networkID, nativeAssetID(networkID), "node-state-mainnet"); err != nil {
+		networkID, "node-state-mainnet"); err != nil {
 		t.Fatalf("mainnet refused a native deposit wallet: %v", err)
 	}
 	if enrolled, err := chain.bundle.EnqueueExistingWallets(ctx, 1); err != nil || enrolled.Processed != 1 {

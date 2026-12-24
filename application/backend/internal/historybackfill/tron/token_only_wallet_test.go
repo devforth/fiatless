@@ -23,68 +23,57 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// A USDT-only wallet (assets [usdt], which createWallet accepts) must complete its history, or no sweep selects it.
-func TestATokenOnlyTronWalletCompletesItsHistory(t *testing.T) {
-	for _, withTRX := range []bool{false, true} {
-		t.Run(map[bool]string{false: "USDT only", true: "TRX and USDT"}[withTRX], func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			networkID, nativeID, tokenID := seedTronNetworkWithToken(t, db, usdtContract)
-			walletID := seedTronWallet(t, db, networkID, tokenID)
-			if withTRX {
-				mustSeed(t, db, &models.DepositWalletRequestedAsset{DepositWalletID: walletID, BlockchainID: networkID,
-					ChainAssetID: nativeID, CreatedAt: time.Now().UTC()})
-			}
-			seedTronLiveCheckpoint(t, db, networkID)
-			enrollTronWallet(t, db, networkID, walletID)
+// A wallet paid in TRX and in USDT completes its history, or no sweep selects it, and each walk's credit names it.
+func TestATronWalletsHistoryCreditsTRXAndItsToken(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID, nativeID, tokenID := seedTronNetworkWithToken(t, db, usdtContract)
+	walletID := seedTronWallet(t, db, networkID, tokenID)
+	seedTronLiveCheckpoint(t, db, networkID)
+	enrollTronWallet(t, db, networkID, walletID)
 
-			// Below H = 1000: block 900 holds 5 TRX in (the TRX walk), block 950 holds 10 USDT in (the token walk).
-			trx := transferObservation(otherAddress, walletAddress, "5000000")
-			usdt := usdtTransferObservation(t, otherAddress, walletAddress, 10_000_000)
-			discovery := &stubDiscovery{trx: map[int][]int64{0: {900}},
-				token: map[string]map[int][]int64{usdtContract: {0: {950}}}}
-			blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
-				900: {Position: 900, Hash: trx.BlockHash, BlockTime: time.Now().UTC(),
-					Observations: []chaintron.Observation{trx}},
-				950: {Position: 950, Hash: usdt.BlockHash, BlockTime: time.Now().UTC(),
-					Observations: []chaintron.Observation{usdt}},
-			}}
-			worker := newTronTokenWorker(t, db, networkID, nativeID, tokenID, discovery, blocks)
-			for cycle := range 4 {
-				if _, err := worker.RunOnce(context.Background()); err != nil {
-					t.Fatalf("history cycle %d: %v", cycle, err)
-				}
-			}
+	// Below H = 1000: block 900 holds 5 TRX in (the TRX walk), block 950 holds 10 USDT in (the token walk).
+	trx := transferObservation(otherAddress, walletAddress, "5000000")
+	usdt := usdtTransferObservation(t, otherAddress, walletAddress, 10_000_000)
+	discovery := &stubDiscovery{trx: map[int][]int64{0: {900}},
+		token: map[string]map[int][]int64{usdtContract: {0: {950}}}}
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
+		900: {Position: 900, Hash: trx.BlockHash, BlockTime: time.Now().UTC(),
+			Observations: []chaintron.Observation{trx}},
+		950: {Position: 950, Hash: usdt.BlockHash, BlockTime: time.Now().UTC(),
+			Observations: []chaintron.Observation{usdt}},
+	}}
+	worker := newTronTokenWorker(t, db, networkID, nativeID, tokenID, discovery, blocks)
+	for cycle := range 4 {
+		if _, err := worker.RunOnce(context.Background()); err != nil {
+			t.Fatalf("history cycle %d: %v", cycle, err)
+		}
+	}
 
-			var deposit models.DepositWallet
-			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-				t.Fatalf("read the deposit wallet: %v", err)
-			}
-			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
-				t.Fatalf("history_sync_status = %q (code %v), want completed: every sweep query requires it",
-					deposit.HistorySyncStatus, deposit.HistorySyncFailureCode)
-			}
-			// The token walk credits the wallet; the TRX walk still runs, naming the wallet only if it asked for TRX.
-			for _, want := range []struct {
-				asset  uuid.UUID
-				amount string
-				named  bool
-			}{{tokenID, "10", true}, {nativeID, "5", withTRX}} {
-				var credits []struct {
-					Amount string
-					Named  bool
-				}
-				if err := db.Raw(`
-					SELECT trim_scale(amount)::text AS amount, wallet_id IS NOT NULL AS named FROM chain_effects
-					 WHERE address = ? AND chain_asset_id = ? AND amount > 0`, walletAddress, want.asset).
-					Scan(&credits).Error; err != nil {
-					t.Fatalf("read the imported credits: %v", err)
-				}
-				if len(credits) != 1 || credits[0].Amount != want.amount || credits[0].Named != want.named {
-					t.Fatalf("asset %s credits %+v, want one of %s with the wallet named=%v",
-						want.asset, credits, want.amount, want.named)
-				}
-			}
-		})
+	var deposit models.DepositWallet
+	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
+		t.Fatalf("read the deposit wallet: %v", err)
+	}
+	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
+		t.Fatalf("history_sync_status = %q (code %v), want completed: every sweep query requires it",
+			deposit.HistorySyncStatus, deposit.HistorySyncFailureCode)
+	}
+	for _, want := range []struct {
+		asset  uuid.UUID
+		amount string
+	}{{tokenID, "10"}, {nativeID, "5"}} {
+		var credits []struct {
+			Amount string
+			Named  bool
+		}
+		if err := db.Raw(`
+			SELECT trim_scale(amount)::text AS amount, wallet_id IS NOT NULL AS named FROM chain_effects
+			 WHERE address = ? AND chain_asset_id = ? AND amount > 0`, walletAddress, want.asset).
+			Scan(&credits).Error; err != nil {
+			t.Fatalf("read the imported credits: %v", err)
+		}
+		if len(credits) != 1 || credits[0].Amount != want.amount || !credits[0].Named {
+			t.Fatalf("asset %s credits %+v, want one of %s naming the wallet", want.asset, credits, want.amount)
+		}
 	}
 }
 

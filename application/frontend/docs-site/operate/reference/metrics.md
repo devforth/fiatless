@@ -53,7 +53,6 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_task_running_seconds` | gauge | `task` | Seconds the current run has been in flight; 0 when the task is idle. |
 | `fiatless_treasury_binding_halted` | gauge | `network`, `network_id` | 1 for each network whose seed derives another treasury than the bound one: it issues no address and pays and sweeps nothing until the seed returns or a re-bind and a restart. |
 | `fiatless_treasury_incidents_unacknowledged` | gauge | `kind` | Treasury incidents no operator has acknowledged, by kind; failed_payout_landed is a failed payout the treasury paid after all. |
-| `fiatless_unrequested_arrivals_open` | gauge | `network_id` | Open incidents for money of an active asset at a customer address that did not request it, by network; nothing credits it until an operator accepts or dismisses it. |
 | `fiatless_up` | gauge |  | Always 1 when the API can read its own operational state. |
 | `fiatless_wallet_history_sync` | gauge | `status` | Active deposit wallets by history sync status; only 'completed' is ever consolidated, and 'used_before' never is: an operator's case, not a stall. |
 | `fiatless_webhook_deliveries` | gauge | `status` | Webhook deliveries by status: pending and delivering as they stand; failed and superseded count every delivery that ever ended so, and removing old deliveries never lowers them. Delivered ones are not counted. |

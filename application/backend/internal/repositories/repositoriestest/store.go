@@ -110,8 +110,8 @@ func ExternalClaim(label string) repositories.IdempotencyClaim {
 	}
 }
 
-func CreationParams(network, asset uuid.UUID, externalID string) repositories.CreateDepositWalletParams {
+func CreationParams(network uuid.UUID, externalID string) repositories.CreateDepositWalletParams {
 	return repositories.CreateDepositWalletParams{
-		NetworkID: network, ExternalID: externalID, AssetIDs: []uuid.UUID{asset}, RequestedBy: "creation-test",
+		NetworkID: network, ExternalID: externalID, RequestedBy: "creation-test",
 	}
 }

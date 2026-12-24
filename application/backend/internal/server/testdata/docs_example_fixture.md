@@ -66,8 +66,7 @@ curl -sS "$FIATLESS_URL/api/v1/wallets" \
   -H "Idempotency-Key: signup-8842" \
   --json @- <<JSON
 {"network": "$NETWORK_ID",
- "external_id": "8842",
- "assets": ["$ASSET_ID"]}
+ "external_id": "8842"}
 JSON
 ```
 

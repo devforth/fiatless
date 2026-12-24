@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
-	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -82,32 +80,13 @@ func keepStatistics(t *testing.T, db *gorm.DB) {
 	mustExec(t, db, `ANALYZE`)
 }
 
-// The open incident's amount at the deposit wallet and asset, and what its payments' shares add up to.
-func incidentShares(t *testing.T, db *gorm.DB, deposit, asset uuid.UUID) (amount, shares string) {
-	t.Helper()
-	if err := db.Raw(`
-		SELECT trim_scale(incident.amount)::text,
-		       COALESCE((SELECT trim_scale(sum(share.amount))::text FROM unrequested_arrival_payments AS share
-		                  WHERE share.incident_id = incident.id), 'none')
-		  FROM unrequested_arrival_incidents AS incident
-		 WHERE incident.deposit_wallet_id = ? AND incident.chain_asset_id = ? AND incident.status = 'open'`,
-		deposit, asset).Row().Scan(&amount, &shares); err != nil {
-		t.Fatalf("the open incident: %v", err)
-	}
-	return amount, shares
-}
-
-// After 100,000 earlier 1-wei payments to a token-only address, on statistics older than them, the next one and an
-// honest deposit behind it confirm in the first EVM run: the confirmation follows its own payment only.
+// After 100,000 earlier 1-wei payments to one address, on statistics older than them, the next one and an honest
+// deposit behind it confirm in the first EVM run: a confirmation reads its own payment only.
 func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *testing.T) {
 	testutil.Budget(t)
 	earlier := dustCount(100_000)
 	f := seedEVMCustomersOn(t, "97")
-	target := seedCustomers(t, f, "c9", 1, f.token)[0]
-	var deposit uuid.UUID
-	if err := f.db.Raw(`SELECT id FROM deposit_wallets WHERE address = ?`, target).Row().Scan(&deposit); err != nil {
-		t.Fatal(err)
-	}
+	target := seedCustomers(t, f, "c9", 1)[0]
 	attacker, honest := strings.ToLower(target), strings.ToLower(f.customerB)
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12}, stamp: stampEVM,
 		prefix: "0x", started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second),
@@ -119,40 +98,10 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 	_, run := bscScanner(t, f, node)
 	keepStatistics(t, f.db)
 	earlierDust(t, f, target, earlier)
-	pass := func() time.Duration {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		started := time.Now()
-		if err := depositrecon.RaiseArrivals(ctx, runtimeConnection(t, f.db), f.blockchainID); err != nil {
-			t.Fatalf("the raise pass, inside its one-minute cycle: %v", err)
-		}
-		return time.Since(started)
-	}
-	raised := pass()
-	units := fmt.Sprintf("0.%018d", earlier)
-	if amount, shares := incidentShares(t, f.db, deposit, f.native); amount != strings.TrimRight(units, "0") ||
-		shares != amount {
-		t.Fatalf("premise: the pass left the incident at %s (shares %s), want %d wei", amount, shares, earlier)
-	}
-
 	node.move("a", 15)
 	runPast(t, f.db, f.blockchainID, chainevm.Stream, 12, 6, run, bscLeaseWait)
 
 	lane := runtimeConnection(t, f.db)
-	var mu sync.Mutex
-	var statements []string
-	capture := func(db *gorm.DB) {
-		mu.Lock()
-		defer mu.Unlock()
-		statements = append(statements, db.Statement.SQL.String())
-	}
-	if err := lane.Callback().Raw().After("gorm:raw").Register("capture-raw", capture); err != nil {
-		t.Fatal(err)
-	}
-	if err := lane.Callback().Row().After("gorm:row").Register("capture-row", capture); err != nil {
-		t.Fatal(err)
-	}
 	processor, err := NewProcessor(lane, "dust-history")
 	if err != nil {
 		t.Fatal(err)
@@ -164,23 +113,12 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 	if results[0].Disposition != DrainCaughtUp {
 		t.Errorf("the run ended %+v, want both confirmed inside it", results[0])
 	}
-	follows, recounts := 0, 0
-	for _, statement := range statements {
-		if strings.Contains(statement, "WITH share AS MATERIALIZED") {
-			follows++
-		}
-		if strings.Contains(statement, "target AS MATERIALIZED") {
-			recounts++
+	for _, hash := range []string{fmt.Sprintf("0x%064x", 0xa77ac4), fmt.Sprintf("0x%064x", 0x40e57)} {
+		if got := postedFor(t, f.db, f.blockchainID, hash); got.Roots != 1 {
+			t.Fatalf("payment %s posted %+v, want its credit once", hash, got)
 		}
 	}
-	if follows == 0 || recounts != 0 {
-		t.Fatalf("the confirmations followed %d payments and recounted %d addresses in full; want each payment's own "+
-			"follow and no recount", follows, recounts)
-	}
-	if got := postedFor(t, f.db, f.blockchainID, fmt.Sprintf("0x%064x", 0x40e57)); got.Roots != 1 {
-		t.Fatalf("the honest deposit posted %+v, want its credit once", got)
-	}
-	// The 1 wei's follow and the deposit's customers read a handful of rows, not every event.
+	// Each payment's customers read a handful of rows, not every event.
 	transactionOf := func(hash string) uuid.UUID {
 		var id uuid.UUID
 		if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE blockchain_id = ? AND tx_hash = ?`,
@@ -189,50 +127,29 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 		}
 		return id
 	}
-	dust, deposited := transactionOf(fmt.Sprintf("0x%064x", 0xa77ac4)), transactionOf(fmt.Sprintf("0x%064x", 0x40e57))
-	for name, read := range map[string]func(tx *gorm.DB) error{
-		"the 1 wei's follow": func(tx *gorm.DB) error { return followUnrequestedArrivals(tx, dust) },
-		"the deposit's customers": func(tx *gorm.DB) error {
-			_, err := statusOutboxStatement(tx, deposited, "confirmed")
-			return err
-		},
+	for name, transactionID := range map[string]uuid.UUID{
+		"the 1 wei":   transactionOf(fmt.Sprintf("0x%064x", 0xa77ac4)),
+		"the deposit": transactionOf(fmt.Sprintf("0x%064x", 0x40e57)),
 	} {
 		rolledBack := errors.New("rolled back")
 		var effects, events int64
 		if err := lane.Transaction(func(tx *gorm.DB) error {
-			effectsBefore, eventsBefore := effectAndEventReads(t, tx)
-			if err := read(tx); err != nil {
+			effectsBefore := testutil.RowsRead(t, tx, "chain_effects")
+			eventsBefore := testutil.RowsRead(t, tx, "chain_events")
+			if _, err := statusOutboxStatement(tx, transactionID, "confirmed"); err != nil {
 				return err
 			}
-			effects, events = effectAndEventReads(t, tx)
-			effects, events = effects-effectsBefore, events-eventsBefore
+			effects = testutil.RowsRead(t, tx, "chain_effects") - effectsBefore
+			events = testutil.RowsRead(t, tx, "chain_events") - eventsBefore
 			return rolledBack
 		}); !errors.Is(err, rolledBack) {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if effects > 40 || events > 40 {
-			t.Errorf("%s read %d effects and %d events at %d earlier arrivals, want at most 40 each", name, effects,
-				events, earlier)
+			t.Errorf("%s's customers read %d effects and %d events at %d earlier arrivals, want at most 40 each", name,
+				effects, events, earlier)
 		}
 	}
-	want := strings.TrimRight(fmt.Sprintf("0.%018d", earlier+1), "0")
-	if amount, shares := incidentShares(t, f.db, deposit, f.native); amount != want || shares != want {
-		t.Fatalf("the incident holds %s (shares %s), want every wei: %s", amount, shares, want)
-	}
-	var seen string
-	if err := f.db.Raw(`SELECT last_seen_at::text FROM unrequested_arrival_incidents WHERE deposit_wallet_id = ?
-		AND status = 'open'`, deposit).Row().Scan(&seen); err != nil {
-		t.Fatal(err)
-	}
-	again := pass()
-	var after string
-	if err := f.db.Raw(`SELECT last_seen_at::text FROM unrequested_arrival_incidents WHERE deposit_wallet_id = ?
-		AND status = 'open'`, deposit).Row().Scan(&after); err != nil || after != seen {
-		t.Fatalf("the next pass rewrote the incident (last seen %s, then %s, %v): the follow left it stale", seen,
-			after, err)
-	}
-	t.Logf("%d earlier arrivals: the pass counted them in %s and found nothing stale after in %s",
-		earlier, raised.Round(time.Millisecond), again.Round(time.Millisecond))
 }
 
 // Each cut passes the write over for twice its last wait, from a minute to at most 16; once its wait is over it is
@@ -260,7 +177,7 @@ func TestACutWriteWaitsTwiceAsLongEachTimeUpToSixteenMinutes(t *testing.T) {
 // The scanner's rewind projects each reverted payment in its own transaction: with every plan priced past JIT's
 // thresholds, as stale statistics price them, the projection still compiles none.
 func TestAReorgProjectionCompilesNoPlan(t *testing.T) {
-	f := seedTronUnrequested(t)
+	f := seedTronArrivals(t)
 	var available bool
 	if err := f.db.Raw(`SELECT pg_jit_available()`).Row().Scan(&available); err != nil || !available {
 		t.Skipf("this server has no JIT to compile with (%v)", err)
@@ -278,7 +195,7 @@ func TestAReorgProjectionCompilesNoPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	var took time.Duration
-	var plan string
+	var jit string
 	rolledBack := errors.New("rolled back")
 	if err := lane.Transaction(func(tx *gorm.DB) error {
 		for _, threshold := range []string{"jit_above_cost", "jit_inline_above_cost", "jit_optimize_above_cost"} {
@@ -291,31 +208,24 @@ func TestAReorgProjectionCompilesNoPlan(t *testing.T) {
 			return err
 		}
 		took = time.Since(began)
-		if err := tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+unrequestedPairsSQL, dust).Row().Scan(&plan); err != nil {
+		if err := tx.Raw(`SHOW jit`).Row().Scan(&jit); err != nil {
 			return err
 		}
 		return rolledBack
 	}); !errors.Is(err, rolledBack) {
 		t.Fatalf("project the reverted payment: %v", err)
 	}
-	if compiled := strings.Contains(plan, `"JIT"`); compiled || took > 500*time.Millisecond {
-		t.Fatalf("one reverted payment's projection took %s and its follow compiles %v; want no plan compiled", took,
-			compiled)
+	if jit != "off" || took > 500*time.Millisecond {
+		t.Fatalf("one reverted payment's projection took %s with JIT %s; want no plan compiled", took, jit)
 	}
 }
 
-// A write cut at its lease (its address's arrival lock held elsewhere) waits behind the younger deposit and is
-// written again once nothing younger waits: it confirms when the lock is free, never dropped.
+// A write cut at its lease (its token's account held elsewhere) waits behind the younger deposit and is written again
+// once nothing younger waits: it confirms when the account is free, never dropped.
 func TestAConfirmationCutAtItsLeaseWaitsBehindYoungerOnes(t *testing.T) {
 	f := seedEVMCustomersOn(t, "97")
-	target := seedCustomers(t, f, "c9", 1, f.token)[0]
-	var deposit uuid.UUID
-	if err := f.db.Raw(`SELECT id FROM deposit_wallets WHERE address = ?`, target).Row().Scan(&deposit); err != nil {
-		t.Fatal(err)
-	}
-	unrequested, honest := strings.ToLower(target), strings.ToLower(f.customerB)
-	slow := chainevm.Observation{TxHash: fmt.Sprintf("0x%064x", 0x5104), From: f.stranger, To: &unrequested,
-		ValueAtomic: "1", FeeAtomic: "21000000000000", Input: "0x", Succeeded: true}
+	honest := strings.ToLower(f.customerB)
+	slow := dustPayment(f, f.customerA, 1)
 	younger := chainevm.Observation{TxHash: fmt.Sprintf("0x%064x", 0x40e57), From: "0x" + strings.Repeat("4e", 20),
 		To: &honest, ValueAtomic: "50000000000000000", FeeAtomic: "21000000000000", Input: "0x", Succeeded: true}
 	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12}, stamp: stampEVM,
@@ -327,10 +237,13 @@ func TestAConfirmationCutAtItsLeaseWaitsBehindYoungerOnes(t *testing.T) {
 	node.carry(13, 15, younger)
 	runPast(t, f.db, f.blockchainID, chainevm.Stream, 13, 6, run, bscLeaseWait)
 
-	// The slow payment's follow waits on its address's arrival lock while another session holds it.
+	// The slow payment's write waits on the token's account while another session holds it.
+	mustExec(t, f.db, `
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
+		VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
 	holder := f.db.Begin()
-	if err := holder.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:unrequested_arrival:' || ?::text, 0))`,
-		deposit).Error; err != nil {
+	if err := holder.Exec(`SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? FOR UPDATE`,
+		f.token).Error; err != nil {
 		t.Fatal(err)
 	}
 	released := false
@@ -371,11 +284,10 @@ func TestAConfirmationCutAtItsLeaseWaitsBehindYoungerOnes(t *testing.T) {
 	waitUntilClaimable(t, f.db, f.blockchainID, slow.TxHash)
 	result, err = drain()
 	if slowState, _ := states(); err != nil || slowState != "confirmed" {
-		t.Fatalf("with nothing younger waiting and the lock free: %+v, %v (%s); want the cut one confirmed",
+		t.Fatalf("with nothing younger waiting and the account free: %+v, %v (%s); want the cut one confirmed",
 			result, err, slowState)
 	}
-	if amount, shares := incidentShares(t, f.db, deposit, f.native); amount != "0.000000000000000001" ||
-		shares != amount {
-		t.Fatalf("the incident holds %s (shares %s), want the 1 wei", amount, shares)
+	if got := postedFor(t, f.db, f.blockchainID, slow.TxHash); got.Roots != 1 {
+		t.Fatalf("the cut payment posted %+v, want its credit once", got)
 	}
 }

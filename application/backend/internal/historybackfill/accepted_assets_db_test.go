@@ -2,7 +2,7 @@ package historybackfill_test
 
 import (
 	"context"
-	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,49 +15,34 @@ import (
 	"gorm.io/gorm"
 )
 
-// An address made for every asset requests none, so its job's assets are what it accepts; one made for listed assets
-// still covers only those, and no address covers an asset its network does not take deposits in.
+// A customer address's job covers every active asset of its network that a stream reads, one with deposits off too; an
+// asset nobody enabled is refused, and one no stream reads fails no address.
 func TestAHistoryJobCoversWhatItsAddressAccepts(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
-	decimals := 6
-	closed := uuid.New()
-	mustCreate(t, fixture.db, &models.CanonicalAsset{
-		ID: closed, CoinID: fixture.coinID, BlockchainID: fixture.blockchainID, AssetKey: "evm:erc20:0x" + closed.String()[:8],
-		Standard: models.AssetStandardEVMERC20, AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
-		Identity:           datatypes.JSON([]byte(`{"contract_address":"0x7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"}`)),
-		RegisteredRevision: 1, State: models.ChainAssetStateActive, DepositEnabled: false,
-		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
-	})
-	listed := fixture.seedWallet(t, "listed", time.Now().UTC().Add(-time.Hour), 1)
-	every := fixture.seedEveryAssetWallet(t, "every-asset")
-
-	for generation, testCase := range []struct {
-		name           string
-		wallet, asset  uuid.UUID
-		refusedBecause string
-	}{
-		{name: "a listed address's asset", wallet: listed, asset: fixture.assetID},
-		{name: "an asset a listed address did not request", wallet: listed, asset: closed,
-			refusedBecause: "history_job_asset_accepted_by_its_address"},
-		{name: "an every-asset address's deposit asset", wallet: every, asset: fixture.assetID},
-		{name: "an asset that takes no deposits", wallet: every, asset: closed,
-			refusedBecause: "history_job_asset_accepted_by_its_address"},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			err := fixture.db.Transaction(func(tx *gorm.DB) error {
-				return insertHistoryJob(tx, fixture.blockchainID, testCase.wallet, testCase.asset, generation+1)
-			})
-			if testCase.refusedBecause == "" {
-				if err != nil {
-					t.Fatalf("a job over an asset the address accepts: %v", err)
-				}
-				return
-			}
-			testutil.RequireRefusal(t, err, "23503", testCase.refusedBecause, testCase.name)
+	asset := func(standard models.AssetStandard, active bool) uuid.UUID {
+		id, decimals := uuid.New(), 6
+		state, reason := models.ChainAssetStateActive, (*string)(nil)
+		if !active {
+			state, reason = models.ChainAssetStatePendingValidation, new("listed")
+		}
+		mustCreate(t, fixture.db, &models.CanonicalAsset{
+			ID: id, CoinID: fixture.coinID, BlockchainID: fixture.blockchainID, AssetKey: "test:" + id.String(),
+			Standard: standard, AmountModel: ledger.AmountModelAtomicInteger, Decimals: &decimals,
+			Identity: datatypes.JSON([]byte(`{"contract_address":"0x` + id.String()[:8] + `"}`)), RegisteredRevision: 1,
+			State: state, ReasonCode: reason, VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 		})
+		return id
 	}
+	depositsOff := asset(models.AssetStandardEVMERC20, true)
+	listed := asset(models.AssetStandardEVMERC20, false)
+	asset(models.AssetStandardTronTRC10, true)
+	wallet := fixture.seedWallet(t, "customer", time.Now().UTC().Add(-time.Hour), 0)
 
-	// The enrollment pass plans it as it plans a listed address: its job covers the deposit asset.
+	err := fixture.db.Transaction(func(tx *gorm.DB) error {
+		return insertHistoryJob(tx, fixture.blockchainID, wallet, listed, 1)
+	})
+	testutil.RequireRefusal(t, err, "23503", "history_job_asset_accepted_by_its_address", "a job over an asset nobody enabled")
+
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(context.Background(), fixture.db,
 		[]uuid.UUID{fixture.blockchainID}, 5); err != nil {
 		t.Fatalf("enrollment pass: %v", err)
@@ -66,35 +51,16 @@ func TestAHistoryJobCoversWhatItsAddressAccepts(t *testing.T) {
 	if err := fixture.db.Raw(`
 		SELECT snapshot.chain_asset_id FROM history_backfill_job_assets AS snapshot
 		  JOIN history_backfill_jobs AS job ON job.id = snapshot.history_backfill_job_id
-		 WHERE job.deposit_wallet_id = ? AND job.status = 'pending'`, every).Scan(&covered).Error; err != nil {
+		 WHERE job.deposit_wallet_id = ? AND job.status = 'pending'`, wallet).Scan(&covered).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(covered) != 1 || covered[0] != fixture.assetID {
-		t.Fatalf("the every-asset address's enrolled job covers %v, want its network's deposit asset %s alone", covered,
-			fixture.assetID)
+	if len(covered) != 2 || !slices.Contains(covered, fixture.assetID) || !slices.Contains(covered, depositsOff) {
+		t.Fatalf("the enrolled jobs cover %v, want the native asset %s and the token with deposits off %s", covered,
+			fixture.assetID, depositsOff)
 	}
-	if state := fixture.state(t, every); state.SyncStatus != "pending" || state.FailureCode != nil {
-		t.Fatalf("the every-asset address after enrollment: %#v, want pending with its job", state)
+	if state := fixture.state(t, wallet); state.SyncStatus != "pending" || state.FailureCode != nil {
+		t.Fatalf("the address after enrollment: %#v, want pending with its jobs", state)
 	}
-}
-
-// A wallet created without assets, as POST /wallets creates one.
-func (f *enrollmentFixture) seedEveryAssetWallet(t *testing.T, label string) uuid.UUID {
-	t.Helper()
-	f.index++
-	walletID, now := uuid.New(), time.Now().UTC().Add(-time.Minute)
-	address, addressType := fmt.Sprintf("0x%040x", f.index), "evm_hex"
-	mustCreate(t, f.db, &models.Wallet{
-		ID: walletID, Address: address, MetaID: f.metaID, DerivationIndex: f.index,
-		DerivationPath: fmt.Sprintf("m/44'/60'/0'/0/%d", f.index),
-	})
-	mustCreate(t, f.db, &models.DepositWallet{
-		ID: walletID, BlockchainID: f.blockchainID, WalletID: &walletID, ExternalID: label + "-" + walletID.String(),
-		ActualAddressType: &addressType, Address: &address, AcceptsAllAssets: true,
-		Status: models.DepositWalletStatusActive, HistorySyncStatus: models.DepositHistorySyncStatusPending,
-		RequestedBy: "enrollment-test", CreatedAt: now, UpdatedAt: now,
-	})
-	return walletID
 }
 
 // A job and its one asset, in the caller's transaction, as the enrollment writes them; cancelled, so it holds no wallet.

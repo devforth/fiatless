@@ -923,16 +923,14 @@ func TestHistoryTaskTimeoutMustOutlastAnAttemptPlusItsShutdownBudget(t *testing.
 	}
 }
 
-// assetRevision <= 0 requests no assets: a deterministic enrollment failure. The history floor
-// is set, or the wallet would stop at the adapter's floor refusal.
+// The history floor is set, or the wallet would stop at the adapter's floor refusal.
 func seedRuntimeDepositWallet(
 	t *testing.T,
 	db *gorm.DB,
-	blockchainID, assetID uuid.UUID,
+	blockchainID uuid.UUID,
 	label string,
 	index uint32,
 	createdAt time.Time,
-	assetRevision int64,
 ) uuid.UUID {
 	t.Helper()
 	var existingMeta *string
@@ -974,14 +972,6 @@ func seedRuntimeDepositWallet(
 	`, walletID).Error; err != nil {
 		t.Fatalf("record the allocated wallet's history floor: %v", err)
 	}
-	if assetRevision > 0 {
-		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-			DepositWalletID: walletID, BlockchainID: blockchainID, ChainAssetID: assetID,
-			CreatedAt: createdAt,
-		}).Error; err != nil {
-			t.Fatalf("seed requested asset: %v", err)
-		}
-	}
 	return walletID
 }
 
@@ -1000,7 +990,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 
 	// The job exists before the failing enrollment: queued work, not work this pass created.
 	base := time.Now().UTC().Add(-time.Hour)
-	healthy := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "healthy", 1, base.Add(time.Second), 1)
+	healthy := seedRuntimeDepositWallet(t, db, blockchainID, "healthy", 1, base.Add(time.Second))
 	enrolled, err := bundle.EnqueueExistingWallets(ctx, 5)
 	if err != nil || enrolled.Processed != 1 {
 		t.Fatalf("pre-cutover enrollment = %#v, %v", enrolled, err)
@@ -1017,7 +1007,15 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 	}
 
 	// Older, so the enrollment scan selects it first.
-	poisoned := seedRuntimeDepositWallet(t, db, blockchainID, fixture.assetID, "poisoned", 2, base, 0)
+	poisoned := seedRuntimeDepositWallet(t, db, blockchainID, "poisoned", 2, base)
+	testutil.MustExec(t, db, fmt.Sprintf(`
+		CREATE FUNCTION poison_history_enrollment() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+		    IF NEW.deposit_wallet_id = '%s' THEN RAISE EXCEPTION 'poisoned wallet'; END IF;
+		    RETURN NEW;
+		END $$`, poisoned))
+	testutil.MustExec(t, db, `CREATE TRIGGER poison_history_enrollment BEFORE INSERT ON history_backfill_jobs
+		FOR EACH ROW EXECUTE FUNCTION poison_history_enrollment()`)
 
 	var historyTask *tasks.Task
 	emitted := bundle.Tasks()
@@ -1031,7 +1029,7 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 	}
 
 	taskErr := historyTask.Do(ctx)
-	if taskErr == nil || !strings.Contains(taskErr.Error(), "history_assets_unavailable") {
+	if taskErr == nil || !strings.Contains(taskErr.Error(), "poisoned wallet") {
 		t.Fatalf("history task error = %v, want the enrollment failure to stay visible", taskErr)
 	}
 
@@ -1057,8 +1055,8 @@ func TestComposedHistoryTaskDrainsAlreadyCreatedJobsWhenAnEnrollmentFails(t *tes
 	if healthyStatus != "completed" {
 		t.Fatalf("drained wallet history status = %q, want completed", healthyStatus)
 	}
-	if poisonedStatus != "failed" {
-		t.Fatalf("poisoned wallet history status = %q, want a truthful terminal state", poisonedStatus)
+	if poisonedStatus != "pending" {
+		t.Fatalf("poisoned wallet history status = %q, want pending for the next pass", poisonedStatus)
 	}
 }
 

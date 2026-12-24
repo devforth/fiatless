@@ -69,7 +69,7 @@ func (f *gapFixture) spendAt(t *testing.T, position int64, amount string, named 
 		spend.Hash == "" {
 		t.Fatalf("find the spend at block %d: %v", position, err)
 	}
-	// The fixture's address requests no asset, so nothing names its effects unless this does.
+	// The insert named every effect at the address; this decides what the spend names.
 	testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `UPDATE chain_effects SET chain_asset_id = ?, wallet_id = CASE WHEN ? THEN ?::uuid END
 			WHERE id = ?`, asset, named, f.deposit, spend.Effect)

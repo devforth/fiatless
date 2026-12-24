@@ -63,7 +63,7 @@ func TestAWalletWiderThanARunResumesWhereTheLastRunStopped(t *testing.T) {
 	f := seed(t)
 	f.scanThrough(t, 6)
 	for range 6 {
-		f.addToken(t, "active", true)
+		f.addToken(t, "active")
 	}
 	const assets, perRun = 8, 3
 	view := at(5, nil)
@@ -119,7 +119,7 @@ func TestARunCutShortReadsTheWalletsDueLongestFirst(t *testing.T) {
 }
 
 // The check due longest ages from when it fell due: an asset never read from the latest of the address's walked
-// history, the asset's listing and its request; a first reading a minute after it; one the chain moved at since 15
+// history and the asset's enable; a first reading a minute after it; one the chain moved at since 15
 // minutes after it; any other a day after; a refused wallet 15 minutes after the refusal. None due is 0.
 func TestTheOldestDueCheckAgesFromWhenItFellDue(t *testing.T) {
 	f := seed(t)
@@ -150,8 +150,8 @@ func TestTheOldestDueCheckAgesFromWhenItFellDue(t *testing.T) {
 		) VALUES (?, ?, ?, 'customer-walked', 'default', '0x3333333333333333333333333333333333333333', 'active',
 		          'recon test', 'completed', now() - interval '3 hours', now() - interval '10 hours')`,
 		walked, f.network, walked)
-	// A token last changed (listed) and requested hours ago.
-	listed := func(changed, requested string) {
+	// A token last changed (enabled) hours ago.
+	enabled := func(changed string) {
 		t.Helper()
 		id, coin := uuid.New(), uuid.New()
 		contract := "0x" + strings.ReplaceAll(id.String()+id.String(), "-", "")[:40]
@@ -164,15 +164,10 @@ func TestTheOldestDueCheckAgesFromWhenItFellDue(t *testing.T) {
 			) VALUES (?, ?, ?, 'evm_erc20', 'atomic_integer', 6, jsonb_build_object('contract_address', ?::text), 1, ?,
 			          'active', true, 0, now() - interval '9 hours', now() - ?::interval)`,
 			id, f.network, "evm_erc20:"+contract, contract, coin, changed)
-		testutil.MustExec(t, f.db, `
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, created_at)
-			VALUES (?, ?, ?, now() - ?::interval)`, walked, f.network, id, requested)
 	}
-	listed("1 hour", "6 hours")
-	waited("never read since the token's listing", 3600)
-	listed("4 hours", "2 hours")
-	waited("never read since the token's request", 2*3600)
-	listed("4 hours", "5 hours")
+	enabled("1 hour")
+	waited("never read since the token's enable", 3600)
+	enabled("4 hours")
 	waited("never read since the history walk", 3*3600)
 
 	view := at(8, nil)

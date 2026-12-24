@@ -28,7 +28,7 @@ func TestAWalletIsRefusedWhileARecoveryIsOpenAndCreatedOnceItIsAccepted(t *testi
 	seedCountHead(t, db, asset.NetworkID, 12)
 	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	accept := testutil.OpenRecoveryHold(t, db)
-	claim, params := repositoriestest.ExternalClaim("held-"+uuid.NewString()), repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, "held-customer")
+	claim, params := repositoriestest.ExternalClaim("held-"+uuid.NewString()), repositoriestest.CreationParams(asset.NetworkID, "held-customer")
 
 	if created, err := store.CreateDepositWallet(context.Background(), claim, params); !errors.Is(err, repositories.ErrServiceUnavailable) {
 		t.Fatalf("a wallet during an open recovery = %+v, %v; want ErrServiceUnavailable (503)", created, err)
@@ -65,7 +65,7 @@ func TestAHaltedNetworkIssuesNoAddressUntilItStartsOver(t *testing.T) {
 	store := repositoriestest.NewExternalStore(t, db, asset.NetworkID)
 	create := func(customer string) (repositories.StoredCommandResponse, error) {
 		return store.CreateDepositWallet(context.Background(), repositories.IdempotencyClaim{},
-			repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, customer))
+			repositoriestest.CreationParams(asset.NetworkID, customer))
 	}
 	before, err := create("before the halt")
 	if err != nil || before.StatusCode != 201 {
@@ -133,7 +133,7 @@ func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 	}
 
 	created, err := store.CreateDepositWallet(context.Background(), repositoriestest.ExternalClaim("committed-"+uuid.NewString()),
-		repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, "committed-customer"))
+		repositoriestest.CreationParams(asset.NetworkID, "committed-customer"))
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("create the wallet = %+v, %v; want 201", created, err)
 	}
@@ -187,7 +187,7 @@ func TestCreatingAWalletNeverWaitsForTheScannerCheckpoint(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	created, err := store.CreateDepositWallet(ctx, repositoriestest.ExternalClaim("unlocked-"+uuid.NewString()),
-		repositoriestest.CreationParams(asset.NetworkID, asset.AssetID, "unlocked-customer"))
+		repositoriestest.CreationParams(asset.NetworkID, "unlocked-customer"))
 	if err != nil || created.StatusCode != 201 {
 		t.Fatalf("a wallet while the checkpoint is held = %+v, %v; it must not wait for the scanner", created, err)
 	}

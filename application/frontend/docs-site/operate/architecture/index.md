@@ -91,7 +91,7 @@ column gives them.
 | Lane | a lane, a task | A loop that works one kind of item on a network: a scanner, the confirmation worker, a payout lane. |
 | Door | an operator action | An audited change an operator makes from the console or the command line, such as failing a payout or accepting a recovery. |
 | Set aside | quarantine: `lane_item_quarantine` | An item its lane stopped retrying after it failed the same way several times. It waits for an operator. |
-| Case | an incident, a case | Something only an operator can decide: money that arrived unasked, a deposit gap, a reorged payout, a send that never landed. |
+| Case | an incident, a case | Something only an operator can decide: a deposit gap, a reorged payout, a send that never landed. |
 | Recovery | a recovery hold | After a restore, the hold on payouts, sweeps and new addresses until an operator accepts what the restored copy lacks. |
 | Confirmation policy | `confirmation_policies` | How many confirmations a network's payments need before they count. |
 | Canonical | the scanner's view | The blocks the scanner holds as the chain's current history; a reorg replaces some of them. |
