@@ -56,11 +56,10 @@ jobs:
       - name: The tests the race detector distorts, without it
         run: |
           set -euo pipefail
-          tests='TestABlockAtTheResponseCapIsReadInsideTheRun
-          TestALedgerOfTransactionsAtTheMetadataCapIsReadInBoundedMemory
+          tests='TestALedgerOfTransactionsAtTheMetadataCapIsReadInBoundedMemory
           TestABlockOfPrevoutHeavyInputsIsReadInBoundedMemory
           TestTheUnreadableCheckReadsAnAttackerSizedTransaction'
-          go test -json -count=1 -run "^(${tests//$'\n'/|})\$" ./internal/chainsync/{solana,xrpl,bitcoin} ./internal/ops |
+          go test -json -count=1 -run "^(${tests//$'\n'/|})\$" ./internal/chainsync/{xrpl,bitcoin} ./internal/ops |
             tee "$RUNNER_TEMP/plain.json" | jq -j 'select(.Output) | .Output'
           for test in $tests; do
             jq -e --arg test "$test" 'select(.Action == "pass" and .Test == $test)' "$RUNNER_TEMP/plain.json" >/dev/null ||

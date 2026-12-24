@@ -143,6 +143,9 @@ func readAsTheScannerDoes(t *testing.T, source *RPCSource, slot uint64) ([]scan.
 	return kept, peak - min(peak, base), err
 }
 
+// Set by race_detector_test.go.
+var raceDetector bool
+
 // Agave renders every token account a transaction names, so a block of the cheapest
 // transactions loading 96 accounts each runs to gigabytes; read a transaction at a time it is read whole, in
 // memory that grows with what the scanner keeps, never with the answer. FIATLESS_SOLANA_PROTOCOL_MAX=1 reads
@@ -200,5 +203,13 @@ func TestABlockAtTheProtocolsMaximumIsReadInsideTheRun(t *testing.T) {
 	if projected > solanaReadBound*3/4 {
 		t.Errorf("the protocol's maximum projects to %s, past three quarters of the %s a read may take", projected,
 			solanaReadBound)
+	}
+}
+
+// 1,000 transactions of 5,000 balance changes each: no valid block, so the scanner's budget must not hold it.
+func TestTheForegroundBudgetRefusesAHostileBlock(t *testing.T) {
+	budget, refusal := (&RPCSource{}).ForegroundBudget()
+	if budget >= 1000*(1+5000) || refusal != "solana_node_response_too_large" {
+		t.Fatalf("a hostile block fits the budget of %d transactions and effects, refused as %q", budget, refusal)
 	}
 }

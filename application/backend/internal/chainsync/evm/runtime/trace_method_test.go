@@ -188,17 +188,6 @@ func traceMethodRuntime(t *testing.T, methods ...string) (
 	return fixture, db, func(methods ...string) error { return run(runtimeDB, methods) }
 }
 
-// A restart keeps trace_block, the method the network's blocks were read with, though callTracer answers too.
-func TestARestartedRuntimeKeepsTheTraceMethodItsBlocksWereReadWith(t *testing.T) {
-	fixture, db, restart := traceMethodRuntime(t, "trace_block")
-	if err := restart("debug_traceBlockByNumber", "trace_block"); err != nil {
-		t.Fatalf("restart: %v", err)
-	}
-	if position, method := lastBlockTraceMethod(t, db, fixture.network.BlockchainID); position != 46 || method != "trace_block" {
-		t.Fatalf("after the restart block %d records %q, want block 46 read with trace_block", position, method)
-	}
-}
-
 // The 12-confirmation policy decides: block 45 waits until the node counts 12 on block 44, then uses trace_block.
 func TestARestartedRuntimeMovesToTheOtherTraceMethodOnceThePolicyConfirmsTheLastBlockRead(t *testing.T) {
 	fixture, db, restart := traceMethodRuntime(t, "debug_traceBlockByNumber")

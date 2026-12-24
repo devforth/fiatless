@@ -85,7 +85,7 @@ func evmSource(t *testing.T, chain string, node chainevm.RPC, config chainevm.RP
 func TestEVMBlocksCreditWhatTheChainMoved(t *testing.T) {
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			transfers := Subject(t, chain+".transfers", func() ([]evmTransfer, error) { return pickEVMTransfers(chain) })
+			transfers := Subject[[]evmTransfer](t, chain+".transfers")
 			node := EVM(t, chain)
 			source := evmSource(t, chain, withoutMethods{node, traceMethods}, chainevm.RPCSourceConfig{})
 			decoder := evmDecoder(t, chain)
@@ -101,7 +101,6 @@ func TestEVMBlocksCreditWhatTheChainMoved(t *testing.T) {
 						}
 						envelopes[transfer.Block] = envelope
 					}
-					// State first: recording, the node keeps it for only the newest blocks.
 					moved := stateMoved(t, node, transfer, envelope)
 					var subject *chainevm.Observation
 					var decoded scan.DecodedTransaction
@@ -148,7 +147,7 @@ func TestEVMBlocksCreditWhatTheChainMoved(t *testing.T) {
 
 // BSC builders include sponsored transfers that pay no gas (USDT 0x22ba500c, USDC 0xb18048ad): a known zero.
 func TestAGaslessEVMTransferRecordsAKnownZeroFee(t *testing.T) {
-	transfers := Subject(t, "bsc.transfers", func() ([]evmTransfer, error) { return pickEVMTransfers("bsc") })
+	transfers := Subject[[]evmTransfer](t, "bsc.transfers")
 	source := evmSource(t, "bsc", withoutMethods{EVM(t, "bsc"), traceMethods}, chainevm.RPCSourceConfig{})
 	decoder := evmDecoder(t, "bsc")
 	free := 0
@@ -184,7 +183,7 @@ func TestAGaslessEVMTransferRecordsAKnownZeroFee(t *testing.T) {
 func TestEVMPublicNodeCannotScanMainnet(t *testing.T) {
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			transfers := Subject(t, chain+".transfers", func() ([]evmTransfer, error) { return pickEVMTransfers(chain) })
+			transfers := Subject[[]evmTransfer](t, chain+".transfers")
 			source := evmSource(t, chain, EVM(t, chain), chainevm.RPCSourceConfig{RequireTraces: true})
 			envelope, err := source.Block(context.Background(), transfers[0].Block)
 			if err == nil || len(envelope.Observations) != 0 ||
@@ -204,7 +203,7 @@ func TestEVMPublicNodeCannotScanMainnet(t *testing.T) {
 func TestEVMTracedBlocksCreditContractSentValue(t *testing.T) {
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			transfer := Subject(t, chain+".internal", func() (evmInternalTransfer, error) { return pickInternalTransfer(chain) })
+			transfer := Subject[evmInternalTransfer](t, chain+".internal")
 			node := EVM(t, chain+"-traced")
 			ctx := context.Background()
 			read := func(refused ...string) scan.BlockEnvelope[chainevm.Observation] {

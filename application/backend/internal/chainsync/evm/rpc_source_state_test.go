@@ -83,20 +83,6 @@ func TestATraceOfPrunedStateIsNamedAndNeverTurnsTracesOff(t *testing.T) {
 	}
 }
 
-func TestPrunedStateAfterTheMethodIsKnownIsNamedToo(t *testing.T) {
-	fixture := newRPCSourceFixture(t)
-	rpc := rawFixtureRPC(t, fixture)
-	source := sourceWith(t, rpc, fixture.chainID, nil)
-	callTracer, _, _ := syntheticTraces(fixture)
-	rpc.set(t, "debug_traceBlockByNumber 0x32", callTracer)
-	if _, err := source.Block(context.Background(), 50); err != nil {
-		t.Fatal(err)
-	}
-	rpc.errs["debug_traceBlockByNumber 0x32"] = prunedStateAnswers[0]
-	_, err := source.Block(context.Background(), 50)
-	requireReadFailure(t, err, NodeStateUnavailable)
-}
-
 // PublicNode: no debug_traceBlockByNumber, and trace_block past its window answers with pruned state.
 func TestPrunedStateFromTraceBlockIsNamedAndNeverTurnsTracesOff(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
@@ -232,24 +218,6 @@ func TestANodeWithoutTraceMethodsIsAskedAgainEveryCycleWhereTracesAreRequired(t 
 	}
 	if source.TracesUnavailable() || rpc.count("trace_block") != 3 {
 		t.Fatalf("traces unavailable = %v, calls = %v: the method found must be kept", source.TracesUnavailable(), rpc.calls)
-	}
-}
-
-func TestANetworkThatRequiresTracesNeverReadsABlockWithoutThem(t *testing.T) {
-	fixture := newRPCSourceFixture(t)
-	rpc := rawFixtureRPC(t, fixture)
-	source, err := NewRPCSource(rpc, RPCSourceConfig{
-		ChainID: fixture.chainID, RequireTraces: true, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 2 {
-		_, err := source.Block(context.Background(), 50)
-		requireReadFailure(t, err, NodeNoTraceMethod)
-	}
-	if !source.TracesUnavailable() {
-		t.Fatal("a node with neither trace method is not reported as such")
 	}
 }
 

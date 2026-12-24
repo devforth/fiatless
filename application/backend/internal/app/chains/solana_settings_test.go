@@ -30,8 +30,8 @@ func TestAnUnsetSolanaNodeURLLeavesSolanaOutByName(t *testing.T) {
 	}
 }
 
-// The pace budget test (chainsync/solana/runtime) runs at this default under a cap of 6 getBlock a
-// second; at 10, or at 6 itself, the scanner never caught up.
+// Measured against a node making 4.2 slots a second under a cap of 6 getBlock a second: at 5.8 the scanner catches
+// up, at 6 or 10 it never did.
 func TestSolanaRPSDefaultsJustUnderTheCommonGetBlockCap(t *testing.T) {
 	t.Parallel()
 	var shipped solanaConfig
@@ -41,6 +41,6 @@ func TestSolanaRPSDefaultsJustUnderTheCommonGetBlockCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if shipped.RPS != 5.8 {
-		t.Fatalf("SOLANA_RPS defaults to %v, want 5.8, the rate the pace test measures", shipped.RPS)
+		t.Fatalf("SOLANA_RPS defaults to %v, want 5.8, just under the common cap of 6 getBlock a second", shipped.RPS)
 	}
 }

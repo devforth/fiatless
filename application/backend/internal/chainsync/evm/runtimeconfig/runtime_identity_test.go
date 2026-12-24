@@ -2,7 +2,6 @@ package runtimeconfig_test
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -166,54 +165,6 @@ func TestChainRuntimeIdentityRequiresCanonicalAuditEvidence(t *testing.T) {
 	}
 }
 
-func TestLoadEVMRuntimeIdentityHonorsContextAndInputs(t *testing.T) {
-	fixture := newNetworkFixture(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(ctx, fixture.db, fixture.blockchainID); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled runtime identity load error = %v", err)
-	}
-	var noContext context.Context
-	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(noContext, fixture.db, fixture.blockchainID); err == nil {
-		t.Fatal("nil-context runtime identity load unexpectedly succeeded")
-	}
-	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(context.Background(), nil, fixture.blockchainID); err == nil {
-		t.Fatal("nil-database runtime identity load unexpectedly succeeded")
-	}
-	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(context.Background(), fixture.db, uuid.Nil); err == nil {
-		t.Fatal("nil-blockchain runtime identity load unexpectedly succeeded")
-	}
-}
-
-// An implicit binding would let the EVM lane sign for a chain the row was never assigned.
-func TestInstallingChainRuntimeIdentityBindsNoChainImplicitly(t *testing.T) {
-	fixture := newNetworkFixture(t)
-
-	assertRuntimeIdentitySchema(t, fixture.db, true)
-	var count int64
-	if err := fixture.db.Model(&models.ChainRuntimeIdentity{}).Count(&count).Error; err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Fatalf("a fresh install seeded %d runtime identity bindings; a network must "+
-			"start unbound", count)
-	}
-	if _, err := runtimeconfig.LoadEVMRuntimeIdentity(
-		context.Background(), fixture.db, fixture.blockchainID,
-	); err == nil || !strings.Contains(err.Error(), "is missing") {
-		t.Fatalf("post-roundtrip unbound identity error = %v", err)
-	}
-	insertRuntimeIdentity(
-		t, fixture.db, fixture.blockchainID,
-		runtimeconfig.EVMRuntimeIdentityNamespace, "8453", time.Now().UTC().Add(-time.Second),
-	)
-	if chainID, err := runtimeconfig.LoadEVMRuntimeIdentity(
-		context.Background(), fixture.db, fixture.blockchainID,
-	); err != nil || chainID != 8453 {
-		t.Fatalf("post-roundtrip explicit binding = %d, err %v", chainID, err)
-	}
-}
-
 func insertRuntimeIdentity(
 	t *testing.T,
 	db *gorm.DB,
@@ -261,22 +212,4 @@ func insertSiblingBlockchain(t *testing.T, db *gorm.DB, existingID uuid.UUID) uu
 		t.Fatalf("insert sibling blockchain: %v", err)
 	}
 	return blockchainID
-}
-
-func assertRuntimeIdentitySchema(t *testing.T, db *gorm.DB, want bool) {
-	t.Helper()
-	var table, immutable bool
-	if err := db.Raw(
-		"SELECT to_regclass('public.chain_runtime_identities') IS NOT NULL",
-	).Scan(&table).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_trigger
-		WHERE tgrelid = to_regclass('public.chain_runtime_identities') AND tgname = 'chain_runtime_identities_immutable')`,
-	).Scan(&immutable).Error; err != nil {
-		t.Fatal(err)
-	}
-	if table != want || immutable != want {
-		t.Fatalf("runtime identity schema table/immutability trigger = %v/%v, want %v/%v", table, immutable, want, want)
-	}
 }

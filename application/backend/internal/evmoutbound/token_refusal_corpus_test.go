@@ -28,9 +28,7 @@ func TestEveryLaunchTokensRecordedRefusalFailsThePayoutByNameAtOnce(t *testing.T
 	}
 	decimals := map[string]int64{"ethereum": 6, "bsc": 18}
 	for _, chain := range []string{"ethereum", "bsc"} {
-		holder := mainnetcorpus.Subject(t, chain+".holder", func() (corpusHolder, error) {
-			return corpusHolder{}, errors.New("replay only")
-		})
+		holder := mainnetcorpus.Subject[corpusHolder](t, chain+".holder")
 		node := mainnetcorpus.EVM(t, chain)
 		for _, symbol := range []string{"USDT", "USDC"} {
 			t.Run(chain+"/"+symbol, func(t *testing.T) {

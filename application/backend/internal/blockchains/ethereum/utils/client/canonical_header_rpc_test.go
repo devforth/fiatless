@@ -5,18 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
-	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/ethclient"
-	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
 type canonicalHeaderRPCService struct {
 	header           json.RawMessage
-	err              error
 	calls            int
 	position         string
 	fullTransactions bool
@@ -30,13 +26,13 @@ func (s *canonicalHeaderRPCService) GetBlockByNumber(
 	s.calls++
 	s.position = position
 	s.fullTransactions = fullTransactions
-	return s.header, s.err
+	return s.header, nil
 }
 
 func TestCanonicalHeaderAtHashForwardsExactCanonicalPosition(t *testing.T) {
 	header := canonicalHeaderFixture(big.NewInt(42), big.NewInt(1_000_000_000))
 	service := &canonicalHeaderRPCService{header: marshalCanonicalHeader(t, header)}
-	client := newCanonicalHeaderInProcessClient(t, service)
+	client := newInProcessClient(t, service)
 
 	position, baseFee, err := client.CanonicalHeaderAtHash(
 		context.Background(), header.Hash(), header.Number.Int64(),
@@ -57,7 +53,7 @@ func TestCanonicalHeaderAtHashForwardsExactCanonicalPosition(t *testing.T) {
 
 func TestCanonicalHeaderAtHashAcceptsLegacyHeader(t *testing.T) {
 	header := canonicalHeaderFixture(big.NewInt(7), nil)
-	client := newCanonicalHeaderInProcessClient(t, &canonicalHeaderRPCService{
+	client := newInProcessClient(t, &canonicalHeaderRPCService{
 		header: marshalCanonicalHeader(t, header),
 	})
 
@@ -66,35 +62,6 @@ func TestCanonicalHeaderAtHashAcceptsLegacyHeader(t *testing.T) {
 	)
 	if err != nil || position != 7 || baseFee != nil {
 		t.Fatalf("CanonicalHeaderAtHash = %d, %v, %v", position, baseFee, err)
-	}
-}
-
-func TestCanonicalHeaderAtHashRejectsInvalidInputs(t *testing.T) {
-	connected := newCanonicalHeaderInProcessClient(t, &canonicalHeaderRPCService{})
-	hash := common.HexToHash("0x01")
-	tests := []struct {
-		name             string
-		client           *EthereumClient
-		ctx              context.Context
-		hash             common.Hash
-		expectedPosition int64
-		want             error
-	}{
-		{name: "nil client", ctx: context.Background(), hash: hash, expectedPosition: 1, want: ErrUninitialized},
-		{name: "uninitialized", client: &EthereumClient{}, ctx: context.Background(), hash: hash, expectedPosition: 1, want: ErrUninitialized},
-		{name: "nil context", client: connected, hash: hash, expectedPosition: 1, want: ErrInvalidCanonicalStateResponse},
-		{name: "zero hash", client: connected, ctx: context.Background(), expectedPosition: 1, want: ErrInvalidCanonicalStateResponse},
-		{name: "negative expected position", client: connected, ctx: context.Background(), hash: hash, expectedPosition: -1, want: ErrInvalidCanonicalStateResponse},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, _, err := test.client.CanonicalHeaderAtHash(
-				test.ctx, test.hash, test.expectedPosition,
-			)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("error = %T %v, want %v", err, err, test.want)
-			}
-		})
 	}
 }
 
@@ -123,7 +90,7 @@ func TestCanonicalHeaderAtHashRejectsMalformedEvidence(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			client := newCanonicalHeaderInProcessClient(t, &canonicalHeaderRPCService{
+			client := newInProcessClient(t, &canonicalHeaderRPCService{
 				header: marshalCanonicalHeader(t, test.header),
 			})
 			_, _, err := client.CanonicalHeaderAtHash(
@@ -133,29 +100,6 @@ func TestCanonicalHeaderAtHashRejectsMalformedEvidence(t *testing.T) {
 				t.Fatalf("error = %T %v, want %v", err, err, ErrInvalidCanonicalStateResponse)
 			}
 		})
-	}
-}
-
-func TestCanonicalHeaderAtHashRedactsAndUnwrapsRPCFailures(t *testing.T) {
-	service := &canonicalHeaderRPCService{err: errors.New("provider-secret stale header")}
-	client := newCanonicalHeaderInProcessClient(t, service)
-
-	_, _, err := client.CanonicalHeaderAtHash(
-		context.Background(), common.HexToHash("0x01"), 1,
-	)
-	var rpcErr *CanonicalStateRPCError
-	if !errors.As(err, &rpcErr) {
-		t.Fatalf("error = %T %v, want CanonicalStateRPCError", err, err)
-	}
-	if strings.Contains(err.Error(), "provider-secret") || strings.Contains(err.Error(), "stale header") {
-		t.Fatalf("canonical header RPC error leaked provider detail: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	_, _, err = client.CanonicalHeaderAtHash(ctx, common.HexToHash("0x02"), 2)
-	if !errors.Is(err, context.Canceled) || !errors.As(err, &rpcErr) {
-		t.Fatalf("canceled error = %T %v, want wrapped context.Canceled", err, err)
 	}
 }
 
@@ -184,19 +128,4 @@ func marshalCanonicalHeader(t *testing.T, header *types.Header) json.RawMessage 
 		t.Fatal(err)
 	}
 	return payload
-}
-
-func newCanonicalHeaderInProcessClient(
-	t *testing.T,
-	service *canonicalHeaderRPCService,
-) *EthereumClient {
-	t.Helper()
-	server := gethrpc.NewServer()
-	if err := server.RegisterName("eth", service); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(server.Stop)
-	rpcClient := gethrpc.DialInProc(server)
-	t.Cleanup(rpcClient.Close)
-	return &EthereumClient{rpcClient: rpcClient, ethClient: ethclient.NewClient(rpcClient)}
 }

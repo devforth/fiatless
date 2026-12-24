@@ -39,7 +39,7 @@ func tronDecoder(t *testing.T) *tronsync.Decoder {
 // Every transaction of a real block decodes, since one refusal halts the chain; each picked transfer is credited
 // as the node's by-id answer says: amount and decimals, parties, success, paired effects and fee.
 func TestTronBlocksCreditWhatTheChainMoved(t *testing.T) {
-	transfers := Subject(t, "tron.transfers", pickTronTransfers)
+	transfers := Subject[[]tronTransfer](t, "tron.transfers")
 	client := Tron(t)
 	source, err := tronsync.NewRPCSource(tronsync.NewNodeRPC(client), tronsync.RPCSourceConfig{})
 	if err != nil {
@@ -222,7 +222,7 @@ func TestTronHeadsAndTokenMetadata(t *testing.T) {
 
 // The sweep's node reads at the head, and the network identity the runtime provisions.
 func TestTronSweepNodeReads(t *testing.T) {
-	holder := Subject(t, "tron.holder", pickTronHolder)
+	holder := Subject[tronHolder](t, "tron.holder")
 	client := Tron(t)
 	ctx := context.Background()
 	node, err := tronoutbound.NewReadNode(client)
@@ -277,7 +277,7 @@ func trc20Transfer(t *testing.T, to string, amount *big.Int) []byte {
 
 // How mainnet USDT answers a transfer simulation from a funded holder: a false word, with the Transfer it would make.
 func TestTronUSDTSimulationReturnsFalseWithItsTransfer(t *testing.T) {
-	holder := Subject(t, "tron.holder", pickTronHolder)
+	holder := Subject[tronHolder](t, "tron.holder")
 	client := Tron(t)
 	owner, _ := tronaddress.NewTronAddressFromBase58(holder.Holder)
 	token, _ := tronaddress.NewTronAddressFromBase58(tronUSDT)
@@ -333,7 +333,7 @@ func TestTronUSDTSimulationReturnsFalseWithItsTransfer(t *testing.T) {
 // The payout lane's two simulations: the transfer and the treasury's transfer to itself pass despite USDT's
 // false word; an unfunded sender is the token's refusal.
 func TestTronPayoutSimulation(t *testing.T) {
-	holder := Subject(t, "tron.holder", pickTronHolder)
+	holder := Subject[tronHolder](t, "tron.holder")
 	node := tronoutbound.NewNodeRPC(Tron(t))
 	ctx := context.Background()
 	amount := big.NewInt(1_000_000)
@@ -353,7 +353,7 @@ func TestTronPayoutSimulation(t *testing.T) {
 
 // The custody reader on the WalletSolidity node: TronGrid keeps no balance history, so TRX custody runs unbound.
 func TestTronTreasuryReader(t *testing.T) {
-	holder := Subject(t, "tron.holder", pickTronHolder)
+	holder := Subject[tronHolder](t, "tron.holder")
 	client := Tron(t)
 	ctx := context.Background()
 	solidity := TronSolidityAddress(t)

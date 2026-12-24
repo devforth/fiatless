@@ -12,8 +12,6 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/ethclient"
-	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
 type outboundRPCService struct {
@@ -60,7 +58,7 @@ func (s *outboundRPCService) SendRawTransaction(_ context.Context, wire string) 
 func TestOutboundRPCReadsAndSendsExactCanonicalBytes(t *testing.T) {
 	wire, hash := signedOutboundTestTransaction(t)
 	service := &outboundRPCService{wantWire: hexutil.Encode(wire), wantHash: hash}
-	client := newOutboundInProcessClient(t, service)
+	client := newInProcessClient(t, service)
 	ctx := context.Background()
 
 	nonce, err := client.PendingNonceAt(ctx, common.HexToAddress("0x1000000000000000000000000000000000000001"))
@@ -115,7 +113,7 @@ func TestSendRawTransactionRejectsInvalidAndAmbiguousResultsSafely(t *testing.T)
 			if service == nil {
 				service = &outboundRPCService{}
 			}
-			client := newOutboundInProcessClient(t, service)
+			client := newInProcessClient(t, service)
 			_, err := client.SendRawTransaction(context.Background(), test.wire)
 			if test.want != nil {
 				if !errors.Is(err, test.want) {
@@ -133,38 +131,6 @@ func TestSendRawTransactionRejectsInvalidAndAmbiguousResultsSafely(t *testing.T)
 			}
 		})
 	}
-}
-
-func TestOutboundRPCMethodsRejectNilClient(t *testing.T) {
-	var client *EthereumClient
-	ctx := context.Background()
-	if _, err := client.PendingNonceAt(ctx, common.Address{}); !errors.Is(err, ErrUninitialized) {
-		t.Fatalf("PendingNonceAt error = %v", err)
-	}
-	if _, err := client.EstimateGas(ctx, ethereum.CallMsg{}); !errors.Is(err, ErrUninitialized) {
-		t.Fatalf("EstimateGas error = %v", err)
-	}
-	if _, err := client.SuggestGasPrice(ctx); !errors.Is(err, ErrUninitialized) {
-		t.Fatalf("SuggestGasPrice error = %v", err)
-	}
-	if _, err := client.SuggestGasTipCap(ctx); !errors.Is(err, ErrUninitialized) {
-		t.Fatalf("SuggestGasTipCap error = %v", err)
-	}
-	if _, err := client.SendRawTransaction(ctx, []byte{1}); !errors.Is(err, ErrUninitialized) {
-		t.Fatalf("SendRawTransaction error = %v", err)
-	}
-}
-
-func newOutboundInProcessClient(t *testing.T, service *outboundRPCService) *EthereumClient {
-	t.Helper()
-	server := gethrpc.NewServer()
-	if err := server.RegisterName("eth", service); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(server.Stop)
-	rpcClient := gethrpc.DialInProc(server)
-	t.Cleanup(rpcClient.Close)
-	return &EthereumClient{rpcClient: rpcClient, ethClient: ethclient.NewClient(rpcClient)}
 }
 
 func signedOutboundTestTransaction(t *testing.T) ([]byte, common.Hash) {

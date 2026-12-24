@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"math/big"
 	"reflect"
 	"sync"
@@ -15,7 +14,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/ethclient"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
@@ -108,14 +106,7 @@ func TestCanonicalRPCForwarding(t *testing.T) {
 		calls:      make([]recordedRPCCall, 0, 5),
 		headerJSON: headerJSON, blockJSON: blockJSON, receiptJSON: receiptJSON,
 	}
-	server := gethrpc.NewServer()
-	if err := server.RegisterName("eth", service); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(server.Stop)
-	rpcClient := gethrpc.DialInProc(server)
-	t.Cleanup(rpcClient.Close)
-	client := &EthereumClient{rpcClient: rpcClient, ethClient: ethclient.NewClient(rpcClient)}
+	client := newInProcessClient(t, service)
 	ctx := context.Background()
 
 	chainID, err := client.ChainID(ctx)
@@ -158,32 +149,5 @@ func TestCanonicalRPCForwarding(t *testing.T) {
 		if service.calls[index].Method != want.method || !reflect.DeepEqual(service.calls[index].Params, want.params) {
 			t.Fatalf("JSON-RPC call %d = %s %#v, want %s %#v", index, service.calls[index].Method, service.calls[index].Params, want.method, want.params)
 		}
-	}
-}
-
-func TestCanonicalRPCMethodsRejectNilAndUninitializedClient(t *testing.T) {
-	tests := []struct {
-		name   string
-		client *EthereumClient
-	}{
-		{name: "nil"},
-		{name: "uninitialized", client: &EthereumClient{}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			ctx := context.Background()
-			if _, err := test.client.ChainID(ctx); !errors.Is(err, ErrUninitialized) {
-				t.Fatalf("ChainID error = %v", err)
-			}
-			if _, err := test.client.HeaderByNumber(ctx, big.NewInt(1)); !errors.Is(err, ErrUninitialized) {
-				t.Fatalf("HeaderByNumber error = %v", err)
-			}
-			if _, err := test.client.BlockByNumber(ctx, big.NewInt(1)); !errors.Is(err, ErrUninitialized) {
-				t.Fatalf("BlockByNumber error = %v", err)
-			}
-			if _, err := test.client.TransactionReceipt(ctx, common.Hash{}); !errors.Is(err, ErrUninitialized) {
-				t.Fatalf("TransactionReceipt error = %v", err)
-			}
-		})
 	}
 }

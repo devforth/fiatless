@@ -16,7 +16,7 @@ import (
 func TestARestartKeysAContractPaymentAsTheNetworkFirstDid(t *testing.T) {
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			transfer := Subject(t, chain+".internal", func() (evmInternalTransfer, error) { return pickInternalTransfer(chain) })
+			transfer := Subject[evmInternalTransfer](t, chain+".internal")
 			node := EVM(t, chain+"-traced")
 			decoder := evmDecoder(t, chain)
 			read := func(source *chainevm.RPCSource) (map[string][]string, string) {

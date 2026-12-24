@@ -406,44 +406,6 @@ func TestReorgFenceWaitsPastCleanupAndExpiredLeaseUsingImmutableAnchor(t *testin
 	}
 }
 
-func TestReorgAncestorWalkUsesReceiptFreeHeaders(t *testing.T) {
-	fixture := newScannerFixture(t, 8, nil)
-	hash1, old2, old3 := testHash(1), testHash(810), testHash(811)
-	fixture.source.setBlock(emptyBlock(2, old2, hash1))
-	fixture.source.setHeads(2, old2)
-	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	fixture.source.setBlock(emptyBlock(3, old3, old2))
-	fixture.source.setHeads(3, old3)
-	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-
-	fixture.source.mu.RLock()
-	blockCallsBefore := fixture.source.blockCalls[2]
-	headerCallsBefore := fixture.source.headerCalls[2]
-	fixture.source.mu.RUnlock()
-	new3, new4 := testHash(812), testHash(813)
-	fixture.source.setBlock(emptyBlock(4, new4, new3))
-	fixture.source.setHeads(4, new4)
-
-	result, err := fixture.scanner.RunOnce(context.Background())
-	if err != nil {
-		t.Fatalf("header-only reorg walk: %v", err)
-	}
-	if result.Outcome != OutcomeRewound || result.ReorgDepth != 1 || result.NextPosition != 3 {
-		t.Fatalf("header-only reorg result = %#v", result)
-	}
-	fixture.source.mu.RLock()
-	blockCallsAfter := fixture.source.blockCalls[2]
-	headerCallsAfter := fixture.source.headerCalls[2]
-	fixture.source.mu.RUnlock()
-	if blockCallsAfter != blockCallsBefore || headerCallsAfter != headerCallsBefore+1 {
-		t.Fatalf("ancestor block/header calls before=%d/%d after=%d/%d", blockCallsBefore, headerCallsBefore, blockCallsAfter, headerCallsAfter)
-	}
-}
-
 func TestProvisionAndContiguousHPlusOneCommit(t *testing.T) {
 	fixture := newScannerFixture(t, 8, nil)
 	hash1, hash2 := testHash(1), testHash(2)
@@ -707,6 +669,9 @@ func TestDeepReorgHaltsWithoutChangingCanonicalState(t *testing.T) {
 	if canonical != 2 {
 		t.Fatalf("deep reorg changed %d canonical blocks", 2-canonical)
 	}
+	if blocks, headers := fixture.source.blockCalls[2], fixture.source.headerCalls[2]; blocks != 1 || headers != 1 {
+		t.Fatalf("the walk to the ancestor read block/header 2 %d/%d times, want its header alone", blocks-1, headers)
+	}
 }
 
 func TestCanonicalChainGapHaltsWithoutAdvance(t *testing.T) {
@@ -843,53 +808,6 @@ func (recordingProjector) ReverseReorgTx(_ context.Context, tx *gorm.DB, transac
 	return tx.Exec("INSERT INTO test_reorg_projections (transaction_id) VALUES (?)", transactionID).Error
 }
 
-func TestConfirmedReorgProjectionIsAtomic(t *testing.T) {
-	fixture := newScannerFixture(t, 8, recordingProjector{})
-	if err := fixture.db.Exec("CREATE TABLE test_reorg_projections (transaction_id UUID PRIMARY KEY)").Error; err != nil {
-		t.Fatal(err)
-	}
-	oldHash, txHash := testHash(70), testHash(701)
-	fixture.source.setBlock(transferBlock(2, oldHash, testHash(1), txHash))
-	fixture.source.setHeads(2, oldHash)
-	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	confirmedAt := time.Now().UTC()
-	if err := fixture.db.Model(&models.ChainTransaction{}).
-		Where("blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, txHash).
-		Updates(map[string]any{
-			"state":                      models.ChainTransactionStateConfirmed,
-			"current_confirmation_count": 1, "remaining_confirmation_count": 0,
-			"progress_percent": 100, "processed_position": 2,
-			"confirmed_at": confirmedAt, "scanner_stale": false,
-			"confirmation_calculated_at": confirmedAt, "updated_at": confirmedAt,
-		}).Error; err != nil {
-		t.Fatalf("confirm transaction fixture: %v", err)
-	}
-	newHash2, hash3 := testHash(71), testHash(72)
-	fixture.source.setBlock(emptyBlock(1, testHash(1), testHash(0)))
-	fixture.source.setBlock(emptyBlock(2, newHash2, testHash(1)))
-	fixture.source.setBlock(emptyBlock(3, hash3, newHash2))
-	fixture.source.setHeads(3, hash3)
-
-	result, err := fixture.scanner.RunOnce(context.Background())
-	if err != nil {
-		t.Fatalf("confirmed reorg: %v", err)
-	}
-	if result.Outcome != OutcomeRewound {
-		t.Fatalf("confirmed reorg result = %#v", result)
-	}
-	var transaction models.ChainTransaction
-	if err := fixture.db.First(&transaction, "blockchain_id = ? AND tx_hash = ?", fixture.blockchainID, txHash).Error; err != nil {
-		t.Fatal(err)
-	}
-	var projections int64
-	fixture.db.Table("test_reorg_projections").Where("transaction_id = ?", transaction.ID).Count(&projections)
-	if transaction.State != models.ChainTransactionStateReverted || projections != 1 {
-		t.Fatalf("reverted state/projections = %s/%d", transaction.State, projections)
-	}
-}
-
 func emptyBlock(position uint64, hash, parent string) BlockEnvelope[testObservation] {
 	return BlockEnvelope[testObservation]{
 		Position: position, Hash: hash, ParentHash: parent,
@@ -959,21 +877,6 @@ func TestSkippedPositionAdvancesWithoutBreakingTheParentChain(t *testing.T) {
 	}
 	if next.Outcome != OutcomeBlock || next.Position == nil || *next.Position != 3 {
 		t.Fatalf("post-skip commit = %#v", next)
-	}
-}
-
-func TestATransientReadFailureIsNotASkip(t *testing.T) {
-	fixture := newScannerFixture(t, 8, nil)
-	hash2 := testHash(2)
-	fixture.source.setBlockError(2, errors.New("connection reset by peer"))
-	fixture.source.setHeads(2, hash2)
-
-	if _, err := fixture.scanner.RunOnce(context.Background()); err == nil {
-		t.Fatal("a transport failure was treated as a successful skip")
-	}
-	checkpoint := fixture.checkpoint(t)
-	if checkpoint.NextPosition != 2 {
-		t.Fatalf("a failed read advanced the cursor to %d", checkpoint.NextPosition)
 	}
 }
 

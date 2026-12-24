@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
@@ -72,6 +74,17 @@ func addressBytes(seed byte) []byte {
 	raw[20] = seed
 	return raw
 }
+
+func tronTestAddress(seed byte) string {
+	parsed, err := tronaddress.NewTronAddressFromBytes(addressBytes(seed))
+	if err != nil {
+		panic(err)
+	}
+	return parsed.String()
+}
+
+// Bare lowercase hex, the spelling Tron itself uses and internal/chainhash stores.
+func tronTestHash(seed int) string { return fmt.Sprintf("%064x", seed) }
 
 func block(number int64, id, parent byte, txs ...*api.TransactionExtention) *api.BlockExtention {
 	// Any non-zero bytes root a listed block: the scanner refuses transactions under an empty block's zero root.
@@ -238,11 +251,30 @@ func TestRuntimeProvisionsAndIngestsToAConfirmedBalance(t *testing.T) {
 		t.Fatalf("run Tron live task: %v", err)
 	}
 
-	txHash := fmt.Sprintf("%064x", 0x21)
+	txHash := tronTestHash(0x21)
 	var transaction models.ChainTransaction
 	if err := db.First(&transaction,
 		"blockchain_id = ? AND tx_hash = ?", blockchainID, txHash).Error; err != nil {
 		t.Fatalf("load ingested Tron transaction: %v", err)
+	}
+	if transaction.RawFee == nil || *transaction.RawFee != "1100" ||
+		transaction.Fee == nil || transaction.Fee.String() != "0.0011" {
+		t.Fatalf("Tron fee = %v sun, %v TRX, want 1100 and 0.0011", transaction.RawFee, transaction.Fee)
+	}
+	var effects []string
+	if err := db.Raw(`
+		SELECT effect.kind || ' ' || effect.address || ' ' || effect.raw_amount
+		  FROM chain_effects effect
+		  JOIN chain_events event ON event.id = effect.event_id
+		 WHERE event.chain_transaction_id = ?
+		 ORDER BY effect.raw_amount::numeric`, transaction.ID).Scan(&effects).Error; err != nil {
+		t.Fatal(err)
+	}
+	sender, payee := tronTestAddress(0x11), tronTestAddress(0x22)
+	if want := []string{
+		"balance_delta " + sender + " -4000000", "fee " + sender + " -1100", "balance_delta " + payee + " 4000000",
+	}; !slices.Equal(effects, want) {
+		t.Fatalf("Tron effects = %q, want %q", effects, want)
 	}
 
 	if err := tasksByName["canonical-tron-confirmation"](context.Background()); err != nil {

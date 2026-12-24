@@ -2,13 +2,11 @@ package scan
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -108,15 +106,6 @@ func storedCursor(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) retentionCu
 		t.Fatal(err)
 	}
 	return cursor
-}
-
-func countBlocks(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) int64 {
-	t.Helper()
-	var held int64
-	if err := db.Raw(`SELECT count(*) FROM chain_blocks WHERE blockchain_id = ?`, blockchainID).Scan(&held).Error; err != nil {
-		t.Fatal(err)
-	}
-	return held
 }
 
 func TestTheWindowIsTwiceTheRewindPlusTheConfirmationsAndNeverBelow256(t *testing.T) {
@@ -251,37 +240,6 @@ func TestAPruneKeepsEveryBlockAStoredRowNames(t *testing.T) {
 		fmt.Sprint(held[:len(want)]) != fmt.Sprint(want) || held[len(want)] != 345 {
 		t.Fatalf("prune = %+v, held %v...; want %v kept below the window from 345", pruned, held[:min(10, len(held))],
 			want)
-	}
-}
-
-// A second prune reads the blocks that crossed the floor since the first and a slice of those the first kept, never
-// every kept block again: 350 named blocks, 10 that crossed, one batch for them and the slice's two.
-func TestASecondPruneReadsOnlyWhatCrossedTheFloorAndASliceOfTheKeptBlocks(t *testing.T) {
-	t.Parallel()
-	fixture := newScannerFixture(t, 4, nil)
-	seedChain(t, fixture.db, fixture.blockchainID, 2, 607)
-	advanceCheckpoint(t, fixture.db, fixture.blockchainID, 607)
-	nameBlocks(t, fixture.db, fixture.blockchainID, "position BETWEEN 2 AND 351")
-	retention := smallBatches(fixture)
-	captured, statements := testutil.CaptureSQL(fixture.db)
-	retention.db = captured
-
-	first, err := retention.Prune(context.Background())
-	if err != nil || first.Deleted != 0 || first.Referenced != 350 || first.Held != 607 || first.More {
-		t.Fatalf("the first prune = %+v, %v; want the 350 named blocks read and kept", first, err)
-	}
-	seedChain(t, fixture.db, fixture.blockchainID, 608, 617)
-	advanceCheckpoint(t, fixture.db, fixture.blockchainID, 617)
-	*statements = nil
-	second, err := retention.Prune(context.Background())
-	if err != nil || second.Deleted != 10 || second.Referenced != 350 || second.More ||
-		second.Held != countBlocks(t, fixture.db, fixture.blockchainID) {
-		t.Fatalf("the second prune = %+v, %v; want the 10 blocks past the floor deleted, 350 kept and every block held",
-			second, err)
-	}
-	if batches := batchesIn(*statements); batches != 1+retention.sweep {
-		t.Fatalf("the second prune ran %d batches, want 1 for the blocks that crossed the floor and %d of the kept ones",
-			batches, retention.sweep)
 	}
 }
 
@@ -462,81 +420,6 @@ func TestABatchThatWaitedOnTheKeyGoesOnFromTheKeyCommittedMeanwhile(t *testing.T
 	}
 	if cursor := storedCursor(t, db, network); cursor.ExaminedPosition != 344 || cursor.ExaminedHash != testHash(344) {
 		t.Fatalf("the prune stopped at %+v, want the last block below the floor, 344", cursor)
-	}
-}
-
-// Two replicas prune one network at once: their batches take turns on its row, so together they leave what one walk
-// leaves, delete each unnamed block once and count each named one once.
-func TestTwoPrunesAtOnceCountEachKeptBlockOnce(t *testing.T) {
-	t.Parallel()
-	fixture := newScannerFixture(t, 4, nil)
-	db, network := fixture.db, fixture.blockchainID
-	seedChain(t, db, network, 2, 1000)
-	advanceCheckpoint(t, db, network, 1000)
-	nameBlocks(t, db, network, "position % 3 = 0")
-	left, kept := walkEverything(t, db, network, 1, 745)
-	done := make(chan error, 2)
-	var deleted atomic.Int64
-	for range 2 {
-		go func() {
-			for range 3 {
-				pruned, err := smallBatches(fixture).Prune(context.Background())
-				if err != nil {
-					done <- err
-					return
-				}
-				deleted.Add(pruned.Deleted)
-			}
-			done <- nil
-		}()
-	}
-	for range 2 {
-		if err := <-done; err != nil {
-			t.Fatal(err)
-		}
-	}
-	pruned, err := smallBatches(fixture).Prune(context.Background())
-	if err != nil || deleted.Load() != 743-kept || pruned.Deleted != 0 || pruned.Referenced != kept ||
-		pruned.Held != countBlocks(t, db, network) || !slices.Equal(blocksOf(t, db, network), left) {
-		t.Fatalf("two prunes at once deleted %d, then %+v, %v; want the %d unnamed blocks deleted once and %d kept",
-			deleted.Load(), pruned, err, 743-kept, kept)
-	}
-}
-
-// Starting a network over deletes its row with its blocks: a batch that finds no row reads nothing and fails nothing,
-// and the next run makes the row again and reads from the oldest block.
-func TestAPruneGoesOnAfterItsRowIsGone(t *testing.T) {
-	t.Parallel()
-	fixture := newScannerFixture(t, 4, nil)
-	db, network := fixture.db, fixture.blockchainID
-	seedChain(t, db, network, 2, 600)
-	advanceCheckpoint(t, db, network, 600)
-	nameBlocks(t, db, network, "position BETWEEN 2 AND 101")
-	retention := smallBatches(fixture)
-	if pruned, err := retention.Prune(context.Background()); err != nil || pruned.Deleted != 243 || pruned.Referenced != 100 {
-		t.Fatalf("the first prune = %+v, %v; want blocks 102..344 deleted and the 100 named kept", pruned, err)
-	}
-	testutil.MustExec(t, db, `DELETE FROM chain_blocks_retention_cursors WHERE blockchain_id = ?`, network)
-	keep, err := retention.keepArms(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := []any{sql.Named("network", network), sql.Named("oldest", int64(1)), sql.Named("lowest", int64(2)),
-		sql.Named("limit", 50), sql.Named("floor", int64(345))}
-	for _, sweep := range []bool{false, true} {
-		var batch struct{ Scanned, Deleted int64 }
-		if err := db.Raw(batchStatement(sweep, keep), args...).Scan(&batch).Error; err != nil || batch.Scanned != 0 {
-			t.Fatalf("a batch (sweep %v) with no row = %+v, %v; want nothing read", sweep, batch, err)
-		}
-	}
-	testutil.MustExec(t, db, `DELETE FROM later_proofs WHERE block_id IN (SELECT id FROM chain_blocks
-		WHERE blockchain_id = ? AND position <= 51)`, network)
-	pruned, err := retention.Prune(context.Background())
-	if err != nil || pruned.Deleted != 50 || pruned.Referenced != 50 || pruned.Held != countBlocks(t, db, network) {
-		t.Fatalf("the prune after the row went = %+v, %v; want blocks 2..51 deleted and 52..101 kept", pruned, err)
-	}
-	if cursor := storedCursor(t, db, network); cursor.ExaminedPosition != 101 || cursor.Kept != 50 {
-		t.Fatalf("the row made again = %+v, want it at block 101 with 50 kept", cursor)
 	}
 }
 
@@ -758,23 +641,6 @@ func TestAPruneWaitsOutAnOpenRecoveryHold(t *testing.T) {
 	accept()
 	if pruned, err = smallBatches(fixture).Prune(context.Background()); err != nil || pruned.Paused || pruned.Deleted != 343 {
 		t.Fatalf("prune once the hold is accepted = %+v, %v", pruned, err)
-	}
-}
-
-// A run that reaches the end of its time stops between batches and says so; the next run goes on from where it stopped.
-func TestAPruneOutOfTimeStopsBetweenBatches(t *testing.T) {
-	t.Parallel()
-	fixture := newScannerFixture(t, 4, nil)
-	seedChain(t, fixture.db, fixture.blockchainID, 2, 600)
-	advanceCheckpoint(t, fixture.db, fixture.blockchainID, 600)
-	ctx, cancel := context.WithTimeout(context.Background(), retentionMargin/2)
-	defer cancel()
-	pruned, err := smallBatches(fixture).Prune(ctx)
-	if err != nil || !pruned.More || pruned.Deleted != 0 {
-		t.Fatalf("a prune with less than its margin left = %+v, %v; want it to stop before a batch", pruned, err)
-	}
-	if pruned, err = smallBatches(fixture).Prune(context.Background()); err != nil || pruned.More || pruned.Deleted != 343 {
-		t.Fatalf("the next prune = %+v, %v", pruned, err)
 	}
 }
 

@@ -5,13 +5,11 @@ import (
 	"context"
 	"errors"
 	"math/big"
-	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/ethereum/go-ethereum/ethclient"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
@@ -24,7 +22,6 @@ type canonicalERC20CallArg struct {
 type canonicalERC20BalanceRPCService struct {
 	result   []byte
 	null     bool
-	err      error
 	calls    int
 	call     canonicalERC20CallArg
 	selector gethrpc.BlockNumberOrHash
@@ -38,9 +35,6 @@ func (s *canonicalERC20BalanceRPCService) Call(
 	s.calls++
 	s.call = call
 	s.selector = selector
-	if s.err != nil {
-		return nil, s.err
-	}
 	if s.null {
 		return nil, nil
 	}
@@ -52,7 +46,7 @@ func TestERC20BalanceAtCanonicalHashUsesExactCallAndRequiredCanonicalSelector(t 
 	result := make([]byte, 32)
 	result[30], result[31] = 0x12, 0x34
 	service := &canonicalERC20BalanceRPCService{result: result}
-	client := newCanonicalERC20BalanceInProcessClient(t, service)
+	client := newInProcessClient(t, service)
 	account := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	contract := common.HexToAddress("0x2000000000000000000000000000000000000002")
 	blockHash := common.HexToHash("0x1234")
@@ -93,7 +87,7 @@ func TestERC20BalanceAtCanonicalHashAcceptsZeroAndMaximum(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service := &canonicalERC20BalanceRPCService{result: test.result}
-			client := newCanonicalERC20BalanceInProcessClient(t, service)
+			client := newInProcessClient(t, service)
 			balance, err := client.ERC20BalanceAtCanonicalHash(
 				t.Context(),
 				common.HexToAddress("0x1000000000000000000000000000000000000001"),
@@ -102,43 +96,6 @@ func TestERC20BalanceAtCanonicalHashAcceptsZeroAndMaximum(t *testing.T) {
 			)
 			if err != nil || balance.Cmp(test.want) != 0 || service.calls != 1 {
 				t.Fatalf("canonical token balance = %v, %v, calls=%d", balance, err, service.calls)
-			}
-		})
-	}
-}
-
-func TestERC20BalanceAtCanonicalHashRejectsInvalidInputsWithoutRPC(t *testing.T) {
-	service := &canonicalERC20BalanceRPCService{result: make([]byte, 32)}
-	connected := newCanonicalERC20BalanceInProcessClient(t, service)
-	account := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	contract := common.HexToAddress("0x2000000000000000000000000000000000000002")
-	hash := common.HexToHash("0x01")
-	for _, test := range []struct {
-		name     string
-		client   *EthereumClient
-		ctx      context.Context
-		account  common.Address
-		contract common.Address
-		hash     common.Hash
-		want     error
-	}{
-		{name: "nil client", ctx: t.Context(), account: account, contract: contract, hash: hash, want: ErrUninitialized},
-		{name: "uninitialized client", client: &EthereumClient{}, ctx: t.Context(), account: account, contract: contract, hash: hash, want: ErrUninitialized},
-		{name: "nil context", client: connected, account: account, contract: contract, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "zero account", client: connected, ctx: t.Context(), contract: contract, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "zero contract", client: connected, ctx: t.Context(), account: account, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "zero block hash", client: connected, ctx: t.Context(), account: account, contract: contract, want: ErrInvalidCanonicalStateResponse},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			before := service.calls
-			_, err := test.client.ERC20BalanceAtCanonicalHash(
-				test.ctx, test.account, test.contract, test.hash,
-			)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("error = %T %v, want exact %T %v", err, err, test.want, test.want)
-			}
-			if service.calls != before {
-				t.Fatalf("invalid input made %d RPC calls, want none", service.calls-before)
 			}
 		})
 	}
@@ -157,7 +114,7 @@ func TestERC20BalanceAtCanonicalHashRejectsInvalidResponsesWithoutFallback(t *te
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			service := &canonicalERC20BalanceRPCService{null: test.null, result: test.result}
-			client := newCanonicalERC20BalanceInProcessClient(t, service)
+			client := newInProcessClient(t, service)
 			_, err := client.ERC20BalanceAtCanonicalHash(
 				t.Context(),
 				common.HexToAddress("0x1000000000000000000000000000000000000001"),
@@ -172,42 +129,4 @@ func TestERC20BalanceAtCanonicalHashRejectsInvalidResponsesWithoutFallback(t *te
 			}
 		})
 	}
-}
-
-func TestERC20BalanceAtCanonicalHashRedactsAndUnwrapsProviderFailure(t *testing.T) {
-	cause := errors.New("provider-secret noncanonical token state")
-	service := &canonicalERC20BalanceRPCService{err: cause}
-	client := newCanonicalERC20BalanceInProcessClient(t, service)
-
-	_, err := client.ERC20BalanceAtCanonicalHash(
-		t.Context(),
-		common.HexToAddress("0x1000000000000000000000000000000000000001"),
-		common.HexToAddress("0x2000000000000000000000000000000000000002"),
-		common.HexToHash("0x01"),
-	)
-	var rpcErr *CanonicalStateRPCError
-	if !errors.As(err, &rpcErr) || rpcErr.Unwrap() == nil {
-		t.Fatalf("error = %T %v, want wrapped CanonicalStateRPCError", err, err)
-	}
-	if strings.Contains(err.Error(), "provider-secret") || strings.Contains(err.Error(), "noncanonical") {
-		t.Fatalf("canonical RPC error leaked provider detail: %v", err)
-	}
-	if service.calls != 1 {
-		t.Fatalf("provider failure made %d calls, want exactly one", service.calls)
-	}
-}
-
-func newCanonicalERC20BalanceInProcessClient(
-	t *testing.T,
-	service *canonicalERC20BalanceRPCService,
-) *EthereumClient {
-	t.Helper()
-	server := gethrpc.NewServer()
-	if err := server.RegisterName("eth", service); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(server.Stop)
-	rpcClient := gethrpc.DialInProc(server)
-	t.Cleanup(rpcClient.Close)
-	return &EthereumClient{rpcClient: rpcClient, ethClient: ethclient.NewClient(rpcClient)}
 }

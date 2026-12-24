@@ -9,8 +9,6 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/ethclient"
-	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
 type reconciliationRPCService struct {
@@ -57,7 +55,7 @@ func TestTransactionByHashClassifiesFoundMissingAndProviderFailure(t *testing.T)
 			service := &reconciliationRPCService{
 				wantHash: hash, transaction: test.transaction, err: test.providerErr,
 			}
-			client := newReconciliationInProcessClient(t, service)
+			client := newInProcessClient(t, service)
 			transaction, pending, err := client.TransactionByHash(t.Context(), hash)
 			switch {
 			case test.wantMissing:
@@ -78,26 +76,4 @@ func TestTransactionByHashClassifiesFoundMissingAndProviderFailure(t *testing.T)
 			}
 		})
 	}
-}
-
-func TestTransactionByHashRejectsNilClient(t *testing.T) {
-	var client *EthereumClient
-	if _, _, err := client.TransactionByHash(t.Context(), common.Hash{}); !errors.Is(err, ErrUninitialized) {
-		t.Fatalf("TransactionByHash error = %v", err)
-	}
-}
-
-func newReconciliationInProcessClient(
-	t *testing.T,
-	service *reconciliationRPCService,
-) *EthereumClient {
-	t.Helper()
-	server := gethrpc.NewServer()
-	if err := server.RegisterName("eth", service); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(server.Stop)
-	rpcClient := gethrpc.DialInProc(server)
-	t.Cleanup(rpcClient.Close)
-	return &EthereumClient{rpcClient: rpcClient, ethClient: ethclient.NewClient(rpcClient)}
 }

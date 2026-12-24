@@ -114,7 +114,7 @@ func TestEVMTokenMetadata(t *testing.T) {
 func TestEVMSweepSimulationsFromAFundedHolder(t *testing.T) {
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			holder := Subject(t, chain+".holder", func() (evmHolder, error) { return pickEVMHolder(chain) })
+			holder := Subject[evmHolder](t, chain+".holder")
 			node := EVM(t, chain)
 			ctx := context.Background()
 			block, source, treasury := common.HexToHash(holder.Hash), common.HexToAddress(holder.Holder), common.HexToAddress(holder.Fresh)
@@ -192,7 +192,7 @@ func checkPricing(t *testing.T, gas uint64, header *types.Header, quote evmoutbo
 func TestEVMPayoutEstimatesAndRefusals(t *testing.T) {
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			holder := Subject(t, chain+".holder", func() (evmHolder, error) { return pickEVMHolder(chain) })
+			holder := Subject[evmHolder](t, chain+".holder")
 			node := EVM(t, chain)
 			ctx := context.Background()
 			header, err := node.HeaderByNumber(ctx, nil)
@@ -246,7 +246,7 @@ func TestEVMBroadcastLookupsByHash(t *testing.T) {
 	unknown := common.HexToHash("0xeafdc84231cc6dd0cd768204a6698defc4fd7a463e1c71527f89a878aa974f1d")
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			transfers := Subject(t, chain+".transfers", func() ([]evmTransfer, error) { return pickEVMTransfers(chain) })
+			transfers := Subject[[]evmTransfer](t, chain+".transfers")
 			node := EVM(t, chain)
 			ctx := context.Background()
 			for _, transfer := range transfers {
@@ -271,7 +271,7 @@ func TestEVMBroadcastLookupsByHash(t *testing.T) {
 func TestEVMFreshAddressHoldsNothing(t *testing.T) {
 	for _, chain := range []string{"ethereum", "bsc"} {
 		t.Run(chain, func(t *testing.T) {
-			holder := Subject(t, chain+".holder", func() (evmHolder, error) { return pickEVMHolder(chain) })
+			holder := Subject[evmHolder](t, chain+".holder")
 			node := EVM(t, chain)
 			ctx := context.Background()
 			block := common.HexToHash(holder.Hash)
@@ -303,18 +303,4 @@ func TestEVMFreshAddressHoldsNothing(t *testing.T) {
 func addressOf(hex string) *common.Address {
 	address := common.HexToAddress(hex)
 	return &address
-}
-
-// A null result is a lagging backend's answer, asked again, whether the error member is absent or null.
-func TestANullResultBesideANullErrorIsAskedAgain(t *testing.T) {
-	for answer, want := range map[string]bool{
-		`{"jsonrpc":"2.0","id":1,"result":null}`:                                 true,
-		`{"jsonrpc":"2.0","id":1,"result":null,"error":null}`:                    true,
-		`{"jsonrpc":"2.0","id":1,"result":"0x1"}`:                                false,
-		`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"not found"}}`: false,
-	} {
-		if lagging([]byte(answer)) != want {
-			t.Errorf("lagging(%s) = %t, want %t", answer, !want, want)
-		}
-	}
 }

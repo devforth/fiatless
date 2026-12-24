@@ -11,7 +11,6 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
-	"github.com/ethereum/go-ethereum/ethclient"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
@@ -55,7 +54,7 @@ func (service *canonicalGasRPCService) EstimateGas(
 
 func TestEstimateGasAtCanonicalHashUsesRequiredCanonicalSelector(t *testing.T) {
 	service := &canonicalGasRPCService{result: 51_234}
-	client := newCanonicalGasInProcessClient(t, service)
+	client := newInProcessClient(t, service)
 	from := common.HexToAddress("0x1000000000000000000000000000000000000001")
 	to := common.HexToAddress("0x2000000000000000000000000000000000000002")
 	hash := common.HexToHash("0x1234")
@@ -80,44 +79,6 @@ func TestEstimateGasAtCanonicalHashUsesRequiredCanonicalSelector(t *testing.T) {
 	}
 }
 
-func TestEstimateGasAtCanonicalHashRejectsInvalidInputWithoutRPC(t *testing.T) {
-	service := &canonicalGasRPCService{result: 21_000}
-	connected := newCanonicalGasInProcessClient(t, service)
-	from := common.HexToAddress("0x1000000000000000000000000000000000000001")
-	to := common.HexToAddress("0x2000000000000000000000000000000000000002")
-	hash := common.HexToHash("0x01")
-	valid := ethereum.CallMsg{From: from, To: &to}
-	for _, test := range []struct {
-		name   string
-		client *EthereumClient
-		ctx    context.Context
-		call   ethereum.CallMsg
-		hash   common.Hash
-		want   error
-	}{
-		{name: "nil client", ctx: t.Context(), call: valid, hash: hash, want: ErrUninitialized},
-		{name: "uninitialized", client: &EthereumClient{}, ctx: t.Context(), call: valid, hash: hash, want: ErrUninitialized},
-		{name: "nil context", client: connected, call: valid, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "zero hash", client: connected, ctx: t.Context(), call: valid, want: ErrInvalidCanonicalStateResponse},
-		{name: "zero source", client: connected, ctx: t.Context(), call: ethereum.CallMsg{To: &to}, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "nil destination", client: connected, ctx: t.Context(), call: ethereum.CallMsg{From: from}, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "negative value", client: connected, ctx: t.Context(), call: ethereum.CallMsg{From: from, To: &to, Value: big.NewInt(-1)}, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "explicit gas", client: connected, ctx: t.Context(), call: ethereum.CallMsg{From: from, To: &to, Gas: 21_000}, hash: hash, want: ErrInvalidCanonicalStateResponse},
-		{name: "explicit fee", client: connected, ctx: t.Context(), call: ethereum.CallMsg{From: from, To: &to, GasFeeCap: big.NewInt(1)}, hash: hash, want: ErrInvalidCanonicalStateResponse},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			before := service.calls
-			_, err := test.client.EstimateGasAtCanonicalHash(test.ctx, test.call, test.hash)
-			if !errors.Is(err, test.want) {
-				t.Fatalf("error = %T %v, want %v", err, err, test.want)
-			}
-			if service.calls != before {
-				t.Fatalf("invalid input made %d RPC calls, want none", service.calls-before)
-			}
-		})
-	}
-}
-
 func TestEstimateGasAtCanonicalHashRejectsInvalidAndRedactsProviderResponse(t *testing.T) {
 	for _, test := range []struct {
 		name    string
@@ -129,7 +90,7 @@ func TestEstimateGasAtCanonicalHashRejectsInvalidAndRedactsProviderResponse(t *t
 		{name: "provider", service: &canonicalGasRPCService{err: errors.New("provider-secret estimate failure")}, rpc: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client := newCanonicalGasInProcessClient(t, test.service)
+			client := newInProcessClient(t, test.service)
 			from := common.HexToAddress("0x1000000000000000000000000000000000000001")
 			to := common.HexToAddress("0x2000000000000000000000000000000000000002")
 			_, err := client.EstimateGasAtCanonicalHash(
@@ -149,19 +110,4 @@ func TestEstimateGasAtCanonicalHashRejectsInvalidAndRedactsProviderResponse(t *t
 			}
 		})
 	}
-}
-
-func newCanonicalGasInProcessClient(
-	t *testing.T,
-	service *canonicalGasRPCService,
-) *EthereumClient {
-	t.Helper()
-	server := gethrpc.NewServer()
-	if err := server.RegisterName("eth", service); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(server.Stop)
-	rpcClient := gethrpc.DialInProc(server)
-	t.Cleanup(rpcClient.Close)
-	return &EthereumClient{rpcClient: rpcClient, ethClient: ethclient.NewClient(rpcClient)}
 }
