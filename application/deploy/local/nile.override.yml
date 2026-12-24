@@ -32,7 +32,13 @@ services:
       # 25 RPS reads ~8 BSC blocks/s (3.6x the 0.45 s block rate).
       BSC_RPS: "25"
       EVM_84532_NODE_URL: "https://base-sepolia-rpc.publicnode.com"
+      EVM_84532_NAME: "Base Sepolia"
+      EVM_84532_SYMBOL: "ETH"
+      # Base makes 5 blocks/s: 25 RPS reads ~8, and the default 10 falls behind for good.
+      EVM_84532_RPS: "25"
       EVM_11155420_NODE_URL: "https://optimism-sepolia-rpc.publicnode.com"
+      EVM_11155420_NAME: "OP Sepolia"
+      EVM_11155420_SYMBOL: "ETH"
       # XRPL testnet: the same mnemonic as Tron unless .env sets XRPL_WALLET_MNEMONIC,
       # on the public testnet node (network_id 1). The faucet at
       # https://faucet.altnet.rippletest.net/accounts funds any address.
