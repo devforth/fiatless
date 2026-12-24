@@ -12,6 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -52,6 +53,7 @@ func TestAMalformedNetworkSettingLeavesOutOnlyItsOwnNetwork(t *testing.T) {
 		"EVM_8453_NODE_URL":     "https://base.example.com/v2/secret", "EVM_8453_RPS": "fast",
 		"EVM_10_NODE_URL": "https://op.example.com/v2/secret", "EVM_10_MAXIMUM_GAS_LIMIT": "21000",
 		"EVM_100_NODE_URL": "https://gnosis.example.com/v2/secret", "EVM_100_NAME": "Gnosis\nMainnet",
+		"EVM_42161_NODE_URL": "https://arb.example.com/v2/secret", "EVM_42161_EXPLORER_URL": "https://arbiscan.io/tx/secret",
 		// A setting with no node line adds nothing.
 		"EVM_250_NAME": "Fantom",
 	} {
@@ -77,6 +79,7 @@ func TestAMalformedNetworkSettingLeavesOutOnlyItsOwnNetwork(t *testing.T) {
 		"network eip155:8453: EVM_8453_RPS must be a number above 0",
 		"network eip155:10: EVM_10_MAXIMUM_*: ",
 		"network eip155:100: EVM_100_NAME takes up to 200 printable characters",
+		"network eip155:42161: EVM_42161_EXPLORER_URL must be an https:// URL",
 	} {
 		index := slices.IndexFunc(failures, func(err error) bool { return strings.HasPrefix(err.Error(), want) })
 		if index < 0 {
@@ -98,7 +101,7 @@ func TestAMalformedNetworkSettingLeavesOutOnlyItsOwnNetwork(t *testing.T) {
 }
 
 // Without its line a network does not run and its rows stay; with it again the same network, treasury and deposit
-// addresses go on, under the name of its first start.
+// addresses go on.
 func TestANetworkTakenOutAndPutBackKeepsItsIdentityAndAddresses(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	addEVMNetwork(t, addedChainID+1, evmCompositionNodeFor(t, addedChainID+1), nil)
@@ -157,7 +160,6 @@ func TestANetworkTakenOutAndPutBackKeepsItsIdentityAndAddresses(t *testing.T) {
 	}
 
 	t.Setenv("EVM_80002_NODE_URL", line)
-	t.Setenv("EVM_80002_NAME", "Another name")
 	again := start()
 	if !slices.Contains(again.RuntimeBlockchainIDs(), network) {
 		t.Fatalf("with its line again %s is not among %v", network, again.RuntimeBlockchainIDs())
@@ -165,6 +167,147 @@ func TestANetworkTakenOutAndPutBackKeepsItsIdentityAndAddresses(t *testing.T) {
 	issue(again)
 	if held := addresses(); len(held) != 3 || !slices.Equal(held[:2], first) || strings.Contains(held[2], first[1]) {
 		t.Fatalf("with its line again the network holds %q, want %q and the next address", held, first)
+	}
+}
+
+// A later start, as the runtime role, writes the name, symbol and explorer its settings give and nothing else; without
+// a name and a symbol the stored ones stay, and without an explorer there is no link.
+func TestALaterStartFollowsTheNameSymbolAndExplorerOfItsSettings(t *testing.T) {
+	owner := testutil.NewPostgresDB(t)
+	db := runtimeRoleDB(t, owner)
+	network := addEVMNetwork(t, addedChainID, evmCompositionNodeFor(t, addedChainID), addedFeeLimits)
+	// What the API answers, and the three rows a start writes them on.
+	shown := func() string {
+		t.Helper()
+		chain, err := provisionEVMChain(t, db, "", nil)
+		if err != nil || len(chain.NetworkFailures()) != 0 {
+			t.Fatalf("start: %v, left out %v", err, chain.NetworkFailures())
+		}
+		t.Cleanup(func() { _ = chain.Close() })
+		store := publicAPIStore(t, db, []Chain{chain})
+		networks, err := store.ListNetworks(t.Context(), repositories.NetworkListQuery{Limit: 10})
+		if err != nil || len(networks) != 1 {
+			t.Fatalf("networks = %+v, %v", networks, err)
+		}
+		assets, err := store.ListAssets(t.Context(), repositories.AssetListQuery{Limit: 10})
+		if err != nil || len(assets) != 1 {
+			t.Fatalf("assets = %+v, %v", assets, err)
+		}
+		link := "no link"
+		if networks[0].ExplorerURL != nil {
+			link = *networks[0].ExplorerURL
+		}
+		var rows string
+		if err := db.Raw(`
+			SELECT concat_ws(' ', network.name, network.symbol, chain.name, chain.symbol, coin.name, coin.symbol)
+			  FROM blockchains AS network JOIN chains AS chain ON chain.id = network.chain_id
+			  JOIN coins AS coin ON coin.id = chain.native_coin_id WHERE network.id = ?`, network).
+			Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf("%s %s, %s %s, %s; %s", networks[0].Name, networks[0].NativeSymbol, assets[0].Name,
+			assets[0].Symbol, link, rows)
+	}
+	require := func(when, name, symbol, link string) {
+		t.Helper()
+		label := name + " " + symbol
+		if got, want := shown(), fmt.Sprintf("%s, %s, %s; %s %s %s", label, label, link, label, label, label); got != want {
+			t.Fatalf("%s the network is shown as %q, want %q", when, got, want)
+		}
+	}
+	read := func(query string) (rows []string) {
+		t.Helper()
+		if err := owner.Raw(query, map[string]any{"network": network}).Scan(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	// Every other column of its rows, its keys, assets, addresses and policies.
+	identity := func() (rows []string) {
+		t.Helper()
+		const family = "(SELECT chain_id FROM blockchains WHERE id = @network)"
+		for table, where := range map[string]string{
+			"blockchains": "id = @network", "chains": "id = " + family,
+			"coins":                    "id = (SELECT native_coin_id FROM chains WHERE id = " + family + ")",
+			"chain_assets":             "blockchain_id = @network",
+			"chain_signer_bindings":    "blockchain_id = @network",
+			"confirmation_policies":    "blockchain_id = @network",
+			"evm_fee_policies":         "blockchain_id = @network",
+			"chain_sweep_policies":     "chain_asset_id IN (SELECT id FROM chain_assets WHERE blockchain_id = @network)",
+			"wallets":                  "meta_id IN (SELECT id FROM wallet_meta WHERE blockchain_id = @network)",
+			"wallet_meta":              "blockchain_id = @network",
+			"chain_runtime_identities": "blockchain_id = @network",
+		} {
+			held := read(`SELECT '` + table + ` ' || (to_jsonb(held) - ARRAY['name', 'symbol', 'explorer_url', 'updated_at'])::text
+				FROM ` + table + ` AS held WHERE ` + where)
+			if len(held) == 0 {
+				t.Fatalf("the network holds no row of %s, so nothing shows that it stays", table)
+			}
+			rows = append(rows, held...)
+		}
+		slices.Sort(rows)
+		return rows
+	}
+	versions := func() []string {
+		t.Helper()
+		return read(`SELECT network.xmin || ' ' || chain.xmin || ' ' || coin.xmin
+			FROM blockchains AS network JOIN chains AS chain ON chain.id = network.chain_id
+			JOIN coins AS coin ON coin.id = chain.native_coin_id WHERE network.id = @network`)
+	}
+
+	require("without settings", "EVM-80002", "EVM-80002", "no link")
+	enterEVMNativeSweepPolicy(t, owner, network)
+	first := identity()
+
+	const explorer = "https://amoy.polygonscan.com/tx/{{tx_id}}"
+	t.Setenv("EVM_80002_NAME", "Polygon Amoy")
+	t.Setenv("EVM_80002_SYMBOL", "POL")
+	t.Setenv("EVM_80002_EXPLORER_URL", explorer)
+	require("with settings", "Polygon Amoy", "POL", explorer)
+	written := versions()
+	require("with the same settings", "Polygon Amoy", "POL", explorer)
+	if again := versions(); !slices.Equal(again, written) {
+		t.Fatalf("a start with the same settings wrote the rows again: %q, then %q", written, again)
+	}
+
+	for _, setting := range []string{"NAME", "SYMBOL", "EXPLORER_URL"} {
+		if err := os.Unsetenv("EVM_80002_" + setting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	require("with the settings gone", "Polygon Amoy", "POL", "no link")
+	if last := identity(); !slices.Equal(last, first) {
+		t.Fatalf("the network's identity, keys, assets, addresses and policies became\n%s\nfrom\n%s",
+			strings.Join(last, "\n"), strings.Join(first, "\n"))
+	}
+}
+
+// Only what the console makes a link of is an explorer; the refusal names the setting, never the value.
+func TestAnExplorerIsAnHTTPSPageWithOnePlaceForTheHash(t *testing.T) {
+	for value, taken := range map[string]bool{
+		"": true,
+		"https://sepolia.basescan.org/tx/{{tx_id}}":    true,
+		"https://scan.example/#/tx/{{tx_id}}?net=base": true,
+		"https://scan.example":                         false,
+		"https://scan.example/tx/{tx_hash}":            false,
+		"https://scan.example/{{tx_id}}/tx/{{tx_id}}":  false,
+		"http://scan.example/tx/{{tx_id}}":             false,
+		"http://127.0.0.1/tx/{{tx_id}}":                false,
+		"javascript:alert('{{tx_id}}')":                false,
+		"https:///tx/{{tx_id}}":                        false,
+		"https://user:pass@scan.example/tx/{{tx_id}}":  false,
+		"https://scan.example/\u202ext/{{tx_id}}":      false,
+		"scan.example/tx/{{tx_id}}":                    false,
+	} {
+		t.Setenv("EVM_80002_EXPLORER_URL", value)
+		spec := (&evmChain{}).addedSpec(addedChainID, "EVM_80002_NODE_URL")
+		if taken && (spec.err != nil || spec.explorerURL != value) {
+			t.Errorf("%q = %q, %v; want it taken as written", value, spec.explorerURL, spec.err)
+		}
+		if !taken && (spec.err == nil || !strings.HasPrefix(spec.err.Error(), "EVM_80002_EXPLORER_URL must be") ||
+			strings.Contains(spec.err.Error(), "scan.example")) {
+			t.Errorf("%q: %v; want a refusal that names the setting alone", value, spec.err)
+		}
 	}
 }
 

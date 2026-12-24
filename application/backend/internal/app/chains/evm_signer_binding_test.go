@@ -664,7 +664,7 @@ func TestAWalletNamespaceOfAnotherSeedRefusesTheSigner(t *testing.T) {
 func seedAddedNetwork(t *testing.T, db *gorm.DB, chainID int64) uuid.UUID {
 	t.Helper()
 	code := fmt.Sprintf("evm-%d", chainID)
-	if err := builtins.SeedEVMNetwork(context.Background(), repositories.NewRepositories(db), code, code, "T",
+	if err := builtins.SeedEVMNetwork(context.Background(), repositories.NewRepositories(db), code, code, "T", "",
 		"testnet"); err != nil {
 		t.Fatalf("seed %s: %v", code, err)
 	}

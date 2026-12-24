@@ -3,6 +3,7 @@ package chains
 import (
 	"cmp"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -57,12 +58,18 @@ func (c *evmChain) addedSpec(chainID int64, nodeSetting string) evmSpec {
 		name: code, chainID: chainID, blockchainID: chainids.DeriveBlockchainID(code),
 		nodeSetting: nodeSetting, nodeURL: os.Getenv(nodeSetting), rps: defaultAddedRPS,
 		seed: c.ethereumSeed(), signerProfile: ethereumEnvSignerProfile,
-		title:  cmp.Or(strings.TrimSpace(os.Getenv(prefix+"NAME")), strings.ToUpper(code)),
-		symbol: cmp.Or(strings.TrimSpace(os.Getenv(prefix+"SYMBOL")), strings.ToUpper(code)),
+		title:       strings.TrimSpace(os.Getenv(prefix + "NAME")),
+		symbol:      strings.TrimSpace(os.Getenv(prefix + "SYMBOL")),
+		explorerURL: strings.TrimSpace(os.Getenv(prefix + "EXPLORER_URL")),
 	}
 	spec.fees, spec.err = addedFees(prefix)
-	if !ops.PrintableText(spec.title) || !ops.PrintableText(spec.symbol) || len(spec.symbol) > 50 {
+	// An unset one is judged as the code, which passes.
+	if !ops.PrintableText(cmp.Or(spec.title, code)) || !ops.PrintableText(cmp.Or(spec.symbol, code)) || len(spec.symbol) > 50 {
 		spec.err = fmt.Errorf("%sNAME takes up to 200 printable characters and %sSYMBOL up to 50", prefix, prefix)
+	}
+	if spec.explorerURL != "" && !isExplorerURL(spec.explorerURL) {
+		spec.err = fmt.Errorf("%sEXPLORER_URL must be an https:// URL with {{tx_id}} once, where a transaction's hash "+
+			"goes, as in https://basescan.org/tx/{{tx_id}}", prefix)
 	}
 	if rps := os.Getenv(prefix + "RPS"); rps != "" {
 		var err error
@@ -74,6 +81,13 @@ func (c *evmChain) addedSpec(chainID int64, nodeSetting string) evmSpec {
 		spec.err = fmt.Errorf("%w; correct it and recreate the api with the new environment", spec.err)
 	}
 	return spec
+}
+
+// What the console makes a link of; https alone, so mainnet's rule for URLs (nodeTransportGate) holds too.
+func isExplorerURL(raw string) bool {
+	parsed, err := url.Parse(raw)
+	return err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil &&
+		ops.PrintableText(raw) && strings.Count(raw, "{{tx_id}}") == 1
 }
 
 // The first fee policy's three ceilings; nil when none is set, and the network then only receives.

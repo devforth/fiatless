@@ -1,10 +1,12 @@
 package builtins
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
@@ -31,27 +33,47 @@ func Seed(ctx context.Context, repos *repositories.Repositories) error {
 	})
 }
 
-// The coin, chain and network of an EVM network the environment adds, code evm-<chain id>: insert-only too, and its
-// environment is what the API tells a testnet by.
-func SeedEVMNetwork(ctx context.Context, repos *repositories.Repositories, code, name, symbol, environment string) error {
-	nativeCoinID := chainids.DeriveCoinID(code + "-native")
+// The coin, chain and network of an EVM network the environment adds, code evm-<chain id>; its environment is what the
+// API tells a testnet by. An empty name or symbol is the code on a new row and changes nothing on a stored one; the
+// explorer is always the one given, empty for no link.
+func SeedEVMNetwork(
+	ctx context.Context, repos *repositories.Repositories, code, name, symbol, explorerURL, environment string,
+) error {
+	firstName, firstSymbol := cmp.Or(name, strings.ToUpper(code)), cmp.Or(symbol, strings.ToUpper(code))
+	coinID, chainID, networkID := chainids.DeriveCoinID(code+"-native"), chainids.DeriveChainID(code),
+		chainids.DeriveBlockchainID(code)
 	meta := datatypes.JSON(fmt.Sprintf(`{"environment": %q}`, environment))
 	return seeding(ctx, repos, func(repos *repositories.Repositories) error {
 		if err := addCoin(ctx, repos, models.Coin{
-			ID: nativeCoinID, Code: code + "-native", Name: name, Symbol: symbol,
+			ID: coinID, Code: code + "-native", Name: firstName, Symbol: firstSymbol,
 		}); err != nil {
 			return err
 		}
 		if err := addChain(ctx, repos, models.Chain{
-			ID: chainids.DeriveChainID(code), Code: code, Name: name, Symbol: symbol,
-			NativeCoinID: &nativeCoinID, IsActive: true,
+			ID: chainID, Code: code, Name: firstName, Symbol: firstSymbol, NativeCoinID: &coinID, IsActive: true,
 		}); err != nil {
 			return err
 		}
-		return addBlockchain(ctx, repos, models.Blockchain{
-			ID: chainids.DeriveBlockchainID(code), ChainID: chainids.DeriveChainID(code), Name: name, Symbol: symbol,
-			Network: "EVM", Meta: &meta,
-		})
+		if err := addBlockchain(ctx, repos, models.Blockchain{
+			ID: networkID, ChainID: chainID, Name: firstName, Symbol: firstSymbol, Network: "EVM",
+			ExplorerURL: explorerURL, Meta: &meta,
+		}); err != nil {
+			return err
+		}
+		follow := func(row any, column, value string) error {
+			return repos.DB.Model(row).Where(column+" IS DISTINCT FROM ?", value).Update(column, value).Error
+		}
+		for _, row := range []any{&models.Coin{ID: coinID}, &models.Chain{ID: chainID}, &models.Blockchain{ID: networkID}} {
+			for column, value := range map[string]string{"name": name, "symbol": symbol} {
+				if value == "" {
+					continue
+				}
+				if err := follow(row, column, value); err != nil {
+					return err
+				}
+			}
+		}
+		return follow(&models.Blockchain{ID: networkID}, "explorer_url", explorerURL)
 	})
 }
 

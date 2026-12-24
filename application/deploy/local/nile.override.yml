@@ -34,11 +34,14 @@ services:
       EVM_84532_NODE_URL: "https://base-sepolia-rpc.publicnode.com"
       EVM_84532_NAME: "Base Sepolia"
       EVM_84532_SYMBOL: "ETH"
-      # Base Sepolia makes 5 blocks/s: 25 RPS reads 6 to 8, and the default 10 reads 3 and never catches up.
-      EVM_84532_RPS: "25"
+      EVM_84532_EXPLORER_URL: "https://sepolia.basescan.org/tx/{{tx_id}}"
+      # Base Sepolia makes 5 blocks/s, at 3 requests each: 19 RPS reads about 6. PublicNode allows one address about
+      # 20 a second and holds each refused request 3 s before its 429, so 25 reads about 64 blocks, then stands still.
+      EVM_84532_RPS: "19"
       EVM_11155420_NODE_URL: "https://optimism-sepolia-rpc.publicnode.com"
       EVM_11155420_NAME: "OP Sepolia"
       EVM_11155420_SYMBOL: "ETH"
+      EVM_11155420_EXPLORER_URL: "https://sepolia-optimism.etherscan.io/tx/{{tx_id}}"
       # XRPL testnet: the same mnemonic as Tron unless .env sets XRPL_WALLET_MNEMONIC,
       # on the public testnet node (network_id 1). The faucet at
       # https://faucet.altnet.rippletest.net/accounts funds any address.

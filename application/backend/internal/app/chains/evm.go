@@ -667,10 +667,11 @@ type evmSpec struct {
 	seed          seedSetting
 	signerProfile string
 
-	// An added network's alone: its first rows' name and symbol, its first fee limits, and why its settings leave it out.
-	title, symbol string
-	fees          *evmoutbound.NetworkPolicy
-	err           error
+	// An added network's alone: its name, symbol and explorer, empty when unset, its first fee limits, and why its
+	// settings leave it out.
+	title, symbol, explorerURL string
+	fees                       *evmoutbound.NetworkPolicy
+	err                        error
 }
 
 func (c *evmChain) ethereumSpec() evmSpec {
@@ -764,7 +765,8 @@ func (c *evmChain) addNetwork(d Deps, spec evmSpec) error {
 			"see https://fiatless.devforth.io/operate/install/launch-checklist#seeds-and-keys", spec.name, err, spec.seed.setting, reviewed)
 	}
 	if !isBuiltinEVM(spec.chainID) {
-		if err := builtins.SeedEVMNetwork(ctx, d.Repos, spec.name, spec.title, spec.symbol, string(c.cfg.Mode)); err != nil {
+		if err := builtins.SeedEVMNetwork(ctx, d.Repos, spec.name, spec.title, spec.symbol, spec.explorerURL,
+			string(c.cfg.Mode)); err != nil {
 			return fmt.Errorf("write the rows of %s: %w", spec.name, err)
 		}
 	}

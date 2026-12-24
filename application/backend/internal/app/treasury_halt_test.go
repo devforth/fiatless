@@ -20,7 +20,7 @@ func TestATreasuryAnotherSeedDerivesHaltsOnlyItsNetwork(t *testing.T) {
 	setFeeLimits(t, healthyEVMChainID, misconfiguredEVMChainID)
 	halted, healthy := evmNetworkID(misconfiguredEVMChainID), evmNetworkID(healthyEVMChainID)
 	const another = "0x1111111111111111111111111111111111111111"
-	if err := builtins.SeedEVMNetwork(t.Context(), repositories.NewRepositories(admin), "evm-80003", "EVM-80003", "T",
+	if err := builtins.SeedEVMNetwork(t.Context(), repositories.NewRepositories(admin), "evm-80003", "EVM-80003", "T", "",
 		"testnet"); err != nil {
 		t.Fatalf("write the network's rows: %v", err)
 	}
