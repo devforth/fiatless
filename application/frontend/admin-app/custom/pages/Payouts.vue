@@ -23,19 +23,7 @@
           @done="readSends"
         />
         <RouterLink v-if="mayCreate && createsPayouts" to="/resource/withdrawals/create" class="s-btn payouts-new">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <Icon name="plus" />
           New payout
         </RouterLink>
       </template>
@@ -69,21 +57,7 @@
                   @click="sortBy(head.field)"
                 >
                   <span>{{ head.label }}</span><span class="sr-only">{{ head.sr }}</span>
-                  <svg
-                    v-if="head.on"
-                    width="14"
-                    height="14"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="flex-none"
-                  >
-                    <path :d="query.sort.up ? 'M12 19V5M6 11l6-6 6 6' : 'M12 5v14M6 13l6 6 6-6'" />
-                  </svg>
+                  <Icon v-if="head.on" :name="query.sort.up ? 'arrowUp' : 'arrowDown'" :size="14" class="flex-none" />
                 </button>
                 <span v-else class="payouts-sort" :class="{ 's-end': head.end }">{{ head.label }}</span>
               </template>
@@ -117,20 +91,7 @@
                     }}<span class="s-usd"><span class="sr-only">In dollars: </span>{{ row.usd }}</span></span
                   >
                   <span class="payouts-when" :title="row.at">{{ row.ago }}</span>
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="s-chevron"
-                  >
-                    <path :d="opened === row.id ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-                  </svg>
+                  <Icon :name="opened === row.id ? 'up' : 'down'" class="s-chevron" />
                 </button>
                 <div v-if="opened === row.id" :id="`payout-${row.id}`" class="payouts-panel">
                   <dl>
@@ -163,19 +124,7 @@
                   </dl>
                   <RouterLink v-if="mayOpen" :to="row.href" class="s-link">
                     Open payout
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path d="M9.5 6l6 6-6 6" />
-                    </svg>
+                    <Icon name="chevron" />
                   </RouterLink>
                 </div>
               </li>
@@ -193,34 +142,10 @@
           <p role="status" class="s-muted s-num m-0">{{ loaded ? page.range : "" }}</p>
           <div class="flex items-center gap-1">
             <button type="button" class="s-icon-btn" aria-label="Previous page" :disabled="page.first" @click="go(-1)">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M14.5 6l-6 6 6 6" />
-              </svg>
+              <Icon name="back" />
             </button>
             <button type="button" class="s-icon-btn" aria-label="Next page" :disabled="page.last" @click="go(1)">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M9.5 6l6 6-6 6" />
-              </svg>
+              <Icon name="chevron" />
             </button>
           </div>
         </div>
@@ -234,6 +159,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import Icon from "../components/Icon.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
 import LedgerFilters from "../components/LedgerFilters.vue";

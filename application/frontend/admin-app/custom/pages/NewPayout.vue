@@ -61,20 +61,7 @@
                     </button>
                   </div>
                   <p v-if="problems.amount" id="payout-amount-e" class="payout-error">
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="flex-none"
-                    >
-                      <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6" />
-                    </svg>
+                    <Icon name="failed" class="flex-none" />
                     <span><span class="sr-only">Error: </span>{{ problems.amount }}</span>
                   </p>
                 </div>
@@ -93,20 +80,7 @@
                     :aria-describedby="problems.to || ownerHint ? 'payout-to-e' : undefined"
                   />
                   <p v-if="problems.to" id="payout-to-e" class="payout-error">
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="flex-none"
-                    >
-                      <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6" />
-                    </svg>
+                    <Icon name="failed" class="flex-none" />
                     <span><span class="sr-only">Error: </span>{{ problems.to }}</span>
                   </p>
                   <p v-else-if="ownerHint" id="payout-to-e" class="payout-hint">{{ ownerHint }}</p>
@@ -126,20 +100,7 @@
                     :aria-describedby="problems.tag ? 'payout-tag-e' : undefined"
                   />
                   <p v-if="problems.tag" id="payout-tag-e" class="payout-error">
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="flex-none"
-                    >
-                      <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6" />
-                    </svg>
+                    <Icon name="failed" class="flex-none" />
                     <span><span class="sr-only">Error: </span>{{ problems.tag }}</span>
                   </p>
                 </div>
@@ -179,21 +140,7 @@
                 <dl v-if="left" aria-live="polite" class="payout-left">
                   <div>
                     <dt :class="left.short ? 's-warn' : 's-muted'">
-                      <svg
-                        v-if="left.short"
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                        class="flex-none"
-                      >
-                        <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-                      </svg>
+                      <Icon v-if="left.short" name="warning" class="flex-none" />
                       <span>{{ left.short ? "Short" : "Left" }}</span>
                     </dt>
                     <dd :class="{ 's-warn': left.short }">{{ holding(left.value) }}</dd>
@@ -247,19 +194,7 @@
           </dl>
           <ul role="list" class="payout-warnings s-rule">
             <li v-for="warning in warnings" :key="warning" class="s-warn">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-              </svg>
+              <Icon name="warning" />
               <span><span class="sr-only">Warning: </span>{{ warning }}</span>
             </li>
           </ul>
@@ -285,20 +220,7 @@
           </div>
           <div class="payout-line s-rule">
             <div class="payout-line-text">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#5DD6A0"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path d="M5 12.5l4.5 4.5L19 7.5" />
-              </svg>
+              <Icon name="check" :size="20" class="flex-none" style="color: #5dd6a0" />
               <div class="payout-line-words">
                 <h2 id="payout-done" ref="heading" tabindex="-1" class="payout-line-word">
                   {{ result?.status === "queued" ? "Payout queued" : "Payout created" }}
@@ -313,20 +235,7 @@
         <section v-else-if="step === 'unknown'" aria-labelledby="payout-unknown" class="s-card">
           <div class="payout-line">
             <div class="payout-line-text">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#F2B45C"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-              </svg>
+              <Icon name="warning" :size="20" class="flex-none" style="color: #f2b45c" />
               <div class="min-w-0">
                 <h2 id="payout-unknown" ref="heading" tabindex="-1" class="payout-line-word">
                   <span class="sr-only">Warning: </span>Result unknown
@@ -348,6 +257,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "../components/Icon.vue";
 import ChainDot from "../components/ChainDot.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import ProgressDots from "../components/ProgressDots.vue";

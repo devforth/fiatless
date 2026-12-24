@@ -30,19 +30,7 @@
           </ul>
         </div>
         <button type="button" class="s-icon-btn" aria-label="Close payment" @click="dialog?.close()">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
+          <Icon name="cross" :size="20" />
         </button>
       </div>
 
@@ -66,19 +54,7 @@
           <dd>
             <RouterLink v-if="customerHref" :to="customerHref" class="s-link">
               {{ record.customer }}
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M9.5 6l6 6-6 6" />
-              </svg>
+              <Icon name="chevron" />
             </RouterLink>
             <span v-else class="font-semibold">{{ record.customer }}</span>
           </dd>
@@ -115,20 +91,7 @@
             @click="more = !more"
           >
             <span>Details</span>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#9AA7B4"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              class="flex-none"
-            >
-              <path :d="more ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-            </svg>
+            <Icon :name="more ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
           </button>
         </h3>
         <dl v-if="more" id="payment-more" class="ledger-facts ledger-drawer-in ledger-details">
@@ -155,6 +118,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "./Icon.vue";
 import ChainDot from "./ChainDot.vue";
 import CopyValue from "./CopyValue.vue";
 import ProgressDots from "./ProgressDots.vue";

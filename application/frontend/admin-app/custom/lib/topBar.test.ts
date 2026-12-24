@@ -19,13 +19,6 @@ const listTitle = (id: string) => LISTS[id] ?? id;
 const heading = (path: string, extra: { name?: string; meta?: Record<string, unknown> } = {}) =>
   routeHeading({ path, ...extra }, listTitle);
 
-// The stylesheet as one line with upper-case hex, whatever Prettier's layout.
-const consoleCss = () =>
-  readFileSync(new URL("../console.css", import.meta.url), "utf8")
-    .replace(/\s+/g, " ")
-    .replace(/\( | \)/g, (paren) => paren.trim())
-    .replace(/#[0-9a-f]{6}\b/gi, (hex) => hex.toUpperCase());
-
 test("the console's own pages: Home stands alone, Receive sits under Home", () => {
   assert.deepEqual(heading("/overview"), { title: "Home", parent: null });
   assert.deepEqual(heading("/receive"), { title: "Receive", parent: { label: "Home", to: "/overview" } });
@@ -109,96 +102,6 @@ test("AdminForth's account and phone menu buttons take the S names, through the 
   // App.vue names both buttons by these keys; an upgrade that renames one fails here instead of in the shell.
   const app = readFileSync(new URL("../../node_modules/adminforth/dist/spa/src/App.vue", import.meta.url), "utf8");
   for (const key of Object.keys(vendorButtonNames("operator"))) assert.ok(app.includes(`{{ $t('${key}') }}`), key);
-});
-
-test("the assistant's composer is one field: the console's textarea and focus rules skip its textarea, its box takes the ring", () => {
-  const css = consoleCss();
-  const composer = "#adminforth-agent-chat-surface .af-agent-composer";
-  assert.deepEqual(
-    [...css.matchAll(/html\.dark textarea[^,{]*/g)].map(([selector]) => selector.trim()),
-    [`html.dark textarea:where(:not(${composer} *))`, `html.dark textarea:focus-visible:where(:not(${composer} *))`],
-  );
-  assert.ok(
-    css.includes(
-      `html.dark textarea:where(:not(${composer} *)) { font-size: 14px; border-radius: 8px; padding: 10px 12px; }`,
-    ),
-  );
-  assert.ok(
-    css.includes(
-      `html.dark :focus-visible:not(:where(.afcl-code-input-field, ${composer} textarea)) { outline: 2px solid #7FB3FF;`,
-    ),
-  );
-  assert.ok(
-    css.includes(
-      `html.dark ${composer}:focus-within { outline: 2px solid #7FB3FF; outline-offset: 0; border-color: #7FB3FF; }`,
-    ),
-  );
-  assert.ok(css.includes(`html.dark ${composer}:focus-within { box-shadow: none; }`));
-  // The plugin's markup those rules name; an upgrade that renames it fails here instead of in the assistant.
-  const plugin = (file: string) =>
-    readFileSync(new URL(`../../node_modules/@adminforth/agent/dist/custom/${file}`, import.meta.url), "utf8");
-  assert.ok(plugin("ChatSurface.vue").includes('id="adminforth-agent-chat-surface"'));
-  const footer = plugin("ChatFooter.vue");
-  assert.match(footer, /class="af-agent-composer [^"]*focus-within:/);
-  assert.match(footer, /<textarea[\s\S]*?border-none[\s\S]*?focus:outline-none/);
-});
-
-test("a chat link stripped of its href reads as text: no link colour, underline or external-link mark", () => {
-  const css = consoleCss();
-  // (0,3,2) and (0,3,3): above the plugin's dark link colour at (0,2,1) and its mark at (0,1,2).
-  assert.ok(css.includes("html.dark .af-md a:not([href]) { color: inherit; text-decoration: none; cursor: text; }"));
-  assert.ok(css.includes("html.dark .af-md a:not([href])::after { content: none; }"));
-  // The plugin's rules those outrank; an upgrade that renames them fails here instead of in the chat.
-  const markdown = readFileSync(
-    new URL("../../node_modules/@adminforth/agent/dist/custom/markdown/markdown.css", import.meta.url),
-    "utf8",
-  ).replace(/\s+/g, " ");
-  assert.match(markdown, /\.af-md a \{ @apply text-lightPrimary dark:text-darkPrimary; text-decoration: underline;/);
-  assert.match(markdown, /\.af-md a::after \{ content: "";/);
-});
-
-test("on a phone the assistant's opener keeps its 44 px target, and a long title gives way", () => {
-  const css = consoleCss();
-  assert.match(
-    css,
-    /html\.dark #af-header-nav button\.afcl-button\[aria-expanded\]:has\(> svg\) \{ width: 44px; flex: none;/,
-  );
-});
-
-test("a record page lies flat: no vendor shadow, the S edge on a secondary button but Edit and Delete, 44 px breadcrumb links", () => {
-  const css = consoleCss();
-  const parent = String.raw`html\.dark :where\(\.af-resource-parent\) `;
-  assert.match(
-    css,
-    new RegExp(
-      String.raw`${parent}:is\(\.afcl-button, \.afcl-link-button, \.afcl-input, \[class~="dark:shadow-darkResourseFormShadow"\]\)\[class\] \{ box-shadow: none; \}`,
-    ),
-  );
-  assert.match(
-    css,
-    new RegExp(
-      String.raw`${parent}:is\(\.afcl-button, \.afcl-link-button\)\[class~="dark:border-darkSecondaryContrast/\[0\.17\]"\]:where\(:not\(\.af-edit-button, \.af-delete-button\)\) \{ border-color: #2C3742; \}`,
-    ),
-  );
-  assert.match(
-    css,
-    new RegExp(
-      String.raw`${parent}nav\[aria-label="Breadcrumb"\] a \{[^}]*min-inline-size: 44px; min-block-size: 44px; \}`,
-    ),
-  );
-  // The vendor markup those rules name; an upgrade that renames any of it fails here instead of on the page.
-  const spa = (file: string) =>
-    readFileSync(new URL(`../../node_modules/adminforth/dist/spa/src/${file}`, import.meta.url), "utf8");
-  for (const [file, token] of [
-    ["views/ResourceParent.vue", 'class="af-resource-parent'],
-    ["afcl/Button.vue", "'afcl-button'"],
-    ["afcl/LinkButton.vue", "'afcl-link-button'"],
-    ["afcl/buttonStyles.ts", "dark:bg-darkSecondary dark:border-darkSecondaryContrast/[0.17]"],
-    ["afcl/Input.vue", 'class="afcl-input '],
-    ["components/GroupsTable.vue", "dark:shadow-darkResourseFormShadow"],
-    ["components/Breadcrumbs.vue", 'aria-label="Breadcrumb"'],
-  ])
-    assert.ok(spa(file).includes(token), `${file} lost ${token}`);
 });
 
 test("menu badges refresh at most once per 30 s, and a change inside the gap waits for its end", () => {

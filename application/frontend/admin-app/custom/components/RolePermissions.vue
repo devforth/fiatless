@@ -176,22 +176,16 @@
                     class="mx-auto flex h-7 w-7 items-center justify-center rounded"
                     :class="cell.high && selected.has(cell.key) ? HIGH_CHIP : ''"
                   >
-                    <svg
+                    <Icon
                       v-if="selected.has(cell.key)"
-                      class="h-4 w-4"
+                      name="tick"
+                      :width="2.5"
                       :class="
                         cell.high
                           ? 'text-consoleWarning text-consoleWarning'
                           : 'text-consolePositive text-consolePositive'
                       "
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2.5"
-                      aria-hidden="true"
-                    >
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
+                    />
                     <span v-else class="text-consoleTextDim" aria-hidden="true">–</span>
                   </span>
                   <span class="sr-only">
@@ -218,6 +212,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { Select } from "@/afcl";
 import { callAdminForthApi } from "@/utils";
+import Icon from "./Icon.vue";
 import { adoptionOf, emissionFor, keysFrom, selectionFrom } from "../lib/rolePermissions";
 
 // The grid's shape arrives in meta.catalog, never fetched; a null cell means no such key, not "not granted".

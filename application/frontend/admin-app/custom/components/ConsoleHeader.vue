@@ -5,19 +5,7 @@
   <div class="console-top-title">
     <nav v-if="heading.parent" class="console-crumb" aria-label="Breadcrumb">
       <RouterLink :to="heading.parent.to">{{ heading.parent.label }}</RouterLink>
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M9.5 6l6 6-6 6" />
-      </svg>
+      <Icon name="chevron" />
     </nav>
     <!-- A page that names itself teleports its h1 here (PageHeader, RecordHeading); until then the route's name is it. -->
     <div :id="TOP_TITLE_ID" class="console-top-heading">
@@ -33,6 +21,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import adminforth from "@/adminforth";
 import { i18nInstance } from "@/i18n";
+import Icon from "./Icon.vue";
 import LiveUpdates from "./LiveUpdates.vue";
 import { BADGE_TOPICS } from "../shared/liveTopics";
 import DepositToasts from "./DepositToasts.vue";

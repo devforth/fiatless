@@ -9,18 +9,7 @@
         :aria-label="`Remove the ${pill.what} filter`"
         @click="emit('update:modelValue', dropPill(modelValue, pill.key))"
       >
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          aria-hidden="true"
-        >
-          <path d="M6 6l12 12M18 6L6 18" />
-        </svg>
+        <Icon name="cross" />
       </button>
     </span>
     <template v-if="modelValue.status === 'all'">
@@ -71,20 +60,7 @@
       />
     </span>
     <span class="ledger-search" :class="{ 'ledger-search-icon': searchIcon }">
-      <svg
-        v-if="searchIcon"
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" />
-      </svg>
+      <Icon v-if="searchIcon" name="search" />
       <label :for="`${kind}-q`" class="sr-only">{{ searchLabel }}</label>
       <input
         :id="`${kind}-q`"
@@ -102,6 +78,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import Icon from "./Icon.vue";
 import {
   DEFAULT_QUERY,
   STATUS_TABS,

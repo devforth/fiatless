@@ -6,7 +6,7 @@ import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
 import { parse } from 'yaml'
-import { CANVAS, CANVAS_LIGHT } from '../../admin-app/src/theme.ts'
+import { CANVAS } from '../../admin-app/src/theme.ts'
 import {
   DOWNLOADS,
   INPUTS,
@@ -23,7 +23,7 @@ import {
 import { factsPlugin, identifierPlugin, knownIdentifiers } from './markdown.mjs'
 import { buildRails, railFor } from './rails.mjs'
 import { copyCode } from './theme/copy.js'
-import { markSvg, palette, shikiThemes, tokensCss } from './tokens.mjs'
+import { CANVAS_LIGHT, markSvg, palette, shikiThemes, tokensCss } from './tokens.mjs'
 
 const fixtures = fileURLToPath(new URL('fixtures/', import.meta.url))
 const expected = join(fixtures, 'expected')

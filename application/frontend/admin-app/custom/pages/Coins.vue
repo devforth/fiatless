@@ -12,38 +12,15 @@
       <p v-else-if="state === 'loading'" role="status" class="assets-state s-muted">Loading…</p>
       <div v-else-if="state === 'error'" role="alert" class="assets-state">
         <p class="assets-error">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#FF8A80"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+          <Icon name="failed" :size="20" style="color: #ff8a80" /><span
+            ><span class="sr-only">Error: </span>Assets could not be read</span
           >
-            <path :d="ICONS.failed" /></svg
-          ><span><span class="sr-only">Error: </span>Assets could not be read</span>
         </p>
         <button type="button" class="s-btn" @click="load">Try again</button>
       </div>
       <template v-else>
         <p v-if="pricesFailed" class="assets-state font-semibold">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#F2B45C"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            class="flex-none"
-          >
-            <path :d="ICONS.warning" />
-          </svg>
+          <Icon name="warning" :size="20" class="flex-none" style="color: #f2b45c" />
           <span><span class="sr-only">Warning: </span>Prices unavailable</span>
         </p>
         <section aria-labelledby="assets-list" class="s-card">
@@ -51,19 +28,7 @@
           <div class="assets-bar">
             <div class="assets-search">
               <label for="assets-q" class="sr-only">Search assets</label>
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.search" />
-              </svg>
+              <Icon name="search" />
               <input
                 id="assets-q"
                 v-model="search"
@@ -85,19 +50,7 @@
               :aria-expanded="moreOpen ? 'true' : 'false'"
               aria-controls="assets-more-list"
             >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="3"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.more" />
-              </svg>
+              <Icon name="more" :size="20" :width="3" />
             </button>
             <!-- In the top layer, so the card's scroll box clips nothing; an item closes the list. -->
             <div
@@ -121,19 +74,7 @@
                   <span role="columnheader" :aria-sort="descending ? 'descending' : 'ascending'" class="flex min-w-0">
                     <button type="button" class="assets-sort" @click="descending = !descending">
                       <span>Asset</span>
-                      <svg
-                        width="14"
-                        height="14"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path :d="descending ? ICONS.newest : ICONS.oldest" />
-                      </svg>
+                      <Icon :name="descending ? 'arrowDown' : 'arrowUp'" :size="14" />
                     </button>
                   </span>
                   <span role="columnheader">Networks</span>
@@ -169,37 +110,16 @@
                       class="assets-cap assets-wide"
                       :class="{ 's-muted': !cap.on }"
                     >
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="#9AA7B4"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                      >
-                        <path :d="cap.on ? ICONS.check : ICONS.idle" />
-                      </svg>
+                      <Icon :name="cap.on ? 'check' : 'idle'" style="color: #9aa7b4" />
                       <span>{{ cap.word }}</span><span class="sr-only">{{ cap.quiet }}</span>
                     </span>
                     <span role="cell" class="assets-src s-muted">{{ row.source }}</span>
                     <span role="cell" class="assets-price" :class="{ 's-muted': !row.priced }">{{ row.price }}</span>
-                    <svg
+                    <Icon
+                      :name="openId === row.coin.id ? 'up' : 'down'"
                       class="assets-wide assets-chevron"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#9AA7B4"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path :d="openId === row.coin.id ? ICONS.up : ICONS.down" />
-                    </svg>
+                      style="color: #9aa7b4"
+                    />
                   </div>
                   <div v-if="openId === row.coin.id" role="row">
                     <div :id="panelId(row)" role="cell" class="assets-panel">
@@ -216,19 +136,7 @@
                             >
                             <span v-else class="assets-link">{{ line.title }}</span>
                             <span v-if="line.pending" class="assets-cap s-muted">
-                              <svg
-                                width="16"
-                                height="16"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                aria-hidden="true"
-                              >
-                                <path :d="ICONS.clock" />
-                              </svg>
+                              <Icon name="clock" />
                               <span>{{ line.pending }}</span>
                             </span>
                           </span>
@@ -248,19 +156,7 @@
                             :class="{ 's-muted': !cap.on }"
                           >
                             <span class="assets-lab" aria-hidden="true">{{ cap.label }}</span>
-                            <svg
-                              width="16"
-                              height="16"
-                              viewBox="0 0 24 24"
-                              fill="none"
-                              stroke="#9AA7B4"
-                              stroke-width="2"
-                              stroke-linecap="round"
-                              stroke-linejoin="round"
-                              aria-hidden="true"
-                            >
-                              <path :d="cap.on ? ICONS.check : ICONS.idle" />
-                            </svg>
+                            <Icon :name="cap.on ? 'check' : 'idle'" style="color: #9aa7b4" />
                             <span
                               ><span class="sr-only">{{ cap.label }}: </span>{{ cap.word }}</span
                             ><span class="sr-only">{{ cap.quiet }}</span>
@@ -290,6 +186,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "../components/Icon.vue";
 import AddToken from "../components/AddToken.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
@@ -310,19 +207,6 @@ import { CONSOLE_BASE_URL } from "../shared/consoleUrl";
 import { coinName, countingSources, currentPrice, priceText, type Rate, type SourcesResponse } from "../shared/rates";
 import { consoleGet } from "../shared/api";
 
-const ICONS = {
-  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
-  warning: "M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2",
-  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-3.8-3.8",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
-  check: "M5 12.5l4.5 4.5L19 7.5",
-  idle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8 12h8",
-  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5V12l3 2",
-  down: "M6 9.5l6 6 6-6",
-  up: "M6 14.5l6-6 6 6",
-  newest: "M12 5v14M6 13l6 6 6-6",
-  oldest: "M12 19V5M6 11l6-6 6 6",
-};
 const PRICING = [
   { id: "all", label: "All" },
   { id: "priced", label: "Priced" },

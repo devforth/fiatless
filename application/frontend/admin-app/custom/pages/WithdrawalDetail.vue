@@ -74,19 +74,7 @@
             aria-label="View transaction on the explorer"
           >
             View transaction
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M8 16 16 8M9 8h7v7" />
-            </svg>
+            <Icon name="outgoing" />
           </a>
         </div>
 
@@ -100,20 +88,7 @@
               @click="more = !more"
             >
               <span>Details</span>
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#9AA7B4"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path :d="more ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-              </svg>
+              <Icon :name="more ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
             </button>
           </h2>
           <div v-if="more" id="payout-details" class="payout-details">
@@ -135,19 +110,7 @@
             <div class="flex flex-wrap items-center gap-4">
               <RouterLink v-if="chainRecord" :to="chainRecord" class="s-link">
                 On-chain record
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M9.5 6l6 6-6 6" />
-                </svg>
+                <Icon name="chevron" />
               </RouterLink>
               <!-- The transfer to check before either door: a row of its own, the two doors after it. -->
               <p
@@ -191,6 +154,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import Icon from "../components/Icon.vue";
 import ApprovePayout from "../components/ApprovePayout.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";

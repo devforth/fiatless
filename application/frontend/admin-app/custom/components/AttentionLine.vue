@@ -9,20 +9,7 @@
       :rel="external ? 'noopener noreferrer' : undefined"
       class="s-line-item"
     >
-      <svg
-        width="20"
-        height="20"
-        viewBox="0 0 24 24"
-        fill="none"
-        :stroke="tone === 'bad' ? '#FF8A80' : '#F2B45C'"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        class="flex-none"
-      >
-        <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-      </svg>
+      <Icon name="warning" :size="20" class="flex-none" :style="{ color: tone === 'bad' ? '#FF8A80' : '#F2B45C' }" />
       <span class="s-line-text">
         <span class="s-what"
           ><span class="sr-only">{{ tone === "bad" ? "Alert: " : "Warning: " }}</span
@@ -34,21 +21,7 @@
           <span class="s-line-last">
             <span v-if="detail" class="s-muted">{{ detail }}</span>
             <span v-else-if="short" class="s-short">{{ short }}</span>
-            <svg
-              v-if="href"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#9AA7B4"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              class="flex-none"
-            >
-              <path d="M9.5 6l6 6-6 6" />
-            </svg>
+            <Icon v-if="href" name="chevron" class="flex-none" style="color: #9aa7b4" />
           </span>
         </span>
       </span>
@@ -60,6 +33,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "./Icon.vue";
 import { docsHref } from "../shared/docsLinks";
 import { runtimeDocsUrl } from "../shared/runbooks";
 

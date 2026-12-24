@@ -15,20 +15,7 @@
         class="s-card flex min-h-[72px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
       >
         <p class="m-0 flex min-w-0 flex-[1_1_260px] items-center gap-3 font-semibold">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#FF8A80"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            class="flex-none"
-          >
-            <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.2v.2" />
-          </svg>
+          <Icon name="alert" :size="20" class="flex-none" style="color: #ff8a80" />
           <span><span class="sr-only">Error: </span>Networks could not be read</span>
         </p>
         <button type="button" class="s-btn" @click="load">Try again</button>
@@ -39,20 +26,7 @@
           :key="part"
           class="s-card m-0 flex min-h-[72px] items-center gap-3 px-4 py-3 font-semibold"
         >
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#F2B45C"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-            class="flex-none"
-          >
-            <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-          </svg>
+          <Icon name="warning" :size="20" class="flex-none" style="color: #f2b45c" />
           <span><span class="sr-only">Warning: </span>{{ PARTIAL[part] }}</span>
         </p>
         <section aria-labelledby="networks-here" class="s-list network-card">
@@ -110,21 +84,7 @@
                   :title="formatConsoleDateTime(checkpointOf(network)?.last_successful_scan_at)"
                   ><span class="network-label" aria-hidden="true">Last scan</span>{{ lastScan(network) }}</span
                 >
-                <svg
-                  v-if="mayOpen"
-                  class="network-chevron"
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#9AA7B4"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M9.5 6l6 6-6 6" />
-                </svg>
+                <Icon v-if="mayOpen" name="chevron" class="network-chevron" style="color: #9aa7b4" />
               </div>
             </div>
           </div>
@@ -141,19 +101,7 @@
               @click="showOther = !showOther"
             >
               <span>{{ showOther ? `Hide ${otherMode} networks` : `Show ${other.length} ${otherMode} networks` }}</span>
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="showOther ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-              </svg>
+              <Icon :name="showOther ? 'up' : 'down'" />
             </button>
           </div>
           <!-- The other mode's networks are records only: nothing scans or sweeps them here. -->
@@ -206,6 +154,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import Icon from "../components/Icon.vue";
 import PageHeader from "../components/PageHeader.vue";
 import AddToken from "../components/AddToken.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";

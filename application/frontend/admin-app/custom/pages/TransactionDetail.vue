@@ -4,19 +4,7 @@
     <PageHeader :title="view.title" :kind="record && view.hash ? kind : ''">
       <template v-if="explorer" #actions>
         <a :href="explorer" target="_blank" rel="noopener noreferrer" class="s-btn ledger-explorer">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-          </svg>
+          <Icon name="external" />
           Explorer
         </a>
       </template>
@@ -77,20 +65,8 @@
             <dt>Customer</dt>
             <dd>
               <RouterLink v-if="customerHref" :to="customerHref" class="s-link"
-                >{{ record.customer
-                }}<svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M9.5 6l6 6-6 6" /></svg
-              ></RouterLink>
+                >{{ record.customer }}<Icon name="chevron"
+              /></RouterLink>
               <span v-else class="font-semibold">{{ record.customer }}</span>
             </dd>
           </div>
@@ -99,20 +75,8 @@
             <dd class="font-semibold">
               <ChainDot :chain="String(record._chain_name ?? '')" small />
               <RouterLink v-if="networkHref" :to="networkHref" class="s-link"
-                >{{ network
-                }}<svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M9.5 6l6 6-6 6" /></svg
-              ></RouterLink>
+                >{{ network }}<Icon name="chevron"
+              /></RouterLink>
               <span v-else>{{ network }}</span>
             </dd>
           </div>
@@ -140,20 +104,7 @@
               @click="opened = !evidence"
             >
               <span>Evidence</span>
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#9AA7B4"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path :d="evidence ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-              </svg>
+              <Icon :name="evidence ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
             </button>
           </h2>
           <!-- v-show: a Bitcoin transaction's inputs are read with the page, so From can count them. -->
@@ -207,6 +158,7 @@ import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import Icon from "../components/Icon.vue";
 import BitcoinTransactionFlow from "../components/BitcoinTransactionFlow.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";

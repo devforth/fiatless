@@ -18,19 +18,7 @@
             :disabled="sending"
             @click="dismiss"
           >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M6 6l12 12M18 6 6 18" />
-            </svg>
+            <Icon name="cross" :size="20" />
           </button>
         </div>
         <form v-if="!result" class="case-dialog-body" novalidate @submit.prevent="submit">
@@ -74,19 +62,7 @@
         </form>
         <div v-else class="case-dialog-body">
           <p role="status" class="case-dialog-done">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#5DD6A0"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M5 12.5l4.5 4.5L19 7.5" />
-            </svg>
+            <Icon name="check" :size="20" style="color: #5dd6a0" />
             <span>{{ result }}</span>
           </p>
           <div class="case-dialog-actions">
@@ -101,6 +77,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
 import adminforth from "@/adminforth";
+import Icon from "./Icon.vue";
 import DocsText from "./DocsText.vue";
 import { checkCountReason } from "../shared/treasuryCount";
 

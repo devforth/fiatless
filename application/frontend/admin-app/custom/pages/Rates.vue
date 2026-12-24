@@ -4,19 +4,7 @@
     <PageHeader title="Prices">
       <template v-if="mayRead" #actions>
         <button type="button" class="s-btn" :disabled="reading" @click="read()">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path :d="ICONS.refresh" />
-          </svg>
+          <Icon name="refresh" />
           Refresh
         </button>
       </template>
@@ -26,19 +14,9 @@
       <p v-else-if="state === 'loading'" role="status" class="prices-state s-muted">Loading…</p>
       <div v-else-if="state === 'error' || !answer" role="alert" class="prices-state">
         <p class="prices-error">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#FF8A80"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+          <Icon name="failed" :size="20" style="color: #ff8a80" /><span
+            ><span class="sr-only">Error: </span>Prices could not be read</span
           >
-            <path :d="ICONS.failed" /></svg
-          ><span><span class="sr-only">Error: </span>Prices could not be read</span>
         </p>
         <button type="button" class="s-btn" @click="read()">Try again</button>
       </div>
@@ -47,55 +25,17 @@
           <h2 id="prices-attention" class="sr-only">Needs attention</h2>
           <ul role="list" class="s-lines">
             <li v-if="!answer.collecting" class="s-line font-semibold">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#F2B45C"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path :d="ICONS.warning" />
-              </svg>
+              <Icon name="warning" :size="20" class="flex-none" style="color: #f2b45c" />
               <span><span class="sr-only">Warning: </span>Price collection is off</span>
             </li>
             <li v-for="(pair, index) in excluded" :key="`${pair.code}/${pair.provider}`" class="s-line">
               <button type="button" class="s-line-item prices-line" @click="show(pair)">
-                <svg
-                  width="20"
-                  height="20"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#F2B45C"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="flex-none"
-                >
-                  <path :d="ICONS.warning" />
-                </svg>
+                <Icon name="warning" :size="20" class="flex-none" style="color: #f2b45c" />
                 <span class="s-line-text">
                   <span class="s-what"><span class="sr-only">Warning: </span>{{ pair.what }}</span>
                   <span class="s-short"
-                    >Not counting<svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#9AA7B4"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="flex-none"
-                    >
-                      <path :d="ICONS.chevron" /></svg
-                  ></span>
+                    >Not counting<Icon name="chevron" class="flex-none" style="color: #9aa7b4"
+                  /></span>
                 </span>
               </button>
               <button
@@ -210,20 +150,11 @@
                     line.price
                   }}</span>
                   <span role="cell" class="prices-when prices-wide">{{ line.updated }}</span>
-                  <svg
+                  <Icon
+                    :name="isOpen(line) ? 'up' : 'down'"
                     class="prices-wide prices-chevron"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#9AA7B4"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path :d="isOpen(line) ? ICONS.up : ICONS.down" />
-                  </svg>
+                    style="color: #9aa7b4"
+                  />
                 </div>
                 <div v-if="isOpen(line)" role="row">
                   <div :id="`source-${line.provider}`" role="cell" class="prices-panel">
@@ -270,6 +201,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "../components/Icon.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
 import Segmented from "../components/Segmented.vue";
@@ -288,14 +220,6 @@ import {
 } from "../shared/rates";
 import { consoleGet, consolePost } from "../shared/api";
 
-const ICONS = {
-  refresh: "M20 11a8 8 0 0 0-14.6-3.5M4 4v4h4M4 13a8 8 0 0 0 14.6 3.5M20 20v-4h-4",
-  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
-  warning: "M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2",
-  chevron: "M9.5 6l6 6-6 6",
-  down: "M6 9.5l6 6 6-6",
-  up: "M6 14.5l6-6 6 6",
-};
 // A counting source is a grey check with no word; the rest say what they are.
 const MARKS: Record<SourceMark, { tone: "ok" | "warn"; word?: string; icon?: "idle"; quiet?: string }> = {
   counting: { tone: "ok", quiet: "Counting" },

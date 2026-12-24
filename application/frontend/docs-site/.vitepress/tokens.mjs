@@ -1,6 +1,20 @@
-import { CANVAS, CANVAS_LIGHT, CONSOLE_STYLES, contrastRatio } from '../../admin-app/src/theme.ts'
+import { CANVAS, CONSOLE_STYLES, contrastRatio } from '../../admin-app/src/theme.ts'
 
-// The two values the console has no light form of.
+// The console is dark only, so the light palette is the docs site's own.
+export const CANVAS_LIGHT = {
+  base: '#FFFFFF',
+  raised: '#F2F5F8',
+  border: '#DDE3EA',
+  borderStrong: '#C6CFD9',
+  fieldEdge: '#7A8896',
+  primaryText: '#111A22',
+  secondaryText: '#44525F',
+  tertiaryText: '#5A6773',
+  interactive: '#1A56DB',
+  interactiveLoud: '#1546B0',
+  selected: '#E4EDFB',
+  failure: '#C0362F',
+}
 const LIGHT_SIGNALS = { settled: '#0F7A4D', attention: '#8A5A00' }
 
 const TEXT = ['text1', 'text2', 'text3', 'accent', 'accentStrong', 'settled', 'attention', 'failure']

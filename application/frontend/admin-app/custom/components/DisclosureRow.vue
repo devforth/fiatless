@@ -25,26 +25,14 @@
       <span class="s-value"
         ><span class="sr-only">{{ valueLabel }}: </span>{{ value }}</span
       >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        class="s-chevron"
-      >
-        <path :d="open ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-      </svg>
+      <Icon :name="open ? 'up' : 'down'" class="s-chevron" />
     </button>
     <div v-if="open" :id="panelId" class="s-panel"><slot /></div>
   </li>
 </template>
 
 <script setup lang="ts">
+import Icon from "./Icon.vue";
 import ChainDot from "./ChainDot.vue";
 import StatusMark from "./StatusMark.vue";
 

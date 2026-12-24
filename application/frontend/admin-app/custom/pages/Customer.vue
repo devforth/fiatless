@@ -126,19 +126,7 @@
             <h2 id="customer-payments" class="s-list-title">Payments</h2>
             <RouterLink :to="viewAll" class="s-link">
               View all
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M9.5 6l6 6-6 6" />
-              </svg>
+              <Icon name="chevron" />
             </RouterLink>
           </div>
           <div class="ledger-scroll">
@@ -168,20 +156,7 @@
                     ><StatusMark :tone="row.tone" :icon="row.icon" :word="row.status"
                   /></span>
                   <span role="cell" class="ledger-c ledger-amount-cell">{{ row.amount }}</span>
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="ledger-chev"
-                  >
-                    <path d="M9.5 6l6 6-6 6" />
-                  </svg>
+                  <Icon name="chevron" class="ledger-chev" />
                 </div>
               </div>
             </div>
@@ -200,20 +175,7 @@
               @click="info = !info"
             >
               <span>Details</span>
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#9AA7B4"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path :d="info ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-              </svg>
+              <Icon :name="info ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
             </button>
           </h2>
           <div v-if="info" id="customer-details" class="ledger-dgrid-wrap">
@@ -248,6 +210,7 @@ import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import Icon from "../components/Icon.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";

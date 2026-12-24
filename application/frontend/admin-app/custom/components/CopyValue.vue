@@ -9,19 +9,7 @@
       :title="value"
       @click="copy"
     >
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path :d="state === 'copied' ? 'M5 12.5l4.5 4.5L19 7.5' : 'M9 9h10.5v10.5H9zM5 15V4.5h10.5'" />
-      </svg>
+      <Icon :name="state === 'copied' ? 'check' : 'copy'" />
     </button>
     <span role="status" class="sr-only">{{
       state === "copied" ? `${what} copied.` : state === "failed" ? "Copy failed" : ""
@@ -37,35 +25,10 @@
       @click="copy"
     >
       <span class="s-copy-text">{{ shown }}</span>
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        class="flex-none"
-      >
-        <path :d="state === 'copied' ? 'M5 12.5l4.5 4.5L19 7.5' : 'M9 9h10.5v10.5H9zM5 15V4.5h10.5'" />
-      </svg>
+      <Icon :name="state === 'copied' ? 'check' : 'copy'" class="flex-none" />
     </button>
     <button v-else type="button" class="s-btn" :class="{ 's-btn-primary': primary }" @click="copy">
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path :d="state === 'copied' ? 'M5 12.5l4.5 4.5L19 7.5' : 'M8 8h11v11H8zM5 16H4V5h11v1'" />
-      </svg>
+      <Icon :name="state === 'copied' ? 'check' : 'copyLarge'" />
       <span
         >{{ state === "copied" ? "Copied" : "Copy" }}<span class="sr-only"> {{ what }}</span></span
       >
@@ -79,6 +42,7 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from "vue";
+import Icon from "./Icon.vue";
 
 const props = withDefaults(
   defineProps<{ value: string; what?: string; primary?: boolean; shown?: string; icon?: boolean }>(),

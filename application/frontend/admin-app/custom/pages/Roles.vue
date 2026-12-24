@@ -3,19 +3,7 @@
     <PageHeader title="Roles">
       <template v-if="mayRead && can(viewer, 'admin_roles:create')" #actions>
         <button type="button" class="s-btn" aria-haspopup="dialog" @click="ask('new')">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <Icon name="plus" />
           New role
         </button>
       </template>
@@ -24,20 +12,7 @@
       <p class="sr-only" role="status">{{ live }}</p>
 
       <section v-if="!mayRead" aria-labelledby="roles-deny" class="roles-deny">
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#9AA7B4"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          class="flex-none"
-        >
-          <path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z" />
-        </svg>
+        <Icon name="lock" :size="20" class="flex-none" style="color: #9aa7b4" />
         <h2 id="roles-deny" class="roles-deny-title">No access</h2>
         <p class="m-0 s-muted">Ask an admin for access</p>
       </section>
@@ -51,40 +26,14 @@
             @update:model-value="open = null"
           />
           <p class="roles-legend">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#F2B45C"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              class="flex-none"
-            >
-              <path :d="WARNING" />
-            </svg>
+            <Icon name="warning" class="flex-none" style="color: #f2b45c" />
             High risk
           </p>
         </div>
 
         <div v-if="changes > 0 || failure" class="roles-bar">
           <p class="roles-bar-text">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#F2B45C"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              class="flex-none"
-            >
-              <path :d="WARNING" />
-            </svg>
+            <Icon name="warning" :size="20" class="flex-none" style="color: #f2b45c" />
             <span class="roles-bar-words">
               <span class="font-semibold">Not saved</span>
               <span v-if="changes > 0" class="s-warn s-num"
@@ -144,20 +93,7 @@
                     @keydown="triggerKey(column.name, $event)"
                   >
                     <span>{{ column.title }}</span>
-                    <svg
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="flex-none"
-                    >
-                      <path d="M6 9.5l6 6 6-6" />
-                    </svg>
+                    <Icon name="down" :size="14" class="flex-none" />
                   </button>
                   <div
                     :id="menuId(column.name)"
@@ -216,20 +152,7 @@
                     >
                       <span class="min-w-0">{{ row.label }}</span>
                       <template v-if="row.risk">
-                        <svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="#F2B45C"
-                          stroke-width="2"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
-                          class="flex-none"
-                        >
-                          <path :d="WARNING" />
-                        </svg>
+                        <Icon name="warning" class="flex-none" style="color: #f2b45c" />
                         <span class="sr-only">, high risk</span>
                       </template>
                     </button>
@@ -256,20 +179,7 @@
                       <span v-if="changed(column, row.keys)" aria-hidden="true" class="roles-dot"></span>
                     </button>
                   </div>
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#9AA7B4"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="roles-chev"
-                  >
-                    <path :d="open === row.id ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-                  </svg>
+                  <Icon :name="open === row.id ? 'up' : 'down'" class="roles-chev" style="color: #9aa7b4" />
                 </div>
                 <template v-if="open === row.id">
                   <template v-if="row.subs.length > 1">
@@ -277,20 +187,7 @@
                       <div role="rowheader" class="roles-subname">
                         <span class="whitespace-nowrap">{{ sub.label }}</span>
                         <template v-if="sub.risk">
-                          <svg
-                            width="16"
-                            height="16"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="#F2B45C"
-                            stroke-width="2"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                            aria-hidden="true"
-                            class="flex-none"
-                          >
-                            <path :d="WARNING" />
-                          </svg>
+                          <Icon name="warning" class="flex-none" style="color: #f2b45c" />
                           <span class="sr-only">High risk</span>
                         </template>
                       </div>
@@ -349,19 +246,7 @@
               :disabled="sending"
               @click="form?.close()"
             >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M6 6l12 12M18 6 6 18" />
-              </svg>
+              <Icon name="cross" :size="20" />
             </button>
           </div>
           <form class="dialog-body" novalidate @submit.prevent="submit">
@@ -411,20 +296,7 @@
               <span v-if="holders" class="s-muted">No user holds it</span>
             </p>
             <p v-if="refusal" role="alert" class="dialog-error">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6" />
-              </svg>
+              <Icon name="failed" class="flex-none" />
               <span>{{ refusal }}</span>
             </p>
             <div class="dialog-actions">
@@ -471,13 +343,13 @@ import {
   type RoleRow,
 } from "../lib/rolePermissions";
 import { roleKey } from "../lib/users";
+import Icon from "../components/Icon.vue";
 import PageHeader from "../components/PageHeader.vue";
 import Segmented from "../components/Segmented.vue";
 
 type Kind = "new" | "edit" | "delete";
 const TITLES: Record<Kind, string> = { new: "New role", edit: "Edit role", delete: "Delete role?" };
 const GO: Record<Kind, string> = { new: "Create", edit: "Save", delete: "Delete" };
-const WARNING = "M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2";
 // Chromium 150 and later give a focusgroup its arrow keys and roles; elsewhere the menu supplies them.
 const NATIVE_FOCUSGROUP = typeof HTMLElement !== "undefined" && "focusGroup" in HTMLElement.prototype;
 

@@ -52,20 +52,7 @@
                 <span role="cell" class="ledger-c ledger-amount-cell" :class="{ 's-muted': row.quiet }">{{
                   row.amount
                 }}</span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="ledger-chev"
-                >
-                  <path d="M9.5 6l6 6-6 6" />
-                </svg>
+                <Icon name="chevron" class="ledger-chev" />
               </div>
             </div>
           </div>
@@ -83,6 +70,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import Icon from "../components/Icon.vue";
 import ChainDot from "../components/ChainDot.vue";
 import LedgerFilters from "../components/LedgerFilters.vue";
 import LedgerHead from "../components/LedgerHead.vue";

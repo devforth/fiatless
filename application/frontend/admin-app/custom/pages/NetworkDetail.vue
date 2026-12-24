@@ -21,20 +21,7 @@
         /></span>
         <AutoSweep :network-id="id" :admin-user="user" :state="sweep" @changed="refresh('sweep')" />
         <a v-if="canReceive" :href="`${CONSOLE_BASE_URL}/receive?network=${encodeURIComponent(id)}`" class="s-btn">
-          <svg
-            class="network-receive-icon"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
-          </svg>
+          <Icon name="download" class="network-receive-icon" />
           Receive
         </a>
       </div>
@@ -222,20 +209,7 @@
               @click="more = !more"
             >
               <span>Details</span>
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#9AA7B4"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path :d="more ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-              </svg>
+              <Icon :name="more ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
             </button>
           </h2>
           <div v-if="more" id="network-more" class="network-panel">
@@ -328,19 +302,7 @@
                 class="s-link"
               >
                 Transactions
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M9.5 6l6 6-6 6" />
-                </svg>
+                <Icon name="chevron" />
               </a>
             </div>
 
@@ -353,20 +315,7 @@
                 @click="technical = !technical"
               >
                 <span>Technical</span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#9AA7B4"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="flex-none"
-                >
-                  <path :d="technical ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-                </svg>
+                <Icon :name="technical ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
               </button>
             </h3>
             <div v-if="technical" id="network-technical">
@@ -475,19 +424,7 @@
                   class="s-link"
                 >
                   Checkpoint
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M9.5 6l6 6-6 6" />
-                  </svg>
+                  <Icon name="chevron" />
                 </a>
               </div>
             </div>
@@ -504,6 +441,7 @@ import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
 import { setPageTitle } from "../lib/pageTitle";
+import Icon from "../components/Icon.vue";
 import AssetsPanel from "../components/AssetsPanel.vue";
 import SweepPanel from "../components/SweepPanel.vue";
 import SweepNow from "../components/SweepNow.vue";

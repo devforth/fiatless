@@ -21,38 +21,12 @@
                 <span class="font-semibold">{{ coin?.symbol ?? "Choose a coin" }}</span>
                 <span v-if="coin?.name" class="s-muted truncate">{{ coin.name }}</span>
               </span>
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#9AA7B4"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="ml-auto flex-none"
-              >
-                <path :d="open ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-              </svg>
+              <Icon :name="open ? 'up' : 'down'" class="ml-auto flex-none" style="color: #9aa7b4" />
             </button>
             <div v-if="open" id="receive-coins" class="s-pop">
               <div class="relative">
                 <label for="receive-search" class="sr-only">Search coins</label>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#9AA7B4"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="absolute left-3 top-[14px]"
-                >
-                  <path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" />
-                </svg>
+                <Icon name="search" class="absolute left-3 top-[14px]" style="color: #9aa7b4" />
                 <input
                   id="receive-search"
                   v-model="search"
@@ -73,21 +47,7 @@
                   >
                     <span class="font-semibold">{{ entry.symbol }}</span>
                     <span class="s-muted">{{ entry.name }}</span>
-                    <svg
-                      v-if="entry.id === coin?.id"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#E9EEF4"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="ml-auto flex-none"
-                    >
-                      <path d="M5 12.5l4.5 4.5L19 7.5" />
-                    </svg>
+                    <Icon v-if="entry.id === coin?.id" name="check" class="ml-auto flex-none" style="color: #e9eef4" />
                   </button>
                 </li>
               </ul>
@@ -118,20 +78,7 @@
                   <span class="s-muted">Destination tag</span><span class="font-semibold">None</span>
                 </p>
                 <p class="s-warn m-0 flex items-center gap-1.5">
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="flex-none"
-                  >
-                    <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-                  </svg>
+                  <Icon name="warning" class="flex-none" />
                   <span><span class="sr-only">Warning: </span>{{ sendOnly(coin!, network!) }}</span>
                 </p>
               </div>
@@ -144,36 +91,10 @@
           <a v-if="due" :href="due.href" class="s-row receive-due">
             <span class="s-what"><span class="sr-only">Waiting: </span>{{ due.what }}</span>
             <span class="s-short">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-              </svg>
+              <Icon name="warning" class="flex-none" />
               {{ due.short }}
             </span>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#9AA7B4"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              class="ml-auto flex-none"
-            >
-              <path d="M9.5 6l6 6-6 6" />
-            </svg>
+            <Icon name="chevron" class="ml-auto flex-none" style="color: #9aa7b4" />
           </a>
         </div>
       </template>
@@ -186,6 +107,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useRoute, useRouter } from "vue-router";
 import QRCode from "qrcode";
 import { useCoreStore } from "@/stores/core";
+import Icon from "../components/Icon.vue";
 import CopyValue from "../components/CopyValue.vue";
 import Segmented from "../components/Segmented.vue";
 import { can } from "../shared/can";

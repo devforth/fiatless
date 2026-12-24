@@ -3,19 +3,7 @@
     <PageHeader title="Users">
       <template v-if="mayRead && can(viewer, 'admin_users:create')" #actions>
         <button type="button" class="s-btn" aria-haspopup="dialog" @click="ask('invite')">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <Icon name="plus" />
           Invite
         </button>
       </template>
@@ -24,20 +12,7 @@
       <p class="sr-only" role="status">{{ live }}</p>
 
       <section v-if="!mayRead" aria-labelledby="users-deny" class="users-deny">
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#9AA7B4"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          class="flex-none"
-        >
-          <path d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z" />
-        </svg>
+        <Icon name="lock" :size="20" class="flex-none" style="color: #9aa7b4" />
         <h2 id="users-deny" class="users-deny-title">No access</h2>
         <p class="m-0 s-muted">Ask an admin for access</p>
       </section>
@@ -69,21 +44,7 @@
                 >
                   <button type="button" class="users-th" @click="sortBy(head.key)">
                     <span>{{ head.label }}</span>
-                    <svg
-                      v-if="sort === head.key"
-                      width="14"
-                      height="14"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="flex-none"
-                    >
-                      <path :d="up ? 'M12 19V5M6 11l6-6 6 6' : 'M12 5v14M6 13l6 6 6-6'" />
-                    </svg>
+                    <Icon v-if="sort === head.key" :name="up ? 'arrowUp' : 'arrowDown'" :size="14" class="flex-none" />
                   </button>
                 </span>
                 <span aria-hidden="true"></span>
@@ -98,20 +59,7 @@
                   <span v-if="isSelf(user)" class="users-chip">You</span>
                 </span>
                 <span role="cell" class="users-role">{{ titleOf(user) }}</span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#9AA7B4"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="users-chev"
-                >
-                  <path d="M9.5 6l6 6-6 6" />
-                </svg>
+                <Icon name="chevron" class="users-chev" style="color: #9aa7b4" />
               </div>
             </div>
           </div>
@@ -134,19 +82,7 @@
               :disabled="page === 0"
               @click="page--"
             >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M14.5 6l-6 6 6 6" />
-              </svg>
+              <Icon name="back" />
             </button>
             <button
               type="button"
@@ -155,19 +91,7 @@
               :disabled="(page + 1) * PAGE >= shown.length"
               @click="page++"
             >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M9.5 6l6 6-6 6" />
-              </svg>
+              <Icon name="chevron" />
             </button>
           </div>
         </div>
@@ -222,19 +146,7 @@
               </div>
             </template>
             <button type="button" class="s-icon-btn sheet-icon" aria-label="Close user" @click="sheet?.close()">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M6 6l12 12M18 6 6 18" />
-              </svg>
+              <Icon name="cross" :size="20" />
             </button>
           </div>
           <p class="sheet-name">
@@ -251,19 +163,7 @@
                   class="s-link"
                 >
                   {{ titleOf(selected) }}
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M9.5 6l6 6-6 6" />
-                  </svg>
+                  <Icon name="chevron" />
                 </RouterLink>
                 <span v-else class="font-semibold">{{ titleOf(selected) }}</span>
               </dd>
@@ -287,20 +187,7 @@
                 @click="more = !more"
               >
                 <span>Details</span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#9AA7B4"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="flex-none"
-                >
-                  <path :d="more ? 'M6 14.5l6-6 6 6' : 'M6 9.5l6 6 6-6'" />
-                </svg>
+                <Icon :name="more ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
               </button>
             </h3>
             <dl v-if="more" id="users-more" class="sheet-facts sheet-details">
@@ -335,19 +222,7 @@
               :disabled="sending"
               @click="form?.close()"
             >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M6 6l12 12M18 6 6 18" />
-              </svg>
+              <Icon name="cross" :size="20" />
             </button>
           </div>
           <form class="dialog-body" novalidate @submit.prevent="submit">
@@ -409,20 +284,7 @@
               />
             </div>
             <p v-if="failure" role="alert" class="dialog-error">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6" />
-              </svg>
+              <Icon name="failed" class="flex-none" />
               <span>{{ failure }}</span>
             </p>
             <div class="dialog-actions">
@@ -466,6 +328,7 @@ import {
   type SortKey,
   type UserAct,
 } from "../lib/users";
+import Icon from "../components/Icon.vue";
 import CopyValue from "../components/CopyValue.vue";
 import PageHeader from "../components/PageHeader.vue";
 

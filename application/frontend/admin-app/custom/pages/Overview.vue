@@ -6,19 +6,7 @@
     <PageHeader title="Home">
       <template v-if="canReceive" #actions>
         <a :href="`${CONSOLE_BASE_URL}/receive`" class="s-btn">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
-          </svg>
+          <Icon name="download" />
           Receive
         </a>
       </template>
@@ -119,38 +107,14 @@
                   class="s-link"
                 >
                   Open network page
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M9.5 6l6 6-6 6" />
-                  </svg>
+                  <Icon name="chevron" />
                 </a>
                 <a
                   v-if="canReceive"
                   :href="`${CONSOLE_BASE_URL}/receive?network=${encodeURIComponent(card.id)}`"
                   class="s-btn"
                 >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />
-                  </svg>
+                  <Icon name="download" />
                   Receive<span class="sr-only"> on {{ card.name }}</span>
                 </a>
               </div>
@@ -203,21 +167,7 @@
                   <span role="cell"><StatusMark :tone="row.tone" :word="row.word" :icon="row.icon" /></span>
                   <span role="cell" class="s-value">{{ row.amount }}</span>
                   <span role="cell" class="s-end s-muted s-when whitespace-nowrap">{{ row.ago }}</span>
-                  <svg
-                    v-if="row.href"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                    class="home-latest-chev"
-                  >
-                    <path d="M9.5 6l6 6-6 6" />
-                  </svg>
+                  <Icon v-if="row.href" name="chevron" class="home-latest-chev" />
                 </div>
               </div>
             </div>
@@ -234,6 +184,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "../components/Icon.vue";
 import PageHeader from "../components/PageHeader.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import Tile from "../components/Tile.vue";

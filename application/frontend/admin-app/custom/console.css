@@ -325,7 +325,7 @@ html.dark #adminforth-agent-chat-surface.translate-x-full {
   visibility: hidden;
 }
 
-/* The account menu: App.vue builds it from the LIGHT palette with no dark: variant, so it is pinned here. */
+/* The account menu: its own surface, edge and link tones over App.vue's menu tokens. */
 html.dark .af-settings-popup {
   background-color: #151c23;
   color: #e9eef4;

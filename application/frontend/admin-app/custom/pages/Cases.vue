@@ -8,19 +8,9 @@
       <p v-else-if="!loaded" role="status" class="cases-state s-muted">Loading…</p>
       <div v-else-if="everyReadFailed" role="alert" class="cases-state">
         <p class="cases-error">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#FF8A80"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+          <Icon name="failed" :size="20" style="color: #ff8a80" /><span
+            ><span class="sr-only">Error: </span>Cases could not be read</span
           >
-            <path :d="ICONS.failed" /></svg
-          ><span><span class="sr-only">Error: </span>Cases could not be read</span>
         </p>
         <button type="button" class="s-btn" @click="refresh()">Try again</button>
       </div>
@@ -49,36 +39,12 @@
             aria-controls="case-filters"
             @click="filtersOpen = !filtersOpen"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path :d="ICONS.filter" />
-            </svg>
+            <Icon name="filter" />
             <span>Filters</span>
             <span v-if="filtersOn" class="s-num">{{ filtersOn }}<span class="sr-only"> on</span></span>
           </button>
           <button type="button" class="s-icon-btn cases-quiet" aria-label="Refresh" @click="refresh()">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path :d="ICONS.refresh" />
-            </svg>
+            <Icon name="refresh" />
           </button>
         </div>
 
@@ -119,19 +85,9 @@
 
         <div v-if="tabFailed" role="alert" class="cases-empty">
           <p class="cases-error">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="#FF8A80"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
+            <Icon name="failed" :size="20" style="color: #ff8a80" /><span
+              ><span class="sr-only">Error: </span>{{ tabLabel }} could not be read</span
             >
-              <path :d="ICONS.failed" /></svg
-            ><span><span class="sr-only">Error: </span>{{ tabLabel }} could not be read</span>
           </p>
           <button type="button" class="s-btn" @click="retryTab">Try again</button>
         </div>
@@ -195,20 +151,7 @@
                         {{ LABELS[row.action.door] }}<span class="sr-only">, {{ row.title }}</span>
                       </button>
                     </span>
-                    <svg
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="#9AA7B4"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                      class="cases-chevron"
-                    >
-                      <path :d="openKey === row.key ? ICONS.up : ICONS.down" />
-                    </svg>
+                    <Icon :name="openKey === row.key ? 'up' : 'down'" class="cases-chevron" style="color: #9aa7b4" />
                   </div>
                   <div v-if="openKey === row.key" role="row">
                     <div :id="panelId(row)" role="cell" class="cases-panel">
@@ -224,19 +167,7 @@
                               @click="copy(row, fact)"
                             >
                               <span>{{ fact.v }}</span>
-                              <svg
-                                width="16"
-                                height="16"
-                                viewBox="0 0 24 24"
-                                fill="none"
-                                stroke="currentColor"
-                                stroke-width="2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                aria-hidden="true"
-                              >
-                                <path :d="copied === `${row.key}:${fact.k}` ? ICONS.check : ICONS.copy" />
-                              </svg>
+                              <Icon :name="copied === `${row.key}:${fact.k}` ? 'check' : 'copy'" />
                             </button>
                             <span v-else :class="fact.muted ? 's-muted' : fact.wide ? '' : 'cases-value'">{{
                               fact.v
@@ -253,19 +184,7 @@
                         "
                       >
                         {{ row.link.text }}
-                        <svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="2"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path :d="ICONS.chevron" />
-                        </svg>
+                        <Icon name="chevron" />
                       </a>
                       <p v-if="row.ask" class="cases-ask s-muted">{{ ASK_TO_TOP_UP }}</p>
                     </div>
@@ -329,6 +248,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import Icon from "../components/Icon.vue";
 import AcknowledgeIncident from "../components/AcknowledgeIncident.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CreditDepositGap from "../components/CreditDepositGap.vue";
@@ -367,16 +287,6 @@ import { agoText, type AssetInfo } from "../shared/homeBalances";
 import { ASK_TO_TOP_UP, TOP_UP } from "../shared/treasuryReceive";
 
 type Row = Record<string, unknown>;
-const ICONS = {
-  filter: "M4 6h16M7 12h10M10 18h4",
-  refresh: "M20 11a8 8 0 0 0-14.6-3.5M4 4v4h4M4 13a8 8 0 0 0 14.6 3.5M20 20v-4h-4",
-  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
-  down: "M6 9.5l6 6 6-6",
-  up: "M6 14.5l6-6 6 6",
-  chevron: "M9.5 6l6 6-6 6",
-  copy: "M9 9h10.5v10.5H9zM5 15V4.5h10.5",
-  check: "M5 12.5l4.5 4.5L19 7.5",
-};
 const LABELS = {
   fail: "Fail payout",
   ack: "Acknowledge",

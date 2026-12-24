@@ -412,7 +412,7 @@ test("a refused asset says beside its 0 why, since when, what waits and what lif
   assert.equal(refusalLine(asset(), date), null, "a backend from before the field");
 });
 
-test("a refusal is a warning line in its network's card, readable in either theme", () => {
+test("a refusal is a readable warning line in its network's card", () => {
   // Home: the refusal is a warning line in its network's strip, beside what it holds (its card is the S surface).
   const homeRow = () =>
     homeBalanceRows(

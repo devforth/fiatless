@@ -10,19 +10,7 @@
       popovertargetaction="show"
       :interestfor="id"
     >
-      <svg
-        width="18"
-        height="18"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.5v.2" />
-      </svg>
+      <Icon name="info" :size="18" />
     </button>
     <span :id="id" popover="auto" role="tooltip" class="note-mark-tip">{{ text }}</span>
   </span>
@@ -30,6 +18,7 @@
 
 <script setup lang="ts">
 import { useId } from "vue";
+import Icon from "./Icon.vue";
 
 defineProps<{ text: string; label: string }>();
 const id = useId();

@@ -2,20 +2,7 @@
   <!-- A network halted by its treasury binding: what it is and its two ways on, restoring the seed or starting over. -->
   <section v-if="halted.length" :aria-labelledby="titleId" class="binding-banner">
     <h2 :id="titleId" class="binding-title">
-      <svg
-        width="20"
-        height="20"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="#FF8A80"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        class="flex-none"
-      >
-        <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-      </svg>
+      <Icon name="warning" :size="20" class="flex-none" style="color: #ff8a80" />
       {{ title }}
     </h2>
     <ul role="list" class="binding-list">
@@ -72,6 +59,7 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
+import Icon from "./Icon.vue";
 import StartNetworkOver from "./StartNetworkOver.vue";
 import { RESTART_STEP, RESTORE_STEPS, haltedBindings, type TreasuryBinding } from "../shared/treasuryBinding";
 

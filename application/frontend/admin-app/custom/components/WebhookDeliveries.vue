@@ -14,19 +14,9 @@
     <p v-if="state === 'loading'" role="status" class="deliveries-state s-muted">Loading…</p>
     <div v-else-if="state === 'error'" role="alert" class="deliveries-state">
       <p class="deliveries-error">
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#FF8A80"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
+        <Icon name="failed" :size="20" style="color: #ff8a80" /><span
+          ><span class="sr-only">Error: </span>Deliveries could not be read</span
         >
-          <path :d="ICONS.failed" /></svg
-        ><span><span class="sr-only">Error: </span>Deliveries could not be read</span>
       </p>
       <button type="button" class="s-btn" @click="read()">Try again</button>
     </div>
@@ -78,35 +68,10 @@
                   Send again<span class="sr-only">: {{ row.event.type }} to {{ row.host }}</span>
                 </button>
                 <span v-else-if="sent.has(row.id)" class="deliveries-sent s-muted"
-                  ><svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path :d="ICONS.check" /></svg
-                  >Sent again</span
+                  ><Icon name="check" />Sent again</span
                 >
               </span>
-              <svg
-                class="s-chevron"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="open === row.id ? ICONS.up : ICONS.down" />
-              </svg>
+              <Icon :name="open === row.id ? 'up' : 'down'" class="s-chevron" />
             </div>
             <div v-if="open === row.id" role="row">
               <div :id="`delivery-${row.id}`" role="cell" class="deliveries-strip">
@@ -138,19 +103,7 @@
           :disabled="cursors.length < 2 || state !== 'ready'"
           @click="turn(-1)"
         >
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path :d="ICONS.back" />
-          </svg>
+          <Icon name="back" :size="20" />
         </button>
         <button
           type="button"
@@ -159,19 +112,7 @@
           :disabled="next === null || state !== 'ready'"
           @click="turn(1)"
         >
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path :d="ICONS.chevron" />
-          </svg>
+          <Icon name="chevron" :size="20" />
         </button>
       </div>
     </div>
@@ -181,6 +122,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "./Icon.vue";
 import Segmented from "./Segmented.vue";
 import StatusMark from "./StatusMark.vue";
 import { can } from "../shared/can";
@@ -200,14 +142,6 @@ import {
   type WebhookEndpoint,
 } from "../shared/webhooks";
 
-const ICONS = {
-  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
-  check: "M5 12.5l4.5 4.5L19 7.5",
-  back: "M14.5 6l-6 6 6 6",
-  chevron: "M9.5 6l6 6-6 6",
-  down: "M6 9.5l6 6 6-6",
-  up: "M6 14.5l6-6 6 6",
-};
 const PAGE = 10;
 
 // What Webhooks read: the endpoints name each delivery's host, the catalog lists the event filter.

@@ -4,20 +4,7 @@
     <SignInChrome :mode="mode" :target="modal" />
     <SignInHead title="Sign in" :step="1" />
     <p v-if="ended" role="status" class="fiatless-ended">
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-        class="flex-none"
-      >
-        <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5V12l3 2" />
-      </svg>
+      <Icon name="clock" class="flex-none" />
       <span>{{ ended }}</span>
     </p>
     <Teleport v-if="form" :to="form">
@@ -44,6 +31,7 @@ import { useCoreStore } from "@/stores/core";
 import { resolveDeploymentMode } from "../shared/deploymentMode";
 import { SESSION_EVIDENCE_KEY, expiredSession } from "../lib/sessionEvidence";
 import { sessionEndedLine, signInMessages } from "../lib/signIn";
+import Icon from "./Icon.vue";
 import SignInChrome from "./SignInChrome.vue";
 import SignInHead from "./SignInHead.vue";
 

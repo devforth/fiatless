@@ -4,19 +4,7 @@
     <Dialog class="w-[480px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
       <template #trigger>
         <button type="button" class="s-btn" aria-label="Add token" aria-haspopup="dialog" @click="openDialog">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <Icon name="plus" />
           <!-- The bar has no room for both words on a phone. -->
           <span>Add<span class="max-sm:hidden"> token</span></span>
         </button>
@@ -40,20 +28,7 @@
             <Input type="text" fullWidth v-model="contract" placeholder="0x… or T…" @update:modelValue="resetLookup" />
           </div>
           <p class="s-warn m-0 flex items-center gap-1.5">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-              class="flex-none"
-            >
-              <path d="M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2" />
-            </svg>
+            <Icon name="warning" class="flex-none" />
             <span
               ><span class="sr-only">Warning: </span
               >{{
@@ -136,6 +111,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { Dialog, Input, Select } from "@/afcl";
+import Icon from "./Icon.vue";
 import Segmented from "./Segmented.vue";
 import { can } from "../shared/can";
 import {

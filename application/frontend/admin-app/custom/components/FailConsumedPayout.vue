@@ -19,19 +19,7 @@
       @click="attested = !attested"
     >
       <span aria-hidden="true" class="case-dialog-box">
-        <svg
-          v-if="attested"
-          width="14"
-          height="14"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="3"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <path d="M5 12.5l4.5 4.5L19 7.5" />
-        </svg>
+        <Icon v-if="attested" name="check" :size="14" :width="3" />
       </span>
       <span>The other transaction did not pay it</span>
     </button>
@@ -40,6 +28,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from "vue";
+import Icon from "./Icon.vue";
 import CaseDialog from "./CaseDialog.vue";
 import { consumedNonceRefusal, parseConsumedNonceSubmission } from "../shared/consumedNonce";
 import { consoleReply } from "../shared/api";

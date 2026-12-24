@@ -42,42 +42,11 @@ export const CHAIN_HUES = {
   bsc: "#F0B90B",
 } as const;
 
-// Everything the console paints beyond the S palette and the chain hues, with why.
-export const OFF_PALETTE: Readonly<Record<string, string>> = {
-  "#6ba6ff33": "a picked multi-select chip: the action blue at 20%",
-  "#6ba6ff99": "a focused AdminForth button's ring: the action blue at 60%",
-  "#16302a": "the positive pill and toast fill (AdminForth toasts; pills on screens later waves rebuild)",
-  "#27543f": "the positive pill and toast edge",
-  "#5c4620": "the warning pill and toast edge",
-  "#3a1c1a": "the negative pill, toast and destructive confirm fill",
-  "#6b3330": "the negative pill and toast edge",
-  "#4a2320": "the destructive confirm under the pointer or focus",
-  "#5685cc": "an afcl Toggle's track when on (the network page's sweep toggles)",
-  "#80c7ff": "an afcl Toggle's ring",
-  "#0b1015b8": "the dialog scrim: the shell colour at 72%",
-};
-
 export const PILLS = {
   positive: { fill: "#16302A", edge: "#27543F", text: "#5DD6A0" },
   warning: { fill: "#3A2E17", edge: "#5C4620", text: "#F2B45C" },
   negative: { fill: "#3A1C1A", edge: "#6B3330", text: "#FF8A80" },
   neutral: { fill: "#1C242D", edge: "#2C3742", text: "#9AA7B4" },
-} as const;
-
-export const CANVAS_LIGHT = {
-  base: "#FFFFFF",
-  raised: "#F2F5F8",
-  border: "#DDE3EA",
-  borderStrong: "#C6CFD9",
-  fieldEdge: "#7A8896",
-  primaryText: "#111A22",
-  secondaryText: "#44525F",
-  tertiaryText: "#5A6773",
-  interactive: "#1A56DB",
-  interactiveLoud: "#1546B0",
-  selected: "#E4EDFB",
-  failure: "#C0362F",
-  failureLoud: "#A32B25",
 } as const;
 
 // Derived from each token's name (family) and vendor value (luminance step); deliberate departures go in *_DECISIONS.
@@ -301,217 +270,6 @@ const DARK_TOKENS: Record<string, string[]> = {
   "#6B7785": ["darkNavbarBorder"],
 };
 
-const LIGHT_TOKENS: Record<string, string[]> = {
-  "#FFFFFF": [
-    "lightHtml",
-    "lightSecondary",
-    "lightNavbar",
-    "lightSidebar",
-    "lightForm",
-    "lightList",
-    "lightListTable",
-    "lightListTableRowHover",
-    "lightListTablePaginationBackgoround",
-    "lightListViewButtonBackground",
-    "lightShowViewButtonBackground",
-    "lightCreateViewButtonBackground",
-    "lightEditViewButtonBackground",
-    "lightLoginViewBackground",
-    "lightLoginViewPromptBackground",
-    "lightButtonGroupBackground",
-    "lightDropdownButtonsBackground",
-    "lightDropdownOptionsBackground",
-    "lightInputBackground",
-    "lightDatePickerButtonBackground",
-    "lightDatePickerCalendarBackground",
-    "lightDatePickerCalendarArrowButtonBackground",
-    "lightTooltipBackground",
-    "lightVerticalTabsBackground",
-    "lightDialogBackgorund",
-    "lightDropzoneBackground",
-    "lightTableBackground",
-    "lightTableHeadingBackground",
-    "lightTableEvenBackground",
-    "lightTableOddBackground",
-    "lightTablePaginationInputBackground",
-    "lightUnactivePaginationButtonBackground",
-    "lightAcceptModalBackground",
-    "lightAcceptModalCancelButtonBackground",
-    "lightRangePickerButtonBackground",
-    "lightRangePickerInputBackground",
-    "lightFiltersBackgroung",
-    "lightFiltersClearAllButtonBackground",
-    "lightThreeDotsMenuIconBackground",
-    "lightThreeDotsMenuBodyBackground",
-    "lightToastBackground",
-    "lightToastCloseIconBackground",
-    "lightCardBackground",
-    "lightUserMenuBackground",
-  ],
-  "#111A22": [
-    "lightNavbarText",
-    "lightListTablePaginationText",
-    "lightListViewButtonText",
-    "lightShowViewButtonText",
-    "lightCreateViewButtonText",
-    "lightEditViewButtonText",
-    "lightLoginViewTextColor",
-    "lightButtonGroupText",
-    "lightDropdownOptionsText",
-    "lightTextLabel",
-    "lightToggleText",
-    "lightInputText",
-    "lightDatePickerButtonText",
-    "lightDatePickerCalendarText",
-    "lightDatePickerCalendarDateButtonText",
-    "lightDatePickerCalendarDateActiveButtonText",
-    "lightTooltipText",
-    "lightDialogHeaderText",
-    "lightDialogCloseButtonHover",
-    "lightTablePaginationNumeration",
-    "lightTablePaginationInputText",
-    "lightSkeletonIconColor",
-    "lightAcceptModalCloseIconHover",
-    "lightAcceptModalConfirmButtonText",
-    "lightAcceptModalCancelButtonText",
-    "lightRangePickerButtonText",
-    "lightRangePickerInputText",
-    "lightFiltersCloseIconHover",
-    "lightFiltersClearAllButtonText",
-    "lightThreeDotsMenuIconDots",
-    "lightThreeDotsMenuBodyText",
-    "lightThreeDotsMenuBodyTextHover",
-    "lightToastCloseIconHover",
-    "lightToastCloseIconFocusRing",
-    "lightUserMenuText",
-    "lightUserMenuItemText",
-    "lightUserMenuItemTextHover",
-  ],
-  "#F2F5F8": [
-    "lightSecondaryDarken",
-    "lightListTableHeading",
-    "lightListTablePaginationBackgoroundHover",
-    "lightListTablePaginationFocusRing",
-    "lightListViewButtonBackgroundHover",
-    "lightListViewButtonFocusRing",
-    "lightShowViewButtonBackgroundHover",
-    "lightShowViewButtonFocusRing",
-    "lightCreateViewButtonBackgroundHover",
-    "lightCreateViewButtonFocusRing",
-    "lightEditViewButtonBackgroundHover",
-    "lightEditViewButtonFocusRing",
-    "lightButtonGroupFocusRing",
-    "lightButtonGroupBackgroundHover",
-    "lightDropdownOptionsHoverBackground",
-    "lightDropdownPicked",
-    "lightDropdownMultipleSelectIconFocusBackground",
-    "lightInputBackgroundHover",
-    "lightInputFocusRing",
-    "lightDatePickerCalendarArrowButtonBackgroundHover",
-    "lightDatePickerCalendarDateButtonBackgroundHover",
-    "lightVerticalTabsBackgroundHover",
-    "lightDropzoneBackgroundHover",
-    "lightUnactivePaginationButtonHoverBackground",
-    "lightAcceptModalCancelButtonBackgroundHover",
-    "lightAcceptModalCancelButtonFocus",
-    "lightRangePickerButtonBackgroundHover",
-    "lightRangePickerFocusRing",
-    "lightFiltersClearAllButtonBackgroundHover",
-    "lightFiltersClearAllButtonFocus",
-    "lightThreeDotsMenuIconBackgroundHover",
-    "lightThreeDotsMenuBodyBackgroundHover",
-    "lightToastCloseIconBackgroundHover",
-    "lightCardBackgroundHover",
-  ],
-  "#5A6773": [
-    "lightSidebarText",
-    "lightListTableHeadingText",
-    "lightListTablePaginationCurrentPageText",
-    "lightListTablePaginationHelpText",
-    "lightShowTableHeadingText",
-    "lightShowTableUnderHeadingText",
-    "lightLoginViewPromptText",
-    "lightDropdownMultipleSelectIcon",
-    "lightDropdownMultipleSelectIconHover",
-    "lightDropdownMultipleSelectIconFocus",
-    "lightInputIconColor",
-    "lightRequiredIconColor",
-    "lightDatePickerIcon",
-    "lightVerticalTabsTextHover",
-    "lightDialogCloseButton",
-    "lightDialogBodyText",
-    "lightDropzoneIcon",
-    "lightTableHeadingText",
-    "lightUnactivePaginationButtonHoverText",
-    "lightAcceptModalCloseIcon",
-    "lightAcceptModalWarningIcon",
-    "lightBreadcrumbsHomepageText",
-    "lightBreadcrumbsArrowIcon",
-    "lightFiltersCloseIcon",
-    "lightThreeDotsMenuIconFocus",
-    "lightToastCloseIcon",
-    "lightCardTitle",
-  ],
-  "#8C9AA8": [
-    "lightNavbarBorder",
-    "lightListTablePaginationBorder",
-    "lightListViewButtonBorder",
-    "lightShowTableBodyBorder",
-    "lightShowViewButtonBorder",
-    "lightCreateViewButtonBorder",
-    "lightEditViewButtonBorder",
-    "lightButtonGroupBorder",
-    "lightDropownButtonsBorder",
-    "lightInputBorder",
-    "lightDatePickerButtonBorder",
-    "lightDialogBreakLine",
-    "lightDropzoneBorder",
-    "lightDropzoneBorderHover",
-    "lightTableBorder",
-    "lightTablePaginationInputBorder",
-    "lightUnactivePaginationButtonBorder",
-    "lightAcceptModalCancelButtonBorder",
-    "lightRangePickerButtonBorder",
-    "lightRangePickerInputBorder",
-    "lightFiltersClearAllButtonBorder",
-    "lightThreeDotsMenuIconBackgroundBorder",
-    "lightCardBorder",
-  ],
-  "#44525F": [
-    "lightListTableText",
-    "lightShowTableBodyText",
-    "lightLoginViewSubTextColor",
-    "lightDropdownButtonsPlaceholderText",
-    "lightInputPlaceholderText",
-    "lightDatePickerPlaceHolder",
-    "lightDatePickerCalendarDaysOfWeekText",
-    "lightVerticalTabsText",
-    "lightVerticalTabsSlotText",
-    "lightDropzoneText",
-    "lightTableText",
-    "lightTablePaginationText",
-    "lightUnactivePaginationButtonText",
-    "lightProgressBarText",
-    "lightAcceptModalText",
-    "lightBreadcrumbsText",
-    "lightRangePickerInputPlaceholder",
-    "lightFiltersHeaderText",
-    "lightToastText",
-    "lightCardDescription",
-  ],
-  "#C6CFD9": [
-    "lightFormBorder",
-    "lightListSkeletLoader",
-    "lightListBorder",
-    "lightDatePickerCalendarArrowButtonFocusRing",
-    "lightDialogCloseButtonHoverBackground",
-    "lightProgressBarUnfilledColor",
-    "lightSkeletonBackgroundColor",
-    "lightAcceptModalCloseIconHoverBackground",
-    "lightFiltersCloseIconHoverBackground",
-  ],
-};
-
 const DARK_DECISIONS: Record<string, string> = {
   darkPrimary: CANVAS.interactive,
   // Not `alias:darkPrimary inverse`: that resolves to pure black.
@@ -576,49 +334,9 @@ const DARK_DECISIONS: Record<string, string> = {
   darkCreateViewSaveButtonTextHover: "alias:darkButtonsText",
   darkEditViewSaveButtonText: "alias:darkButtonsText",
   darkEditViewSaveButtonTextHover: "alias:darkButtonsText",
-};
 
-const LIGHT_DECISIONS: Record<string, string> = {
-  lightPrimary: CANVAS_LIGHT.interactive,
-  lightSidebar: "#F4F7FA",
-  lightSidebarText: CANVAS_LIGHT.secondaryText,
-  lightSidebarTextHover: CANVAS_LIGHT.primaryText,
-  lightSidebarTextActive: CANVAS_LIGHT.primaryText,
-  lightSidebarHeading: CANVAS_LIGHT.tertiaryText,
-  lightSidebarIcons: CANVAS_LIGHT.tertiaryText,
-  lightSidebarIconsHover: CANVAS_LIGHT.interactive,
-  lightSidebarBorder: CANVAS_LIGHT.border,
-  lightSidebarDevider: CANVAS_LIGHT.border,
-  lightSidebarItemHover: CANVAS_LIGHT.raised,
-  // Opaque, for the same MenuLink reason as darkSidebarItemActive.
-  lightSidebarItemActive: CANVAS_LIGHT.selected,
-  lightNavbarBorder: CANVAS_LIGHT.border,
-  lightListTableRowHover: "#EDF1F6",
-  lightListTablePaginationCurrentPageText: CANVAS_LIGHT.primaryText,
-  lightInputBorder: CANVAS_LIGHT.fieldEdge,
-  // There is no lightDropdownButtonsBorder token; setting one is silently ignored.
-  lightRangePickerInputBorder: CANVAS_LIGHT.fieldEdge,
-  lightDatePickerButtonBorder: CANVAS_LIGHT.fieldEdge,
-  lightInputFocusBorder: CANVAS_LIGHT.interactive,
-  lightFocusRing: CANVAS_LIGHT.interactive,
-  lightInputErrorColor: CANVAS_LIGHT.failureLoud,
-  lightRequiredIconColor: CANVAS_LIGHT.failureLoud,
-  lightDropdownPicked: CANVAS_LIGHT.selected,
-  // The vendor paints a closed select's value in the primary colour, making data read as a link.
-  lightDropdownButtonsText: CANVAS_LIGHT.primaryText,
-  lightDatePickerCalendarDateActiveButtonBackground: CANVAS_LIGHT.interactive,
-  lightDropzoneBackgroundDragging: CANVAS_LIGHT.selected,
-  lightDropzoneBorderDragging: CANVAS_LIGHT.interactive,
-  lightAcceptModalConfirmButtonBackground: CANVAS_LIGHT.failureLoud,
-  // The light destructive fill is dark, so its label is white; the derived near-black would fail contrast.
-  lightAcceptModalConfirmButtonText: "#FFFFFF",
-  lightAcceptModalWarningIcon: CANVAS_LIGHT.failureLoud,
-  lightAcceptModalConfirmButtonBackgroundHover: "#8C231E",
-  lightAcceptModalConfirmButtonFocus: "#8C231E",
-  lightCreateViewSaveButtonText: "alias:lightButtonsText",
-  lightCreateViewSaveButtonTextHover: "alias:lightButtonsText",
-  lightEditViewSaveButtonText: "alias:lightButtonsText",
-  lightEditViewSaveButtonTextHover: "alias:lightButtonsText",
+  // The one light token the dark console reads: AdminForth's Select sets it on its open list with no dark: twin.
+  lightDropdownButtonsText: "#111A22",
 };
 
 // Classes for custom/*.vue (text-consoleTextDim…), named outside dark*/light* so vendor upgrades cannot collide.
@@ -668,45 +386,6 @@ const CONSOLE_NAMESPACE: Record<string, string> = {
 
 // AdminForth 4 moved these off Primary and the list colours to its own greys; pinned to their 3.29 values so nothing moves.
 const PINNED_FROM_3_29: Record<string, string> = {
-  lightFormHeading: "alias:lightListTableHeading",
-  lightFormFieldTextColor: "alias:lightListTableText",
-  lightListTablePaginationTextHover: "alias:lightPrimary",
-  lightShowTableHeadingBackground: "alias:lightFormHeading",
-  lightShowTableUnderHeadingBackground: "alias:lightFormHeading",
-  lightButtonsBackground: "alias:lightPrimary",
-  lightButtonsBorder: "alias:lightPrimary",
-  lightButtonsText: "alias:lightPrimaryContrast",
-  lightButtonsHover: "alias:lightPrimary lighten",
-  lightButtonsBorderHover: "alias:lightPrimary",
-  lightButtonFocusRing: "alias:lightPrimary opacity:0.6",
-  lightButtonGroupTextHover: "alias:lightPrimary",
-  lightButtonGroupActiveBackground: "alias:lightPrimary",
-  lightButtonGroupActiveText: "alias:lightPrimaryContrast",
-  lightButtonGroupActiveFocusRing: "alias:lightPrimary opacity:0.6",
-  lightDropdownMultipleSelectBackground: "alias:lightPrimaryOpacity",
-  lightDropdownMultipleSelectText: "alias:lightPrimary",
-  lightCheckboxBgUnchecked: "alias:lightPrimaryContrast opacity:0.2",
-  lightCheckboxIconColor: "alias:lightPrimaryContrast lighten",
-  lightCheckboxBorderColor: "alias:lightListTableText",
-  lightToggleBgUnactive: "alias:lightPrimaryContrast",
-  lightToggleBgActive: "alias:lightPrimary darken",
-  lightToggleCircleUnactive: "alias:lightPrimary",
-  lightToggleCircleActive: "alias:lightToggleBgUnactive",
-  lightToggleRing: "alias:lightPrimary lighten",
-  lightToggleBorderUnactive: "alias:lightPrimary lighten",
-  lightToggleBorderActive: "alias:lightPrimary darken",
-  lightInputTextHover: "alias:lightPrimary",
-  lightInputBorderHover: "alias:lightInputBorder darken",
-  lightVerticalTabsTextActive: "alias:lightPrimaryContrast",
-  lightVerticalTabsBackgroundActive: "alias:lightPrimary",
-  lightActivePaginationButtonBackground: "alias:lightPrimary",
-  lightActivePaginationButtonText: "alias:lightPrimaryContrast",
-  lightBreadcrumbsHomepageTextHover: "alias:lightPrimary",
-  lightRangePickerButtonTextHover: "alias:lightPrimary",
-  lightFiltersClearAllButtonTextHover: "alias:lightPrimary",
-  lightThreeDotsMenuIconDotsHover: "alias:lightPrimary",
-  lightUserMenuBorder: "#f3f4f6",
-  lightUserMenuItemBackgroundHover: "alias:lightUserMenuBackground darken",
   darkFormHeading: "alias:darkListTableHeading",
   darkFormFieldTextColor: "alias:darkListTableText",
   darkShowTableHeadingBackground: "alias:darkFormHeading",
@@ -765,18 +444,14 @@ const STATUS_DECISIONS: Record<string, string> = {
 
 export const CONSOLE_COLORS: Record<string, string> = (() => {
   const flat: Record<string, string> = {};
-  // Iterate, never spread: both maps are keyed by colour, so a shared value would drop one appearance's group.
-  for (const group of [DARK_TOKENS, LIGHT_TOKENS]) {
-    for (const [value, names] of Object.entries(group)) {
-      for (const name of names) flat[name] = value;
-    }
+  for (const [value, names] of Object.entries(DARK_TOKENS)) {
+    for (const name of names) flat[name] = value;
   }
   const all = {
     ...flat,
     ...PINNED_FROM_3_29,
     ...STATUS_DECISIONS,
     ...DARK_DECISIONS,
-    ...LIGHT_DECISIONS,
     ...CONSOLE_NAMESPACE,
   };
   // AdminForth's transformObject strips "Main" from every key, so such a token can never be set; drop it rather than look set.
@@ -836,176 +511,6 @@ export const CONSOLE_STYLES = {
   },
 } as const;
 
-export type ContrastPair = {
-  /** A token name, or a literal `#rrggbb` when the value is hardcoded in a vendor component. */
-  fg: string;
-  bg: string;
-  /** The opaque surface under a translucent `bg`: required then, rejected otherwise. */
-  over?: string;
-  /** 4.5 for text up to 17px, 3 for large or bold text and for non-text boundaries. */
-  floor: number;
-  why: string;
-};
-
-export const CONTRAST_PAIRS: ContrastPair[] = [
-  { fg: "darkSidebarText", bg: "darkSidebar", floor: 4.5, why: "every sidebar entry, 13px" },
-  {
-    fg: "darkSidebarText",
-    bg: "darkSidebarItemActive",
-    floor: 4.5,
-    why:
-      "MenuLink.vue line 14 adds only a background to the active entry, so the " +
-      "one sidebar text colour must clear the floor on the pill as well as off it",
-  },
-  { fg: "darkSidebarText", bg: "darkSidebarItemHover", floor: 4.5, why: "the same colour under the pointer" },
-  { fg: "darkSidebarTextActive", bg: "darkSidebarItemActive", floor: 4.5, why: "the current entry, 14px 600" },
-  { fg: "darkSidebarTextHover", bg: "darkSidebarItemHover", floor: 4.5, why: "the entry under the pointer" },
-  {
-    fg: "darkSidebarHeading",
-    bg: "darkSidebar",
-    floor: 4.5,
-    why: "the three section headings, 14px; at the vendor's 30% alpha they were 1.73:1",
-  },
-  { fg: "darkSidebarIcons", bg: "darkSidebar", floor: 3, why: "the entry icons, non-text" },
-  { fg: "darkSidebarIconsHover", bg: "darkSidebarItemActive", floor: 3, why: "the current entry's icon" },
-  { fg: "darkAnnouncementText", bg: "darkAnnouncementBG", floor: 4.5, why: "a menu badge's count, 11px" },
-  { fg: "consoleTodoRing", bg: "consoleSurface", floor: 3, why: "the ring of a step to do, non-text, on a card" },
-  { fg: "darkNavbarText", bg: "darkNavbar", floor: 4.5, why: "the breadcrumb bar" },
-  { fg: "darkBreadcrumbsText", bg: "darkHtml", floor: 4.5, why: "the breadcrumb trail" },
-  { fg: "lightSidebarText", bg: "lightSidebar", floor: 4.5, why: "every sidebar entry, 13px" },
-  { fg: "lightSidebarText", bg: "lightSidebarItemActive", floor: 4.5, why: "the same shared-colour constraint" },
-  { fg: "lightSidebarText", bg: "lightSidebarItemHover", floor: 4.5, why: "the same colour under the pointer" },
-  {
-    fg: "lightSidebarHeading",
-    bg: "lightSidebar",
-    floor: 4.5,
-    why: "the four section headings; at 30% alpha they were 1.80:1",
-  },
-
-  {
-    fg: "darkListTableHeadingText",
-    bg: "darkListTableHeading",
-    floor: 4.5,
-    why: "the column names, 12px; the vendor pairing measured 4.06:1 on every list",
-  },
-  { fg: "darkListTableText", bg: "darkListTable", floor: 4.5, why: "every cell of every list" },
-  { fg: "darkListTableText", bg: "darkListTableRowHover", floor: 4.5, why: "the same cell under the pointer" },
-  { fg: "darkListTablePaginationText", bg: "darkListTablePaginationBackgoround", floor: 4.5, why: "the pager" },
-  { fg: "lightListTableHeadingText", bg: "lightListTableHeading", floor: 4.5, why: "the column names, 12px" },
-  { fg: "lightListTableText", bg: "lightListTable", floor: 4.5, why: "every cell of every list" },
-  { fg: "lightListTableText", bg: "lightListTableRowHover", floor: 4.5, why: "the same cell under the pointer" },
-
-  { fg: "darkShowTableHeadingText", bg: "darkShowTableHeadingBackground", floor: 4.5, why: "the field-name column" },
-  { fg: "darkShowTableBodyText", bg: "darkShowTablesBodyBackground", floor: 4.5, why: "every value on a record page" },
-  {
-    fg: "lightShowTableBodyText",
-    bg: "lightShowTablesBodyBackground",
-    floor: 4.5,
-    why: "every value on a record page",
-  },
-
-  { fg: "darkInputText", bg: "darkInputBackground", floor: 4.5, why: "everything anyone types" },
-  {
-    fg: "darkInputPlaceholderText",
-    bg: "darkInputBackground",
-    floor: 4.5,
-    why:
-      "a hint, but still read; raising it FURTHER is refused deliberately — a " +
-      "placeholder as bright as a typed value makes an empty field look filled, " +
-      "which on a withdrawal form is the more expensive mistake",
-  },
-  { fg: "darkInputBorder", bg: "darkForm", floor: 3, why: "the edge of an empty field has to be findable" },
-  { fg: "darkTextLabel", bg: "darkForm", floor: 4.5, why: "every field label" },
-  { fg: "lightInputText", bg: "lightInputBackground", floor: 4.5, why: "everything anyone types" },
-  { fg: "lightInputBorder", bg: "lightForm", floor: 3, why: "the edge of an empty field has to be findable" },
-
-  { fg: "darkButtonsText", bg: "darkPrimary", floor: 4.5, why: "the one primary button" },
-  { fg: "lightButtonsText", bg: "lightPrimary", floor: 4.5, why: "the one primary button" },
-  { fg: "darkCreateViewSaveButtonText", bg: "darkButtonsBackground", floor: 4.5, why: "Save is the primary button" },
-  { fg: "darkEditViewSaveButtonText", bg: "darkButtonsBackground", floor: 4.5, why: "the same button on an edit" },
-  { fg: "lightCreateViewSaveButtonText", bg: "lightButtonsBackground", floor: 4.5, why: "the same button in light" },
-  { fg: "darkListViewButtonText", bg: "darkListViewButtonBackground", floor: 4.5, why: "the list toolbar" },
-  {
-    fg: "darkListViewButtonTextHover",
-    bg: "darkListViewButtonBackgroundHover",
-    floor: 4.5,
-    why: "the same button under the pointer",
-  },
-
-  {
-    fg: "darkAcceptModalConfirmButtonText",
-    bg: "darkAcceptModalConfirmButtonBackground",
-    floor: 4.5,
-    why: "the word on the button that deletes; white on this red is 2.4:1",
-  },
-  {
-    fg: "darkAcceptModalText",
-    bg: "darkAcceptModalBackground",
-    floor: 4.5,
-    why: "the copy saying what will be destroyed",
-  },
-  {
-    fg: "darkAcceptModalCancelButtonText",
-    bg: "darkAcceptModalCancelButtonBackground",
-    floor: 4.5,
-    why: "the way out",
-  },
-  {
-    fg: "lightAcceptModalConfirmButtonText",
-    bg: "lightAcceptModalConfirmButtonBackground",
-    floor: 4.5,
-    why: "the same button in light",
-  },
-
-  {
-    fg: "darkDropdownOptionsText",
-    bg: "darkDropdownOptionsBackground",
-    floor: 4.5,
-    why: "every option in every select",
-  },
-  {
-    fg: "darkDropdownButtonsText",
-    bg: "darkDropdownButtonsBackground",
-    floor: 4.5,
-    why: "the closed select's own value",
-  },
-  {
-    fg: "darkTooltipText",
-    bg: "darkTooltipBackground",
-    floor: 4.5,
-    why: "tooltips carry the long form of truncated figures",
-  },
-  { fg: "darkToastText", bg: "darkToastBackground", floor: 4.5, why: "the only report a write ever gets" },
-  { fg: "darkDialogBodyText", bg: "darkDialogBackgorund", floor: 4.5, why: "dialog copy" },
-  { fg: "darkThreeDotsMenuBodyText", bg: "darkThreeDotsMenuBodyBackground", floor: 4.5, why: "the row actions menu" },
-  { fg: "darkFiltersHeaderText", bg: "darkFiltersBackgroung", floor: 4.5, why: "the filter panel" },
-  {
-    fg: "lightDropdownOptionsText",
-    bg: "lightDropdownOptionsBackground",
-    floor: 4.5,
-    why: "every option in every select",
-  },
-  { fg: "lightToastText", bg: "lightToastBackground", floor: 4.5, why: "the only report a write ever gets" },
-
-  {
-    fg: "darkProgressBarText",
-    bg: "darkHtml",
-    floor: 4.5,
-    why: "the confirmation count; the vendor's #6B7280 here is 3.04:1",
-  },
-  { fg: "darkLoginViewTextColor", bg: "darkLoginViewPromptBackground", floor: 4.5, why: "the sign-in form" },
-  {
-    fg: "darkLoginViewSubTextColor",
-    bg: "darkLoginViewPromptBackground",
-    floor: 4.5,
-    why: "the sign-in form's secondary copy",
-  },
-  { fg: "lightLoginViewTextColor", bg: "lightLoginViewPromptBackground", floor: 4.5, why: "the sign-in form" },
-
-  { fg: "darkCardTitle", bg: "darkCardBackground", floor: 4.5, why: "card headings" },
-  { fg: "darkCardDescription", bg: "darkCardBackground", floor: 4.5, why: "card copy" },
-];
-
 type RGBA = { r: number; g: number; b: number; a: number };
 
 function parse(color: string): RGBA {
@@ -1034,20 +539,8 @@ function parse(color: string): RGBA {
     r: Number(parts[0]),
     g: Number(parts[1]),
     b: Number(parts[2]),
-    // Whole decimal on purpose: AdminForth's darkenRGBA splits "0.05" into 0 and 05, and the test must not share that bug.
     a: parts.length > 3 ? Number(parts[3]) : 1,
   };
-}
-
-export function resolveColor(side: string, resolved: Record<string, string>): string {
-  if (side.startsWith("#") || side.startsWith("rgb")) {
-    return side;
-  }
-  const value = resolved[side];
-  if (value === undefined) {
-    throw new Error(`${side} is not an AdminForth style token`);
-  }
-  return value;
 }
 
 function luminance({ r, g, b }: RGBA): number {

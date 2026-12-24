@@ -3,19 +3,7 @@
     <PageHeader title="Webhooks">
       <template v-if="mayManage && state === 'ready' && tab === 'endpoints'" #actions>
         <button type="button" class="s-btn webhooks-add-btn" aria-haspopup="dialog" @click="ask('add')">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path :d="ICONS.plus" />
-          </svg>
+          <Icon name="plus" />
           Add endpoint
         </button>
       </template>
@@ -26,19 +14,9 @@
       <p v-else-if="state === 'loading'" role="status" class="webhooks-state s-muted">Loading…</p>
       <div v-else-if="state === 'error' || !page" role="alert" class="webhooks-state">
         <p class="webhooks-error">
-          <svg
-            width="20"
-            height="20"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#FF8A80"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+          <Icon name="failed" :size="20" style="color: #ff8a80" /><span
+            ><span class="sr-only">Error: </span>Webhooks could not be read</span
           >
-            <path :d="ICONS.failed" /></svg
-          ><span><span class="sr-only">Error: </span>Webhooks could not be read</span>
         </p>
         <button type="button" class="s-btn" @click="read()">Try again</button>
       </div>
@@ -78,21 +56,7 @@
                       >
                         <span class="webhooks-clip">{{ row.url }}</span>
                       </button>
-                      <span v-if="row.plain" class="webhooks-plain s-muted"
-                        ><svg
-                          width="16"
-                          height="16"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="2"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
-                          aria-hidden="true"
-                        >
-                          <path :d="ICONS.unlocked" /></svg
-                        >Not encrypted</span
-                      >
+                      <span v-if="row.plain" class="webhooks-plain s-muted"><Icon name="unlocked" />Not encrypted</span>
                     </span>
                     <span role="cell" class="webhooks-st flex items-center"><StatusMark v-bind="row.mark" /></span>
                     <span
@@ -103,20 +67,7 @@
                       >{{ row.eventsWord }}</span
                     >
                     <span role="cell" class="webhooks-when">{{ row.created }}</span>
-                    <svg
-                      class="s-chevron"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="2"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      aria-hidden="true"
-                    >
-                      <path :d="open === row.id ? ICONS.up : ICONS.down" />
-                    </svg>
+                    <Icon :name="open === row.id ? 'up' : 'down'" class="s-chevron" />
                   </div>
                   <div v-if="open === row.id" role="row">
                     <div :id="`endpoint-${row.id}`" role="cell" class="webhooks-strip">
@@ -189,19 +140,7 @@
               ></span>
             </button>
             <p v-else class="webhooks-locked s-muted">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.lock" /></svg
-              ><span class="sr-only">Read only: </span>{{ setting.block ? "On" : "Off" }}
+              <Icon name="lock" /><span class="sr-only">Read only: </span>{{ setting.block ? "On" : "Off" }}
             </p>
           </div>
           <div v-if="!setting.block" class="webhooks-allow">
@@ -221,19 +160,7 @@
                   :aria-label="`Remove ${shownEntry(entry)}`"
                   @click="removeEntry(entry, $event)"
                 >
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path :d="ICONS.x" />
-                  </svg>
+                  <Icon name="cross" />
                 </button>
               </li>
               <li v-if="setting.allowlist.length === 0" class="webhooks-none s-muted">None</li>
@@ -284,19 +211,7 @@
         <div class="webhooks-dialog-head">
           <h2 id="webhooks-dialog-title" class="webhooks-dialog-title">{{ TITLES[dialog.kind] }}</h2>
           <button type="button" class="s-icon-btn" aria-label="Close" :disabled="busy" @click="dismiss">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path :d="ICONS.x" />
-            </svg>
+            <Icon name="cross" :size="20" />
           </button>
         </div>
         <form class="webhooks-dialog-body" novalidate @submit.prevent="submit">
@@ -341,19 +256,7 @@
           <template v-else-if="dialog.kind === 'secret'">
             <p class="webhooks-secret s-num">{{ dialog.secret }}</p>
             <p class="webhooks-shown">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.warning" /></svg
-              ><span><span class="sr-only">Warning: </span>Shown once. Store it now.</span>
+              <Icon name="warning" /><span><span class="sr-only">Warning: </span>Shown once. Store it now.</span>
             </p>
           </template>
           <p v-if="failure" role="alert" class="webhooks-alert s-bad">{{ failure }}</p>
@@ -389,6 +292,7 @@
 import { computed, nextTick, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useCoreStore } from "@/stores/core";
+import Icon from "../components/Icon.vue";
 import CopyValue from "../components/CopyValue.vue";
 import PageHeader from "../components/PageHeader.vue";
 import Segmented from "../components/Segmented.vue";
@@ -417,16 +321,6 @@ import {
   type WebhookEndpoint,
 } from "../shared/webhooks";
 
-const ICONS = {
-  plus: "M12 5v14M5 12h14",
-  failed: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
-  down: "M6 9.5l6 6 6-6",
-  up: "M6 14.5l6-6 6 6",
-  lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z",
-  unlocked: "M7 11V8a5 5 0 0 1 9.6-2M5 11h14v10H5z",
-  warning: "M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2",
-  x: "M6 6l12 12M18 6 6 18",
-};
 type Kind = "add" | "secret" | "rotate" | "disable" | "already";
 const TITLES: Record<Kind, string> = {
   add: "Add endpoint",

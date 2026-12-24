@@ -16,19 +16,7 @@
       <section v-else aria-label="Customers" class="s-card">
         <div role="group" aria-label="Filters" class="ledger-bar">
           <span class="ledger-search ledger-search-icon ledger-search-wide">
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4" />
-            </svg>
+            <Icon name="search" />
             <label for="customers-q" class="sr-only">{{ searchLabel }}</label>
             <input
               id="customers-q"
@@ -65,19 +53,7 @@
             :disabled="loading"
             @click="refresh"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7" />
-            </svg>
+            <Icon name="reload" />
           </button>
         </div>
         <div class="ledger-scroll">
@@ -136,20 +112,7 @@
                 <span role="cell" class="ledger-when s-end s-muted s-num" :title="formatConsoleUtc(row.created_at)">{{
                   agoText(row.created_at, now)
                 }}</span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="ledger-chev"
-                >
-                  <path d="M9.5 6l6 6-6 6" />
-                </svg>
+                <Icon name="chevron" class="ledger-chev" />
               </div>
             </div>
           </div>
@@ -166,6 +129,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useCoreStore } from "@/stores/core";
+import Icon from "../components/Icon.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
 import LedgerHead from "../components/LedgerHead.vue";

@@ -10,19 +10,7 @@
           :aria-disabled="total && !exporting ? 'false' : 'true'"
           @click="exportCsv"
         >
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path :d="exported ? ICONS.check : ICONS.save" />
-          </svg>
+          <Icon :name="exported ? 'check' : 'download'" />
           Export
         </button>
       </template>
@@ -31,20 +19,7 @@
       <p class="sr-only" role="status">{{ live }}</p>
 
       <section v-if="!mayRead" aria-labelledby="audit-deny" class="audit-deny">
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="#9AA7B4"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-          class="flex-none"
-        >
-          <path :d="ICONS.lock" />
-        </svg>
+        <Icon name="lock" :size="20" class="flex-none" style="color: #9aa7b4" />
         <h2 id="audit-deny" class="audit-deny-title">No access</h2>
         <p class="m-0 s-muted">Ask an admin for access</p>
       </section>
@@ -124,40 +99,14 @@
                     @click="open(row)"
                   >
                     <template v-if="row.tone">
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                        aria-hidden="true"
-                        class="flex-none"
-                      >
-                        <path :d="TONE_ICONS[row.tone]" />
-                      </svg>
+                      <Icon :name="TONE_ICONS[row.tone]" class="flex-none" />
                       <span class="sr-only">{{ TONE_WORDS[row.tone] }}</span>
                     </template>
                     <span class="audit-clip">{{ row.action }}</span>
                   </button>
                 </span>
                 <span role="cell" class="audit-subject audit-clip">{{ row.subject }}</span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#9AA7B4"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="audit-chev"
-                >
-                  <path :d="ICONS.chevron" />
-                </svg>
+                <Icon name="chevron" class="audit-chev" style="color: #9aa7b4" />
               </div>
             </div>
           </div>
@@ -180,19 +129,7 @@
               :disabled="page === 0"
               @click="go(-1)"
             >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.back" />
-              </svg>
+              <Icon name="back" />
             </button>
             <button
               type="button"
@@ -201,19 +138,7 @@
               :disabled="(page + 1) * PAGE >= total"
               @click="go(1)"
             >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.chevron" />
-              </svg>
+              <Icon name="chevron" />
             </button>
           </div>
         </div>
@@ -226,37 +151,12 @@
           <div class="sheet-head">
             <h2 id="audit-event-h" class="sheet-title">Event</h2>
             <button type="button" class="s-icon-btn sheet-x" aria-label="Close event" @click="sheet?.close()">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path :d="ICONS.x" />
-              </svg>
+              <Icon name="cross" :size="20" />
             </button>
           </div>
           <p class="sheet-big" :class="shown.tone && `s-${shown.tone}`">
             <template v-if="shown.tone">
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-                class="flex-none"
-              >
-                <path :d="TONE_ICONS[shown.tone]" />
-              </svg>
+              <Icon :name="TONE_ICONS[shown.tone]" :size="20" class="flex-none" />
               <span class="sr-only">{{ TONE_WORDS[shown.tone] }}</span>
             </template>
             <span class="min-w-0">{{ shown.action }}</span>
@@ -267,19 +167,7 @@
               <dd>
                 <RouterLink v-if="fact.to" :to="fact.to" class="s-link">
                   {{ fact.v }}
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path :d="ICONS.chevron" />
-                  </svg>
+                  <Icon name="chevron" />
                 </RouterLink>
                 <span v-else :class="fact.quiet ? 's-muted' : 'font-semibold'">{{ fact.v }}</span>
               </dd>
@@ -311,20 +199,7 @@
                 @click="more = !more"
               >
                 <span>Details</span>
-                <svg
-                  width="16"
-                  height="16"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#9AA7B4"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                  class="flex-none"
-                >
-                  <path :d="more ? ICONS.up : ICONS.down" />
-                </svg>
+                <Icon :name="more ? 'up' : 'down'" class="flex-none" style="color: #9aa7b4" />
               </button>
             </h3>
             <dl v-if="more" id="audit-event-more" class="sheet-facts sheet-details">
@@ -371,25 +246,12 @@ import {
   type AuditFilters,
   type AuditRow,
 } from "../shared/auditEvents";
+import Icon from "../components/Icon.vue";
 import CopyValue from "../components/CopyValue.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
 
-const ICONS = {
-  lock: "M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z",
-  save: "M12 4v11M7 10l5 5 5-5M5 20h14",
-  check: "M5 12.5l4.5 4.5L19 7.5",
-  chevron: "M9.5 6l6 6-6 6",
-  back: "M14.5 6l-6 6 6 6",
-  down: "M6 9.5l6 6 6-6",
-  up: "M6 14.5l6-6 6 6",
-  x: "M6 6l12 12M18 6 6 18",
-};
-const TONE_ICONS = {
-  warn: "M12 3.8 2.8 19.5h18.4zM12 9.8v4.6M12 17v.2",
-  bad: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9 9l6 6M15 9l-6 6",
-  good: ICONS.check,
-};
+const TONE_ICONS = { warn: "warning", bad: "failed", good: "check" } as const;
 const TONE_WORDS = { warn: "Warning: ", bad: "Failure: ", good: "Resolved: " };
 const WHEN = [
   { id: "any", label: "Any time" },
