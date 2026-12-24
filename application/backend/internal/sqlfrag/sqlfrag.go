@@ -52,7 +52,8 @@ const (
 )
 
 // Every payout claim and its mirrors: the payout (alias) repeats no outflow, public.payout_repeats_outflow, asked only
-// of a payout whose asset, amount and destination an incident's transaction moved ('paid' needs them). The arrays are read once per statement, so a scan of many payouts asks it of few.
+// of a payout whose asset, amount and destination an incident's transaction moved ('paid' needs them). The arrays are
+// read once per statement, so a scan of many payouts asks it of few.
 func NoRepeatHold(payout string) string {
 	return `(` + payout + `.chain_asset_id <> ALL (ARRAY(SELECT incident.chain_asset_id` + RepeatIncidents + `))
 	OR ` + payout + `.amount <> ALL (ARRAY(SELECT abs(moved.amount)` + repeatMoves + `))

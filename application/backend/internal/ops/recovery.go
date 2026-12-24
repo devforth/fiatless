@@ -656,8 +656,8 @@ func failPayoutDuringRecovery(tx *gorm.DB, withdrawalID, blockchainID uuid.UUID)
 }
 
 // Whether the transfer moved from the treasury exactly what settling the payout on it posts, per asset: the principal,
-// and in the native coin the chain's fee plus the rent it charged a token
-// payout. Bitcoin's coins in and change out net to that too; another sender's coins or a second transfer never do.
+// and in the native coin the chain's fee plus the rent it charged a token payout. Bitcoin's coins in and change out net
+// to that too; another sender's coins or a second transfer never do.
 func transferMovesExactly(tx *gorm.DB, withdrawalID, transactionID uuid.UUID) (bool, error) {
 	var exact bool
 	if err := tx.Raw(`

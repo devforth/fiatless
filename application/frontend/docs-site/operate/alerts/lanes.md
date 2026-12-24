@@ -165,14 +165,14 @@ the fix you press **Retry** for it; a ruling below returns it by itself.
 
 A payout settles on its transfer, on every chain: the canonical chain must show
 the treasury debited and the destination credited its amount, in its asset. On
-Bitcoin that is an output of the amount to the destination. A success that moved none of
-the payout's asset (a TRC-20 or ERC-20 returning false) settles as
+Bitcoin that is an output of the amount to the destination. A success that moved
+none of the payout's asset (a TRC-20 or ERC-20 returning false) settles as
 `protocol_execution_failed`: the principal is released, the fee posted and
-`payout.failed` sent. A token that skims in transit (the treasury debited
-the amount, the destination credited less) settles as delivered at what the
-treasury paid, beside a `transfer_shortfall` treasury incident at the treasury
-naming what the destination lacks. Anything else, such as the treasury paying
-and nobody or someone else being credited, is refused (`<Family> principal
+`payout.failed` sent. A token that skims in transit (the treasury debited the
+amount, the destination credited less) settles as delivered at what the treasury
+paid, beside a `transfer_shortfall` treasury incident at the treasury naming
+what the destination lacks. Anything else, such as the treasury paying and
+nobody or someone else being credited, is refused (`<Family> principal
 settlement requires exact canonical paired transfer effects`) until you rule on
 it. Read the transaction on an explorer first, then:
 
