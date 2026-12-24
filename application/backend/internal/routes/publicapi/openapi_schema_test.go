@@ -792,16 +792,25 @@ func TestOpenAPIExamplesValidate(t *testing.T) {
 			}
 		}
 	}
-	for _, kind := range []string{"schema examples", "schema example", "named examples", "parameter example"} {
+	for _, kind := range []string{"schema", "schema examples", "schema example", "named examples", "parameter example"} {
 		if kinds[kind] == 0 {
 			t.Errorf("found no %s; the walk misses a kind of example (found %v)", kind, kinds)
 		}
 	}
 
-	wrong := map[string]any{"S": map[string]any{"type": "string", "enum": []any{"queued"}, "examples": []any{"queud"}}}
+	wrong := map[string]any{
+		"value":   map[string]any{"type": "string", "enum": []any{"queued"}, "examples": []any{"queud"}},
+		"format":  map[string]any{"type": "string", "format": "uuid", "examples": []any{"7"}},
+		"keyword": map[string]any{"schema": map[string]any{"type": "string", "maxLenght": 1}},
+	}
 	found := openAPIExamples(wrong, "$")
-	if len(found) != 1 || len(doc.Validate(found[0].value, found[0].schema, found[0].where)) != 1 {
-		t.Fatalf("a schema's own wrong example was not found and refused: %+v", found)
+	for _, example := range found {
+		if len(doc.Validate(example.value, example.schema, example.where)) == 0 {
+			t.Errorf("a wrong %s was accepted at %s", example.kind, example.where)
+		}
+	}
+	if len(found) != len(wrong) {
+		t.Errorf("found %d wrong examples and schemas, want %d: %+v", len(found), len(wrong), found)
 	}
 }
 
@@ -815,6 +824,11 @@ func openAPIExamples(node any, where string) []openAPIExample {
 		}
 	case map[string]any:
 		schema, carriesSchema := typed["schema"].(map[string]any)
+		if carriesSchema {
+			// Taken by any object, so a misspelled keyword fails even in a schema no example reaches.
+			found = append(found, openAPIExample{"schema", where, map[string]any{},
+				map[string]any{"properties": map[string]any{"schema": schema}}})
+		}
 		if example, ok := typed["example"]; ok {
 			switch {
 			case carriesSchema:

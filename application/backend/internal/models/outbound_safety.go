@@ -30,7 +30,6 @@ const (
 	LedgerPostingRolePrincipal   LedgerPostingRole = "principal"
 	LedgerPostingRoleNetworkFee  LedgerPostingRole = "network_fee"
 	LedgerPostingRoleRent        LedgerPostingRole = "rent"
-	LedgerPostingRoleIssuerFee   LedgerPostingRole = "issuer_fee"
 	LedgerPostingRoleAdjustment  LedgerPostingRole = "adjustment"
 	LedgerPostingRoleReversal    LedgerPostingRole = "reversal"
 )

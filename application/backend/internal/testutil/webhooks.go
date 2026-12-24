@@ -148,18 +148,18 @@ func CheckWebhookEvents(tb testing.TB, db *gorm.DB) {
 }
 
 // Object keys, with "[]" for array items: amounts[].asset_id.
-func WebhookDataPaths(prefix string, value any) []string {
+func webhookDataPaths(prefix string, value any) []string {
 	var paths []string
 	switch typed := value.(type) {
 	case map[string]any:
 		for key, item := range typed {
 			path := prefix + key
 			paths = append(paths, path)
-			paths = append(paths, WebhookDataPaths(path+".", item)...)
+			paths = append(paths, webhookDataPaths(path+".", item)...)
 		}
 	case []any:
 		for _, item := range typed {
-			paths = append(paths, WebhookDataPaths(strings.TrimSuffix(prefix, ".")+"[].", item)...)
+			paths = append(paths, webhookDataPaths(strings.TrimSuffix(prefix, ".")+"[].", item)...)
 		}
 	}
 	sort.Strings(paths)
@@ -172,16 +172,15 @@ func recordWebhookObserved(eventType string, data map[string]any) error {
 		return nil
 	}
 	lines := []string{eventType}
-	for _, path := range WebhookDataPaths("", data) {
+	for _, path := range webhookDataPaths("", data) {
 		lines = append(lines, eventType+" "+path)
 	}
 	webhookObservedMu.Lock()
 	defer webhookObservedMu.Unlock()
 	var fresh strings.Builder
 	for _, line := range lines {
-		// Per directory: a test that records into its own leaves the suite's untouched.
-		if key := dir + "\n" + line; !webhookObservedSeen[key] {
-			webhookObservedSeen[key] = true
+		if !webhookObservedSeen[line] {
+			webhookObservedSeen[line] = true
 			fresh.WriteString(line)
 			fresh.WriteString("\n")
 		}

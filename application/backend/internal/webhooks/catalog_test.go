@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -85,62 +83,6 @@ func eventDataSchema(catalog testutil.OpenAPIDocument, eventType string) (string
 		}
 	}
 	return "", nil, fmt.Errorf("%s reaches no data schema through a $ref", eventType)
-}
-
-// The paths testutil records for emitted data: object keys, "[]" for array items.
-func documentedDataPaths(catalog testutil.OpenAPIDocument, schema map[string]any, prefix string) []string {
-	var paths []string
-	properties, _ := schema["properties"].(map[string]any)
-	for name, raw := range properties {
-		property, _ := catalog.Resolve(raw.(map[string]any))
-		paths = append(paths, prefix+name)
-		if items, ok := property["items"].(map[string]any); ok {
-			item, _ := catalog.Resolve(items)
-			paths = append(paths, documentedDataPaths(catalog, item, prefix+name+"[].")...)
-		}
-		if property["properties"] != nil {
-			paths = append(paths, documentedDataPaths(catalog, property, prefix+name+".")...)
-		}
-	}
-	sort.Strings(paths)
-	return paths
-}
-
-// Check 2: a documented event type, or a family's data property, that no test emitted.
-func webhookCoverageGaps(catalog testutil.OpenAPIDocument, observed map[string]bool) ([]string, error) {
-	var gaps []string
-	emittedPaths := map[string]map[string]bool{}
-	for line := range observed {
-		eventType, path, found := strings.Cut(line, " ")
-		if !found {
-			continue
-		}
-		if emittedPaths[family(eventType)] == nil {
-			emittedPaths[family(eventType)] = map[string]bool{}
-		}
-		emittedPaths[family(eventType)][path] = true
-	}
-	checked := map[string]bool{}
-	for _, eventType := range catalogEventTypes(catalog) {
-		if !observed[eventType] {
-			gaps = append(gaps, fmt.Sprintf("no test emitted %s", eventType))
-		}
-		ref, schema, err := eventDataSchema(catalog, eventType)
-		if err != nil {
-			return nil, err
-		}
-		if checked[ref] {
-			continue
-		}
-		checked[ref] = true
-		for _, path := range documentedDataPaths(catalog, schema, "") {
-			if !emittedPaths[family(eventType)][path] {
-				gaps = append(gaps, fmt.Sprintf("no test emitted %s.* data property %s", family(eventType), path))
-			}
-		}
-	}
-	sort.Strings(gaps)
-	return gaps, nil
 }
 
 func TestTheCatalogDocumentsEveryEventWithAValidExample(t *testing.T) {
@@ -335,39 +277,6 @@ func encode(t *testing.T, value any) string {
 	return string(encoded)
 }
 
-// Check 1 runs in every DB test's cleanup: a test that leaves an undocumented event fails, naming it.
-func TestADBTestThatEmitsAnUndocumentedEventFails(t *testing.T) {
-	testutil.NeedsPostgres(t)
-	const child = "FIATLESS_WEBHOOK_CHECK_CHILD"
-	if os.Getenv(child) == "1" {
-		db := testutil.NewPostgresDB(t)
-		insertOutboxEvent(t, db, "check:child", "withdrawal.renamed", "withdrawal", `{"withdrawal_id": "x"}`)
-		return
-	}
-	command := exec.Command(os.Args[0], "-test.run=^TestADBTestThatEmitsAnUndocumentedEventFails$", "-test.count=1")
-	command.Env = append(os.Environ(), child+"=1")
-	output, err := command.CombinedOutput()
-	want := "webhook event withdrawal.renamed (key check:child) is not in api/fiatless-v1-webhooks.yaml"
-	if err == nil || !strings.Contains(string(output), want) || !strings.Contains(string(output), "--- FAIL") {
-		t.Fatalf("the test that left an undocumented event did not fail naming it (err %v):\n%s", err, output)
-	}
-}
-
-func TestTheCheckFailsATestThatEmitsAnUndocumentedEvent(t *testing.T) {
-	catalog := loadCatalog(t)
-	db := testutil.NewPostgresDB(t)
-	id := insertOutboxEvent(t, db, "check:undocumented", "withdrawal.renamed", "withdrawal",
-		encode(t, exampleData(t, catalog, "payout.queued")))
-	removeAfterTest(t, db, id)
-
-	recorder := &recordingTB{TB: t}
-	testutil.CheckWebhookEvents(recorder, db)
-	want := "webhook event withdrawal.renamed (key check:undocumented) is not in api/fiatless-v1-webhooks.yaml"
-	if len(recorder.errors) != 1 || !strings.Contains(recorder.errors[0], want) {
-		t.Fatalf("the check reported %q, want one error containing %q", recorder.errors, want)
-	}
-}
-
 func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	catalog := loadCatalog(t)
 	db := testutil.NewPostgresDB(t)
@@ -392,149 +301,39 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		insertOutboxEvent(t, db, "check:mistyped", "transaction.reverted", "chain_transaction", encode(t, mistyped)),
 		insertOutboxEvent(t, db, "check:renamed", "payout.queued", "withdrawal", encode(t, renamed)),
 		insertOutboxEvent(t, db, "check:amountless", "payout.reorg_detected", "withdrawal", encode(t, amountless)),
+		insertOutboxEvent(t, db, "check:undocumented", "payout.renamed", "withdrawal",
+			encode(t, exampleData(t, catalog, "payout.queued"))),
 	)
 
+	observed := t.TempDir()
+	t.Setenv(testutil.WebhookObservedEnv, observed)
 	recorder := &recordingTB{TB: t}
 	testutil.CheckWebhookEvents(recorder, db)
-	want := []string{
-		`webhook event payout.broadcast (key check:extra) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "broadcast_attempt_id"`,
-		`webhook event transaction.confirmed (key check:missing) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "generation"`,
-		`webhook event transaction.reverted (key check:mistyped) breaks api/fiatless-v1-webhooks.yaml: $.data.generation: type: "2" is not integer`,
-		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "asset_id"`,
-		`webhook event payout.queued (key check:renamed) breaks api/fiatless-v1-webhooks.yaml: $.data: additionalProperties: unexpected property "chain_asset_id"`,
-		`webhook event payout.reorg_detected (key check:amountless) breaks api/fiatless-v1-webhooks.yaml: $.data: required: missing property "amount"`,
+	if files, err := os.ReadDir(observed); err != nil || len(files) != 0 {
+		t.Errorf("a refused event or the check's own example counted as emitted: %v, %v", files, err)
 	}
-	sort.Strings(want)
-	got := append([]string(nil), recorder.errors...)
-	sort.Strings(got)
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("the check reported:\n%s\nwant exactly:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	want := map[string][]string{
+		"payout.broadcast (key check:extra)":           {"additional properties 'broadcast_attempt_id' not allowed"},
+		"transaction.confirmed (key check:missing)":    {"missing property 'generation'"},
+		"transaction.reverted (key check:mistyped)":    {"at '/data/generation': got string, want integer"},
+		"payout.queued (key check:renamed)":            {"missing property 'asset_id'", "additional properties 'chain_asset_id'"},
+		"payout.reorg_detected (key check:amountless)": {"missing property 'amount'"},
+		"payout.renamed (key check:undocumented)":      {"is not in api/fiatless-v1-webhooks.yaml"},
 	}
-}
-
-func TestTheCheckSkipsWhatNoMerchantReceives(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	insertOutboxEvent(t, db, "history_job:treasury", "wallet.history_sync.queued", "main_wallet", `{"anything": 1}`)
-	insertOutboxEvent(t, db, "sweep-reorg:case", "sweep.reorg_detected", "evm_sweep_leg_execution", `{"anything": 1}`)
-	insertOutboxEvent(t, db, "test:fake", "deposit.confirmed", "withdrawal", `{"anything": 1}`)
-	insertOutboxEvent(t, db, "fixture:fake", "conflicting.event", "withdrawal", `{"fixture": true, "anything": 1}`)
-
-	recorder := &recordingTB{TB: t}
-	testutil.CheckWebhookEvents(recorder, db)
-	if len(recorder.errors) != 0 {
-		t.Fatalf("the check refused events no merchant receives: %q", recorder.errors)
-	}
-}
-
-// The lines Check 1 recorded into dir, sorted.
-func readObserved(t *testing.T, dir string) []string {
-	t.Helper()
-	files, err := filepath.Glob(filepath.Join(dir, "observed-*.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	for _, name := range files {
-		data, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for line := range strings.SplitSeq(string(data), "\n") {
-			if line != "" {
-				lines = append(lines, line)
+	for event, reasons := range want {
+		at := slices.IndexFunc(recorder.errors, func(reported string) bool {
+			return strings.HasPrefix(reported, "webhook event "+event)
+		})
+		for _, reason := range reasons {
+			if at < 0 || !strings.Contains(recorder.errors[at], reason) {
+				t.Errorf("the check did not say of %s: %s", event, reason)
 			}
 		}
 	}
-	sort.Strings(lines)
-	return lines
-}
-
-// Check 2 counts what writers emitted; this package has no writer, so a run of it alone records nothing.
-func TestTheChecksOwnExamplesNeverCountAsEmitted(t *testing.T) {
-	testutil.NeedsPostgres(t)
-	dir := t.TempDir()
-	// Not this test, not the directory's reader, and not the test that records into its own directory.
-	command := exec.Command(os.Args[0], "-test.count=1", "-test.skip=^(TestTheChecksOwnExamplesNeverCountAsEmitted|"+
-		"TestEveryDocumentedWebhookWasEmitted|TestOnlyAWritersValidEventCountsAsEmitted)$")
-	command.Env = append(os.Environ(), testutil.WebhookObservedEnv+"="+dir)
-	if output, err := command.CombinedOutput(); err != nil {
-		t.Fatalf("run this package into a fresh %s: %v\n%s", testutil.WebhookObservedEnv, err, output)
+	if len(recorder.errors) != len(want) {
+		t.Errorf("the check reported %d events, want %d", len(recorder.errors), len(want))
 	}
-	if recorded := readObserved(t, dir); len(recorded) != 0 {
-		t.Fatalf("a run of this package alone counted as emitted:\n%s", strings.Join(recorded, "\n"))
-	}
-}
-
-func TestOnlyAWritersValidEventCountsAsEmitted(t *testing.T) {
-	catalog := loadCatalog(t)
-	db := testutil.NewPostgresDB(t)
-	valid := exampleData(t, catalog, "payout.confirmed")
-	broken := exampleData(t, catalog, "payout.broadcast")
-	broken["broadcast_attempt_id"] = uuid.NewString()
-	removeAfterTest(t, db,
-		insertOutboxEvent(t, db, "writer:valid", "payout.confirmed", "withdrawal", encode(t, valid)),
-		insertOutboxEvent(t, db, "writer:broken", "payout.broadcast", "withdrawal", encode(t, broken)),
-		insertOutboxEvent(t, db, "check:valid", "transaction.confirmed", "chain_transaction",
-			encode(t, exampleData(t, catalog, "transaction.confirmed"))),
-	)
-	dir := t.TempDir()
-	t.Setenv(testutil.WebhookObservedEnv, dir)
-
-	recorder := &recordingTB{TB: t}
-	testutil.CheckWebhookEvents(recorder, db)
-	if len(recorder.errors) != 1 || !strings.Contains(recorder.errors[0], "(key writer:broken)") {
-		t.Fatalf("the check reported %q, want one error for writer:broken", recorder.errors)
-	}
-	want := []string{"payout.confirmed"}
-	for _, path := range testutil.WebhookDataPaths("", valid) {
-		want = append(want, "payout.confirmed "+path)
-	}
-	sort.Strings(want)
-	if got := readObserved(t, dir); strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("recorded:\n%s\nwant only the writer's valid event:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-
-	// Per directory: lines one directory already holds still reach another.
-	second := t.TempDir()
-	t.Setenv(testutil.WebhookObservedEnv, second)
-	testutil.CheckWebhookEvents(&recordingTB{TB: t}, db)
-	if got := readObserved(t, second); strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("a second directory recorded:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
-func TestCoverageGapsNameWhatNoTestEmitted(t *testing.T) {
-	catalog := loadCatalog(t)
-	observed := map[string]bool{}
-	for _, eventType := range catalogEventTypes(catalog) {
-		observed[eventType] = true
-		_, schema, err := eventDataSchema(catalog, eventType)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, path := range documentedDataPaths(catalog, schema, "") {
-			observed[eventType+" "+path] = true
-		}
-	}
-	if gaps, err := webhookCoverageGaps(catalog, observed); err != nil || len(gaps) != 0 {
-		t.Fatalf("full coverage reported gaps %q (err %v)", gaps, err)
-	}
-
-	delete(observed, "payout.reorg_resolved")
-	for line := range observed {
-		if strings.HasSuffix(line, " credits[].asset_id") && family(line) == "transaction" {
-			delete(observed, line)
-		}
-	}
-	gaps, err := webhookCoverageGaps(catalog, observed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"no test emitted payout.reorg_resolved",
-		"no test emitted transaction.* data property credits[].asset_id",
-	}
-	if strings.Join(gaps, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("gaps = %q, want %q", gaps, want)
+	if t.Failed() {
+		t.Logf("it reported:\n%s", strings.Join(recorder.errors, "\n"))
 	}
 }

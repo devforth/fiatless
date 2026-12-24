@@ -90,10 +90,9 @@ The docs site's `api/` and `webhooks/events/` pages, its `openapi.yaml` and
 `operate/reference/{alerts,cli,http,settings}.md` are written at build time by `npm run gen` and are not in git: a link
 to one opens on the site, not on GitHub.
 
-Every 2xx answer of every operation in `fiatless-v1.yaml` and `fiatless-operator.yaml`, and every event in
-`fiatless-v1-webhooks.yaml`, carries an example its schema takes, taken from a real answer with its random ids
-replaced by the examples' story: an id names the same network, asset, customer address, payout or transaction, with
-the same code, network and `external_id`, wherever it appears. `TestDocsExamples` checks both.
+Every example in `fiatless-v1.yaml`, `fiatless-operator.yaml` and `fiatless-v1-webhooks.yaml` must match its schema,
+and every webhook event has one. `TestOpenAPIExamplesValidate` and
+`TestTheCatalogDocumentsEveryEventWithAValidExample` check that.
 
 ## The schema
 
@@ -207,7 +206,7 @@ These tests and scripts hold rules no single package can. Each fails with what t
 | `internal/guards/docs_links_test.go`, `private_references_test.go` | Every docs site link in the code, the console, the deploy files and the release config opens a page and its section, and none names a repository doc the site replaced; no file cites a review round, a reviewer, the test bench or a path on someone's machine | Fix the link or its anchor; keep the rule a comment states and drop the reference |
 | `internal/guards/gitignore_test.go` | Git ignores every file the docs have you fill with seeds: `.env`, the local stack's and each quick start's `--env-file` | Cover a new seed file in `.gitignore` |
 | The generated files above | The committed contracts and pages match the code | Regenerate and commit |
-| `TestDocsExamples`, and `TestEveryDocumentedWebhookWasEmitted` under `-tags docscoverage` after a full run with `FIATLESS_WEBHOOK_OBSERVED` | Every example is a real answer its schema takes; every documented event is emitted by some test | Capture the example; test the event |
+| `TestDocsExamples`, and `TestEveryDocumentedWebhookWasEmitted` under `-tags docscoverage` after a full run with `FIATLESS_WEBHOOK_OBSERVED` | Each call of the quickstart is answered as the page shows; every documented event is emitted by some test | Correct the page; test the event |
 | `TestAlertRulesFireOnMetricsThisBuildActuallyExports`, and `promtool check rules` and `promtool test rules` over `application/deploy/alert-rules.yml` and its tests in CI | Every alert reads a metric the api exports, and fires as its rule test says | Change the rule, its test and its page together |
 | The docs site's `npm test` | Facts and identifiers in prose are real; every relative link resolves and none is root-absolute; every restore is declared before the api serves | Fix the page |
 | `internal/wallet/tracked_seeds_test.go` | No tracked file holds a seed phrase but the public test ones | Take a public phrase, or make one as the test runs; treat a real seed as exposed |

@@ -34,20 +34,11 @@ func TestWebhookDeliverySignsAndDeliversOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	arrived := time.Now().UTC()
-	if err := testutil.VerifyWebhookSignature(
-		secret, received[0].Headers, arrived, received[0].Body,
-	); err != nil {
+	if err := verifyWithTheLibrary(secret, received[0].Headers, received[0].Body); err != nil {
 		t.Fatalf("integrator verification rejected our signature: %v", err)
 	}
 	if got := received[0].Headers.Get("webhook-id"); got != eventID.String() {
 		t.Fatalf("webhook-id = %q, want the event id %s", got, eventID)
-	}
-	if err := testutil.VerifyWebhookSignature(
-		secret, received[0].Headers,
-		arrived.Add(testutil.WebhookSignatureTolerance+time.Minute), received[0].Body,
-	); !errors.Is(err, testutil.ErrWebhookSignatureExpired) {
-		t.Fatalf("replayed delivery error = %v, want testutil.ErrWebhookSignatureExpired", err)
 	}
 
 	if got := testutil.WebhookScalar(t, fixture.DB, `

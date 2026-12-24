@@ -4,8 +4,10 @@ package webhooks_test
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 
@@ -45,4 +47,60 @@ func TestEveryDocumentedWebhookWasEmitted(t *testing.T) {
 	for _, gap := range gaps {
 		t.Error(gap)
 	}
+}
+
+// The paths testutil records for emitted data: object keys, "[]" for array items.
+func documentedDataPaths(catalog testutil.OpenAPIDocument, schema map[string]any, prefix string) []string {
+	var paths []string
+	properties, _ := schema["properties"].(map[string]any)
+	for name, raw := range properties {
+		property, _ := catalog.Resolve(raw.(map[string]any))
+		paths = append(paths, prefix+name)
+		if items, ok := property["items"].(map[string]any); ok {
+			item, _ := catalog.Resolve(items)
+			paths = append(paths, documentedDataPaths(catalog, item, prefix+name+"[].")...)
+		}
+		if property["properties"] != nil {
+			paths = append(paths, documentedDataPaths(catalog, property, prefix+name+".")...)
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// Check 2: a documented event type, or a family's data property, that no test emitted.
+func webhookCoverageGaps(catalog testutil.OpenAPIDocument, observed map[string]bool) ([]string, error) {
+	var gaps []string
+	emittedPaths := map[string]map[string]bool{}
+	for line := range observed {
+		eventType, path, found := strings.Cut(line, " ")
+		if !found {
+			continue
+		}
+		if emittedPaths[family(eventType)] == nil {
+			emittedPaths[family(eventType)] = map[string]bool{}
+		}
+		emittedPaths[family(eventType)][path] = true
+	}
+	checked := map[string]bool{}
+	for _, eventType := range catalogEventTypes(catalog) {
+		if !observed[eventType] {
+			gaps = append(gaps, fmt.Sprintf("no test emitted %s", eventType))
+		}
+		ref, schema, err := eventDataSchema(catalog, eventType)
+		if err != nil {
+			return nil, err
+		}
+		if checked[ref] {
+			continue
+		}
+		checked[ref] = true
+		for _, path := range documentedDataPaths(catalog, schema, "") {
+			if !emittedPaths[family(eventType)][path] {
+				gaps = append(gaps, fmt.Sprintf("no test emitted %s.* data property %s", family(eventType), path))
+			}
+		}
+	}
+	sort.Strings(gaps)
+	return gaps, nil
 }

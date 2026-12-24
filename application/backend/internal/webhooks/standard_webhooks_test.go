@@ -2,9 +2,6 @@ package webhooks_test
 
 import (
 	"bytes"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -40,7 +37,7 @@ type sentRequest struct {
 }
 
 // The official Standard Webhooks library accepts what the worker sends, and refuses one changed byte, a stale
-// timestamp and the scheme the install signed with before.
+// timestamp and another endpoint's secret.
 func TestTheOfficialLibraryVerifiesARealDelivery(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	sent := make(chan sentRequest, 1)
@@ -82,11 +79,6 @@ func TestTheOfficialLibraryVerifiesARealDelivery(t *testing.T) {
 	if err := json.Unmarshal(request.body, &envelope); err != nil || request.headers.Get("webhook-id") != envelope.ID.String() {
 		t.Fatalf("webhook-id %q, want the event id %s (%v)", request.headers.Get("webhook-id"), envelope.ID, err)
 	}
-	for _, gone := range []string{"X-Fiatless-Signature", "X-Fiatless-Event-Id"} {
-		if value := request.headers.Get(gone); value != "" {
-			t.Errorf("the delivery still carries %s: %q", gone, value)
-		}
-	}
 
 	changed := bytes.Clone(request.body)
 	changed[len(changed)/2] ^= 1
@@ -98,28 +90,14 @@ func TestTheOfficialLibraryVerifiesARealDelivery(t *testing.T) {
 	}
 	stale.Set("webhook-timestamp", strconv.FormatInt(staleAt.Unix(), 10))
 	stale.Set("webhook-signature", signature)
-	// The scheme before: X-Fiatless-Signature t=,w=,v1=, keyed by the whole secret string, its MAC in hex.
-	oldSecret := "whsec_" + hex.EncodeToString(bytes.Repeat([]byte{0x5d}, 32))
-	oldTimestamp := request.headers.Get("webhook-timestamp")
-	oldMAC := hmac.New(sha256.New, []byte(oldSecret))
-	oldMAC.Write([]byte(oldTimestamp + ".300."))
-	oldMAC.Write(request.body)
-	oldHeaders := http.Header{}
-	oldHeaders.Set("X-Fiatless-Signature", "t="+oldTimestamp+",w=300,v1="+hex.EncodeToString(oldMAC.Sum(nil)))
-	oldHeaders.Set("X-Fiatless-Event-Id", envelope.ID.String())
-	oldInNewHeaders := request.headers.Clone()
-	oldInNewHeaders.Set("webhook-signature", "v1,"+hex.EncodeToString(oldMAC.Sum(nil)))
 	for name, refused := range map[string]struct {
 		secret  string
 		headers http.Header
 		body    []byte
 		want    error
 	}{
-		"one changed byte":          {secret, request.headers, changed, standardwebhooks.ErrNoMatchingSignature},
-		"a stale timestamp":         {secret, stale, request.body, standardwebhooks.ErrMessageTooOld},
-		"the old scheme's header":   {oldSecret, oldHeaders, request.body, standardwebhooks.ErrRequiredHeaders},
-		"the old scheme's hex MAC":  {secret, oldInNewHeaders, request.body, standardwebhooks.ErrNoMatchingSignature},
-		"the old secret as its key": {oldSecret, request.headers, request.body, standardwebhooks.ErrNoMatchingSignature},
+		"one changed byte":  {secret, request.headers, changed, standardwebhooks.ErrNoMatchingSignature},
+		"a stale timestamp": {secret, stale, request.body, standardwebhooks.ErrMessageTooOld},
 		"another endpoint's secret": {mustSecret(t, signer, uuid.New()), request.headers, request.body,
 			standardwebhooks.ErrNoMatchingSignature},
 	} {

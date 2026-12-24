@@ -878,6 +878,13 @@ func seedXRPLNetwork(t *testing.T) *xrplReorgFixture {
 	if err != nil {
 		t.Fatalf("build the XRPL store: %v", err)
 	}
+	// The reading the lane takes before it claims.
+	if err := store.RecordReserve(t.Context(), xrploutbound.ReserveObservation{
+		BlockchainID: blockchainID, Address: xrplTreasuryAddress, BalanceDrops: 20_000_000,
+		BaseDrops: 1_000_000, IncrementDrops: 200_000, ObservedLedger: 1,
+	}); err != nil {
+		t.Fatalf("record the treasury's reserve: %v", err)
+	}
 	return &xrplReorgFixture{
 		db: db, store: store, signer: &xrplReorgSigner{address: xrplTreasuryAddress},
 		blockchainID: blockchainID, assetID: assetID, withdrawalID: withdrawalID,

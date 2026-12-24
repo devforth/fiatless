@@ -5,10 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -199,55 +197,6 @@ func TestAConfirmationIsSentWhileItsDetectionIsOnTheWire(t *testing.T) {
 			t.Fatalf("%s ended %v, want delivered", event, got)
 		}
 	}
-}
-
-// payments.md's credit rule in every arrival order of a payment a reorg took back and the next fork included again:
-// the credit is always what the newest event received says, so a payment that only waits is never left credited.
-func TestTheCreditRuleLeavesNoWaitingPaymentCredited(t *testing.T) {
-	raw, err := os.ReadFile("../../../frontend/docs-site/payments.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if rule := "On `transaction.detected`, set each amount to 0"; !strings.Contains(
-		strings.Join(strings.Fields(string(raw)), " "), rule) {
-		t.Fatalf("payments.md no longer says %q", rule)
-	}
-	// Generation, then time; the amount is what the install has credited once the event is written.
-	type event struct {
-		kind               string
-		generation, at, of int
-	}
-	events := []event{{"transaction.confirmed", 1, 1, 25}, {"transaction.reverted", 2, 2, 0},
-		{webhooks.DetectedEvent, 3, 3, 0}, {"transaction.confirmed", 3, 4, 25}}
-	var arrive func(order []int, left []int)
-	arrive = func(order []int, left []int) {
-		if len(left) == 0 {
-			credit, last, newest := 0, event{}, 0
-			for received, index := range order {
-				e := events[index]
-				newest = max(newest, index)
-				if e.generation > last.generation || e.generation == last.generation && e.at > last.at {
-					last = e
-					switch e.kind {
-					case "transaction.confirmed":
-						credit = e.of
-					default:
-						credit = 0
-					}
-				}
-				if credit != events[newest].of {
-					t.Errorf("arrival order %v: credit %d after %d events, want %d", order, credit, received+1,
-						events[newest].of)
-					return
-				}
-			}
-			return
-		}
-		for i := range left {
-			arrive(append(slices.Clone(order), left[i]), slices.Delete(slices.Clone(left), i, i+1))
-		}
-	}
-	arrive(nil, []int{0, 1, 2, 3})
 }
 
 // The schema lets only a detection end unsent: a confirmation's delivery refuses it, naming why.

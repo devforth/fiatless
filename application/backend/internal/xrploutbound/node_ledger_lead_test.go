@@ -122,7 +122,8 @@ func TestAPayoutWaitsUnchargedWhileItsNodeIsFarPastTheScanner(t *testing.T) {
 			if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0/0" {
 				t.Fatalf("cycle %d = %s, want queued/0/-/canonical_checkpoint_unavailable/0/0", cycle, got)
 			}
-			if got := recorded(); got != "0/0" {
+			// The fixture's own reading, at ledger 1.
+			if got := recorded(); got != "1/0" {
 				t.Fatalf("cycle %d recorded readings at %s", cycle, got)
 			}
 			f.due(t, f.withdrawalID)

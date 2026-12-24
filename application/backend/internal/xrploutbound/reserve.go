@@ -19,10 +19,10 @@ const reserveHeldBackCode = "treasury_reserve_insufficient"
 
 var ErrReserveUnmet = errors.New("XRPL account cannot fund the transaction above its reserve")
 
-// Why the treasury cannot fund a payout, NULL if it can: its XRP above the reserve.
+// Why the treasury cannot fund a payout, NULL if it can: its XRP above the reserve, none while no reading holds it.
 const heldBackReason = `(
 	SELECT CASE
-	         WHEN %[2]t OR xrpl_account_spendable_drops(candidate.blockchain_id, treasury.main_address)
+	         WHEN %[2]t OR COALESCE(xrpl_account_spendable_drops(candidate.blockchain_id, treasury.main_address), 0)
 	              - 1000000 * %[3]s
 	              < 1000000 * candidate.amount + %[1]d
 	         THEN 'treasury_reserve_insufficient'

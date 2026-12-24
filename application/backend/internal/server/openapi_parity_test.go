@@ -1,10 +1,7 @@
 package server
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -19,16 +16,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
-	"github.com/google/uuid"
 	"gopkg.in/yaml.v3"
 )
 
@@ -333,73 +327,6 @@ func TestTheRequestIDRuleMatchesTheSpec(t *testing.T) {
 			if documented := len(doc.Validate(id, schema, "$")) == 0; documented != validRequestID(id) {
 				t.Errorf("%s %q: the spec accepts it %v, the middleware keeps it %v", name, id, documented, validRequestID(id))
 			}
-		}
-	}
-}
-
-// Registration is the only call a stub answers; anything else reaches the nil Store and panics.
-type registeringStore struct {
-	publicapi.Store
-	registrations int
-}
-
-func (s *registeringStore) RegisterWebhookEndpoint(
-	_ context.Context, params repositories.RegisterWebhookEndpointParams,
-) (repositories.WebhookEndpointRecord, bool, error) {
-	s.registrations++
-	now := time.Now().UTC()
-	return repositories.WebhookEndpointRecord{
-		ID: uuid.MustParse("0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f"), URL: params.URL, Status: "active",
-		SecretVersion: 1, CreatedAt: now, UpdatedAt: now,
-	}, s.registrations == 1, nil
-}
-
-// The quickstart registers its endpoint with these blocks; the runner checks the 201 and 200 bodies against the spec.
-// Only the 201 carries the secret.
-func TestTheRunnerAcceptsARegisteredEndpoint(t *testing.T) {
-	digest := sha256.Sum256([]byte(docsExampleKey))
-	keys := fmt.Sprintf(`[{"id":"docs","sha256":"%s","scopes":["webhooks:manage"]}]`, hex.EncodeToString(digest[:]))
-	webhookConfig := config.WebhookConfig{SigningKey: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte("k"), 32))}
-	router := newRouter(&app.App{Config: &config.Config{
-		Mode: config.ModeMainnet, APIAuth: config.APIAuthConfig{KeysJSON: keys}, Webhooks: webhookConfig,
-	}}, publicapi.NewHandler(&registeringStore{}, webhookConfig))
-	log := &docsExchangeLog{}
-	server := httptest.NewServer(log.wrap(router))
-	t.Cleanup(server.Close)
-	install := docsInstall{url: server.URL, home: t.TempDir(), log: log}
-
-	block := `<!-- run: registerWebhookEndpoint %d -->
-~~~sh
-curl -sS "$FIATLESS_URL/api/v1/webhook-endpoints" \
-  -H "Authorization: Bearer $FIATLESS_KEY" \
-  --json @- <<JSON
-{"url": "$WEBHOOK_URL"}
-JSON
-~~~
-
-~~~json
-{
-  "id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f",
-  "url": "https://example.com/fiatless/events",
-  "description": null,
-  "status": "active",
-  "events": null,
-  "created_at": "2026-09-24T09:00:01Z",
-  "updated_at": "2026-09-24T09:00:01Z"%s
-}
-~~~
-`
-	page := "# Register\n\n" + fmt.Sprintf(block, http.StatusCreated, `,
-  "secret": "whsec_…"`) + "\n" + fmt.Sprintf(block, http.StatusOK, "")
-	examples, err := parseDocsExamples("register.md", page)
-	if err != nil || len(examples) != 2 {
-		t.Fatalf("parse the page: %d examples, err %v", len(examples), err)
-	}
-	spec := loadDocsSpec(t)
-	vars := map[string]string{"FIATLESS_URL": install.url, "FIATLESS_KEY": docsExampleKey, "WEBHOOK_URL": docsWebhookURL}
-	for _, example := range examples {
-		if err := install.run(spec, example, vars); err != nil {
-			t.Fatal(err)
 		}
 	}
 }

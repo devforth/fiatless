@@ -127,6 +127,12 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatalf("build the store: %v", err)
 	}
 	f.store = store
+	// The ledger's 1000 XRP above the reserve, read an hour ago: a worker's cycle still reads its own.
+	mustExec(t, db, `
+		INSERT INTO xrpl_account_reserves (blockchain_id, account_address, xrp_balance_drops, owner_count,
+			reserve_base_drops, reserve_increment_drops, observed_ledger, observed_at)
+		VALUES (?, ?, 1010000000, 0, ?, 2000000, 1, now() - interval '1 hour')`,
+		blockchainID, treasuryAddress, reserveBaseDrops)
 	return f
 }
 

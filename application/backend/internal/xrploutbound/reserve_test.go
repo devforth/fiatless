@@ -161,6 +161,35 @@ func TestAnotherPayoutsHoldsComeOffTheReserveHeadroom(t *testing.T) {
 	}
 }
 
+// A reserve nobody has read is not one the treasury can pay above: the payout waits, and signing past the gate refuses.
+func TestAPayoutIsNotSignedOnATreasuryReserveNobodyHasRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	testutil.WithTriggersDisabled(t, f.db, "xrpl_account_reserves", func(tx *gorm.DB) {
+		mustExec(t, tx, `DELETE FROM xrpl_account_reserves`)
+	})
+	ctx, networks := context.Background(), []uuid.UUID{f.blockchainID}
+	if _, err := f.store.claimFundable(ctx, "unread", networks, time.Minute, testFeeDrops, false); !errors.Is(err, ErrNoWork) {
+		t.Fatalf("the claim with the reserve unread = %v, want no work", err)
+	}
+	if err := f.store.markHeldBack(ctx, networks, testFeeDrops, false); err != nil {
+		t.Fatal(err)
+	}
+	f.assertWaiting(t, f.withdrawalID)
+
+	execution, err := f.store.Claim(ctx, "ungated", networks, time.Minute)
+	if err != nil {
+		t.Fatalf("claim ungated: %v", err)
+	}
+	if _, err := f.store.PrepareSignedTransaction(ctx, execution.Lease, f.signer, f.request(7, 900)); !errors.Is(err,
+		ErrReserveUnmet) {
+		t.Fatalf("prepare with the reserve unread = %v, want %v", err, ErrReserveUnmet)
+	}
+	if f.signer.seq != 0 {
+		t.Fatal("the key signed a payout on a reserve nobody has read")
+	}
+}
+
 func (f *fixture) idle(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `

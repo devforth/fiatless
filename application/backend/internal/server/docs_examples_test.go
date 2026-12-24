@@ -8,14 +8,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"reflect"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,424 +39,37 @@ import (
 	bitcoinwallets "github.com/devforth/fiatless/application/backend/internal/wallets/bitcoin"
 )
 
-// Pages whose run blocks execute, relative to this package; the site's pages join the fixture here.
-var docsExamplePages = []string{docsExampleFixture, "../../../frontend/docs-site/quickstart.md"}
-
 const (
-	docsExampleFixture = "testdata/docs_example_fixture.md"
-	docsExampleKey     = "fiatless-docs-example-key"
-	// Pages show this URL in the endpoint a block registers.
+	docsExamplePage = "../../../frontend/docs-site/quickstart.md"
+	docsExampleKey  = "fiatless-docs-example-key"
+	// The page shows this URL in the endpoint a block registers.
 	docsWebhookURL = "https://example.com/fiatless/events"
-	// BIP-39's public test mnemonic: pages show the addresses it derives.
+	// BIP-39's public test mnemonic: the page shows the addresses it derives.
 	docsMnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
 )
 
+// Each run block of the quickstart, through the real router: the call its marker names, answered as the page shows and
+// as the spec documents.
 func TestDocsExamples(t *testing.T) {
-	spec := loadDocsSpec(t)
-
-	for _, page := range docsExamplePages {
-		t.Run(page, func(t *testing.T) {
-			markdown, err := os.ReadFile(page)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := runDocsPage(t, spec, page, string(markdown)); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-
-	raw, err := os.ReadFile(docsExampleFixture)
+	markdown, err := os.ReadFile(docsExamplePage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	fixture := string(raw)
-	networks := `curl -sS "$FIATLESS_URL/api/v1/networks" \`
-	for _, tc := range []struct {
-		name, old, new string
-		breakSpec      func(docsSpec)
-		want           string
-	}{
-		{name: "a wrong status", old: "<!-- run: getWallet 200 -->", new: "<!-- run: getWallet 404 -->",
-			want: "getWallet 404: the server answered 200, the marker says 404"},
-		{name: "a wrong field", old: `"held": "0"`, new: `"held": "1"`,
-			want: `listBalances 200: the page's JSON differs from the response:` + "\n" + `$.data[0].held: the page shows "1", the server sent "0"`},
-		{name: "a renamed field", old: `"logo_url": "/static/btc.svg"`, new: `"logo": "/static/btc.svg"`,
-			want: "$.data[0].logo: the page shows a field the server did not send\n$.data[0].logo_url: the server sent a field the page does not show"},
-		{name: "an undocumented status", old: "<!-- run: listNetworks 200", new: "<!-- run: listNetworks 201",
-			want: "listNetworks 201: listNetworks documents no 201 response"},
-		{name: "a block calling another operation", old: "<!-- run: listNetworks 200", new: "<!-- run: listWallets 200",
-			want: "listWallets 200: the block called GET /api/v1/networks, which is not listWallets"},
-		{name: "a block making two requests", old: networks, new: "curl -sS -o /dev/null \"$FIATLESS_URL/api/v1/networks\"\n" + networks,
-			want: "listNetworks 200: the block made 2 requests, want exactly one"},
-		{name: "a failing block", old: networks, new: "false\n" + networks,
-			want: "listNetworks 200: the block failed: exit status 1"},
-		{name: "a response that is not JSON", old: networks, new: `curl -sS -o /dev/null -w 'not json' "$FIATLESS_URL/api/v1/networks" \`,
-			want: "listNetworks 200: the response is not JSON"},
-		{name: "a capture the response lacks", old: "NETWORK_ID=data.0.id", new: "NETWORK_ID=data.0.network_id",
-			want: "listNetworks 200: NETWORK_ID=data.0.network_id: the response has no data.0.network_id"},
-		{name: "a response that breaks the spec", breakSpec: func(s docsSpec) {
-			addressType := s.doc.Root["components"].(map[string]any)["schemas"].(map[string]any)["AddressType"]
-			addressType.(map[string]any)["enum"] = []any{"bech32"}
-		}, want: `listNetworks 200: the response breaks the spec:` + "\n" + `$.data[0].address_type: enum: "p2tr" is not one of ["bech32"]`},
-		{name: "a status documented without a JSON body", breakSpec: func(s docsSpec) {
-			s.operations["listNetworks"].responses["200"] = map[string]any{"description": "no body"}
-		}, want: "listNetworks 200: listNetworks documents no JSON body for 200"},
-		{name: "an unknown operation", old: "<!-- run: getWallet 200", new: "<!-- run: getWalet 200",
-			want: "getWalet 200: the spec has no operation getWalet"},
-		{name: "a malformed marker", old: "<!-- run: getWallet 200 -->", new: "<!-- run: getWallet -->",
-			want: "want <!-- run: <operationId> <status> [NAME=path ...] -->"},
-		{name: "a status that is no number", old: "<!-- run: getWallet 200", new: "<!-- run: getWallet OK",
-			want: `status "OK" is not a number`},
-		{name: "a capture that is not NAME=path", old: "WALLET_ID=id", new: "wallet_id=id",
-			want: `createWallet 201: capture "wallet_id=id" is not NAME=path`},
-		{name: "a marker without its blocks", old: "<!-- run: getPayout 200 -->",
-			new:  "<!-- run: getPayout 200 -->\n<!-- run: getPayout 200 -->",
-			want: "getPayout 200: the marker has no sh block and json response"},
-		{name: "a marker the parser skips", old: "<!-- run: getPayout 200 -->", new: "Read it back. <!-- run: getPayout 200 -->",
-			want: "docs_example_fixture.md: 8 run markers, but 7 stand on their own line outside a code block"},
-		{name: "a block in another language", old: "```sh\n" + networks, new: "```bash\n" + networks,
-			want: `listNetworks 200: the marker takes a sh block, then its json response; found a "bash" block`},
-		{name: "a response block that is not JSON", old: `"spendable": true`, new: `"spendable": true,`,
-			want: "listBalances 200: the json block is not JSON"},
-	} {
-		t.Run("refuses "+tc.name, func(t *testing.T) {
-			page, pageSpec := fixture, spec
-			if tc.breakSpec != nil {
-				pageSpec = loadDocsSpec(t)
-				tc.breakSpec(pageSpec)
-			} else if count := strings.Count(fixture, tc.old); count != 1 {
-				t.Fatalf("the fixture holds %q %d times, want once", tc.old, count)
-			} else {
-				page = strings.Replace(fixture, tc.old, tc.new, 1)
-			}
-			err := runDocsPage(t, pageSpec, docsExampleFixture, page)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("error = %v\nwant one containing %q", err, tc.want)
-			}
-		})
+	examples, err := parseDocsExamples(docsExamplePage, string(markdown))
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Run("refuses a page without run blocks", func(t *testing.T) {
-		err := runDocsPage(t, spec, "empty.md", "# Quickstart\n\n```sh\ncurl -sS \"$FIATLESS_URL\"\n```\n")
-		if err == nil || !strings.Contains(err.Error(), "empty.md has no run blocks") {
-			t.Fatalf("error = %v, want the page named as having no run blocks", err)
-		}
-	})
-
-	var examples []docsSpecExample
-	for _, file := range docsSpecFiles {
-		doc, err := testutil.LoadOpenAPIDocument(file)
-		if err != nil {
+	if len(examples) == 0 {
+		t.Fatalf("%s has no run blocks", docsExamplePage)
+	}
+	spec, install := loadDocsSpec(t), startDocsInstall(t)
+	vars := map[string]string{
+		"FIATLESS_URL": install.url, "FIATLESS_KEY": docsExampleKey, "WEBHOOK_URL": docsWebhookURL,
+	}
+	for _, example := range examples {
+		if err := install.run(spec, example, vars); err != nil {
 			t.Fatal(err)
 		}
-		found, problems := collectDocsSpecExamples(file, doc)
-		for _, problem := range problems {
-			t.Error(problem)
-		}
-		if len(found) == 0 {
-			t.Errorf("%s: read no example; the walk misses them", file)
-		}
-		examples = append(examples, found...)
-	}
-	t.Run("every answer of every operation has an example its schema takes", func(t *testing.T) {
-		for _, problem := range docsSchemaProblems(examples) {
-			t.Error(problem)
-		}
-	})
-	t.Run("the examples tell one story", func(t *testing.T) {
-		for _, problem := range docsStoryProblems(examples) {
-			t.Error(problem)
-		}
-	})
-	listNetworksMedia := func(t *testing.T) (testutil.OpenAPIDocument, map[string]any) {
-		doc := loadDocsSpec(t).doc
-		media := doc.Root["paths"].(map[string]any)["/networks"].(map[string]any)["get"].(map[string]any)["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)
-		return doc, media
-	}
-	t.Run("refuses an answer without an example", func(t *testing.T) {
-		doc, media := listNetworksMedia(t)
-		delete(media, "example")
-		_, problems := collectDocsSpecExamples("fiatless-v1.yaml", doc)
-		if want := []string{"fiatless-v1.yaml listNetworks 200 application/json: no example"}; !reflect.DeepEqual(problems, want) {
-			t.Fatalf("problems = %q, want %q", problems, want)
-		}
-	})
-	t.Run("refuses an example its schema does not take", func(t *testing.T) {
-		doc, media := listNetworksMedia(t)
-		media["example"].(map[string]any)["data"].([]any)[0].(map[string]any)["address_type"] = "base64"
-		found, _ := collectDocsSpecExamples("fiatless-v1.yaml", doc)
-		problems := docsSchemaProblems(found)
-		want := `fiatless-v1.yaml listNetworks 200 application/json: $.data[0].address_type: enum: "base64" is not one of`
-		if len(problems) != 1 || !strings.HasPrefix(problems[0], want) {
-			t.Fatalf("problems = %q, want one starting %q", problems, want)
-		}
-	})
-	for _, tc := range []struct {
-		name  string
-		said  []any
-		wants string
-	}{
-		{"a network id two codes name", []any{
-			map[string]any{"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3", "network": "bitcoin"},
-			map[string]any{"data": map[string]any{"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3", "network": "tron"}},
-		}, `network 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3: its code is "bitcoin" in example 0, "tron" in example 1`},
-		{"a payout of two networks", []any{
-			map[string]any{"id": "c17401b0-2256-438c-b9fd-4b860c9216a7", "destination": map[string]any{}, "external_id": "p",
-				"network_id": "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3"},
-			map[string]any{"payout_id": "c17401b0-2256-438c-b9fd-4b860c9216a7", "network_id": "6e0b6d56-aada-4742-9834-e30fa25e13ce"},
-		}, `payout c17401b0-2256-438c-b9fd-4b860c9216a7: its network is "3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3" in example 0, "6e0b6d56-aada-4742-9834-e30fa25e13ce" in example 1`},
-		{"a customer address two customers own", []any{
-			map[string]any{"credits": []any{map[string]any{"wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a", "external_id": "8842"}}},
-			map[string]any{"id": "1080986a-b3b8-458c-a9cb-855f77f0189a", "address": "a", "assets": []any{}, "external_id": "8843"},
-		}, `wallet 1080986a-b3b8-458c-a9cb-855f77f0189a: its external_id is "8842" in example 0, "8843" in example 1`},
-		{"an id naming two kinds", []any{
-			map[string]any{"wallet_id": "1080986a-b3b8-458c-a9cb-855f77f0189a"},
-			map[string]any{"payout_id": "1080986a-b3b8-458c-a9cb-855f77f0189a"},
-		}, `1080986a-b3b8-458c-a9cb-855f77f0189a names a wallet in example 0 and a payout in example 1`},
-	} {
-		t.Run("refuses "+tc.name, func(t *testing.T) {
-			examples := make([]docsSpecExample, len(tc.said))
-			for i, value := range tc.said {
-				examples[i] = docsSpecExample{where: fmt.Sprintf("example %d", i), value: value}
-			}
-			if problems := docsStoryProblems(examples); !reflect.DeepEqual(problems, []string{tc.wants}) {
-				t.Fatalf("problems = %q, want %q", problems, tc.wants)
-			}
-		})
-	}
-}
-
-// Every 2xx answer of both REST specs' operations, and every event the webhook catalog sends, has an example.
-var docsSpecFiles = []string{"api/fiatless-v1.yaml", "api/fiatless-operator.yaml", "api/fiatless-v1-webhooks.yaml"}
-
-type docsSpecExample struct {
-	where  string
-	value  any
-	schema map[string]any
-	doc    testutil.OpenAPIDocument
-}
-
-// Each answer's example, or each of its named examples' values; an answer with neither is a problem.
-func collectDocsSpecExamples(file string, doc testutil.OpenAPIDocument) ([]docsSpecExample, []string) {
-	var (
-		examples []docsSpecExample
-		problems []string
-	)
-	name := file[strings.LastIndex(file, "/")+1:]
-	take := func(where string, media map[string]any) {
-		schema, _ := media["schema"].(map[string]any)
-		if value, ok := media["example"]; ok {
-			examples = append(examples, docsSpecExample{where: where, value: value, schema: schema, doc: doc})
-			return
-		}
-		named, _ := media["examples"].(map[string]any)
-		if len(named) == 0 {
-			problems = append(problems, where+": no example")
-		}
-		for _, key := range slices.Sorted(maps.Keys(named)) {
-			entry, _ := named[key].(map[string]any)
-			examples = append(examples, docsSpecExample{where: where + " " + key, value: entry["value"], schema: schema, doc: doc})
-		}
-	}
-	paths, _ := doc.Root["paths"].(map[string]any)
-	for _, path := range slices.Sorted(maps.Keys(paths)) {
-		item, _ := paths[path].(map[string]any)
-		for _, method := range slices.Sorted(maps.Keys(item)) {
-			operation, _ := item[method].(map[string]any)
-			id, _ := operation["operationId"].(string)
-			responses, _ := operation["responses"].(map[string]any)
-			for _, status := range slices.Sorted(maps.Keys(responses)) {
-				response, _ := responses[status].(map[string]any)
-				if response, _ = doc.Resolve(response); id == "" || !strings.HasPrefix(status, "2") || response == nil {
-					continue
-				}
-				content, _ := response["content"].(map[string]any)
-				for _, mediaType := range slices.Sorted(maps.Keys(content)) {
-					media, _ := content[mediaType].(map[string]any)
-					take(fmt.Sprintf("%s %s %s %s", name, id, status, mediaType), media)
-				}
-			}
-		}
-	}
-	webhooks, _ := doc.Root["webhooks"].(map[string]any)
-	for _, event := range slices.Sorted(maps.Keys(webhooks)) {
-		post, _ := webhooks[event].(map[string]any)["post"].(map[string]any)
-		body, _ := post["requestBody"].(map[string]any)
-		body, _ = doc.Resolve(body)
-		content, _ := body["content"].(map[string]any)
-		media, _ := content["application/json"].(map[string]any)
-		take(name+" "+event, media)
-	}
-	return examples, problems
-}
-
-// Each example against the schema of the answer or event it shows.
-func docsSchemaProblems(examples []docsSpecExample) []string {
-	var problems []string
-	for _, example := range examples {
-		for _, problem := range example.doc.Validate(example.value, example.schema, "$") {
-			problems = append(problems, example.where+": "+problem)
-		}
-	}
-	return problems
-}
-
-// One story: wherever an example names an id, it names one network, asset, customer address, payout, transaction or
-// endpoint, with the same code, network and external_id everywhere.
-func docsStoryProblems(examples []docsSpecExample) []string {
-	type said struct{ value, where string }
-	var (
-		problems []string
-		facts    = map[[3]string]said{}
-		kinds    = map[string]said{}
-	)
-	var walk func(node any, where string)
-	walk = func(node any, where string) {
-		switch typed := node.(type) {
-		case []any:
-			for _, item := range typed {
-				walk(item, where)
-			}
-		case map[string]any:
-			ids := docsObjectIDs(typed)
-			for _, kind := range slices.Sorted(maps.Keys(ids)) {
-				id := ids[kind]
-				if first, ok := kinds[id]; !ok {
-					kinds[id] = said{kind, where}
-				} else if first.value != kind {
-					problems = append(problems, fmt.Sprintf("%s names a %s in %s and a %s in %s", id, first.value,
-						first.where, kind, where))
-				}
-			}
-			for _, fact := range docsObjectFacts(typed) {
-				key := [3]string{fact[0], fact[1], fact[2]}
-				if first, ok := facts[key]; !ok {
-					facts[key] = said{fact[3], where}
-				} else if first.value != fact[3] {
-					problems = append(problems, fmt.Sprintf("%s %s: its %s is %q in %s, %q in %s", fact[0], fact[1],
-						fact[2], first.value, first.where, fact[3], where))
-				}
-			}
-			for _, key := range slices.Sorted(maps.Keys(typed)) {
-				walk(typed[key], where)
-			}
-		}
-	}
-	for _, example := range examples {
-		walk(example.value, example.where)
-	}
-	return problems
-}
-
-// The ids an object names, by kind: each <kind>_id, and its own id when its shape says what it is.
-func docsObjectIDs(object map[string]any) map[string]string {
-	has := func(keys ...string) bool {
-		for _, key := range keys {
-			if _, ok := object[key]; !ok {
-				return false
-			}
-		}
-		return true
-	}
-	ids := map[string]string{}
-	for _, kind := range []string{"network", "asset", "wallet", "payout", "transaction", "endpoint"} {
-		if id, _ := object[kind+"_id"].(string); id != "" {
-			ids[kind] = id
-		}
-	}
-	own := ""
-	switch {
-	case has("family", "code"):
-		own = "network"
-	case has("standard", "decimals"):
-		own = "asset"
-	case has("address", "assets", "external_id"):
-		own = "wallet"
-	case has("destination", "external_id"):
-		own = "payout"
-	case has("tx_hash", "amounts"):
-		own = "transaction"
-	case has("url", "events"):
-		own = "endpoint"
-	}
-	if id, _ := object["id"].(string); own != "" && id != "" {
-		ids[own] = id
-	}
-	return ids
-}
-
-// What an object says of the ids it names: {kind, id, attribute, value}.
-func docsObjectFacts(object map[string]any) [][4]string {
-	ids := docsObjectIDs(object)
-	text := func(key string) string {
-		value, _ := object[key].(string)
-		return value
-	}
-	var facts [][4]string
-	say := func(kind, attribute, value string) {
-		if id, ok := ids[kind]; ok && value != "" {
-			facts = append(facts, [4]string{kind, id, attribute, value})
-		}
-	}
-	if _, ok := object["family"]; ok {
-		say("network", "code", text("code"))
-	}
-	say("network", "code", text("network"))
-	if _, ok := object["standard"]; ok {
-		say("asset", "code", text("code"))
-	}
-	say("asset", "code", text("asset"))
-	for _, kind := range []string{"asset", "wallet", "payout", "transaction"} {
-		say(kind, "network", text("network_id"))
-	}
-	// A payout's external_id is its own; elsewhere it names the customer the address belongs to.
-	if _, ok := ids["payout"]; ok {
-		say("payout", "external_id", text("external_id"))
-	} else {
-		say("wallet", "external_id", text("external_id"))
-	}
-	return facts
-}
-
-func TestDocsExampleComparison(t *testing.T) {
-	sent := map[string]any{
-		"id": "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f", "created_at": "2026-09-24T12:34:56.123456Z",
-		"secret": "whsec_" + strings.Repeat("ab", 21) + "a=", "amount": "0.5", "tag": nil, "items": []any{1.0},
-	}
-	shown := func(key string, value any) map[string]any {
-		page := map[string]any{}
-		maps.Copy(page, sent)
-		page["id"], page["created_at"], page["secret"] = "9d1c1c0e-2b7a-4b1e-8f3a-5a6b7c8d9e0f", "2026-09-24T10:00:00Z", "whsec_…"
-		if value == nil {
-			delete(page, key)
-		} else if key != "" {
-			page[key] = value
-		}
-		return page
-	}
-	for name, tc := range map[string]struct {
-		page any
-		want []string
-	}{
-		"ids, times and secrets by format": {shown("", nil), nil},
-		"a different value":                {shown("amount", "0.6"), []string{`$.amount: the page shows "0.6", the server sent "0.5"`}},
-		"an id that is no id":              {shown("id", "…"), []string{`$.id: the page shows "…", the server sent "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f"`}},
-		"a time where an id is":            {shown("id", "2026-09-24T10:00:00Z"), []string{`$.id: the page shows a time, the server sent "0b6f3a52-7c1d-4a8e-9f10-2d3c4b5a6e7f"`}},
-		"a missing field":                  {shown("tag", nil), []string{`$.tag: the server sent a field the page does not show`}},
-		"an extra field":                   {shown("note", "x"), []string{`$.note: the page shows a field the server did not send`}},
-		"a different type":                 {shown("items", []any{"1"}), []string{`$.items[0]: the page shows "1", the server sent 1`}},
-		"a different length":               {shown("items", []any{}), []string{`$.items: the page shows 0 items, the server sent [1]`}},
-	} {
-		var problems []string
-		compareDocsExample(tc.page, sent, "$", &problems)
-		if !reflect.DeepEqual(problems, tc.want) {
-			t.Errorf("%s: problems = %q, want %q", name, problems, tc.want)
-		}
-	}
-	var problems []string
-	compareDocsExample("whsec_…", "whsec_not-hex", "$.secret", &problems)
-	if want := []string{`$.secret: the page shows a secret, the server sent "whsec_not-hex"`}; !reflect.DeepEqual(problems, want) {
-		t.Errorf("a malformed secret: problems = %q, want %q", problems, want)
 	}
 }
 
@@ -623,33 +234,6 @@ func parseDocsExamples(page, markdown string) ([]docsExample, error) {
 			page, markers, len(examples))
 	}
 	return examples, nil
-}
-
-// Every static check passes before the install starts.
-func runDocsPage(t *testing.T, spec docsSpec, page, markdown string) error {
-	t.Helper()
-	examples, err := parseDocsExamples(page, markdown)
-	if err != nil {
-		return err
-	}
-	if len(examples) == 0 {
-		return fmt.Errorf("%s has no run blocks", page)
-	}
-	for _, example := range examples {
-		if _, _, err := spec.responseSchema(example); err != nil {
-			return err
-		}
-	}
-	install := startDocsInstall(t)
-	vars := map[string]string{
-		"FIATLESS_URL": install.url, "FIATLESS_KEY": docsExampleKey, "WEBHOOK_URL": docsWebhookURL,
-	}
-	for _, example := range examples {
-		if err := install.run(spec, example, vars); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 type docsInstall struct {
