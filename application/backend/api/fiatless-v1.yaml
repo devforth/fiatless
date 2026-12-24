@@ -2746,8 +2746,8 @@ components:
           maxLength: 255
           description: |
             Your reference for the payout, unique across the install for good.
-            A repeat with the same `external_id` and body returns the first
-            response at any age; with another body it answers `409`. Control,
+            A repeat with the same `external_id` and body returns the payout as
+            it is now, at any age; with another body it answers `409`. Control,
             format (such as bidirectional or zero-width), line separator and
             replacement (U+FFFD) characters are refused.
 
