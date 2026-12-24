@@ -182,26 +182,6 @@ tests:
       - eval_time: 38m
         alertname: KeptTotalDrifted
 
-  # A drifted list date is a ticket of its own, never the money totals' page.
-  - interval: 1m
-    input_series:
-      - series: 'fiatless_kept_totals_drifted{kept="wallet_activity", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
-        values: '0x10 3x40'
-      - series: 'fiatless_kept_totals_drifted{kept="wallet_activity", network="tron", network_id="n1", job="fiatless", instance="api-2"}'
-        values: '0x10 3x40'
-    alert_rule_test:
-      - eval_time: 39m
-        alertname: WalletActivityDrifted
-      - eval_time: 41m
-        alertname: WalletActivityDrifted
-        exp_alerts:
-          - exp_labels: {network: tron, network_id: n1, severity: ticket}
-            exp_annotations:
-              summary: "The Wallets list's last activity on network tron differs from the wallets' movements."
-              runbook: https://fiatless.devforth.io/operate/alerts/ledger#walletactivitydrifted
-      - eval_time: 41m
-        alertname: KeptTotalDrifted
-
   # A per-network alert names its network by the code the scrape writes beside the id.
   - interval: 1m
     input_series:

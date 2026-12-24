@@ -190,7 +190,6 @@ func TestEachLedgerAccountKeepsTheSumOfItsPostings(t *testing.T) {
 		f.requireTotals(t, "a rolled-back statement", "6.25 7.999999")
 	})
 
-	// The application cannot write a total; nor can anything but the postings.
 	other := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
@@ -201,27 +200,10 @@ func TestEachLedgerAccountKeepsTheSumOfItsPostings(t *testing.T) {
 		    FROM chain_assets WHERE id = ?`, other, f.assetID)
 	mustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 		other, f.blockchainID, other)
-	const refused = "a ledger account balance is written only by the postings it sums"
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		for name, statement := range map[string]string{
-			"insert": `INSERT INTO ledger_account_balances (ledger_account_id, posted) VALUES (?, 1)`,
-			"update": `UPDATE ledger_account_balances SET posted = posted + 1
-			            WHERE ledger_account_id = ? OR ledger_account_id IS NOT NULL`,
-		} {
-			testutil.RequireRefusal(t, runtime.Exec(statement, other).Error, "55000", refused, "the runtime's "+name)
-		}
-	})
-	testutil.RequireRefusal(t, f.db.Exec(`DELETE FROM ledger_account_balances`).Error, "55000", refused, "the owner's delete")
-	f.requireTotals(t, "the refused writes", "6.25 7.999999")
-
-	// The check sees totals written past the guard, one of an account with no postings, and the runbook's repair
+	// The check sees totals the owner wrote by hand, one of an account with no postings, and the runbook's repair
 	// restores both.
-	testutil.WithTriggersDisabled(t, f.db, "ledger_account_balances", func(tx *gorm.DB) {
-		mustExec(t, tx, `UPDATE ledger_account_balances SET posted = 1 WHERE ledger_account_id = ?`,
-			f.nativeAccount)
-		mustExec(t, tx, `INSERT INTO ledger_account_balances (ledger_account_id, posted) VALUES (?, 5)`,
-			other)
-	})
+	mustExec(t, f.db, `UPDATE ledger_account_balances SET posted = 1 WHERE ledger_account_id = ?`, f.nativeAccount)
+	mustExec(t, f.db, `INSERT INTO ledger_account_balances (ledger_account_id, posted) VALUES (?, 5)`, other)
 	byID := func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) }
 	want := []uuid.UUID{f.nativeAccount, other}
 	slices.SortFunc(want, byID)

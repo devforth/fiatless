@@ -4,7 +4,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: a corrected effect would be counted at its old address or amount.
 CREATE OR REPLACE FUNCTION public.count_moved_chain_address_balance() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

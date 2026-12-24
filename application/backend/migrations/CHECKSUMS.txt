@@ -11,7 +11,7 @@
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
-# The NEXT repair starts at version 224.
+# The NEXT repair starts at version 225.
 #
 # A new versioned migration is one .up.sql at that version: a schema only goes forward. It adds its line below and
 # moves the line above, in one commit:
@@ -35,3 +35,4 @@ d9450dbc6ea91f5468d1814cf8568d076496a20e03041c675f49e1b3c0c4631a  220_a_token_pr
 48a24af83ec0f67c42bea93eff1bbbbc1fd529fd0e6cd6eaab1ea148c33078c8  221_an_address_is_credited_every_active_asset_it_received.up.sql
 da0187952a2f8b55d7357562bc2b25faefaf648bd5a1a37138b7e4f3df9717e5  222_the_unswept_and_landing_lists_are_read_from_the_history.up.sql
 261df779d75282736a676a81099d720a65c799c523e5398ab4bc5b4bdbff5677  223_an_address_no_longer_keeps_what_it_asked_for.up.sql
+eaba15f07b2b92026b80cb565a9cff876678635963654e9f4a6606ca7a1b8c10  224_only_their_triggers_may_write_the_kept_totals.up.sql

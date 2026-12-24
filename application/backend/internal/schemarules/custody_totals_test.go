@@ -15,7 +15,8 @@ import (
 func custodyTotalsDrift(t *testing.T, db *gorm.DB) []string {
 	t.Helper()
 	var drifted []string
-	for _, check := range []string{"-- Addresses whose kept custody", "-- Treasuries whose kept count"} {
+	for _, check := range []string{"-- Addresses whose kept custody", "-- Treasuries whose kept count",
+		"-- Movements whose kept row"} {
 		var rows []map[string]any
 		if err := db.Raw(runbookLedgerSQL(t, check)).Scan(&rows).Error; err != nil {
 			t.Fatalf("the runbook's check %q: %v", check, err)
@@ -101,7 +102,8 @@ func (f *ledgerFixture) custodyTotals(t *testing.T, address string) string {
 	return totals
 }
 
-// Only the triggers write a total; the runbook's checks find one written past them, and its repair restores it.
+// The api's role writes and recounts no total; the runbook's checks find one the owner wrote by hand, and its repair
+// restores it.
 func TestTheCustodyTotalsAreWrittenOnlyByTheirTriggers(t *testing.T) {
 	f := seedLedgerFixture(t, "TCustodyTotalsTreasury0000000001")
 	mustExec(t, f.db, `ALTER TABLE ledger_postings DISABLE TRIGGER ledger_postings_reference_guard`)
@@ -116,53 +118,112 @@ func TestTheCustodyTotalsAreWrittenOnlyByTheirTriggers(t *testing.T) {
 	}
 	requireNoCustodyDrift(t, f.db, "after the writes")
 
-	refusals := map[string]string{
-		"chain_address_balances":   "a chain address balance is written only by the effects and events it sums",
-		"treasury_posted_balances": "a treasury posted balance is written only by the postings it sums",
-	}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		for name, statement := range map[string]struct{ table, sql string }{
-			"an address's insert": {"chain_address_balances", `
-				INSERT INTO chain_address_balances (blockchain_id, chain_asset_id, address, confirmed_amount) VALUES (?, ?, 'x', 1)`},
-			"an address's update": {"chain_address_balances", `
-				UPDATE chain_address_balances SET confirmed_amount = confirmed_amount + 1 WHERE blockchain_id = ? AND chain_asset_id = ?`},
-
-			"a treasury's insert": {"treasury_posted_balances", `
-				INSERT INTO treasury_posted_balances (blockchain_id, chain_asset_id, posted) VALUES (?, gen_random_uuid(), 1)`},
-			"a treasury's update": {"treasury_posted_balances", `
-				UPDATE treasury_posted_balances SET posted = posted + 1 WHERE blockchain_id = ? AND chain_asset_id = ?`},
-		} {
-			args := []any{f.blockchainID, f.assetID}
-			if strings.Contains(statement.sql, "gen_random_uuid") {
-				args = args[:1]
+		for table, column := range map[string]string{"chain_address_balances": "confirmed_amount",
+			"ledger_account_balances": "posted", "treasury_posted_balances": "posted", "wallet_movements": "amount"} {
+			for _, write := range []string{`INSERT INTO ` + table + ` (` + column + `) VALUES (1)`,
+				`UPDATE ` + table + ` SET ` + column + ` = 1`, `DELETE FROM ` + table} {
+				testutil.RequireRefusal(t, runtime.Exec(write).Error, "42501", "permission denied for table "+table,
+					"the runtime's "+write)
 			}
-			testutil.RequireRefusal(t, runtime.Exec(statement.sql, args...).Error, "55000", refusals[statement.table],
-				"the runtime's "+name)
 		}
-		// Nothing deletes a total: the runtime holds no such right.
-		for _, table := range []string{"chain_address_balances", "treasury_posted_balances"} {
-			testutil.RequireRefusal(t, runtime.Exec(`DELETE FROM `+table+` WHERE blockchain_id = ?`, f.blockchainID).Error,
-				"42501", "permission denied for table "+table, "the runtime's delete from "+table)
+		for _, function := range []string{"recount_treasury_posted_balances(NULL)", "recount_wallet_movements(NULL)",
+			"recount_wallet_movements_of_wallets(NULL)"} {
+			name, _, _ := strings.Cut(function, "(")
+			testutil.RequireRefusal(t, runtime.Exec(`SELECT public.`+function).Error, "42501",
+				"permission denied for function "+name, "the runtime's "+function)
 		}
 	})
 	if got := f.custodyTotals(t, f.walletAddress); got != "4.5 3.25" {
 		t.Fatalf("after the refused writes the treasury keeps %s, want 4.5 3.25", got)
 	}
 
-	testutil.WithTriggersDisabled(t, f.db, "chain_address_balances", func(tx *gorm.DB) {
-		mustExec(t, tx, `UPDATE chain_address_balances SET confirmed_amount = 1 WHERE address = ?`, f.walletAddress)
-	})
-	testutil.WithTriggersDisabled(t, f.db, "treasury_posted_balances", func(tx *gorm.DB) {
-		mustExec(t, tx, `UPDATE treasury_posted_balances SET posted = 9 WHERE blockchain_id = ?`, f.blockchainID)
-	})
-	if drifted := custodyTotalsDrift(t, f.db); len(drifted) != 2 {
-		t.Fatalf("after two totals drifted the runbook's checks list %v, want the address and the treasury", drifted)
+	mustExec(t, f.db, `UPDATE chain_address_balances SET confirmed_amount = 1 WHERE address = ?`, f.walletAddress)
+	mustExec(t, f.db, `UPDATE treasury_posted_balances SET posted = 9 WHERE blockchain_id = ?`, f.blockchainID)
+	mustExec(t, f.db, `UPDATE wallet_movements SET amount = 7 WHERE wallet_id = ?`, f.walletID)
+	if drifted := custodyTotalsDrift(t, f.db); len(drifted) != 3 {
+		t.Fatalf("after three totals drifted the runbook's checks list %v, want the address, the treasury and the movement",
+			drifted)
 	}
-	mustExec(t, f.db, runbookLedgerSQL(t, "BEGIN;\nLOCK TABLE public.chain_events, public.chain_effects"))
-	requireNoCustodyDrift(t, f.db, "the runbook's repair")
+	mustExec(t, f.db, runbookLedgerSQL(t, "BEGIN;\nLOCK TABLE public.chain_events, public.chain_effects, public.ledger_postings"))
+	mustExec(t, f.db, runbookLedgerSQL(t, "BEGIN;\nLOCK TABLE public.chain_events, public.chain_effects, public.wallet_meta"))
+	requireNoCustodyDrift(t, f.db, "the runbook's repairs")
 	if got := f.custodyTotals(t, f.walletAddress); got != "4.5 3.25" {
 		t.Fatalf("after the repair the treasury keeps %s, want 4.5 3.25", got)
 	}
+}
+
+// The api's writes move every total it may not write: the triggers that keep them run as the schema owner. Most tests
+// write as that owner, so only this one and treasurycustody's catch a trigger that runs as its writer.
+func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
+	f := seedLedgerFixture(t, "TCustodyTotalsTreasury0000000002")
+	const customer = "TCustodyTotalsCustomer0000000002"
+	mustExec(t, f.db, `ALTER TABLE ledger_postings DISABLE TRIGGER ledger_postings_reference_guard`)
+	// The api deletes neither: only a start-over does, as the owner.
+	mustExec(t, f.db, `GRANT DELETE ON chain_effects, wallets TO fiatless_runtime`)
+	wallet := uuid.New()
+	kept := func() (totals string) {
+		if err := f.db.Raw(`
+			SELECT concat_ws(' ', COALESCE((SELECT trim_scale(confirmed_amount)::text FROM chain_address_balances
+			                                 WHERE chain_asset_id = @asset AND address = @customer), '-'),
+			                 COALESCE((SELECT trim_scale(posted)::text FROM ledger_account_balances
+			                            WHERE ledger_account_id = @account), '-'),
+			                 COALESCE((SELECT trim_scale(posted)::text FROM treasury_posted_balances
+			                            WHERE chain_asset_id = @asset), '-'),
+			                 COALESCE((SELECT trim_scale(sum(amount))::text FROM wallet_movements
+			                            WHERE wallet_id = @wallet), '-'))`,
+			map[string]any{"asset": f.assetID, "customer": customer, "account": f.nativeAccount, "wallet": wallet}).
+			Row().Scan(&totals); err != nil {
+			t.Fatal(err)
+		}
+		return totals
+	}
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		run := func(query string, args ...any) func() { return func() { mustExec(t, runtime, query, args...) } }
+		var event, effect, unposted uuid.UUID
+		for _, step := range []struct {
+			name  string
+			write func()
+			// The address's custody, the account, the treasury's count and the wallet's movements.
+			want string
+		}{
+			{"a confirmed effect", func() {
+				event, effect = f.movement(t, runtime, customer, "4.5", "canonical", "confirmed", 10)
+			}, "4.5 - - -"},
+			{"a wallet made at its address", run(`
+				INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+				SELECT ?, ?, meta_id, 1, 'm/44h/0h/0h/0/1' FROM wallets WHERE id = ?`, wallet, customer, f.walletID),
+				"4.5 - - 4.5"},
+			{"a deposit's posting", func() { f.postEffect(t, runtime, effect) }, "4.5 4.5 - 4.5"},
+			{"a treasury's posting", func() { f.post(t, runtime, posting{f.nativeAccount, "-1.25", uuid.Nil}) },
+				"4.5 3.25 -1.25 4.5"},
+			{"a reorg", func() {
+				mustExec(t, runtime, `UPDATE chain_events SET status = 'orphaned', finality = 'provisional' WHERE id = ?`, event)
+			}, "0 3.25 -1.25 0"},
+			{"the payment included again", func() { f.confirm(t, runtime, event) }, "4.5 3.25 -1.25 4.5"},
+			{"an effect's amount corrected", func() {
+				mustExec(t, runtime, `UPDATE chain_effects SET amount = 5 WHERE id = ?`, effect)
+			}, "5 3.25 -1.25 5"},
+			{"another effect", func() {
+				_, unposted = f.movement(t, runtime, customer, "2", "canonical", "confirmed", 11)
+			}, "7 3.25 -1.25 7"},
+			{"that effect deleted", func() { mustExec(t, runtime, `DELETE FROM chain_effects WHERE id = ?`, unposted) },
+				"5 3.25 -1.25 5"},
+			{"the wallet moved away", run(`UPDATE wallets SET address = address || 'x' WHERE id = ?`, wallet),
+				"5 3.25 -1.25 -"},
+			{"the wallet moved back", run(`UPDATE wallets SET address = ? WHERE id = ?`, customer, wallet),
+				"5 3.25 -1.25 5"},
+			{"the wallet deleted", run(`DELETE FROM wallets WHERE id = ?`, wallet), "5 3.25 -1.25 -"},
+			{"another network and its treasury", func() {
+				seedBalanceNetwork(t, runtime, "tron", "0xcd8690dc", "TCustodyTotalsTreasury0000000003")
+			}, "5 3.25 -1.25 -"},
+		} {
+			step.write()
+			if got := kept(); got != step.want {
+				t.Fatalf("%s: the kept totals are %s, want %s", step.name, got, step.want)
+			}
+		}
+	})
 }
 
 // A session's first writes of effects, on a young network, must not fix how the totals' triggers read the session's

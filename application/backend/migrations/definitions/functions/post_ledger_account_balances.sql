@@ -2,7 +2,7 @@
 -- Mechanism: kept total, per statement on ledger_postings.
 -- Without it: an account's balance, which every reservation is checked against, would drift.
 CREATE OR REPLACE FUNCTION public.post_ledger_account_balances() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 BEGIN

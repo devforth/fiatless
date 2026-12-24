@@ -3,7 +3,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: a deleted effect would stay in a wallet's movements.
 CREATE OR REPLACE FUNCTION public.recount_wallet_movements_of_deleted_effects() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

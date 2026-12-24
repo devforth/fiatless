@@ -43,4 +43,3 @@ COMMENT ON FUNCTION public.recount_wallet_movements_of_wallets(wallet_ids uuid[]
     'Planner settings). Without it: a wallet''s movement list would drift from the chain.';
 
 REVOKE ALL ON FUNCTION public.recount_wallet_movements_of_wallets(wallet_ids uuid[]) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.recount_wallet_movements_of_wallets(wallet_ids uuid[]) TO fiatless_runtime;

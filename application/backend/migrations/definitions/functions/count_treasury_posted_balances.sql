@@ -4,7 +4,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: the treasury's posted balance, which the custody check compares with the chain, would drift.
 CREATE OR REPLACE FUNCTION public.count_treasury_posted_balances() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

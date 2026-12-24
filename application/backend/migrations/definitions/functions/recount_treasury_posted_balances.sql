@@ -23,4 +23,3 @@ COMMENT ON FUNCTION public.recount_treasury_posted_balances(network uuid) IS
     ' whose treasury moved would keep the old totals.';
 
 REVOKE ALL ON FUNCTION public.recount_treasury_posted_balances(network uuid) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.recount_treasury_posted_balances(network uuid) TO fiatless_runtime;

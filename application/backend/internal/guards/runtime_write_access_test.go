@@ -8,6 +8,9 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
+// Why the api's role writes no kept total, whichever verb.
+const keptTotal = "a kept total; only its triggers write it, as the schema owner"
+
 // The only tables fiatless_runtime may not write; it is the application's sole identity. Tests run as
 // the schema owner, so a missing GRANT is invisible anywhere but here.
 var runtimeUnwritableTables = map[string]string{
@@ -24,6 +27,10 @@ var runtimeUnwritableTables = map[string]string{
 	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
 	"retired_payout_references":      "a started-over network's payout references; only the start-over function writes them",
 	"withdrawal_refund_codes":        "the codes a refunded attempt may name ship with the schema; the lease fence reads them",
+	"chain_address_balances":         keptTotal,
+	"ledger_account_balances":        keptTotal,
+	"treasury_posted_balances":       keptTotal,
+	"wallet_movements":               keptTotal,
 }
 
 func TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf(t *testing.T) {
@@ -88,6 +95,10 @@ var runtimeWithheld = map[string]map[string]string{
 		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
 		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
 		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
+		"chain_address_balances":         keptTotal,
+		"ledger_account_balances":        keptTotal,
+		"treasury_posted_balances":       keptTotal,
+		"wallet_movements":               keptTotal,
 	},
 	"UPDATE": {
 		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",
@@ -136,7 +147,11 @@ var runtimeWithheld = map[string]map[string]string{
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 		// Nothing resolved a conflict; the row is the evidence a halt points to.
-		"chain_ingest_conflicts": "an ingest conflict is evidence; the writer inserts it and nothing edits it",
+		"chain_ingest_conflicts":   "an ingest conflict is evidence; the writer inserts it and nothing edits it",
+		"chain_address_balances":   keptTotal,
+		"ledger_account_balances":  keptTotal,
+		"treasury_posted_balances": keptTotal,
+		"wallet_movements":         keptTotal,
 	},
 	"DELETE": deleteWithheld(),
 }
@@ -183,7 +198,7 @@ func deleteWithheld() map[string]string {
 		"chain_events", "chain_runtime_identities", "chain_signer_bindings", "chain_sweep_policies",
 		"chain_sync_checkpoints", "chain_transactions", "chains", "coins", "confirmation_policies",
 		"confirmation_policy_heads", "deposit_wallets", "evm_account_nonce_states",
-		"evm_nonce_allocations", "history_backfill_job_assets", "history_backfill_jobs", "ledger_account_balances",
+		"evm_nonce_allocations", "history_backfill_job_assets", "history_backfill_jobs",
 		"ledger_accounts", "ledger_chain_transaction_roles", "ledger_postings", "outbound_broadcast_attempts",
 		"outbound_canonical_reorg_account_fences", "outbound_canonical_reorg_cases",
 		"outbound_canonical_reorg_posting_links", "outbound_reconciliation_cases", "outbox_events",
@@ -205,10 +220,11 @@ func deleteWithheld() map[string]string {
 	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"
 	// A lane's reading is restated each cycle; a network's start-over removes it as the schema owner.
 	withheld["treasury_payout_headroom"] = "a payout lane's last treasury reading; the lane restates it, never erases it"
-	// A kept total follows its history through triggers; a row is set to zero, never removed.
-	withheld["chain_address_balances"] = "a kept custody total; only its triggers write it"
-	withheld["treasury_posted_balances"] = "a kept treasury count; only its triggers write it"
-	withheld["wallet_activity"] = "a kept list date; only its triggers write it, and a row goes with its wallet"
+	for _, table := range []string{
+		"chain_address_balances", "ledger_account_balances", "treasury_posted_balances", "wallet_movements",
+	} {
+		withheld[table] = keptTotal
+	}
 	withheld["audit_events"] = "the trail is append-only; the runtime inserts and nothing erases"
 	withheld["chain_ingest_conflicts"] = "an ingest conflict is evidence; the writer inserts it and nothing erases"
 	return withheld

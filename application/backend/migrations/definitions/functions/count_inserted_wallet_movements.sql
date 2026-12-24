@@ -3,7 +3,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: a wallet's movement list would miss new transfers.
 CREATE OR REPLACE FUNCTION public.count_inserted_wallet_movements() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

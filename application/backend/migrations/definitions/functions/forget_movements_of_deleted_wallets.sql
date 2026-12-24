@@ -3,7 +3,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: a deleted wallet's movements would stay listed.
 CREATE OR REPLACE FUNCTION public.forget_movements_of_deleted_wallets() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

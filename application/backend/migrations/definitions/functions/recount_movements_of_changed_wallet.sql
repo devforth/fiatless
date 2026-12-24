@@ -3,7 +3,7 @@
 --   Planner settings).
 -- Without it: a wallet would keep the movements of its old address.
 CREATE OR REPLACE FUNCTION public.recount_movements_of_changed_wallet() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

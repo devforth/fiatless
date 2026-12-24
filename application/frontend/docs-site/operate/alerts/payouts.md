@@ -359,7 +359,6 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
     ```sql
     BEGIN;
     LOCK TABLE public.ledger_postings IN SHARE ROW EXCLUSIVE MODE;
-    ALTER TABLE public.ledger_account_balances DISABLE TRIGGER ledger_account_balances_follow_postings;
     INSERT INTO public.ledger_account_balances AS balance (ledger_account_id, posted)
     SELECT account.id, COALESCE((
                SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
@@ -367,7 +366,6 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
                 WHERE posting.ledger_account_id = account.id), 0)
       FROM public.ledger_accounts AS account
         ON CONFLICT (ledger_account_id) DO UPDATE SET posted = EXCLUDED.posted;
-    ALTER TABLE public.ledger_account_balances ENABLE TRIGGER ledger_account_balances_follow_postings;
     COMMIT;
     ```
 

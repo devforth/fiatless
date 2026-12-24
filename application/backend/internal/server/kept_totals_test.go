@@ -65,9 +65,6 @@ func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) 
 		{"wallet_movements",
 			`UPDATE wallet_movements SET amount = amount + 1 WHERE blockchain_id = @network`,
 			`UPDATE wallet_movements SET amount = amount - 1 WHERE blockchain_id = @network`},
-		{"wallet_activity",
-			`UPDATE wallet_activity SET last_activity_at = last_activity_at + interval '1 day' WHERE blockchain_id = @network`,
-			`UPDATE wallet_activity SET last_activity_at = last_activity_at - interval '1 day' WHERE blockchain_id = @network`},
 	} {
 		t.Run(drift.kept, func(t *testing.T) {
 			db, n := keptTotalsNetwork(t)
@@ -95,15 +92,9 @@ func TestTheDriftGaugeCountsEveryKeptTotalThatPartsFromItsHistory(t *testing.T) 
 				t.Fatalf("premise: the network holds %d rows of %s to write past (%v)", rows, drift.kept, err)
 			}
 
-			testutil.WithTriggersDisabled(t, db, drift.kept, func(tx *gorm.DB) {
-				testutil.MustExec(t, tx, drift.write, names)
-			})
+			testutil.MustExec(t, db, drift.write, names)
 			// The custody checks after the test read the history again.
-			t.Cleanup(func() {
-				testutil.WithTriggersDisabled(t, db, drift.kept, func(tx *gorm.DB) {
-					testutil.MustExec(t, tx, drift.repair, names)
-				})
-			})
+			t.Cleanup(func() { testutil.MustExec(t, db, drift.repair, names) })
 
 			after := read()
 			for _, check := range keptTotalsChecks {

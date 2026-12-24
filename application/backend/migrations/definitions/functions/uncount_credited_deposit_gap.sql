@@ -4,7 +4,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: the treasury's posted total would count a gap credit as treasury money.
 CREATE OR REPLACE FUNCTION public.uncount_credited_deposit_gap() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

@@ -3,7 +3,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: a wallet created after money reached its address would show none of it.
 CREATE OR REPLACE FUNCTION public.count_movements_of_inserted_wallets() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

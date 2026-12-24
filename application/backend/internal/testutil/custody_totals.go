@@ -25,9 +25,6 @@ var totalsTriggers = []string{
 	"wallets_count_wallet_movements", "wallets_forget_wallet_movements", "wallets_recount_moved_wallet_movements",
 	"wallet_meta_recount_wallet_movements",
 	"chain_runtime_identities_recount_wallet_movements", "chain_runtime_identities_recount_moved_wallet_movements",
-	// Each wallet's kept last activity.
-	"wallet_movements_recount_wallet_activity", "wallet_movements_recount_changed_wallet_activity",
-	"wallet_movements_recount_deleted_wallet_activity", "chain_transactions_recount_wallet_activity",
 	// The pending payments' kept own-spend verdicts.
 	"chain_effects_forget_pending_own_spends", "chain_effects_forget_deleted_pending_own_spends",
 	"chain_effects_forget_moved_pending_own_spends", "chain_events_forget_pending_own_spends",
@@ -49,8 +46,6 @@ var keptRowChecks = []struct {
 }{
 	{"-- Movements whose kept row", []string{"wallet_movements", "wallets", "wallet_meta", "chain_runtime_identities",
 		"chain_effects", "chain_events", "chain_transactions"}},
-	{"-- Wallets whose kept last activity", []string{"wallet_activity", "wallet_movements", "chain_transactions",
-		"wallets", "wallet_meta"}},
 	{"-- Pending payments whose kept own-spend verdicts", []string{"pending_own_spend_verdicts", "chain_transactions",
 		"chain_events", "chain_effects", "wallets", "wallet_meta", "chain_runtime_identities"}},
 }
@@ -98,7 +93,7 @@ func custodyTotalsCheck(marker string) (string, error) {
 }
 
 // Runs after every DB test: every address's and treasury's kept total is the sum of its history (the runbook's checks).
-// The kept movements and last activities are each exactly their history.
+// The kept movements are each exactly their history.
 func CheckCustodyTotals(tb testing.TB, db *gorm.DB) {
 	tb.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

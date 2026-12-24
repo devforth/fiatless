@@ -3,7 +3,7 @@
 --   settings).
 -- Without it: movements would stay spelled or matched by the network's old family.
 CREATE OR REPLACE FUNCTION public.recount_movements_of_changed_network() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

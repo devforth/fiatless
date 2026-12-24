@@ -3,7 +3,7 @@
 --   (definitions/README.md, Planner settings).
 -- Without it: an address's confirmed balance would miss a confirmation or a reorg.
 CREATE OR REPLACE FUNCTION public.count_changed_chain_address_balances() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     SET enable_seqscan TO 'off'

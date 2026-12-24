@@ -2,7 +2,7 @@
 -- Mechanism: kept total, per row. It runs with JIT off (definitions/README.md, Planner settings).
 -- Without it: the treasury's posted balance would follow the old treasury address.
 CREATE OR REPLACE FUNCTION public.recount_treasury_of_changed_network() RETURNS trigger
-    LANGUAGE plpgsql
+    LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
     SET jit TO 'off'
     AS $$

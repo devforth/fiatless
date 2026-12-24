@@ -69,4 +69,3 @@ COMMENT ON FUNCTION public.recount_wallet_movements(transaction_ids uuid[]) IS
     'the chain.';
 
 REVOKE ALL ON FUNCTION public.recount_wallet_movements(transaction_ids uuid[]) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.recount_wallet_movements(transaction_ids uuid[]) TO fiatless_runtime;
