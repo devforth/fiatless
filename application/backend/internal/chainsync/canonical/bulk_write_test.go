@@ -423,3 +423,23 @@ func TestAnEventGoneBeforeItsSecondReadIsWrittenOnTheNextTry(t *testing.T) {
 		t.Fatalf("the next try wrote %+v, want the event", result)
 	}
 }
+
+// Two walks race to insert one transaction: the loser read its clock first and stamps nothing before the winner's
+// created_at, which the CHECKs refuse.
+func TestAFeeFilledIntoATransactionStampedLaterIsStored(t *testing.T) {
+	f := seedBulkFixture(t)
+	unknown := f.payment("0x"+strings.Repeat("aa", 32), 1)
+	f.write(t, unknown)
+	testutil.MustExec(t, f.db, `ALTER TABLE chain_transactions DISABLE TRIGGER chain_transactions_snapshot_guard`)
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_transactions SET created_at = later, updated_at = later, confirmation_calculated_at = later
+		  FROM (SELECT clock_timestamp() + interval '1 minute' AS later) AS winner`)
+	testutil.MustExec(t, f.db, `ALTER TABLE chain_transactions ENABLE TRIGGER chain_transactions_snapshot_guard`)
+	known, raw := unknown, "1"
+	known.Fee, known.RawFee = &f.one, &raw
+	f.write(t, known)
+	var fee string
+	if err := f.db.Raw(`SELECT raw_fee FROM chain_transactions WHERE tx_hash = ?`, known.TxHash).Scan(&fee).Error; err != nil || fee != raw {
+		t.Fatalf("stored fee %q, %v, want %q", fee, err, raw)
+	}
+}
