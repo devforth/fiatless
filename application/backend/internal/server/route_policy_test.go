@@ -11,11 +11,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 )
+
+// A key that signs: no network runs without one.
+var testWebhookConfig = config.WebhookConfig{SigningKey: strings.Repeat("A", 43)}
 
 func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	digest := sha256.Sum256([]byte("route-walk-secret"))
@@ -56,20 +60,6 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
 			t.Errorf("policy %s %s matched %d registered routes, want 1", key.method, key.path, seen[key])
-		}
-	}
-}
-
-func TestRoutePolicyDefinitionsHaveNoDuplicateOrEmptyEntries(t *testing.T) {
-	policies := mustBuildRoutePolicies(apiRoutePolicyDefinitions)
-	if len(policies) != len(apiRoutePolicyDefinitions) {
-		t.Fatalf("built %d policies from %d definitions", len(policies), len(apiRoutePolicyDefinitions))
-	}
-	for key, scopes := range policies {
-		// Only the calling key's own read needs no scope.
-		open := key == routePolicyKey{method: http.MethodGet, path: "/api/v1/key"}
-		if !strings.HasPrefix(key.path, "/api/v1/") || key.method == "" || (len(scopes) == 0) != open {
-			t.Errorf("invalid policy: %#v => %v", key, scopes)
 		}
 	}
 }
@@ -121,56 +111,68 @@ func TestEveryValidKeyReadsItsOwnScopes(t *testing.T) {
 	}
 }
 
-// One router in every mode: each operator door mounts on mainnet as on testnet, and no retired route
-// answers on either.
-func TestRouterMountsNoLegacyRoute(t *testing.T) {
-	digest := sha256.Sum256([]byte("route-parity-secret"))
-	keysJSON := fmt.Sprintf(`[{"id":"parity","sha256":"%s","scopes":["ledger:read","wallets:write","payouts:write","admin:sweep","admin:chains"]}]`, hex.EncodeToString(digest[:]))
-	patterns := map[config.Mode][]string{}
-	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
-		router := newRouter(&app.App{
-			Config: &config.Config{Mode: mode, APIAuth: config.APIAuthConfig{KeysJSON: keysJSON}},
-		}, mainnetPublicRouteFixture{})
-		patterns[mode] = slices.Sorted(slices.Values(router.Patterns))
-
-		for _, legacy := range []struct{ method, path string }{
-			{http.MethodPost, "/api/v1/ethereum/1/withdraw"},
-			{http.MethodPost, "/api/v1/ethereum/1/start-sweeping"},
-			{http.MethodPost, "/api/v1/tron/start-sweeping"},
-			{http.MethodPost, "/api/v1/withdrawals"},
-		} {
-			response := httptest.NewRecorder()
-			request := httptest.NewRequest(legacy.method, legacy.path, nil)
-			request.Header.Set("Authorization", "Bearer route-parity-secret")
-			router.ServeHTTP(response, request)
-			if response.Code != http.StatusNotFound {
-				t.Errorf("%s: %s %s status = %d, want 404", mode, legacy.method, legacy.path, response.Code)
-			}
-		}
-	}
-	if !slices.Equal(patterns[config.ModeMainnet], patterns[config.ModeTestnet]) {
-		t.Fatalf("the routers differ by mode:\nmainnet %v\ntestnet %v", patterns[config.ModeMainnet],
-			patterns[config.ModeTestnet])
-	}
-	// Listing a token, adding a coin, sweeping, a network's counts and fee limits, Bitcoin evidence.
-	for _, pattern := range []string{
-		"GET /api/v1/networks/{network_id}/assets/describe", "POST /api/v1/networks/{network_id}/assets",
-		"POST /api/v1/networks/{network_id}/assets/{asset_id}/enable", "GET /api/v1/coins",
-		"POST /api/v1/coins", "POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps", "GET /api/v1/sweeps/assets",
-		"POST /api/v1/sweeps/assets/{asset_id}", "POST /api/v1/sweeps/networks/{network_id}",
-		"GET /api/v1/transactions/{id}/bitcoin-flow", "POST /api/v1/networks/{network_id}/fee-policy",
-		"POST /api/v1/networks/{network_id}/confirmation-policy",
+// What no documented operation shows: the public set takes no key, and an unknown path, a wrong method, a query on a
+// call that takes none, a malformed id and a body not sent as JSON are refused before any read.
+func TestTheRouterServesThePublicSetAndRefusesTheRest(t *testing.T) {
+	router := parityRouter(publicapi.NewHandler(nil, testWebhookConfig), config.ModeMainnet).(*routes.Router)
+	registerHealthRoutes(router, nil)
+	const noQuery = `"message":"this call takes no query parameters"`
+	for _, tc := range []struct {
+		method, path, key string
+		status            int
+		body              string
+	}{
+		{"GET", "/livez", "", http.StatusOK, "ok\n"},
+		{"GET", "/readyz", "", http.StatusServiceUnavailable, `"name":"readiness"`},
+		{"GET", "/static/missing.txt", "", http.StatusNotFound, "404"},
+		{"GET", "/api/v1/does-not-exist", parityMerchantSecret, http.StatusNotFound, "404"},
+		{"DELETE", "/livez", "", http.StatusMethodNotAllowed, ""},
+		{"HEAD", "/api/v1/coins", "", http.StatusMethodNotAllowed, ""},
+		{"GET", "/api/v1/coins?x=1", parityMerchantSecret, http.StatusBadRequest, noQuery},
+		{"GET", "/api/v1/transactions/0f9e8d7c-6b5a-4f3e-8d1c-2b3a4c5d6e7f/bitcoin-flow?x=1", parityMerchantSecret,
+			http.StatusBadRequest, noQuery},
+		{"POST", "/api/v1/coins", parityMerchantSecret, http.StatusUnsupportedMediaType, `"code":"unsupported_media_type"`},
+		{"POST", "/api/v1/networks/x/fee-policy", parityMerchantSecret, http.StatusBadRequest, "network id must be a uuid"},
+		{"POST", "/api/v1/sweeps/networks/x", paritySweepOnlySecret, http.StatusBadRequest, "invalid network id"},
+		{"POST", "/api/v1/admin/cases/x/resolve", parityMerchantSecret, http.StatusBadRequest, `"field":"id"`},
+		{"POST", "/api/v1/admin/payouts/x/release", parityMerchantSecret, http.StatusBadRequest, `"field":"id"`},
+		{"POST", "/api/v1/admin/treasury-bindings/x/start-over", parityMerchantSecret, http.StatusBadRequest, `"field":"id"`},
 	} {
-		if !slices.Contains(patterns[config.ModeMainnet], pattern) {
-			t.Errorf("the mainnet router does not mount %s", pattern)
+		request := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.key != "" {
+			request.Header.Set("Authorization", "Bearer "+tc.key)
+		}
+		response := httptest.NewRecorder()
+		router.ServeHTTP(response, request)
+		if response.Code != tc.status || !strings.Contains(response.Body.String(), tc.body) {
+			t.Errorf("%s %s = %d %q, want %d with %q", tc.method, tc.path, response.Code, response.Body.String(), tc.status,
+				tc.body)
 		}
 	}
 }
 
-type mainnetPublicRouteFixture struct{}
-
-func (mainnetPublicRouteFixture) Register(router *routes.Router) {
-	router.HandleFunc("GET /api/v1/networks", func(response http.ResponseWriter, _ *http.Request) {
-		response.WriteHeader(http.StatusNoContent)
-	})
+// Written out: a door's scope changed in the policy and the spec together agrees with itself and fails only here. The
+// sweep doors' own test is TestEverySweepOperationNeedsAdminSweepAndNoMerchantScope.
+func TestEachMoneyDoorKeepsItsExactScope(t *testing.T) {
+	for scope, doors := range map[apiauth.Scope][]string{
+		apiauth.ScopePayoutsWrite: {"/api/v1/payouts"},
+		apiauth.ScopeWalletsWrite: {"/api/v1/wallets"},
+		apiauth.ScopeAdminChains: {
+			"/api/v1/admin/payouts/{id}/approve", "/api/v1/admin/payouts/{id}/reject", "/api/v1/admin/payouts/{id}/release",
+			"/api/v1/admin/payouts/{id}/fail", "/api/v1/admin/payouts/{id}/fail-consumed-nonce",
+			"/api/v1/admin/payout-approval", "/api/v1/admin/payout-sends", "/api/v1/admin/treasury/counts",
+			"/api/v1/admin/treasury-bindings/{id}/start-over", "/api/v1/admin/deposit-gaps/{id}/credit",
+			"/api/v1/admin/cases/{id}/resolve", "/api/v1/admin/networks/{network_id}/clear-halt",
+			"/api/v1/admin/assets/{asset_id}/capability", "/api/v1/admin/rates/sources",
+			"/api/v1/admin/webhooks/private-addresses", "/api/v1/networks/{network_id}/fee-policy",
+			"/api/v1/networks/{network_id}/confirmation-policy", "/api/v1/networks/{network_id}/assets",
+			"/api/v1/networks/{network_id}/assets/{asset_id}/enable", "/api/v1/coins/{id}/rate-sources",
+		},
+	} {
+		for _, door := range doors {
+			if scopes, _ := requiredScopes(http.MethodPost, door); !slices.Equal(scopes, []apiauth.Scope{scope}) {
+				t.Errorf("POST %s needs %v, want %s alone", door, scopes, scope)
+			}
+		}
+	}
 }

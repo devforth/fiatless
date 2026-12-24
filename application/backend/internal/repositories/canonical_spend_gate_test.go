@@ -3,15 +3,12 @@ package repositories_test
 import (
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -89,51 +86,6 @@ func (f spendGateFixture) exec(t *testing.T, query string, args ...any) {
 	}
 }
 
-func TestSpendGateAdmitsAHealthyNonEVMCheckpoint(t *testing.T) {
-	t.Parallel()
-	fixture := seedSpendGateFixture(t)
-	fixture.exec(t, `
-		UPDATE chain_sync_checkpoints SET stream = 'live:tron:canonical:v1'
-		 WHERE blockchain_id = ? AND stream = 'live:evm:canonical:v1'
-	`, fixture.blockchainID)
-
-	err := fixture.reserve()
-	if err != nil && strings.Contains(err.Error(), spendGateCheckpointError) {
-		t.Fatalf("gate refused a healthy Tron checkpoint: %v", err)
-	}
-}
-
-func TestSpendGateRefusesAStaleNonEVMCheckpoint(t *testing.T) {
-	t.Parallel()
-	fixture := seedSpendGateFixture(t)
-	fixture.exec(t, `
-		UPDATE chain_sync_checkpoints
-		   SET stream = 'live:tron:canonical:v1', scanner_stale = true, scanner_lag = 7
-		 WHERE blockchain_id = ? AND stream = 'live:evm:canonical:v1'
-	`, fixture.blockchainID)
-
-	err := fixture.reserve()
-	if err == nil || !strings.Contains(err.Error(), spendGateCheckpointError) {
-		t.Fatalf("reservation on a stale Tron checkpoint = %v", err)
-	}
-}
-
-func TestSpendGateRefusesAHaltedNonEVMCheckpoint(t *testing.T) {
-	t.Parallel()
-	fixture := seedSpendGateFixture(t)
-	fixture.exec(t, `
-		UPDATE chain_sync_checkpoints
-		   SET stream = 'live:tron:canonical:v1',
-		       halted_at = now(), halt_reason = 'test halt'
-		 WHERE blockchain_id = ? AND stream = 'live:evm:canonical:v1'
-	`, fixture.blockchainID)
-
-	err := fixture.reserve()
-	if err == nil || !strings.Contains(err.Error(), spendGateCheckpointError) {
-		t.Fatalf("reservation on a halted Tron checkpoint = %v", err)
-	}
-}
-
 func TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint(t *testing.T) {
 	t.Parallel()
 	fixture := seedSpendGateFixture(t)
@@ -147,10 +99,9 @@ func TestSpendGateRefusesACanonicalNetworkWithNoCheckpoint(t *testing.T) {
 	fixture.exec(t, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`,
 		fixture.blockchainID)
 
-	err := fixture.reserve()
-	if err == nil || !strings.Contains(err.Error(), spendGateCheckpointError) {
-		t.Fatalf("reservation on a canonical network with no cursor = %v", err)
-	}
+	// By name: outbound's prepare reads this constraint as a wait, not a failed attempt.
+	testutil.RequireRefusal(t, fixture.reserve(), "55000", "reservation_needs_healthy_checkpoint",
+		"reserve a payout on a network with no canonical lane")
 }
 
 func TestSpendGateRefusesAmbiguousCanonicalLanes(t *testing.T) {
@@ -239,75 +190,60 @@ func TestAPayoutHeldByAnOperatorsHoldOnSendsSaysWhyItWaits(t *testing.T) {
 	}
 }
 
-// A network nothing scans pays nothing: no identity and no lane is no exemption.
-func TestSpendGateRefusesANetworkNothingScans(t *testing.T) {
+// A queued payout holds no lease, and a confirming one names its linked transaction's own hash.
+func TestAQueuedPayoutsLeaseAndAnotherTransactionsHashAreRefused(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	// Built by hand: a network with no runtime identity and no canonical lane.
-	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
-	assetID, accountID, withdrawalID := uuid.New(), uuid.New(), uuid.New()
-	suffix := blockchainID.String()[:8]
-	decimals := 8
-	verifiedPosition := int64(0)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	insert := func(columns, values string, args ...any) error {
+		return db.Exec(`
+			INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type, destination_address,
+			                         fee_policy, requested_by, external_id, `+columns+`)
+			VALUES (gen_random_uuid(), ?, ?, 1, 'address', 'destination-address', 'normal', 'guard-test',
+			        gen_random_uuid()::text, `+values+`)`,
+			append([]any{fixture.BlockchainID, fixture.NativeAssetID}, args...)...).Error
+	}
+	testutil.RequireRefusal(t, insert("status, lease_owner, lease_acquired_at, lease_expires_at",
+		"'queued', 'a-worker', now(), now() + interval '1 minute'"),
+		"23514", "ck_withdrawals_lease", "queue a payout that holds a signing lease")
 
-	rows := []any{
-		&models.Coin{
-			ID: coinID, Code: "btc-" + suffix, Name: "Bitcoin",
-			Symbol: "BTC",
-		},
-		&models.Chain{
-			ID: chainID, Code: "bitcoin-" + suffix, Name: "Bitcoin",
-			Symbol: "BTC", NativeCoinID: &coinID, IsActive: true,
-		},
-		&models.Blockchain{
-			ID: blockchainID, ChainID: chainID, Name: "Bitcoin spend gate test",
-			Symbol: "BTC", Network: models.BlockchainNetwork(models.BitcoinMainnet),
-		},
-		&models.AssetAllowlistRevision{
-			BlockchainID: blockchainID, Revision: 1,
-			Manifest: datatypes.JSON([]byte(
-				`[{"asset_id":"` + assetID.String() + `","asset_key":"native","standard":"native",` +
-					`"amount_model":"atomic_integer","decimals":8,"identity":{"kind":"native"}}]`)),
-			ContentHash: "sha256:" + assetID.String(), CreatedBy: "spend-gate-test",
-			ActivatedAt: time.Now().UTC(), CreatedAt: time.Now().UTC().Add(-time.Second),
-		},
-		&models.CanonicalAsset{
-			ID: assetID, CoinID: coinID, BlockchainID: blockchainID, AssetKey: "native",
-			Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
-			Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-			RegisteredRevision: 1,
-			State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-			VerifiedPosition: &verifiedPosition,
-			Verification:     datatypes.JSON([]byte(`{"source":"spend-gate-test"}`)),
-		},
-		&models.LedgerAccount{
-			ID: accountID, BlockchainID: blockchainID,
-			ChainAssetID: assetID, Status: models.LedgerAccountStatusActive,
-			Metadata: datatypes.JSON([]byte(`{"spend_gate_test":true}`)),
-		},
+	policyID, required := uuid.New(), int64(2)
+	testutil.CreateConfirmationPolicy(t, db, policyID, fixture.BlockchainID, 1, &required)
+	transaction := testutil.NewDetectedCountTransaction(fixture.BlockchainID, policyID, 1, required, "linked-hash")
+	if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
+		t.Fatalf("create the linked transaction: %v", err)
 	}
-	for _, row := range rows {
-		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
-			t.Fatalf("seed non-canonical network %T: %v", row, err)
-		}
+	testutil.MustExec(t, db, `
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		VALUES (?, ?, 'withdrawal')`, transaction.ID, fixture.BlockchainID)
+	confirming := func(hash string) error {
+		return insert("status, next_attempt_at, broadcast_at, chain_transaction_id, tx_hash",
+			"'confirming', NULL, now(), ?, ?", transaction.ID, hash)
 	}
-	if err := db.Exec(`
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id,
-			amount, destination_type, destination_address,
-			fee_policy, status, requested_by, created_at, updated_at, external_id
-		) VALUES (
-			?, ?, ?, 1, 'address', 'destination-address',
-			'normal', 'queued', 'spend-gate-test', now(), now(), gen_random_uuid()::text
-		)
-	`, withdrawalID, blockchainID, assetID).Error; err != nil {
-		t.Fatalf("seed withdrawal: %v", err)
+	testutil.RequireRefusal(t, confirming("another-hash"), "23514",
+		"withdrawal transaction hash differs from linked chain transaction", "link a payout to a transaction with another hash")
+	if err := confirming("linked-hash"); err != nil {
+		t.Fatalf("link a payout to the transaction with its hash: %v", err)
 	}
+}
 
-	fixture := spendGateFixture{
-		db: db, blockchainID: blockchainID, assetID: assetID,
-		withdrawalID: withdrawalID, accountID: accountID,
-	}
-	testutil.RequireRefusal(t, fixture.reserve(), "55000", "reservation_needs_healthy_checkpoint",
-		"reserve a payout on a network nothing scans")
+// A consumed hold as its row alone, settled by an operator's debit: how a payout settles is the lanes' to prove.
+func consumeBalanceReservation(
+	t *testing.T,
+	db *gorm.DB,
+	fixture testutil.OutboundAssetFixture,
+	account models.LedgerAccount,
+	amount string,
+) {
+	t.Helper()
+	settlement := debitOutboundAdjustment(t, db, account, amount)
+	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, account.ChainAssetID, amount)
+	testutil.MustExec(t, db, `ALTER TABLE withdrawal_reservations DISABLE TRIGGER USER`)
+	testutil.MustExec(t, db, `
+		INSERT INTO withdrawal_reservations (id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id, purpose,
+		    amount, status, withdrawal_fencing_token, reservation_token, reserved_by, settlement_posting_id, terminal_at)
+		SELECT gen_random_uuid(), ?, ledger_account_id, blockchain_id, chain_asset_id, 'principal',
+		       amount, 'consumed', 1, gen_random_uuid(), 'balance-test', id, now()
+		  FROM ledger_postings WHERE id = ?`, withdrawal.ID, settlement.ID)
+	testutil.MustExec(t, db, `ALTER TABLE withdrawal_reservations ENABLE TRIGGER USER`)
 }

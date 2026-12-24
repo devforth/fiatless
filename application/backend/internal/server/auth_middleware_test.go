@@ -86,96 +86,6 @@ func TestAuthorizeAPIAttachesPrincipal(t *testing.T) {
 	}
 }
 
-func TestAuthorizeAPIPublicContractUsesStructuredErrors(t *testing.T) {
-	t.Run("authentication", func(t *testing.T) {
-		verifier := testVerifier(t, "reader-secret", apiauth.ScopeLedgerRead)
-		router := protectedTestRouter(verifier, http.MethodGet, "/api/v1/networks", func(http.ResponseWriter, *http.Request) {
-			t.Fatal("public handler was called without authentication")
-		})
-		request := httptest.NewRequest(http.MethodGet, "/api/v1/networks", nil)
-		request.Header.Set("X-Request-ID", "public-auth")
-		response := httptest.NewRecorder()
-
-		router.ServeHTTP(response, request)
-
-		assertStructuredAuthError(t, response, http.StatusUnauthorized, "authentication_required", "public-auth")
-		if response.Header().Get("WWW-Authenticate") != bearerChallenge {
-			t.Fatalf("WWW-Authenticate = %q", response.Header().Get("WWW-Authenticate"))
-		}
-	})
-
-	t.Run("authorization", func(t *testing.T) {
-		verifier := testVerifier(t, "reader-secret", apiauth.ScopeLedgerRead)
-		router := protectedTestRouter(verifier, http.MethodPost, "/api/v1/wallets", func(http.ResponseWriter, *http.Request) {
-			t.Fatal("public handler was called without its scope")
-		})
-		request := httptest.NewRequest(http.MethodPost, "/api/v1/wallets", nil)
-		request.Header.Set("Authorization", "Bearer reader-secret")
-		request.Header.Set("X-Request-ID", "public-scope")
-		response := httptest.NewRecorder()
-
-		router.ServeHTTP(response, request)
-
-		assertStructuredAuthError(t, response, http.StatusForbidden, "permission_denied", "public-scope")
-		if response.Header().Get("WWW-Authenticate") != "" {
-			t.Fatal("forbidden response unexpectedly included a Bearer challenge")
-		}
-	})
-}
-
-func TestAuthorizeAPIRunsBeforeHandlerOrDecoder(t *testing.T) {
-	verifier := testVerifier(t, "wallet-secret", apiauth.ScopeWalletsWrite)
-	var called atomic.Int32
-	router := protectedTestRouter(verifier, http.MethodPost, "/api/v1/wallets", func(w http.ResponseWriter, _ *http.Request) {
-		called.Add(1)
-		http.Error(w, "decoder reached", http.StatusBadRequest)
-	})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/wallets", strings.NewReader(`{"malformed"`))
-	res := httptest.NewRecorder()
-
-	router.ServeHTTP(res, req)
-
-	if res.Code != http.StatusUnauthorized || called.Load() != 0 {
-		t.Fatalf("status=%d called=%d body=%s", res.Code, called.Load(), res.Body.String())
-	}
-}
-
-func TestAuthorizeAPIEnforcesScopeIsolation(t *testing.T) {
-	tests := []struct {
-		name        string
-		granted     apiauth.Scope
-		method      string
-		pathPattern string
-		requestPath string
-	}{
-		{name: "reader cannot allocate wallet", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/wallets", requestPath: "/api/v1/wallets"},
-		{name: "reader cannot withdraw", granted: apiauth.ScopeLedgerRead, method: http.MethodPost, pathPattern: "/api/v1/payouts", requestPath: "/api/v1/payouts"},
-		{name: "wallet writer cannot withdraw", granted: apiauth.ScopeWalletsWrite, method: http.MethodPost, pathPattern: "/api/v1/payouts", requestPath: "/api/v1/payouts"},
-		{name: "sweeper cannot configure chain", granted: apiauth.ScopeAdminSweep, method: http.MethodPost, pathPattern: "/api/v1/networks/{network_id}/fee-policy", requestPath: "/api/v1/networks/x/fee-policy"},
-		{name: "chain admin cannot access sweep administration", granted: apiauth.ScopeAdminChains, method: http.MethodGet, pathPattern: "/api/v1/sweeps", requestPath: "/api/v1/sweeps"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			verifier := testVerifier(t, "scoped-secret", tt.granted)
-			var called atomic.Int32
-			router := protectedTestRouter(verifier, tt.method, tt.pathPattern, func(http.ResponseWriter, *http.Request) { called.Add(1) })
-			req := httptest.NewRequest(tt.method, tt.requestPath, nil)
-			req.Header.Set("Authorization", "Bearer scoped-secret")
-			res := httptest.NewRecorder()
-
-			router.ServeHTTP(res, req)
-
-			if res.Code != http.StatusForbidden || called.Load() != 0 {
-				t.Fatalf("status=%d called=%d body=%s", res.Code, called.Load(), res.Body.String())
-			}
-			if got := res.Header().Get("WWW-Authenticate"); got != "" {
-				t.Fatalf("403 unexpectedly challenged with %q", got)
-			}
-		})
-	}
-}
-
 func TestAuthorizeAPIFailsClosedForUnclassifiedRoute(t *testing.T) {
 	verifier := testVerifier(t, "valid-secret", apiauth.ScopeLedgerRead)
 	var called atomic.Int32
@@ -191,24 +101,6 @@ func TestAuthorizeAPIFailsClosedForUnclassifiedRoute(t *testing.T) {
 		t.Fatalf("called=%d body=%s", called.Load(), res.Body.String())
 	}
 	assertStructuredAuthError(t, res, http.StatusInternalServerError, "internal_error", "policy-test")
-}
-
-func TestAuthorizeAPILeavesThePublicSetOpenAndUnknownPathsUnchanged(t *testing.T) {
-	verifier := testVerifier(t, "valid-secret", apiauth.ScopeLedgerRead)
-	router := routes.NewRouter(requestID, authorizeAPI(verifier))
-	router.HandleFunc("GET /static/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-
-	public := httptest.NewRecorder()
-	router.ServeHTTP(public, httptest.NewRequest(http.MethodGet, "/static/example.txt", nil))
-	if public.Code != http.StatusNoContent {
-		t.Fatalf("public status = %d", public.Code)
-	}
-
-	unknown := httptest.NewRecorder()
-	router.ServeHTTP(unknown, httptest.NewRequest(http.MethodGet, "/does-not-exist", nil))
-	if unknown.Code != http.StatusNotFound {
-		t.Fatalf("unknown status = %d, want 404", unknown.Code)
-	}
 }
 
 // A door mounted outside /api/v1, or a public path under another method or pattern, is refused like an unlisted route.

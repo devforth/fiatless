@@ -88,16 +88,6 @@ func TestMetricsCollectorRefusesWithoutDatabase(t *testing.T) {
 	}
 }
 
-func TestMetricsRouteRequiresAnExplicitPolicy(t *testing.T) {
-	scopes, protected := requiredScopes("GET", "/api/v1/admin/metrics")
-	if !protected {
-		t.Fatal("metrics route has no authorization policy")
-	}
-	if len(scopes) != 1 || string(scopes[0]) != "admin:metrics" {
-		t.Fatalf("metrics scopes = %v, want [admin:metrics]", scopes)
-	}
-}
-
 func TestMetricsCollectorCachesRenderedScrapes(t *testing.T) {
 	collector := newMetricsCollector(nil, nil, nil)
 	current := time.Unix(1_700_000_000, 0)

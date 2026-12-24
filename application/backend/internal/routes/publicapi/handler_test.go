@@ -20,7 +20,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
-	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -242,42 +241,6 @@ func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, id uuid.UU
 	s.webhookIDs = append(s.webhookIDs, id)
 	s.replayRequestedBy = append(s.replayRequestedBy, requestedBy)
 	return s.webhookDelivery, s.replayCreated, s.err
-}
-
-func TestPublicAPIRegisterMountsOnlyApprovedSlice(t *testing.T) {
-	router := routes.NewRouter()
-	newTestHandler(&fakePublicAPIStore{}).Register(router)
-
-	got := make(map[string]struct{})
-	for _, pattern := range router.Patterns {
-		got[pattern] = struct{}{}
-	}
-	want := map[string]struct{}{
-		"GET /api/v1/networks":          {},
-		"GET /api/v1/assets":            {},
-		"POST /api/v1/wallets":          {},
-		"GET /api/v1/wallets":           {},
-		"GET /api/v1/wallets/{id}":      {},
-		"GET /api/v1/balances":          {},
-		"GET /api/v1/transactions":      {},
-		"GET /api/v1/transactions/{id}": {},
-		"POST /api/v1/payouts":          {},
-		"GET /api/v1/payouts":           {},
-		"GET /api/v1/payouts/{id}":      {},
-
-		"POST /api/v1/webhook-endpoints":                    {},
-		"GET /api/v1/webhook-endpoints":                     {},
-		"POST /api/v1/webhook-endpoints/{id}":               {},
-		"POST /api/v1/webhook-endpoints/{id}/disable":       {},
-		"POST /api/v1/webhook-endpoints/{id}/rotate-secret": {},
-		"POST /api/v1/webhook-endpoints/{id}/test":          {},
-		"GET /api/v1/webhook-deliveries":                    {},
-		"GET /api/v1/webhook-deliveries/{id}":               {},
-		"POST /api/v1/webhook-deliveries/{id}/replay":       {},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("registered routes = %#v, want %#v", got, want)
-	}
 }
 
 // Order matters: the withdrawal flow must read the destination descriptor before it queues.
@@ -1045,6 +1008,13 @@ func TestPublicAPIRejectsMalformedRequestsWithoutStoreCalls(t *testing.T) {
 		}},
 		{name: "unsupported fee policy", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":"destination","tag":null},"fee_policy":"priority"}`, assetID))
+		}},
+		// This decoder is not routes.DecodeJSON: the console audits one member, and it must not apply another.
+		{name: "a destination address twice", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1","destination":{"address":"destination","address":"another"},"external_id":"payout-1"}`, assetID))
+		}},
+		{name: "an amount in another case too", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
+			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1","Amount":"2","destination":{"address":"destination"},"external_id":"payout-1"}`, assetID))
 		}},
 		{name: "unknown query", handler: func(h *Handler) apiHandler { return h.ListNetworks }, request: func() *http.Request {
 			return httptest.NewRequest(http.MethodGet, "/api/v1/networks?unknown=1", nil)

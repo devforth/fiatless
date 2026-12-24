@@ -28,7 +28,7 @@ func providerTestAssets(provider string) []Asset {
 		{"eth", "ETH", "XETHZUSD", "tETHUSD", "ethusd", "ETH-USD"},
 		{"bnb", "BNB", "BNBUSD", "", "bnbusd", "BNB-USD"},
 		{"sol", "SOL", "SOLUSD", "tSOLUSD", "solusd", "SOL-USD"},
-		{"xrp", "XRP", "XXRPZUSD", "tXRPUSD", "xrpusd", "XRP-USD"},
+		{"doge", "DOGE", "XDGUSD", "tDOGE:USD", "dogeusd", "DOGE-USD"},
 		{"usdt", "USDT", "USDTZUSD", "tUSTUSD", "usdtusd", ""},
 		{"usdc", "USDC", "USDCUSD", "tUDCUSD", "usdcusd", ""},
 	}
@@ -50,92 +50,79 @@ func providerTestAssets(provider string) []Asset {
 	return assets
 }
 
-func TestKrakenProviderUsesUSDTradesAndExactTimestamp(t *testing.T) {
-	keys := map[string]string{
-		"XXBTZUSD": "XXBTZUSD", "TRXUSD": "TRXUSD", "XETHZUSD": "XETHZUSD", "BNBUSD": "BNBUSD",
-		"SOLUSD": "SOLUSD", "XXRPZUSD": "XXRPZUSD", "USDTZUSD": "USDTZUSD", "USDCUSD": "USDCUSD",
-	}
-	seen := map[string]bool{}
-	stamp := time.Now().Add(-time.Minute).Unix()
-	client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		pair := request.URL.Query().Get("pair")
-		key, exists := keys[pair]
-		if request.URL.Host != "api.kraken.com" || request.URL.Path != "/0/public/Trades" ||
-			request.URL.Query().Get("count") != "1" || !exists || seen[pair] {
-			t.Fatalf("unexpected Kraken request: %s", request.URL)
-		}
-		seen[pair] = true
-		return providerResponse(fmt.Sprintf(`{"error":[],"result":{"%s":[["0.998765432109876543","1.1",%d.123456789,"b","l","",1]],"last":"999"}}`, key, stamp)), nil
-	})}
-	before := time.Now().UTC()
-	observations, err := NewKrakenProvider(client).Fetch(context.Background(), providerTestAssets("kraken"))
-	if err != nil || len(observations) != 8 || len(seen) != 8 {
-		t.Fatalf("Kraken results=%d requests=%d error=%v", len(observations), len(seen), err)
-	}
-	for _, observation := range observations {
-		if observation.Provider != "kraken" ||
-			observation.Price.String() != "0.998765432109876543" || observation.SourceUpdatedAt == nil ||
-			!observation.SourceUpdatedAt.Equal(time.Unix(stamp, 123456789)) || observation.ReceivedAt.Before(before) {
-			t.Fatalf("incorrect observation: %+v", observation)
-		}
-	}
-}
-
-func TestBitfinexProviderPreservesNumericPricesAndStablecoinMappings(t *testing.T) {
-	want := map[string]string{"tBTCUSD": "btc", "tTRXUSD": "trx", "tETHUSD": "eth", "tSOLUSD": "sol", "tXRPUSD": "xrp", "tUSTUSD": "usdt", "tUDCUSD": "usdc"}
-	stamp := time.Now().Add(-time.Minute).UnixMilli()
-	requests := 0
-	client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		requests++
-		pair := strings.TrimSuffix(strings.TrimPrefix(request.URL.Path, "/v2/trades/"), "/hist")
-		if request.URL.Host != "api-pub.bitfinex.com" || want[pair] == "" ||
-			request.URL.Query().Get("limit") != "1" || request.URL.Query().Get("sort") != "-1" {
-			t.Fatalf("unexpected Bitfinex request: %s", request.URL)
-		}
-		return providerResponse(fmt.Sprintf(`[[1969273097,%d,197.8,0.998765432109876543]]`, stamp)), nil
-	})}
-	observations, err := NewBitfinexProvider(client).Fetch(context.Background(), providerTestAssets("bitfinex"))
-	if err != nil || len(observations) != 7 || requests != 7 {
-		t.Fatalf("Bitfinex results=%d requests=%d error=%v", len(observations), requests, err)
-	}
-	for _, observation := range observations {
-		if observation.CoinCode != want[observation.Instrument] || observation.Provider != "bitfinex" ||
-			observation.Price.String() != "0.998765432109876543" || observation.SourceUpdatedAt == nil ||
-			!observation.SourceUpdatedAt.Equal(time.UnixMilli(stamp)) {
-			t.Fatalf("incorrect observation: %+v", observation)
-		}
-	}
-}
-
-// BTSE's live shape (2026-11-26): numbers, not strings, and milliseconds; the prices differ from the others' fixtures.
+// Each venue's live JSON shape, an older trade behind the newest; the prices differ so the wrong adapter cannot pass.
+// BTSE's (2026-11-26) has numbers, not strings, and milliseconds.
 func btseTrade(symbol string, milliseconds int64, price string) string {
-	return fmt.Sprintf(`[{"price":%s,"size":3,"side":"SELL","symbol":"%s","serialId":47077560,"timestamp":%d}]`,
-		price, symbol, milliseconds)
+	return fmt.Sprintf(`[{"price":%s,"size":3,"side":"SELL","symbol":"%s","serialId":47077560,"timestamp":%d},`+
+		`{"price":60700.5,"size":3,"side":"SELL","symbol":"%[2]s","serialId":47077559,"timestamp":%d}]`,
+		price, symbol, milliseconds, milliseconds-30_000)
 }
 
-func TestBTSEProviderReadsTheNewestTradeOfTheExactPair(t *testing.T) {
-	// A non-zero millisecond remainder: reading it as seconds, or truncating it, lands elsewhere.
-	milliseconds := time.Now().Add(-90*time.Second).Unix()*1000 + 386
-	seen := map[string]bool{}
-	client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		symbol := request.URL.Query().Get("symbol")
-		if request.URL.Host != "api.btse.com" || request.URL.Path != "/spot/api/v3.2/trades" ||
-			request.URL.Query().Get("count") != "1" || !btseUSDInstrument.MatchString(symbol) || seen[symbol] {
-			t.Fatalf("unexpected BTSE request: %s", request.URL)
-		}
-		seen[symbol] = true
-		return providerResponse(btseTrade(symbol, milliseconds, "60712.75908044")), nil
-	})}
-	observations, err := NewBTSEProvider(client).Fetch(context.Background(), providerTestAssets("btse"))
-	if err != nil || len(observations) != 6 || len(seen) != 6 {
-		t.Fatalf("BTSE results=%d requests=%d error=%v", len(observations), len(seen), err)
-	}
-	for _, observation := range observations {
-		if observation.Provider != "btse" ||
-			observation.Price.String() != "60712.75908044" || observation.SourceUpdatedAt == nil ||
-			!observation.SourceUpdatedAt.Equal(time.UnixMilli(milliseconds)) {
-			t.Fatalf("incorrect BTSE observation: %+v", observation)
-		}
+func bitstampTrade(seconds int64) string {
+	return fmt.Sprintf(`[{"amount":"0.00006337","date":"%d","price":"79666.512345678901234567","tid":"630727947","type":"0"},`+
+		`{"amount":"0.5","date":"%d","price":"79600.01","tid":"630727900","type":"1"}]`, seconds, seconds-30)
+}
+
+func geminiTrade(milliseconds int64) string {
+	return fmt.Sprintf(`[{"timestamp":%d,"timestampms":%d,"tid":2840141024932275,`+
+		`"price":"79682.392345678901234567","amount":"0.00125482","exchange":"gemini","type":"buy"},`+
+		`{"timestampms":%d,"price":"79600.01"}]`, milliseconds/1000, milliseconds, milliseconds-30_000)
+}
+
+// Every coin of a venue's list is asked for once, with the venue's own request, and read at its exact price and time.
+// The times have a remainder: truncating it, or reading milliseconds as seconds, lands elsewhere.
+func TestEachProviderReadsTheNewestTradeOfEveryPairExactly(t *testing.T) {
+	seconds := time.Now().Add(-90 * time.Second).Unix()
+	milliseconds := seconds*1000 + 386
+	for _, venue := range []struct {
+		construct func(*http.Client) Provider
+		request   string
+		answer    func(instrument string) string
+		price     string
+		traded    time.Time
+	}{
+		{NewKrakenProvider, "https://api.kraken.com/0/public/Trades?count=1&pair=%s", func(pair string) string {
+			return fmt.Sprintf(`{"error":[],"result":{"%s":[["0.998765432109876543","1.1",%d.123456789,"b","l","",1]],"last":"999"}}`,
+				pair, seconds)
+		}, "0.998765432109876543", time.Unix(seconds, 123456789)},
+		{NewBitfinexProvider, "https://api-pub.bitfinex.com/v2/trades/%s/hist?limit=1&sort=-1", func(string) string {
+			return fmt.Sprintf(`[[1969273097,%d,197.8,0.997654321098765432]]`, milliseconds)
+		}, "0.997654321098765432", time.UnixMilli(milliseconds)},
+		{NewBitstampProvider, "https://www.bitstamp.net/api/v2/transactions/%s/?time=hour", func(string) string {
+			return bitstampTrade(seconds)
+		}, "79666.512345678901234567", time.Unix(seconds, 0)},
+		{NewGeminiProvider, "https://api.gemini.com/v1/trades/%s?limit_trades=1", func(string) string {
+			return geminiTrade(milliseconds)
+		}, "79682.392345678901234567", time.UnixMilli(milliseconds)},
+		{NewBTSEProvider, "https://api.btse.com/spot/api/v3.2/trades?count=1&symbol=%s", func(symbol string) string {
+			return btseTrade(symbol, milliseconds, "60712.759080441234567891")
+		}, "60712.759080441234567891", time.UnixMilli(milliseconds)},
+	} {
+		name := venue.construct(nil).Name()
+		t.Run(name, func(t *testing.T) {
+			assets := providerTestAssets(name)
+			requests := 0
+			client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+				if requests == len(assets) || request.URL.String() != fmt.Sprintf(venue.request, assets[requests].Instrument) {
+					t.Fatalf("unexpected request %d: %s", requests, request.URL)
+				}
+				requests++
+				return providerResponse(venue.answer(assets[requests-1].Instrument)), nil
+			})}
+			before := time.Now().UTC()
+			observations, err := venue.construct(client).Fetch(context.Background(), assets)
+			if err != nil || len(observations) != len(assets) || requests != len(assets) {
+				t.Fatalf("results=%d requests=%d of %d error=%v", len(observations), requests, len(assets), err)
+			}
+			for i, observation := range observations {
+				if observation.Provider != name || observation.CoinCode != assets[i].CoinCode ||
+					observation.Instrument != assets[i].Instrument || observation.Price.String() != venue.price ||
+					observation.SourceUpdatedAt == nil || !observation.SourceUpdatedAt.Equal(venue.traded) ||
+					observation.ReceivedAt.Before(before) {
+					t.Fatalf("incorrect observation of %+v: %+v", assets[i], observation)
+				}
+			}
+		})
 	}
 }
 
@@ -255,62 +242,6 @@ func TestBitfinexProviderRejectsFutureTradeAndEmptyMarket(t *testing.T) {
 	}
 }
 
-func TestProvidersFetchNewCoinsFromSuppliedRegistry(t *testing.T) {
-	stamp := time.Now().Add(-time.Minute).Unix()
-	tests := []struct {
-		name   string
-		assets []Asset
-	}{
-		{"kraken", []Asset{{CoinCode: "ltc", Symbol: "LTC", Instrument: "XLTCZUSD"}, {CoinCode: "doge", Symbol: "DOGE", Instrument: "XDGUSD"}}},
-		{"bitfinex", []Asset{{CoinCode: "ltc", Symbol: "LTC", Instrument: "tLTCUSD"}, {CoinCode: "doge", Symbol: "DOGE", Instrument: "tDOGE:USD"}}},
-		{"btse", []Asset{{CoinCode: "ltc", Symbol: "LTC", Instrument: "LTC-USD"}, {CoinCode: "doge", Symbol: "DOGE", Instrument: "DOGE-USD"}}},
-	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			requests := 0
-			client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-				requests++
-				switch test.name {
-				case "kraken":
-					instrument := request.URL.Query().Get("pair")
-					if instrument != test.assets[requests-1].Instrument {
-						t.Fatalf("unexpected registry mapping: %s", instrument)
-					}
-					return providerResponse(fmt.Sprintf(`{"error":[],"result":{"%s":[["123.456","1",%d.456]]}}`, instrument, stamp)), nil
-				case "bitfinex":
-					if request.URL.Path != "/v2/trades/"+test.assets[requests-1].Instrument+"/hist" {
-						t.Fatalf("unexpected registry mapping: %s", request.URL)
-					}
-					return providerResponse(fmt.Sprintf(`[[1,%d,1,123.456]]`, stamp*1000)), nil
-				default:
-					symbol := request.URL.Query().Get("symbol")
-					if symbol != test.assets[requests-1].Instrument {
-						t.Fatalf("unexpected registry mapping: %s", symbol)
-					}
-					return providerResponse(btseTrade(symbol, stamp*1000, "123.456")), nil
-				}
-			})}
-			provider := Provider(NewKrakenProvider(client))
-			switch test.name {
-			case "bitfinex":
-				provider = NewBitfinexProvider(client)
-			case "btse":
-				provider = NewBTSEProvider(client)
-			}
-			observations, err := provider.Fetch(context.Background(), test.assets)
-			if err != nil || len(observations) != 2 || requests != 2 {
-				t.Fatalf("dynamic results=%v requests=%d error=%v", observations, requests, err)
-			}
-			for i, observation := range observations {
-				if observation.CoinCode != test.assets[i].CoinCode || observation.Instrument != test.assets[i].Instrument ||
-					observation.Price.String() != "123.456" || observation.SourceUpdatedAt == nil {
-					t.Fatalf("incorrect dynamic observation: %+v", observation)
-				}
-			}
-		})
-	}
-}
-
 func TestProvidersRejectMalformedMappingsBeforeHTTP(t *testing.T) {
 	client := &http.Client{Transport: providerRoundTripFunc(func(*http.Request) (*http.Response, error) {
 		t.Fatal("invalid mapping made an HTTP request")
@@ -335,49 +266,29 @@ func TestProvidersRejectMalformedMappingsBeforeHTTP(t *testing.T) {
 	}
 }
 
+// One shared filter: a bad code, instrument or duplicate is dropped and named, and the good coin is still priced.
 func TestProvidersIsolateMappingErrors(t *testing.T) {
-	stamp := time.Now().Add(-time.Minute).Unix()
-	for _, name := range []string{"kraken", "bitfinex", "btse"} {
-		t.Run(name, func(t *testing.T) {
-			instrument := "XLTCZUSD"
-			body := fmt.Sprintf(`{"error":[],"result":{"XLTCZUSD":[["123.456","1",%d]]}}`, stamp)
-			switch name {
-			case "bitfinex":
-				instrument = "tLTCUSD"
-				body = fmt.Sprintf(`[[1,%d,1,123.456]]`, stamp*1000)
-			case "btse":
-				instrument = "LTC-USD"
-				body = btseTrade("LTC-USD", stamp*1000, "123.456")
-			}
-			requests := 0
-			client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-				requests++
-				return providerResponse(body), nil
-			})}
-			provider := Provider(NewKrakenProvider(client))
-			switch name {
-			case "bitfinex":
-				provider = NewBitfinexProvider(client)
-			case "btse":
-				provider = NewBTSEProvider(client)
-			}
-			fixtures := providerTestAssets(name)
-			duplicateCode := fixtures[0]
-			duplicateCode.Instrument = fixtures[1].Instrument
-			duplicateInstrument := fixtures[2]
-			duplicateInstrument.CoinCode = "ambiguous-eth"
-			assets := []Asset{
-				{CoinCode: "ltc", Symbol: "LTC", Instrument: instrument},
-				{CoinCode: "typo", Symbol: "TYPO", Instrument: "../bad-mapping"},
-				fixtures[0], duplicateCode, fixtures[2], duplicateInstrument,
-			}
-			observations, err := provider.Fetch(context.Background(), assets)
-			var providerErr *ProviderError
-			if requests != 1 || len(observations) != 1 || observations[0].CoinCode != "ltc" ||
-				!errors.As(err, &providerErr) || providerErr.Code != "invalid_mapping" {
-				t.Fatalf("mapping errors blocked or contaminated LTC: requests=%d observations=%v err=%v", requests, observations, err)
-			}
-		})
+	requests := 0
+	client := &http.Client{Transport: providerRoundTripFunc(func(*http.Request) (*http.Response, error) {
+		requests++
+		return providerResponse(btseTrade("LTC-USD", time.Now().Add(-time.Minute).UnixMilli(), "123.456")), nil
+	})}
+	fixtures := providerTestAssets("btse")
+	duplicateCode := fixtures[0]
+	duplicateCode.Instrument = fixtures[1].Instrument
+	duplicateInstrument := fixtures[2]
+	duplicateInstrument.CoinCode = "ambiguous-eth"
+	observations, err := NewBTSEProvider(client).Fetch(context.Background(), []Asset{
+		{CoinCode: "ltc", Symbol: "LTC", Instrument: "LTC-USD"},
+		{CoinCode: "typo", Symbol: "TYPO", Instrument: "../bad-mapping"},
+		{CoinCode: "two,codes", Symbol: "TWO", Instrument: "TWO-USD"},
+		{CoinCode: "not-utf8-\xff", Symbol: "NOT", Instrument: "NOT-USD"},
+		fixtures[0], duplicateCode, fixtures[2], duplicateInstrument,
+	})
+	var providerErr *ProviderError
+	if requests != 1 || len(observations) != 1 || observations[0].CoinCode != "ltc" ||
+		!errors.As(err, &providerErr) || providerErr.Code != "invalid_mapping" {
+		t.Fatalf("mapping errors blocked or contaminated LTC: requests=%d observations=%v err=%v", requests, observations, err)
 	}
 }
 
@@ -397,69 +308,6 @@ func TestTradeTimestampAndRetryAfterBounds(t *testing.T) {
 	if unquoteJSONString([]byte(`1788689831`)) != nil || unquoteJSONString([]byte(`null`)) != nil ||
 		unquoteJSONString(nil) != nil || string(unquoteJSONString([]byte(`"1788689831"`))) != "1788689831" {
 		t.Fatal("unquoteJSONString does not require a JSON string")
-	}
-}
-
-// Each venue's live JSON shape; the prices differ so the wrong adapter cannot pass.
-func bitstampTrade(seconds int64) string {
-	return fmt.Sprintf(`[{"amount":"0.00006337","date":"%d","price":"79666.51","tid":"630727947","type":"0"},`+
-		`{"amount":"0.5","date":"%d","price":"79600.01","tid":"630727900","type":"1"}]`, seconds, seconds-30)
-}
-
-func geminiTrade(milliseconds int64) string {
-	return fmt.Sprintf(`[{"timestamp":%d,"timestampms":%d,"tid":2840141024932275,`+
-		`"price":"79682.39","amount":"0.00125482","exchange":"gemini","type":"buy"}]`, milliseconds/1000, milliseconds)
-}
-
-func TestBitstampProviderReadsQuotedSecondsFromTheLastHour(t *testing.T) {
-	seconds := time.Now().Add(-90 * time.Second).Unix()
-	seen := map[string]bool{}
-	client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		pair := strings.Trim(strings.TrimPrefix(request.URL.Path, "/api/v2/transactions/"), "/")
-		if request.URL.Host != "www.bitstamp.net" || !lowercaseUSDInstrument.MatchString(pair) ||
-			request.URL.Query().Get("time") != "hour" || seen[pair] {
-			t.Fatalf("unexpected Bitstamp request: %s", request.URL)
-		}
-		seen[pair] = true
-		return providerResponse(bitstampTrade(seconds)), nil
-	})}
-	before := time.Now().UTC()
-	observations, err := NewBitstampProvider(client).Fetch(context.Background(), providerTestAssets("bitstamp"))
-	if err != nil || len(observations) != 8 || len(seen) != 8 {
-		t.Fatalf("Bitstamp results=%d requests=%d error=%v", len(observations), len(seen), err)
-	}
-	for _, observation := range observations {
-		if observation.Provider != "bitstamp" ||
-			observation.Price.String() != "79666.51" || observation.SourceUpdatedAt == nil ||
-			!observation.SourceUpdatedAt.Equal(time.Unix(seconds, 0)) || observation.ReceivedAt.Before(before) {
-			t.Fatalf("incorrect Bitstamp observation: %+v", observation)
-		}
-	}
-}
-
-func TestGeminiProviderReadsMillisecondTradeTimestamps(t *testing.T) {
-	// A non-zero millisecond remainder: truncating to seconds, or reading it as seconds, lands elsewhere.
-	milliseconds := time.Now().Add(-90*time.Second).Unix()*1000 + 323
-	seen := map[string]bool{}
-	client := &http.Client{Transport: providerRoundTripFunc(func(request *http.Request) (*http.Response, error) {
-		pair := strings.TrimPrefix(request.URL.Path, "/v1/trades/")
-		if request.URL.Host != "api.gemini.com" || !lowercaseUSDInstrument.MatchString(pair) ||
-			request.URL.Query().Get("limit_trades") != "1" || seen[pair] {
-			t.Fatalf("unexpected Gemini request: %s", request.URL)
-		}
-		seen[pair] = true
-		return providerResponse(geminiTrade(milliseconds)), nil
-	})}
-	observations, err := NewGeminiProvider(client).Fetch(context.Background(), providerTestAssets("gemini"))
-	if err != nil || len(observations) != 8 || len(seen) != 8 {
-		t.Fatalf("Gemini results=%d requests=%d error=%v", len(observations), len(seen), err)
-	}
-	for _, observation := range observations {
-		if observation.Provider != "gemini" ||
-			observation.Price.String() != "79682.39" || observation.SourceUpdatedAt == nil ||
-			!observation.SourceUpdatedAt.Equal(time.UnixMilli(milliseconds)) {
-			t.Fatalf("incorrect Gemini observation: %+v", observation)
-		}
 	}
 }
 
