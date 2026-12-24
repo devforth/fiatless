@@ -5,7 +5,6 @@ package confirmationworker
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +62,7 @@ func (f evmCustomers) historyWalk(t *testing.T, generation int64, observation ch
 	}
 	page := historybackfill.Page{OpaqueCursor: json.RawMessage(`{"relinked":true}`),
 		Payload: historybackfill.NewBatch(job, []canonical.Transaction{transaction}),
-		Read:    []canonical.BlockReference{{Position: 100, Hash: observation.BlockHash}}}
+		Read:    []canonical.BlockReference{transaction.Block}}
 	var pageErr error
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		writer, err := canonical.NewWriter(runtime, f.addressMode())
@@ -152,35 +151,48 @@ func TestAHistoryReReadOfATransactionReincludedAtAnotherFeeCommits(t *testing.T)
 }
 
 // After a reorg the scanner reads the payment's new block without its token transfer, orphaned with the old one: a walk
-// that finds it there has it credited once, whether or not its amount changed.
+// that finds it there has it credited once, and it still knows what the old block said.
 func TestAHistoryWalkRevivesATransferTheNewBlocksReadLacked(t *testing.T) {
 	t.Parallel()
-	for name, amount := range map[string]int64{"the same amount": 5_000_000, "another amount": 7_000_000} {
-		t.Run(name, func(t *testing.T) {
-			f := seedEVMCustomersOn(t, "97")
-			oldID := f.liveBlock(t, fencedOld, "canonical")
-			f.liveCheckpoint(t, oldID, fencedOld)
-			f.scanned(t, oldID, f.rereadObservation(fencedOld, rereadFee))
-			f.rewindBlock100(t, oldID, fencedOld)
-			newID := f.liveBlock(t, fencedNew, "canonical")
-			full := f.rereadObservation(fencedNew, rereadFee)
-			partial := full
-			partial.Logs = nil
-			f.scanned(t, newID, partial)
-
-			full.Logs = []chainevm.LogObservation{erc20TransferLog(3, f.contract, f.stranger, f.customerA, amount)}
-			for generation := range int64(2) {
-				if err := f.historyWalk(t, generation+1, full); err != nil {
-					t.Fatalf("walk %d over the new block: %v", generation+1, err)
-				}
-				f.settle(t)
-			}
-			for asset, want := range map[uuid.UUID]string{f.token: fmt.Sprint(amount / 1_000_000), f.native: "1"} {
-				if got := f.ledger(t, asset); got != want {
-					t.Errorf("asset %s is credited %s, want %s once", asset, got, want)
-				}
-			}
-		})
+	f := seedEVMCustomersOn(t, "97")
+	oldID := f.liveBlock(t, fencedOld, "canonical")
+	f.liveCheckpoint(t, oldID, fencedOld)
+	full := f.rereadObservation(fencedOld, rereadFee)
+	f.scanned(t, oldID, full)
+	f.rewindBlock100(t, oldID, fencedOld)
+	newID := f.liveBlock(t, fencedNew, "canonical")
+	full.BlockHash = fencedNew
+	partial := full
+	partial.Logs = nil
+	f.scanned(t, newID, partial)
+	const orphan = `SELECT id FROM chain_events WHERE status = 'orphaned'`
+	var before, after uuid.UUID
+	if err := f.db.Raw(orphan).Row().Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	// A walk that read the payment in a block no scanner holds revives nothing.
+	elsewhere := full
+	elsewhere.BlockNumber, elsewhere.BlockHash = 90, "0x"+strings.Repeat("ee", 32)
+	if err := f.historyWalk(t, 9, elsewhere); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Raw(orphan).Row().Scan(&after); err != nil || after != before {
+		t.Fatalf("a walk over another block left the orphan %s, %v, want %s", after, err, before)
+	}
+	for generation := range int64(2) {
+		if err := f.historyWalk(t, generation+1, full); err != nil {
+			t.Fatalf("walk %d over the new block: %v", generation+1, err)
+		}
+		f.settle(t)
+	}
+	for asset, want := range map[uuid.UUID]string{f.token: "5", f.native: "1"} {
+		if got := f.ledger(t, asset); got != want {
+			t.Errorf("asset %s is credited %s, want %s once", asset, got, want)
+		}
+	}
+	if err := f.db.Raw(`SELECT id FROM chain_events WHERE id = ? AND status = 'canonical' AND block_id = ?`, before, newID).
+		Row().Scan(&after); err != nil {
+		t.Fatalf("the orphaned event is not the live one at the new block: %v", err)
 	}
 }
 

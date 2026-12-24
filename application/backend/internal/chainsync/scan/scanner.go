@@ -702,7 +702,6 @@ func (s *Scanner[O]) commitBlock(
 		if err != nil {
 			return err
 		}
-		decoded := transactions
 		transactions = keepTracked(transactions, tracked)
 		block, err := ensureCanonicalBlock(tx, s.config.BlockchainID, s.config.Stream, header, false)
 		if err != nil {
@@ -714,16 +713,12 @@ func (s *Scanner[O]) commitBlock(
 			}
 		}
 		// Empty blocks cross the policy fence too, or a policy change would go unseen until a monetary tx.
-		batch := canonical.Batch{
+		writeResult, err = s.writer.WriteTx(ctx, tx, canonical.Batch{
 			BlockchainID: s.config.BlockchainID, AllowlistRevision: s.Revision(),
 			Source: models.ChainEventSourceNode, Provider: s.config.Provider,
 			Status: models.ChainEventStatusCanonical, Finality: finality,
 			Transactions: transactions,
-		}
-		writeResult, err = s.writer.WriteTx(ctx, tx, batch)
-		if err == nil {
-			err = canonical.RequireSameAnswer(tx, batch, block, decoded)
-		}
+		})
 		if errors.As(err, &conflict) {
 			return conflict
 		}
@@ -1098,19 +1093,8 @@ func (s *Scanner[O]) rewind(
 			}
 		}
 
-		// Before their events: the answer each block keeps is of those still live.
-		for _, block := range blocks {
-			if err := tx.Model(&models.ChainBlock{}).Where("id = ? AND status = ?", block.ID, models.ChainBlockStatusCanonical).
-				Updates(map[string]any{
-					"status":     models.ChainBlockStatusOrphaned,
-					"metadata":   gorm.Expr(canonical.KeepAnswer),
-					"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
-				}).Error; err != nil {
-				return fmt.Errorf("orphan block %d: %w", block.Position, err)
-			}
-		}
 		if err := tx.Model(&models.ChainEvent{}).
-			Where("blockchain_id = ?", s.config.BlockchainID).
+			Where("blockchain_id = ? AND status <> ?", s.config.BlockchainID, models.ChainEventStatusOrphaned).
 			Where(`
 				block_id IN ? OR EXISTS (
 					SELECT 1 FROM chain_blocks AS old_block
@@ -1121,11 +1105,24 @@ func (s *Scanner[O]) rewind(
 				)
 			`, ids, ids).
 			Updates(map[string]any{
-				"status":     models.ChainEventStatusOrphaned,
-				"finality":   models.ChainFinalityProvisional,
+				"status":   models.ChainEventStatusOrphaned,
+				"finality": models.ChainFinalityProvisional,
+				// The writer holds the block to this answer if a later reorg brings it back.
+				"rewound_from": gorm.Expr(`COALESCE(rewound_from, '{}') || jsonb_build_object(block_hash, (
+					SELECT jsonb_build_object('succeeded', succeeded, 'fee', fee::text, 'raw_fee', raw_fee)
+					  FROM chain_transactions WHERE id = chain_events.chain_transaction_id))`),
 				"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
 			}).Error; err != nil {
 			return fmt.Errorf("orphan the chain events: %w", err)
+		}
+		for _, block := range blocks {
+			if err := tx.Model(&models.ChainBlock{}).Where("id = ? AND status = ?", block.ID, models.ChainBlockStatusCanonical).
+				Updates(map[string]any{
+					"status":     models.ChainBlockStatusOrphaned,
+					"updated_at": gorm.Expr("CURRENT_TIMESTAMP"),
+				}).Error; err != nil {
+				return fmt.Errorf("orphan block %d: %w", block.Position, err)
+			}
 		}
 
 		lag := int64(heads.Observed.Position) - ancestor.Position //nolint:gosec // G115: validateHeads held it to MaxInt64

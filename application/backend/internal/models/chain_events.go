@@ -149,6 +149,13 @@ type ChainSyncCheckpoint struct {
 	LastBlock            *ChainBlock `gorm:"foreignKey:LastBlockID,BlockchainID;references:ID,BlockchainID"`
 }
 
+// What a block said of an event's transaction.
+type BlockAnswer struct {
+	Succeeded *bool               `json:"succeeded"`
+	Fee       *ledger.ExactAmount `json:"fee"`
+	RawFee    *string             `json:"raw_fee"`
+}
+
 // EventKey must be source-independent: live and history derive the same key.
 type ChainEvent struct {
 	ID                 uuid.UUID  `gorm:"type:uuid;primaryKey"`
@@ -166,11 +173,13 @@ type ChainEvent struct {
 	AllowlistRevision  int64
 	EventTime          *time.Time
 	Metadata           datatypes.JSON `gorm:"type:jsonb;not null"`
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
-	Blockchain         Blockchain        `gorm:"foreignKey:BlockchainID"`
-	Block              *ChainBlock       `gorm:"foreignKey:BlockID,BlockchainID;references:ID,BlockchainID"`
-	ChainTransaction   *ChainTransaction `gorm:"foreignKey:ChainTransactionID,BlockchainID;references:ID,BlockchainID"`
+	// The blocks a reorg took this very event from, by hash: a block that comes back must give its answer again.
+	RewoundFrom      map[string]BlockAnswer `gorm:"type:jsonb;serializer:json"`
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	Blockchain       Blockchain        `gorm:"foreignKey:BlockchainID"`
+	Block            *ChainBlock       `gorm:"foreignKey:BlockID,BlockchainID;references:ID,BlockchainID"`
+	ChainTransaction *ChainTransaction `gorm:"foreignKey:ChainTransactionID,BlockchainID;references:ID,BlockchainID"`
 }
 
 // Signed exact delta; Amount is NUMERIC without a typmod, RawAmount keeps the upstream spelling.

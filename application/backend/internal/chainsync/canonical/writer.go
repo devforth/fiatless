@@ -549,7 +549,7 @@ func (w *Writer) ensureEvents(
 				effects = append(effects, newEffectRecord(batch, write.record.ID, effect, walletID, now))
 			}
 		} else {
-			if reanchors(batch, &write.record, transaction) {
+			if reanchors(batch, &write.record, &stored[write.transaction], transaction) {
 				key := anchor{transaction: write.transaction, timeless: write.incoming.EventTime == nil}
 				if !key.timeless {
 					key.eventTime = *write.incoming.EventTime
@@ -578,7 +578,7 @@ func (w *Writer) ensureEvents(
 		}
 		for chunk := range slices.Chunk(ids, insertChunk) {
 			if err := tx.Model(&models.ChainEvent{}).Where("id IN ?", chunk).
-				Updates(reanchorUpdates(batch, transaction, eventTime, now)).Error; err != nil {
+				Updates(reanchorUpdates(batch, &stored[key.transaction], transaction, eventTime, now)).Error; err != nil {
 				return fmt.Errorf("re-anchor canonical events of %q: %w", transaction.TxHash, err)
 			}
 		}
@@ -655,15 +655,18 @@ func matchStoredEvents(
 			continue
 		}
 		storedTransaction, transaction := &stored[write.transaction], &batch.Transactions[write.transaction]
-		agrees := eventHeaderMatches(&incumbent, storedTransaction, write.incoming) &&
-			effectsMatch(effects[incumbent.ID], write.incoming)
-		replaces := supersedes(batch, &incumbent, storedTransaction, transaction, agrees)
-		// A node batch re-anchors an orphan that agrees; a walk names no block row to anchor it at.
-		if agrees && (!replaces || batch.Source == models.ChainEventSourceNode) {
+		said, returned := incumbent.RewoundFrom[transaction.Block.Hash]
+		was := models.ChainTransaction{SenderAddress: transaction.SenderAddress, RecipientAddress: transaction.RecipientAddress,
+			Succeeded: said.Succeeded, Fee: said.Fee, RawFee: said.RawFee}
+		if !transactionEnvelopeMatches(&was, transaction) {
+			return newContentConflict(batch, transaction, write.incoming.EventKey, transactionDifference(&was, transaction))
+		}
+		if eventHeaderMatches(&incumbent, storedTransaction, write.incoming) &&
+			effectsMatch(effects[incumbent.ID], write.incoming) {
 			write.record, write.effects, write.matched = incumbent, effects[incumbent.ID], true
 			continue
 		}
-		if !replaces {
+		if returned || !supersedes(batch, &incumbent, storedTransaction) {
 			return newContentConflict(batch, transaction, write.incoming.EventKey,
 				eventDifference(&incumbent, effects[incumbent.ID], storedTransaction, write.incoming))
 		}
@@ -672,17 +675,10 @@ func matchStoredEvents(
 	return nil
 }
 
-// A node batch replaces an orphaned event of the same transaction, and so does a history walk once the scanner holds the
-// transaction in the block the walk read, unless it was orphaned there with other content. RequireSameAnswer holds a
-// block that comes back to what it said.
-func supersedes(
-	batch preparedBatch, incumbent *models.ChainEvent, storedTransaction *models.ChainTransaction,
-	incomingTransaction *Transaction, agrees bool,
-) bool {
-	return incumbent.Status == models.ChainEventStatusOrphaned &&
-		incumbent.ChainTransactionID != nil && *incumbent.ChainTransactionID == storedTransaction.ID &&
-		(batch.Source == models.ChainEventSourceNode || sameInclusion(storedTransaction, incomingTransaction) &&
-			(agrees || incumbent.BlockHash != nil && *incumbent.BlockHash != incomingTransaction.Block.Hash))
+// A node batch replaces an orphaned event of the same transaction, unless its block already gave that event.
+func supersedes(batch preparedBatch, incumbent *models.ChainEvent, storedTransaction *models.ChainTransaction) bool {
+	return batch.Source == models.ChainEventSourceNode && incumbent.Status == models.ChainEventStatusOrphaned &&
+		incumbent.ChainTransactionID != nil && *incumbent.ChainTransactionID == storedTransaction.ID
 }
 
 // A retired event's key: its own key, this suffix and its id.
@@ -1128,10 +1124,15 @@ func newEffectRecord(batch preparedBatch, eventID uuid.UUID, effect Effect, wall
 	}
 }
 
-// A node batch re-anchors a stored event it sees at the same coordinates, or one a reorg orphaned.
-func reanchors(batch preparedBatch, incumbent *models.ChainEvent, incomingTransaction *Transaction) bool {
+// A node batch re-anchors a stored event it sees at the same coordinates, or one a reorg orphaned; a history walk only
+// the latter, once the scanner holds its transaction in the block the walk read.
+func reanchors(
+	batch preparedBatch, incumbent *models.ChainEvent, storedTransaction *models.ChainTransaction,
+	incomingTransaction *Transaction,
+) bool {
 	if batch.Source != models.ChainEventSourceNode {
-		return false
+		return incumbent.Status == models.ChainEventStatusOrphaned && storedTransaction.InclusionBlockID != nil &&
+			sameInclusion(storedTransaction, incomingTransaction)
 	}
 	sameCoordinates := incumbent.BlockPosition != nil && incumbent.BlockHash != nil &&
 		*incumbent.BlockPosition == incomingTransaction.Block.Position &&
@@ -1140,10 +1141,15 @@ func reanchors(batch preparedBatch, incumbent *models.ChainEvent, incomingTransa
 }
 
 func reanchorUpdates(
-	batch preparedBatch, incomingTransaction *Transaction, eventTime *time.Time, now time.Time,
+	batch preparedBatch, storedTransaction *models.ChainTransaction, incomingTransaction *Transaction,
+	eventTime *time.Time, now time.Time,
 ) map[string]any {
+	blockID := incomingTransaction.Block.ID
+	if blockID == nil {
+		blockID = storedTransaction.InclusionBlockID
+	}
 	return map[string]any{
-		"block_id":       incomingTransaction.Block.ID,
+		"block_id":       blockID,
 		"block_position": incomingTransaction.Block.Position,
 		"block_hash":     incomingTransaction.Block.Hash,
 		"status":         batch.Status,
