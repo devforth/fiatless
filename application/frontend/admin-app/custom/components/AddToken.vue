@@ -3,7 +3,7 @@
   <span v-if="mayConfigure" class="inline-flex">
     <Dialog class="w-[480px] max-w-[calc(100vw-32px)]" header="Add token" :buttons="dialogButtons">
       <template #trigger>
-        <button type="button" class="s-btn" aria-haspopup="dialog" @click="openDialog">
+        <button type="button" class="s-btn" aria-label="Add token" aria-haspopup="dialog" @click="openDialog">
           <svg
             width="16"
             height="16"
@@ -17,7 +17,8 @@
           >
             <path d="M12 5v14M5 12h14" />
           </svg>
-          Add token
+          <!-- The bar has no room for both words on a phone. -->
+          <span>Add<span class="max-sm:hidden"> token</span></span>
         </button>
       </template>
 
