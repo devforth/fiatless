@@ -34,7 +34,7 @@ services:
       EVM_84532_NODE_URL: "https://base-sepolia-rpc.publicnode.com"
       EVM_84532_NAME: "Base Sepolia"
       EVM_84532_SYMBOL: "ETH"
-      # Base makes 5 blocks/s: 25 RPS reads ~8, and the default 10 falls behind for good.
+      # Base Sepolia makes 5 blocks/s: 25 RPS reads 6 to 8, and the default 10 reads 3 and never catches up.
       EVM_84532_RPS: "25"
       EVM_11155420_NODE_URL: "https://optimism-sepolia-rpc.publicnode.com"
       EVM_11155420_NAME: "OP Sepolia"
