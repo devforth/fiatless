@@ -18,7 +18,7 @@ import (
 func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewCanonicalIngestFixture(t)
-	jobID := fixture.InsertHistoryJob(t, "evm_txlist", true)
+	jobID := fixture.InsertHistoryJob(t, "evm_txlist")
 
 	var job models.HistoryBackfillJob
 	if err := fixture.DB.First(&job, "id = ?", jobID).Error; err != nil {

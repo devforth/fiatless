@@ -51,8 +51,8 @@ func newHistoryStore(t *testing.T, fixture testutil.CanonicalIngestFixture, writ
 func TestHistorySQLStoreExactClaimAtomicPageAndFairYield(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewCanonicalIngestFixture(t)
-	wantedID := fixture.InsertHistoryJob(t, "evm_txlist", true)
-	unsupportedID := fixture.InsertHistoryJob(t, "unsupported_stream", true)
+	wantedID := fixture.InsertHistoryJob(t, "evm_txlist")
+	unsupportedID := fixture.InsertHistoryJob(t, "unsupported_stream")
 	if err := fixture.DB.Exec(`
 		CREATE TABLE history_page_test_records (
 			job_id UUID NOT NULL,
@@ -138,7 +138,7 @@ func TestHistorySQLStoreExactClaimAtomicPageAndFairYield(t *testing.T) {
 func TestHistorySQLStoreRollsBackPayloadWhenCursorCannotCommit(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewCanonicalIngestFixture(t)
-	fixture.InsertHistoryJob(t, "evm_txlist", true)
+	fixture.InsertHistoryJob(t, "evm_txlist")
 	if err := fixture.DB.Exec(`CREATE TABLE history_page_rollback_records (job_id UUID PRIMARY KEY)`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +180,8 @@ func TestHistorySQLStoreRollsBackPayloadWhenCursorCannotCommit(t *testing.T) {
 func TestHistorySQLStoreAggregatesCompletionAcrossStreams(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewCanonicalIngestFixture(t)
-	firstID := fixture.InsertHistoryJob(t, "evm_txlist", true)
-	secondID := fixture.InsertHistoryJob(t, "evm_txlistinternal", true)
+	firstID := fixture.InsertHistoryJob(t, "evm_txlist")
+	secondID := fixture.InsertHistoryJob(t, "evm_txlistinternal")
 	store := newHistoryStore(t, fixture, &testHistoryPageWriter{})
 
 	complete := func(stream string, expectedID uuid.UUID) {
@@ -235,7 +235,7 @@ func TestHistorySQLStoreAggregatesCompletionAcrossStreams(t *testing.T) {
 func TestHistorySQLStoreFencesLeaseAndRedactsTerminalFailure(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewCanonicalIngestFixture(t)
-	fixture.InsertHistoryJob(t, "evm_txlist", true)
+	fixture.InsertHistoryJob(t, "evm_txlist")
 	store := newHistoryStore(t, fixture, &testHistoryPageWriter{})
 	job, err := store.Claim(context.Background(), "history-owner", []historybackfill.AdapterKey{
 		historyKey(fixture, "evm_txlist"),

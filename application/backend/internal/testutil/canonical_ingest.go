@@ -63,7 +63,7 @@ func NewCanonicalIngestFixture(t *testing.T) CanonicalIngestFixture {
 	}
 }
 
-func (f CanonicalIngestFixture) InsertHistoryJob(t *testing.T, stream string, _ bool) uuid.UUID {
+func (f CanonicalIngestFixture) InsertHistoryJob(t *testing.T, stream string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	now := time.Now().UTC()
