@@ -55,12 +55,19 @@ func TestATagCountsOnlyAtTheCanonicalBlockOfItsPosition(t *testing.T) {
 
 	// The same pool answers finalized at 2 from the canonical branch: the next step keeps it.
 	tag(&Head{Position: 3, Hash: hash3}, &Head{Position: 2, Hash: hash2})
+	testutil.MustExec(t, fixture.db, `UPDATE chain_sync_checkpoints
+		SET last_successful_scan_at = last_successful_scan_at - interval '1 hour' WHERE blockchain_id = ?`, fixture.blockchainID)
 	if result, err := fixture.scanner.RunOnce(context.Background()); err != nil || result.Outcome != OutcomeNoWork {
 		t.Fatalf("the step at the head: %+v %v", result, err)
 	}
-	if checkpoint := fixture.checkpoint(t); checkpoint.FinalizedPosition == nil || *checkpoint.FinalizedPosition != 2 ||
+	checkpoint = fixture.checkpoint(t)
+	if checkpoint.FinalizedPosition == nil || *checkpoint.FinalizedPosition != 2 ||
 		checkpoint.FinalizedHash == nil || *checkpoint.FinalizedHash != hash2 {
 		t.Fatalf("the checkpoint keeps finalized %v, want block 2's tag", checkpoint.FinalizedPosition)
+	}
+	// A step with no new block is a successful scan too: the watchdog's age follows the steps, not the chain's blocks.
+	if at := checkpoint.LastSuccessfulScanAt; at == nil || time.Since(*at) > 30*time.Minute {
+		t.Fatalf("the step at the head left last_successful_scan_at at %v", at)
 	}
 }
 
