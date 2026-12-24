@@ -273,9 +273,7 @@ solana_transaction_unreadable: Solana slot 467234496 block 79paNCbA3zdv… trans
 ```
 
 Every Solana money lane waits behind that block: later deposits go unseen, and
-payouts and sweeps stay fenced by the stale checkpoint. A history job that
-reaches the block waits too, as `history_solana_transaction_unreadable`,
-spending no attempt.
+payouts and sweeps stay fenced by the stale checkpoint.
 
 1. Point `SOLANA_NODE_URL` at another provider's node and recreate the api
    (`docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api`;
