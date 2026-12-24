@@ -131,6 +131,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
 		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",
 		"recovery_send_readings":     "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
+		"outbox_events":              "an event is what a merchant is told; the publisher updates only published_at, by column grant",
 		// The Hold sends door inserts the hold and deletes it on release; both are audited.
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
 		// The Send anyway door appends an operator's release beside its audit row.

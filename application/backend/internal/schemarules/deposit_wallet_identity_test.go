@@ -8,8 +8,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// A customer's deposit address never moves to another wallet, not even with that wallet's own address beside it, which
-// deposit_wallets_attachment_guard, the trigger before, lets through.
+// A customer's deposit address never moves to another wallet, not even with that wallet's own address beside it, and never
+// changes at its own.
 func TestADepositWalletNeverMovesToAnotherWallet(t *testing.T) {
 	f := seedBalanceFixture(t, "tron", "2b6653dc", "TDepositIdentityTreasury00000001")
 	customers := [2]uuid.UUID{uuid.New(), uuid.New()}
@@ -27,4 +27,6 @@ func TestADepositWalletNeverMovesToAnotherWallet(t *testing.T) {
 		UPDATE deposit_wallets SET wallet_id = wallets.id, address = wallets.address FROM wallets
 		 WHERE deposit_wallets.id = ? AND wallets.id = ?`, customers[0], customers[1]).Error,
 		"55000", "allocated deposit wallet identity is immutable", "a deposit wallet moved to another wallet")
+	testutil.RequireRefusal(t, f.db.Exec(`UPDATE deposit_wallets SET address = 'TDepositIdentityStranger00000001' WHERE id = ?`,
+		customers[0]).Error, "55000", "allocated deposit wallet identity is immutable", "a deposit wallet's address changed")
 }

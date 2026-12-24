@@ -49,18 +49,16 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 		t.Fatalf("a history job without its frozen boundary: %v, want the NOT NULL of frozen_upper_boundary", err)
 	}
 
-	if err := fixture.DB.Model(&models.HistoryBackfillJob{}).
-		Where("id = ?", jobID).Update("deposit_wallet_id", uuid.New()).Error; err == nil ||
-		!strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("history ownership mutation error = %v", err)
-	}
+	// The fixture's own wallet took index 1.
+	testutil.MustExec(t, fixture.DB, `UPDATE wallet_meta SET last_index = 1 WHERE blockchain_id = ?`, fixture.BlockchainID)
+	other := testutil.SeedDepositWallet(t, fixture.DB, fixture.BlockchainID, "another customer")
+	testutil.RequireRefusal(t, fixture.DB.Exec(`UPDATE history_backfill_jobs SET deposit_wallet_id = ? WHERE id = ?`,
+		other, jobID).Error, "23503", "fk_history_job_assets_job", "a history job moved to another customer")
 	if err := fixture.DB.Model(&models.HistoryBackfillJobAsset{}).
 		Where("history_backfill_job_id = ?", jobID).
 		Update("chain_asset_id", uuid.New()).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("history asset mutation error = %v", err)
 	}
-
-	fixture.InsertHistoryJob(t, "evm_txlistinternal", false)
 }
 
 func TestCanonicalCheckpointHeadsAndHealthConstraints(t *testing.T) {

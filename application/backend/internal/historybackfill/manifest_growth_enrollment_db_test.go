@@ -44,7 +44,7 @@ func seedWalkedTreasury(t *testing.T, fixture *enrollmentFixture, walkedAt int64
 		State:              models.ChainAssetStateActive, VerifiedPosition: new(int64), Verification: datatypes.JSON("{}"),
 	})
 	walkedJob := uuid.New()
-	// One commit, as the enqueuer writes them: history_backfill_jobs_require_assets refuses a job without assets.
+	// One commit, as the enqueuer writes them.
 	if err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO history_backfill_jobs (

@@ -63,7 +63,7 @@ func NewCanonicalIngestFixture(t *testing.T) CanonicalIngestFixture {
 	}
 }
 
-func (f CanonicalIngestFixture) InsertHistoryJob(t *testing.T, stream string, includeAsset bool) uuid.UUID {
+func (f CanonicalIngestFixture) InsertHistoryJob(t *testing.T, stream string, _ bool) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	now := time.Now().UTC()
@@ -81,19 +81,13 @@ func (f CanonicalIngestFixture) InsertHistoryJob(t *testing.T, stream string, in
 		if err := tx.Omit(clause.Associations).Create(&job).Error; err != nil {
 			return err
 		}
-		if !includeAsset {
-			return nil
-		}
 		return tx.Omit(clause.Associations).Create(&models.HistoryBackfillJobAsset{
 			HistoryBackfillJobID: id, DepositWalletID: f.WalletID,
 			BlockchainID: f.BlockchainID, ChainAssetID: f.AssetID,
 		}).Error
 	})
-	if includeAsset && err != nil {
+	if err != nil {
 		t.Fatalf("insert canonical history job: %v", err)
-	}
-	if !includeAsset && (err == nil || !strings.Contains(err.Error(), "no immutable asset snapshot")) {
-		t.Fatalf("history job without assets error = %v", err)
 	}
 	return id
 }

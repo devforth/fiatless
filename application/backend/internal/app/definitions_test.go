@@ -17,7 +17,7 @@ import (
 // one it does not ship is named in its log and starts nothing less.
 func TestAStartRefusesADatabaseWhoseDefinitionsAreNotThisBinarys(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	const function, view = "functions/validate_new_history_backfill_job_asset.sql",
+	const function, view = "functions/validate_withdrawal_kind.sql",
 		"views/deposit_wallet_accepted_assets.sql"
 	for _, testCase := range []struct {
 		name    string

@@ -347,7 +347,7 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 // The definitions fiatless migrate recorded against those this binary ships: one missing or of another text is not
 // ready and named; one this binary does not ship is named and ready.
 func TestReadinessComparesTheAppliedDefinitionsWithThisBinarys(t *testing.T) {
-	const function, view = "functions/validate_new_history_backfill_job_asset.sql",
+	const function, view = "functions/validate_withdrawal_kind.sql",
 		"views/deposit_wallet_accepted_assets.sql"
 	for _, testCase := range []struct {
 		name   string

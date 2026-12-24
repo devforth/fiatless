@@ -44,17 +44,6 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 		t.Fatal("outbox event with non-object payload unexpectedly succeeded")
 	}
 
-	publishedAt := time.Now().UTC()
-	if err := db.Model(&models.OutboxEvent{}).Where("id = ?", event.ID).Updates(map[string]any{
-		"published_at": publishedAt,
-	}).Error; err != nil {
-		t.Fatalf("publish outbox event: %v", err)
-	}
-	if err := db.Model(&models.OutboxEvent{}).Where("id = ?", event.ID).
-		Update("payload", datatypes.JSON([]byte(`{"status":"changed"}`))).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("published outbox mutation error = %v, want immutable trigger error", err)
-	}
-
 	requestID := uuid.NewString()
 	audit := models.AuditEvent{
 		ID:        uuid.New(),

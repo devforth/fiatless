@@ -81,7 +81,7 @@ func TestWithdrawalAssetGuardRefusesAForeignOrOverpreciseWithdrawal(t *testing.T
 	foreign.blockchainID = siblingBlockchainID
 
 	overprecise := valid
-	overprecise.amount = "0.00000001"
+	overprecise.amount = "0.0000001"
 
 	for _, testCase := range []struct {
 		name     string
@@ -95,9 +95,9 @@ func TestWithdrawalAssetGuardRefusesAForeignOrOverpreciseWithdrawal(t *testing.T
 			fragment: "withdrawal asset does not belong to requested blockchain",
 		},
 		{
-			name: "the amount is finer than the asset", broken: overprecise,
+			name: "the amount is one digit finer than the asset", broken: overprecise,
 			sqlState: "23514",
-			fragment: "withdrawal amount exceeds asset decimal precision",
+			fragment: "outbound amount exceeds asset decimal precision",
 		},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -112,7 +112,7 @@ func TestWithdrawalAssetGuardRefusesAForeignOrOverpreciseWithdrawal(t *testing.T
 	wider := valid
 	wider.assetID = fixture.NativeAssetID
 	wider.amount = overprecise.amount
-	requireWithdrawalAccepted(t, db, wider, "eight fraction digits at 18 decimals")
+	requireWithdrawalAccepted(t, db, wider, "seven fraction digits at 18 decimals")
 }
 
 // deposit_enabled moves with withdraw_enabled: no capability is allowed on a non-active asset.
@@ -234,7 +234,7 @@ func TestWithdrawalAssetGuardRefusesAnAmountModelItCannotEvaluate(t *testing.T) 
 	broken.assetID = unknownAssetID
 
 	testutil.RequireRefusal(t, insertWithdrawalUnderGuard(db, broken),
-		"23514", "unsupported withdrawal amount model "+unknownModel,
+		"23514", "unsupported outbound amount model "+unknownModel,
 		"withdraw an asset whose amount model the guard cannot evaluate")
 	requireWithdrawalAccepted(t, db, valid, "an asset the guard can evaluate")
 }

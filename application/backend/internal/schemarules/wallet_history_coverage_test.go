@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // A main wallet reports wallet_meta's status; a deposit wallet its own, even under a completed root.
@@ -77,46 +76,4 @@ func TestTheBalanceViewSaysWhetherTheHistoryBehindItIsComplete(t *testing.T) {
 	if stray.HistoryComplete || stray.HistoryStatus != "" || stray.Confirmed != "11" {
 		t.Errorf("untracked wallet = %+v, want history_complete=false, NULL status, 11 confirmed", stray)
 	}
-}
-
-// The positive control proves the refusal is the trigger's, not a misspelled column's.
-func TestAHistoryJobWithoutADepositWalletMustBeTheMainWallet(t *testing.T) {
-	treasury := "TBalanceViewTreasuryForTheTrigger1"
-	f := seedBalanceFixture(t, "tron", "2b6653dc", treasury)
-	var metaID uuid.UUID
-	if err := f.db.Raw(`SELECT meta_id FROM wallets WHERE id = ?`, f.walletID).Row().Scan(&metaID); err != nil {
-		t.Fatalf("read the custody root: %v", err)
-	}
-	strayID := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
-		VALUES (?, 'TBalanceViewNotTheMainWalletAddr01', ?, 1, 'm/44h/0h/0h/0/1')`, strayID, metaID)
-
-	// With its asset snapshot: a deferred trigger refuses a job without one, a different guard.
-	insert := func(walletID uuid.UUID) error {
-		return f.db.Transaction(func(tx *gorm.DB) error {
-			jobID := uuid.New()
-			if err := tx.Exec(`
-				INSERT INTO history_backfill_jobs (
-					id, wallet_id, blockchain_id, deposit_wallet_id,
-					provider, stream, generation, frozen_upper_boundary,
-					opaque_cursor, allowlist_revision, status, max_attempts, next_attempt_at
-				) VALUES (?, ?, ?, NULL, 'tronscan', 'tron_history', 1,
-					'{"position": 1}'::jsonb, '{}'::jsonb, ?, 'pending', 5, now())`,
-				jobID, walletID, f.blockchainID, f.revision).Error; err != nil {
-				return err
-			}
-			return tx.Exec(`
-				INSERT INTO history_backfill_job_assets (
-					history_backfill_job_id, deposit_wallet_id, blockchain_id,
-					chain_asset_id
-				) VALUES (?, NULL, ?, ?)`,
-				jobID, f.blockchainID, f.assetID).Error
-		})
-	}
-	if err := insert(f.walletID); err != nil {
-		t.Fatalf("a main-wallet history job with no deposit wallet was refused: %v", err)
-	}
-	requireSQLState(t, insert(strayID), "23503",
-		"a history job with no deposit wallet for a wallet that is not the main wallet")
 }

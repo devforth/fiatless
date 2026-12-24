@@ -333,7 +333,7 @@ func seedHistoryOpsWallet(
 	return walletID
 }
 
-// Job and asset snapshot in one transaction: a deferred trigger refuses a snapshot-less job at commit.
+// Job and asset snapshot in one transaction, as the enrollment writes them.
 func seedHistoryOpsJob(
 	t *testing.T, db *gorm.DB, walletID uuid.UUID, status string, generation int64,
 ) {

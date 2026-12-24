@@ -7,23 +7,17 @@ CREATE OR REPLACE FUNCTION public.validate_withdrawal_asset_and_amount() RETURNS
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 DECLARE
-    configured_model text;
-    configured_decimals INTEGER;
     configured_state text;
     configured_withdraw BOOLEAN;
 BEGIN
-    SELECT asset.amount_model,
-           asset.decimals,
-           asset.state,
+    SELECT asset.state,
            -- A sweep moves an asset its enabled policy sweeps; a payout or a gas top-up one the treasury pays out.
            CASE WHEN NEW.kind = 'sweep' THEN EXISTS (
                     SELECT 1 FROM public.chain_sweep_policies AS policy
                      WHERE policy.chain_asset_id = asset.id AND policy.blockchain_id = asset.blockchain_id
                        AND policy.enabled)
                 ELSE asset.withdraw_enabled END
-      INTO configured_model,
-           configured_decimals,
-           configured_state,
+      INTO configured_state,
            configured_withdraw
       FROM public.chain_assets asset
      WHERE asset.id = NEW.chain_asset_id
@@ -37,17 +31,7 @@ BEGIN
         RAISE EXCEPTION 'withdrawal asset is not active for withdrawals'
             USING ERRCODE = '23514';
     END IF;
-
-    IF configured_model = 'atomic_integer' THEN
-        IF trunc(NEW.amount * power(10::numeric, configured_decimals))
-           IS DISTINCT FROM NEW.amount * power(10::numeric, configured_decimals) THEN
-            RAISE EXCEPTION 'withdrawal amount exceeds asset decimal precision'
-                USING ERRCODE = '23514';
-        END IF;
-    ELSE
-        RAISE EXCEPTION 'unsupported withdrawal amount model %', configured_model
-            USING ERRCODE = '23514';
-    END IF;
+    PERFORM public.validate_outbound_exact_asset_amount(NEW.chain_asset_id, NEW.blockchain_id, NEW.amount);
     RETURN NEW;
 END;
 $$;

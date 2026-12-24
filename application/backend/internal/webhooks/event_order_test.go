@@ -167,3 +167,30 @@ func TestFanOutTakesAnAggregatesEventsInWriteOrder(t *testing.T) {
 		t.Fatalf("fan-out took %v first, want %s, the event written first", taken, first)
 	}
 }
+
+// The api's role only marks an event published: what a merchant is told never changes after it was written.
+func TestTheRuntimeChangesNothingOfAnEventButItsPublication(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	insertOutboxEvent(t, db, "told", "fixture.withdrawal", "withdrawal", `{"fixture": true}`)
+	var columns []string
+	if err := db.Raw(`SELECT attname FROM pg_attribute WHERE attrelid = 'public.outbox_events'::regclass
+		AND attnum > 0 AND NOT attisdropped AND attname <> 'published_at'`).Scan(&columns).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(columns, "payload") {
+		t.Fatalf("the columns of outbox_events are %v, want payload among them", columns)
+	}
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		for _, column := range columns {
+			testutil.RequireRefusal(t, runtime.Exec(`UPDATE outbox_events SET `+column+` = `+column).Error,
+				"42501", "permission denied", "the runtime's update of "+column)
+		}
+		store, err := webhooks.NewStore(runtime)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if published, err := store.FanOut(t.Context(), 10); err != nil || published != 1 {
+			t.Fatalf("published %d events (%v), want the one written", published, err)
+		}
+	})
+}

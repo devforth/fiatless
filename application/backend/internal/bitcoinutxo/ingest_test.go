@@ -294,7 +294,6 @@ func TestReRunningIsIdempotent(t *testing.T) {
 	if _, err := ingester.RunOnce(context.Background()); err != nil {
 		t.Fatalf("first ingest: %v", err)
 	}
-	// The schema refuses a rewind, so re-run the same window instead.
 	second, err := ingester.RunOnce(context.Background())
 	if err != nil {
 		t.Fatalf("second ingest: %v", err)
@@ -307,18 +306,38 @@ func TestReRunningIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestTheCursorCannotRewind(t *testing.T) {
+// Only this lane writes the cursor: a run with nothing new, a late unconfirmed payment below it and a replay from the
+// start each leave it where it was, and no run but the replay reads a position again.
+func TestTheCursorNeverMovesBack(t *testing.T) {
 	f := newIngestFixture(t)
-	f.transaction(t, "aa", "confirmed", map[string]string{"out:0": ownedAddress + "|0.005"})
-	if _, err := f.ingester(t).RunOnce(context.Background()); err != nil {
-		t.Fatalf("ingest: %v", err)
+	// Shorter than the chain, so a window that starts too low ends below the cursor.
+	ingester, err := NewIngester(f.db, f.blockchainID, &chaincfg.TestNet3Params, IngestConfig{MaxPositionsPerRun: 10})
+	if err != nil {
+		t.Fatalf("build the ingester: %v", err)
 	}
-	err := f.db.Exec(`
-		UPDATE bitcoin_utxo_ingestion_cursors SET next_position = 0
-		 WHERE blockchain_id = ?`, f.blockchainID).Error
-	if err == nil || !strings.Contains(err.Error(), "cannot move backwards") {
-		t.Fatalf("expected a rewind refusal, got %v", err)
+	f.at(t, 100, "aa", "confirmed", map[string]string{"out:0": ownedAddress + "|0.005"})
+	f.drain(t, ingester)
+	held := func(after string) {
+		t.Helper()
+		for run := range 3 {
+			result, err := ingester.RunOnce(context.Background())
+			if err != nil {
+				t.Fatalf("run %d after %s: %v", run+1, after, err)
+			}
+			if next := f.cursor(t).Next; next != 101 || !result.Replay && result.FromPosition != 101 {
+				t.Fatalf("run %d after %s: the cursor is at %d and the run read from %d (replay %t), want both at 101",
+					run+1, after, next, result.FromPosition, result.Replay)
+			}
+		}
 	}
+	held("nothing new")
+	f.at(t, 40, "dd", "detected", map[string]string{"out:0": ownedAddress + "|0.009"})
+	held("an unconfirmed payment below the cursor")
+	f.at(t, 30, "bb", "confirmed", map[string]string{"out:0": ownedAddress + "|0.007"})
+	if err := ReplayFrom(f.db, f.blockchainID, 0); err != nil {
+		t.Fatalf("register the replay: %v", err)
+	}
+	held("a replay that waits at that payment")
 }
 
 func (f *ingestFixture) coinCount(t *testing.T) int64 {

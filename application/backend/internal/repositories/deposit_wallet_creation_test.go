@@ -143,11 +143,14 @@ func TestAnAddressIsAnsweredOnlyOnceItsWalletCommitted(t *testing.T) {
 	if err := json.Unmarshal(created.Body, &answered); err != nil || answered.Address != address {
 		t.Fatalf("the answer names %q (%v), want the issued %q", answered.Address, err, address)
 	}
+	// Its own wallets row, at the same address and on the same network: the one the scanner tracks and the seed signs for.
 	var tracked, active int64
 	if err := db.Raw(`
 		SELECT (SELECT count(*) FROM wallets WHERE address = @address),
-		       (SELECT count(*) FROM deposit_wallets
-		         WHERE address = @address AND status = 'active' AND wallet_id IS NOT NULL)`,
+		       (SELECT count(*) FROM deposit_wallets AS deposit
+		          JOIN wallets AS wallet ON wallet.id = deposit.wallet_id AND wallet.address = deposit.address
+		          JOIN wallet_meta AS meta ON meta.id = wallet.meta_id AND meta.blockchain_id = deposit.blockchain_id
+		         WHERE deposit.address = @address AND deposit.status = 'active')`,
 		map[string]any{"address": address}).Row().Scan(&tracked, &active); err != nil {
 		t.Fatal(err)
 	}

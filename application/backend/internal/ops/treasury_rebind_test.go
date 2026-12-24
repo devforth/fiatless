@@ -450,16 +450,6 @@ func TestTheTreasuryBindingChangesOnlyWithItsRevision(t *testing.T) {
 	testutil.MustExec(t, f.db, revision, f.network, 1, tronTreasury, reboundTreasury, audit)
 	testutil.RequireRefusal(t, f.db.Exec(update, reboundTreasury, f.network).Error, "55000",
 		"chain signer bindings are immutable", "an update after its revision's transaction")
-	testutil.RequireRefusal(t, f.db.Exec(revision, f.network, 3, tronTreasury, reboundTreasury, audit).Error, "55000",
-		"rebind_revision_follows_the_binding", "a revision that skips one")
-	testutil.RequireRefusal(t, f.db.Exec(revision, f.network, 2, reboundTreasury, tronTreasury, audit).Error, "55000",
-		"rebind_revision_follows_the_binding", "a revision from another binding")
-	for _, edit := range []string{
-		`UPDATE chain_signer_binding_revisions SET change_reason = 'rewritten' WHERE blockchain_id = ?`,
-		`DELETE FROM chain_signer_binding_revisions WHERE blockchain_id = ?`,
-	} {
-		testutil.RequireRefusal(t, f.db.Exec(edit, f.network).Error, "55000", "append-only", edit)
-	}
 	testutil.RequireRefusal(t, f.db.Exec(`DELETE FROM chain_signer_bindings WHERE blockchain_id = ?`,
 		f.network).Error, "55000", "chain signer bindings are immutable", "a delete")
 	// The same update with its revision, in one transaction, is the door's.

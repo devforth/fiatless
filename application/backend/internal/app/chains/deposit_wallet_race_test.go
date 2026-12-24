@@ -87,9 +87,12 @@ func TestTwoRacingWalletCreationsNeverShareAnIndex(t *testing.T) {
 		}
 		addresses[body.Address] = true
 	}
+	// Each at its own wallets row's address, on the same network: the one the scanner tracks and the seed signs for.
 	var indexes []int64
 	if err := db.Raw(`
-		SELECT wallet.derivation_index FROM wallets AS wallet JOIN deposit_wallets AS deposit ON deposit.wallet_id = wallet.id
+		SELECT wallet.derivation_index FROM deposit_wallets AS deposit
+		  JOIN wallets AS wallet ON wallet.id = deposit.wallet_id AND wallet.address = deposit.address
+		  JOIN wallet_meta AS meta ON meta.id = wallet.meta_id AND meta.blockchain_id = deposit.blockchain_id
 		 WHERE deposit.blockchain_id = ? ORDER BY 1`, chain.networkID).Scan(&indexes).Error; err != nil {
 		t.Fatal(err)
 	}
