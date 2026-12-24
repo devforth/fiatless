@@ -81,7 +81,7 @@ const APPROVER_KEYS = [
 ];
 
 // Empty on purpose. wallets is the HD derivation table, so field:wallets.address exposes every
-// customer deposit address, not just the treasury; a thin Wallets list is the price.
+// customer deposit address, not just the treasury.
 const OBSERVER_FIELDS: readonly string[] = [];
 
 export interface SeedRole {
