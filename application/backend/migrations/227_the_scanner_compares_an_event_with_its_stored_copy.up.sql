@@ -10,6 +10,10 @@ BEGIN
 END;
 $guard$;
 
+-- Locked first, in the order a running api's block write takes them, which would otherwise deadlock with the drops.
+LOCK TABLE public.blockchains, public.chain_events, public.chain_event_observations, public.chain_ingest_conflicts
+    IN ACCESS EXCLUSIVE MODE;
+
 -- The scanner compares a block's answer with the stored event, transaction and effects, so the second copy of each
 -- event and the record of two that differed go, their rows with them: nothing reads either.
 DROP FUNCTION IF EXISTS public.protect_chain_event_observation_identity() CASCADE;
