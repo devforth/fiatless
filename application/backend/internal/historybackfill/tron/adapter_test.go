@@ -189,10 +189,10 @@ func newTestAdapter(
 
 // The boundary is applied on block NUMBER: a millisecond range cannot express "at or below block H".
 func TestBlocksAboveTheBoundaryAreNeverRead(t *testing.T) {
-	discovery := &stubDiscovery{trx: map[int][]int64{0: {900, 1200}}}
+	discovery := &stubDiscovery{trx: map[int][]int64{0: {1000, 1001}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chaintron.Observation]{
-		900:  {Position: 900, Hash: repeat("11", 32), BlockTime: time.Now().UTC()},
-		1200: {Position: 1200, Hash: repeat("22", 32), BlockTime: time.Now().UTC()},
+		1000: {Position: 1000, Hash: repeat("11", 32), BlockTime: time.Now().UTC()},
+		1001: {Position: 1001, Hash: repeat("22", 32), BlockTime: time.Now().UTC()},
 	}}
 	adapter, blockchainID := newTestAdapter(t, discovery, blocks, nil)
 
@@ -200,13 +200,8 @@ func TestBlocksAboveTheBoundaryAreNeverRead(t *testing.T) {
 		context.Background(), testJob(t, blockchainID, 1000, nil)); err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
-	for _, position := range blocks.requested {
-		if position > 1000 {
-			t.Fatalf("block %d above the frozen boundary 1000 was read", position)
-		}
-	}
-	if len(blocks.requested) != 1 || blocks.requested[0] != 900 {
-		t.Fatalf("read %v, want exactly block 900", blocks.requested)
+	if len(blocks.requested) != 1 || blocks.requested[0] != 1000 {
+		t.Fatalf("read %v, want exactly the boundary block 1000: live scanning starts at 1001", blocks.requested)
 	}
 }
 

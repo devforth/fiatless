@@ -273,8 +273,6 @@ func (n *solanaLedgerNode) answer(method string, params []any) (any, error) {
 	switch method {
 	case "getGenesisHash":
 		return solanaDevnetGenesis, nil
-	case "getFirstAvailableBlock":
-		return 0, nil
 	case "getLatestBlockhash":
 		return at(map[string]any{"blockhash": solanaNodeBlockhash(n.head), "lastValidBlockHeight": n.head + 150}), nil
 	case "getMinimumBalanceForRentExemption":

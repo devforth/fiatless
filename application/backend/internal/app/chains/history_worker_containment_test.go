@@ -96,13 +96,13 @@ func TestEveryChainComposesItsHistoryLane(t *testing.T) {
 					},
 					deps: Deps{DB: db},
 				}
-				discovery, blocks, err := chain.historySources()
+				freshness, err := chain.freshness()
 				if err != nil {
-					t.Fatalf("compose the Solana history sources: %v", err)
+					t.Fatalf("compose the Solana freshness probe: %v", err)
 				}
 				assets, err := solanaruntime.LoadAssets(
 					context.Background(), db, solanaruntime.Network{
-						BlockchainID: networkID, HistoryDiscovery: discovery, HistoryBlocks: blocks,
+						BlockchainID: networkID, Freshness: freshness,
 					}, chain.cfg.Canonical)
 				if err != nil || assets.History == nil {
 					return nil, nil, err

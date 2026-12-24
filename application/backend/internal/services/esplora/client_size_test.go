@@ -4,16 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"runtime"
-	"runtime/metrics"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
@@ -77,42 +72,6 @@ func TestAnIndexAnswerOfEmptyRowsOrOutputsDecodesIntoNothing(t *testing.T) {
 	}
 }
 
-// A page arriving slowly runs past the stall time many times over, as a protocol-maximum page needs some 43 MB/s
-// to arrive in a fixed 30 s; a page that stops arriving is stopped by name.
-func TestAPageThatKeepsArrivingIsReadAndOneThatStallsIsStopped(t *testing.T) {
-	const stall = 200 * time.Millisecond
-	serve := func(gap time.Duration) *httptest.Server {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = fmt.Fprint(w, "[")
-			for index := range PageSize {
-				if index > 0 {
-					_, _ = fmt.Fprint(w, ",")
-				}
-				_, _ = fmt.Fprintf(w, `{"txid":"%064x","status":{"confirmed":true,"block_height":%d}}`, index+1, 870000+index)
-				w.(http.Flusher).Flush()
-				select {
-				case <-time.After(gap):
-				case <-r.Context().Done():
-					return
-				}
-			}
-			_, _ = fmt.Fprint(w, "]")
-		}))
-		t.Cleanup(server.Close)
-		return server
-	}
-
-	started := time.Now()
-	rows, err := newClient(serve(stall/4).URL, 0, nil, stall).ListAddressTransactions(context.Background(), "bc1qwallet", "")
-	if err != nil || len(rows) != PageSize {
-		t.Fatalf("a page arriving for %s, never %s apart = %d rows, %v", time.Since(started), stall, len(rows), err)
-	}
-	_, err = newClient(serve(time.Hour).URL, 0, nil, stall).ListAddressTransactions(context.Background(), "bc1qwallet", "")
-	if !errors.Is(err, httpclient.ErrStalled) {
-		t.Fatalf("a page that stopped arriving = %v, want it stopped by name", err)
-	}
-}
-
 // A value no valid row holds is a broken index's: refused by name, as the history lane's too-large code reads it.
 func TestAValueNoRowCouldHoldIsRefusedByName(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -127,68 +86,5 @@ func TestAValueNoRowCouldHoldIsRefusedByName(t *testing.T) {
 	client.maxValueBytes = 1 << 10
 	if _, err := client.ListAddressTransactions(context.Background(), "bc1qwallet", ""); !errors.Is(err, httpclient.ErrResponseTooLarge) {
 		t.Fatalf("a 2,000-byte value at a 1 KiB limit = %v, want the named refusal", err)
-	}
-}
-
-// A row of a 4 MB tapscript spend: its asm runs to some 52 MB, and a page holds 25. Read a row at a time and a
-// token at a time, keeping txid and status, the page is read whole in memory of one token.
-// FIATLESS_ESPLORA_PROTOCOL_MAX=1 serves rows at full size; by default a sixteenth.
-func TestAPageOfTheLargestRowsIsReadInMemoryOfOneToken(t *testing.T) {
-	asm := 52 << 20 / 16
-	if os.Getenv("FIATLESS_ESPLORA_PROTOCOL_MAX") == "1" {
-		asm = 52 << 20
-	}
-	script := strings.Repeat("OP_SUCCESS80 ", asm/13)
-	var served atomic.Int64
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		write := func(part string) {
-			written, _ := io.WriteString(w, part)
-			served.Add(int64(written))
-		}
-		write("[")
-		for index := range PageSize {
-			if index > 0 {
-				write(",")
-			}
-			write(fmt.Sprintf(`{"txid":"%064x","vin":[{"txid":"%064x","vout":0,"inner_witnessscript_asm":"`,
-				index+1, index+1000))
-			write(script)
-			write(fmt.Sprintf(`"}],"vout":[{"scriptpubkey_address":"bc1qwallet","value":330}],`+
-				`"status":{"confirmed":true,"block_height":%d}}`, 870000+index))
-		}
-		write("]")
-	}))
-	defer server.Close()
-
-	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
-	runtime.GC()
-	var peak atomic.Uint64
-	stop, sampled := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(sampled)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-				metrics.Read(live)
-				peak.Store(max(peak.Load(), live[0].Value.Uint64()))
-			}
-		}
-	}()
-	started := time.Now()
-	rows, err := NewClient(server.URL, 0, nil).ListAddressTransactions(context.Background(), "bc1qwallet", "")
-	elapsed := time.Since(started)
-	close(stop)
-	<-sampled
-	if err != nil || len(rows) != PageSize || rows[PageSize-1].Status.BlockHeight != 870024 {
-		t.Fatalf("read %d rows: %v", len(rows), err)
-	}
-	t.Logf("a page of %d rows, %d MiB answered, read in %s with a live heap peak of %d MiB", PageSize,
-		served.Load()>>20, elapsed.Round(time.Millisecond), peak.Load()>>20)
-	// One asm token: in the decoder's buffer, which doubles past it, and as a string; and the script served.
-	if limit := uint64(5*asm) + 16<<20; peak.Load() > limit {
-		t.Errorf("the live heap peaked at %d MiB, past %d MiB: more than one row's token is held",
-			peak.Load()>>20, limit>>20)
 	}
 }

@@ -16,7 +16,6 @@ type freshnessIndex struct{ slots []int64 }
 func (f freshnessIndex) SlotsForAddress(context.Context, string, string, int) (DiscoveryPage, error) {
 	return DiscoveryPage{Slots: f.slots, Exhausted: true}, nil
 }
-func (f freshnessIndex) FirstAvailableSlot(context.Context) (int64, error) { return 0, nil }
 
 type freshnessBalance uint64
 

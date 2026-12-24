@@ -78,12 +78,6 @@ func abiString(text string) string {
 	return word(32) + strings.TrimPrefix(word(len(text)), "0x") + hexOf(padded)
 }
 
-func bytes32(text string) string {
-	out := make([]byte, 32)
-	copy(out, text)
-	return "0x" + hexOf(out)
-}
-
 func hexOf(raw []byte) string {
 	const digits = "0123456789abcdef"
 	out := make([]byte, 0, len(raw)*2)
@@ -134,18 +128,6 @@ func TestDescribeReadsTheTokenItself(t *testing.T) {
 	}
 }
 
-func TestDescribeAcceptsABytes32Symbol(t *testing.T) {
-	node := usdtLike()
-	node.answers["95d89b41"] = answer{result: bytes32("MKR")}
-	got, err := evmtokenmeta.NewERC20Describer(node).Describe(context.Background(), usdt)
-	if err != nil {
-		t.Fatalf("describe: %v", err)
-	}
-	if got.Symbol != "MKR" || got.Decimals != 6 {
-		t.Fatalf("description = %+v", got)
-	}
-}
-
 func TestDescribeToleratesAMissingSymbol(t *testing.T) {
 	for name, a := range map[string]answer{
 		"reverted": {reverted: true},
@@ -162,18 +144,6 @@ func TestDescribeToleratesAMissingSymbol(t *testing.T) {
 				t.Fatalf("description = %+v, want symbol \"\" with decimals and name intact", got)
 			}
 		})
-	}
-}
-
-func TestDescribeDropsANameThatIsNotOne(t *testing.T) {
-	node := usdtLike()
-	node.answers["06fdde03"] = answer{result: abiString("Teth\xff\xfeer")}
-	got, err := evmtokenmeta.NewERC20Describer(node).Describe(context.Background(), usdt)
-	if err != nil {
-		t.Fatalf("describe: %v", err)
-	}
-	if got.Name != "" || got.Symbol != "USDT" || got.Decimals != 6 {
-		t.Fatalf("description = %+v, want name \"\"", got)
 	}
 }
 

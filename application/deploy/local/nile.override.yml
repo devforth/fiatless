@@ -56,9 +56,8 @@ services:
       # Solana devnet, the same mnemonic as Tron. The endpoint is the switch: set
       # SOLANA_NODE_URL in .env and Solana runs; leave it out and Solana is absent
       # (compose's ${VAR:+...} tests set-and-non-empty, so the mnemonic follows the
-      # URL). Check a node first, its URL in a file only you can read; the third
-      # argument is SOLANA_HISTORY_FLOOR_SLOT:
-      #   SOLANA_NODE_URL_FILE=<file> scripts/nodes/verify-solana-node.sh - devnet 116113408
+      # URL). Check a node first, its URL in a file only you can read:
+      #   SOLANA_NODE_URL_FILE=<file> scripts/nodes/verify-solana-node.sh - devnet
       # The public devnet endpoint cannot keep pace with devnet's ~6 blocks/s, so
       # use a keyed provider; every error shows its URL as scheme and host only.
       SOLANA_WALLET_MNEMONIC: ${SOLANA_NODE_URL:+${SOLANA_WALLET_MNEMONIC:-${TRON_WALLET_MNEMONIC}}}
@@ -66,9 +65,6 @@ services:
       SOLANA_OUTBOUND_ENABLED: "true"
       # The client's own ceiling: at 10 or less the scanner cannot keep up with devnet.
       SOLANA_RPS: ${SOLANA_RPS:-40}
-      # The range the node must prove it searched (its getFirstAvailableBlock) for a
-      # treasury walk.
-      SOLANA_HISTORY_FLOOR_SLOT: "116113408"
       # Bitcoin signet: the bitcoind service below for blocks, a public Esplora
       # for the address index Core does not keep, the same mnemonic as Tron.
       # The product's own confirmations and reorg depth: signet replaces blocks

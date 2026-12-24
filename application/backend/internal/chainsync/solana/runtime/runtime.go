@@ -47,9 +47,7 @@ type Config struct {
 	// "<signature>@<block hash>" entries an operator proved harmless, as the halted-scanner page says.
 	PassUnreadable string `env:"SOLANA_CANONICAL_PASS_UNREADABLE"`
 
-	// 0 demands a full archive: a pruning RPC's short page looks exactly like no history left.
-	HistoryFloorSlot int64 `env:"SOLANA_HISTORY_FLOOR_SLOT, default=0"`
-	History          historybackfill.Config
+	History historybackfill.Config
 }
 
 // 250 steps, not 25: a step is one ~150ms slot, and 25 would never work off an outage.
@@ -81,12 +79,9 @@ type Network struct {
 	// nil means deposit-only.
 	Signer *provisioning.SignerBinding
 
-	// Own client, so backfill and the live scanner cannot starve each other.
-	// nil composes no history lane: every wallet stays 'pending' and is never swept.
-	HistoryDiscovery historysolana.Discovery
-	// Judges each deposit wallet at its creation floor; nil leaves every one pending, never swept.
-	Freshness     historybackfill.FreshnessProbe
-	HistoryBlocks historysolana.BlockSource
+	// Judges each deposit wallet at its creation floor. nil composes no history lane: every wallet stays 'pending' and
+	// is never swept.
+	Freshness historybackfill.FreshnessProbe
 }
 
 type Bundle = chainruntime.Bundle[solana.Observation]
@@ -135,7 +130,6 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 	}, config.shared())
 }
 
-// The scanner and the history lane must share this one decoder.
 func LoadAssets(
 	ctx context.Context, db *gorm.DB, network Network, config Config,
 ) (chainruntime.Assets[solana.Observation], error) {
@@ -148,7 +142,7 @@ func LoadAssets(
 	if err != nil {
 		return none, fmt.Errorf("compose canonical Solana decoder: %w", err)
 	}
-	history, err := composeHistory(db, decoder, network, config)
+	history, err := composeHistory(db, network, config)
 	if err != nil {
 		return none, err
 	}
@@ -157,29 +151,16 @@ func LoadAssets(
 	}, nil
 }
 
-func composeHistory(
-	db *gorm.DB, decoder *solana.Decoder, network Network, config Config,
-) (*chainruntime.History, error) {
-	if network.HistoryDiscovery == nil {
+func composeHistory(db *gorm.DB, network Network, config Config) (*chainruntime.History, error) {
+	if network.Freshness == nil {
 		return nil, nil
-	}
-	loader, err := historysolana.NewSQLAssetLoader(db)
-	if err != nil {
-		return nil, fmt.Errorf("compose Solana history asset loader: %w", err)
-	}
-	adapter, err := historysolana.NewAdapter(
-		network.BlockchainID, network.HistoryDiscovery, network.HistoryBlocks, decoder, loader,
-		historysolana.Config{FloorSlot: config.HistoryFloorSlot})
-	if err != nil {
-		return nil, fmt.Errorf("compose Solana history adapter: %w", err)
 	}
 	plan := historysolana.EnrollmentPlan(
 		network.BlockchainID, chainruntime.HistoryCheckpointMaximumAge, historybackfill.MaxAttempts)
 	plan.Freshness = network.Freshness
 	return chainruntime.ComposeHistory(db, "Solana", network.BlockchainID, chainruntime.HistoryLane{
-		Adapter: adapter,
-		Plan:    plan,
-		Config:  config.History,
+		Plan:   plan,
+		Config: config.History,
 	})
 }
 

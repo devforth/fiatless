@@ -242,10 +242,10 @@ func TestNewHeadActivityDoesNotMoveTheCeiling(t *testing.T) {
 }
 
 func TestLedgersAboveTheBoundaryAreNeverRead(t *testing.T) {
-	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: []int64{900, 1200}}}}
+	discovery := &stubDiscovery{pages: []DiscoveryPage{{Ledgers: []int64{1000, 1001}}}}
 	ledgers := &stubLedgers{ledgers: map[uint64]scan.BlockEnvelope[chainxrpl.Observation]{
-		900:  {Position: 900, Hash: "0x" + strings.ToLower(testHash(9)), BlockTime: time.Now().UTC()},
-		1200: {Position: 1200, Hash: "0x" + strings.ToLower(testHash(9)), BlockTime: time.Now().UTC()},
+		1000: {Position: 1000, Hash: "0x" + strings.ToLower(testHash(9)), BlockTime: time.Now().UTC()},
+		1001: {Position: 1001, Hash: "0x" + strings.ToLower(testHash(9)), BlockTime: time.Now().UTC()},
 	}}
 	adapter, blockchainID := newTestAdapter(t, discovery, ledgers)
 
@@ -253,8 +253,8 @@ func TestLedgersAboveTheBoundaryAreNeverRead(t *testing.T) {
 		context.Background(), testJob(t, blockchainID, 1000, nil)); err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
-	if len(ledgers.requested) != 1 || ledgers.requested[0] != 900 {
-		t.Fatalf("read %v, want exactly ledger 900", ledgers.requested)
+	if len(ledgers.requested) != 1 || ledgers.requested[0] != 1000 {
+		t.Fatalf("read %v, want exactly the boundary ledger 1000: live scanning starts at 1001", ledgers.requested)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -238,6 +239,7 @@ func TestAHundredNewWalletsEnrollInOnePassWithinItsBudget(t *testing.T) {
 func TestTheEnrollmentPassFreezesTheHistoryBoundaryAndEnqueuesTheStreams(t *testing.T) {
 	t.Parallel()
 	fixture := newHistoryActivationFixture(t)
+	tokenID := addExistingWalletERC20Asset(t, fixture)
 	if result, err := fixture.enroll(context.Background()); err != nil || result.Processed != 1 {
 		t.Fatalf("enroll the wallet: %+v, %v", result, err)
 	}
@@ -276,15 +278,41 @@ func TestTheEnrollmentPassFreezesTheHistoryBoundaryAndEnqueuesTheStreams(t *test
 			t.Fatalf("frozen boundary = %#v", boundary)
 		}
 	}
-	var snapshots int64
+	var snapshot []uuid.UUID
 	if err := fixture.db.Model(&models.HistoryBackfillJobAsset{}).
-		Where("deposit_wallet_id = ? AND chain_asset_id = ?", fixture.walletID, fixture.assetID).
-		Count(&snapshots).Error; err != nil {
+		Where("history_backfill_job_id = ?", jobs[0].ID).Pluck("chain_asset_id", &snapshot).Error; err != nil {
 		t.Fatal(err)
 	}
-	if snapshots != 1 {
-		t.Fatalf("history asset snapshot count = %d, want 1", snapshots)
+	if len(snapshot) != 2 || !slices.Contains(snapshot, fixture.assetID) || !slices.Contains(snapshot, tokenID) {
+		t.Fatalf("history asset snapshot = %v, want the native asset and the token", snapshot)
 	}
+
+	if result, err := fixture.enroll(context.Background()); err != nil || result != (historybackfill.ExistingWalletEnrollmentResult{}) {
+		t.Fatalf("a second pass over the enrolled wallet = %+v, %v; want nothing left to do", result, err)
+	}
+	var enrolled int64
+	if err := fixture.db.Model(&models.HistoryBackfillJob{}).Count(&enrolled).Error; err != nil || enrolled != 1 {
+		t.Fatalf("history jobs after a second pass = %d (%v), want the first one alone", enrolled, err)
+	}
+}
+
+// The database keeps both: a walk covers the range it was given, and a finished one is never reopened.
+func TestAHistoryJobKeepsItsBoundaryAndItsEnd(t *testing.T) {
+	t.Parallel()
+	fixture := newHistoryActivationFixture(t)
+	if result, err := fixture.enroll(context.Background()); err != nil || result.Processed != 1 {
+		t.Fatalf("enroll the wallet: %+v, %v", result, err)
+	}
+	set := func(assignment string) error {
+		return fixture.db.Exec(`UPDATE history_backfill_jobs SET `+assignment+` WHERE deposit_wallet_id = ?`, fixture.walletID).Error
+	}
+	testutil.RequireRefusal(t, set(`frozen_upper_boundary = jsonb_set(frozen_upper_boundary, '{position}', '999')`),
+		"55000", "upper boundary is frozen", "move a job's boundary")
+	if err := set(`status = 'completed', completed_at = now()`); err != nil {
+		t.Fatalf("complete the job: %v", err)
+	}
+	testutil.RequireRefusal(t, set(`opaque_cursor = '{"page":2}'`), "55000", "terminal history backfill jobs are immutable",
+		"move a finished job's cursor")
 }
 
 // No checkpoint is a scanner not yet running: the network sits out the pass, spending nothing, and enqueues nothing.

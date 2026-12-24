@@ -1,3 +1,5 @@
+// Package solana judges whether a deposit address was used before its wallet existed. No Solana history is walked: no RPC
+// says where its address index stops.
 package solana
 
 import (
@@ -11,14 +13,26 @@ import (
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 )
 
+// The RPC's own ceiling on getSignaturesForAddress.
+const maximumPageSize = 1000
+
+// Next is the OLDEST signature on the page: before means "start below".
+type DiscoveryPage struct {
+	Slots     []int64
+	Next      string
+	Exhausted bool
+}
+
+type Discovery interface {
+	SlotsForAddress(ctx context.Context, address, before string, limit int) (DiscoveryPage, error)
+}
+
 type SignatureIndex interface {
 	GetSignaturesForAddressWithOpts(
 		ctx context.Context,
 		account solanago.PublicKey,
 		opts *solanarpc.GetSignaturesForAddressOpts,
 	) ([]*solanarpc.TransactionSignature, error)
-	// The BLOCK store's floor, the RPC's only retention statement; the per-address index has none.
-	GetFirstAvailableBlock(ctx context.Context) (uint64, error)
 }
 
 var _ SignatureIndex = (*solanarpc.Client)(nil)
@@ -34,7 +48,7 @@ func NewNodeDiscovery(client SignatureIndex) (*NodeDiscovery, error) {
 	return &NodeDiscovery{client: client}, nil
 }
 
-// Newest first; finalized commitment because a history import is never re-checked.
+// Newest first; finalized commitment because a verdict is never re-checked.
 func (d *NodeDiscovery) SlotsForAddress(
 	ctx context.Context, address, before string, limit int,
 ) (DiscoveryPage, error) {
@@ -86,21 +100,6 @@ func (d *NodeDiscovery) SlotsForAddress(
 	}
 	page.Exhausted = len(entries) < limit
 	return page, nil
-}
-
-func (d *NodeDiscovery) FirstAvailableSlot(ctx context.Context) (int64, error) {
-	if d == nil || d.client == nil {
-		return 0, errors.New("Solana history discovery is not composed")
-	}
-	first, err := d.client.GetFirstAvailableBlock(ctx)
-	if err != nil {
-		return 0, err
-	}
-	if first > math.MaxInt64 {
-		return 0, fmt.Errorf(
-			"Solana node reported first available block %d, which exceeds the slot range", first)
-	}
-	return int64(first), nil
 }
 
 var _ Discovery = (*NodeDiscovery)(nil)

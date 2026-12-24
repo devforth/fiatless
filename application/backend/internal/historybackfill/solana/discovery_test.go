@@ -9,39 +9,20 @@ import (
 )
 
 type recordingIndex struct {
-	entries    []*solanarpc.TransactionSignature
-	opts       []*solanarpc.GetSignaturesForAddressOpts
-	err        error
-	firstBlock uint64
-	firstErr   error
-}
-
-func (r *recordingIndex) GetFirstAvailableBlock(context.Context) (uint64, error) {
-	return r.firstBlock, r.firstErr
+	entries []*solanarpc.TransactionSignature
+	opts    []*solanarpc.GetSignaturesForAddressOpts
 }
 
 func (r *recordingIndex) GetSignaturesForAddressWithOpts(
 	_ context.Context, _ solanago.PublicKey, opts *solanarpc.GetSignaturesForAddressOpts,
 ) ([]*solanarpc.TransactionSignature, error) {
 	r.opts = append(r.opts, opts)
-	if r.err != nil {
-		return nil, r.err
-	}
 	return r.entries, nil
-}
-
-func mustSignature(t *testing.T, seed byte) solanago.Signature {
-	t.Helper()
-	parsed, err := solanago.SignatureFromBase58(signature(seed))
-	if err != nil {
-		t.Fatalf("parse signature: %v", err)
-	}
-	return parsed
 }
 
 // Newest first and before means "start below": resuming from the newest re-reads the same page forever.
 func TestDiscoveryResumesFromTheOldestSignatureOnThePage(t *testing.T) {
-	newest, middle, oldest := mustSignature(t, 0x71), mustSignature(t, 0x72), mustSignature(t, 0x73)
+	newest, middle, oldest := solanago.Signature{0x71}, solanago.Signature{0x72}, solanago.Signature{0x73}
 	index := &recordingIndex{entries: []*solanarpc.TransactionSignature{
 		{Signature: newest, Slot: 300},
 		{Signature: middle, Slot: 200},
@@ -51,7 +32,7 @@ func TestDiscoveryResumesFromTheOldestSignatureOnThePage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("compose discovery: %v", err)
 	}
-	page, err := discovery.SlotsForAddress(context.Background(), walletAddress, "", 3)
+	page, err := discovery.SlotsForAddress(context.Background(), solanaTestOwner, "", 3)
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
@@ -74,7 +55,7 @@ func TestDiscoveryResumesFromTheOldestSignatureOnThePage(t *testing.T) {
 
 	// A short page is the bottom of this walk.
 	index.entries = index.entries[:1]
-	page, err = discovery.SlotsForAddress(context.Background(), walletAddress, oldest.String(), 3)
+	page, err = discovery.SlotsForAddress(context.Background(), solanaTestOwner, oldest.String(), 3)
 	if err != nil {
 		t.Fatalf("discover: %v", err)
 	}
@@ -88,7 +69,7 @@ func TestDiscoveryResumesFromTheOldestSignatureOnThePage(t *testing.T) {
 
 func TestDiscoveryRefusesAnEmptySignature(t *testing.T) {
 	index := &recordingIndex{entries: []*solanarpc.TransactionSignature{
-		{Signature: mustSignature(t, 0x74), Slot: 300},
+		{Signature: solanago.Signature{0x74}, Slot: 300},
 		{Slot: 200},
 	}}
 	discovery, err := NewNodeDiscovery(index)
@@ -96,7 +77,7 @@ func TestDiscoveryRefusesAnEmptySignature(t *testing.T) {
 		t.Fatalf("compose discovery: %v", err)
 	}
 	if _, err := discovery.SlotsForAddress(
-		context.Background(), walletAddress, "", 3); err == nil {
+		context.Background(), solanaTestOwner, "", 3); err == nil {
 		t.Fatal("an empty signature was accepted as a resume point")
 	}
 }

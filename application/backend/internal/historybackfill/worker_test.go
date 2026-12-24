@@ -887,33 +887,6 @@ func TestMissingOrInvalidFrozenBoundaryFailsClosed(t *testing.T) {
 	}
 }
 
-func TestAttemptTimeoutSchedulesRetry(t *testing.T) {
-	t.Parallel()
-	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
-	store := &fakeStore{}
-	adapter := &fakeAdapter{key: key, fetchFn: func(ctx context.Context, _ Job) (Page, error) {
-		<-ctx.Done()
-		return Page{}, ctx.Err()
-	}}
-	config := testConfig()
-	config.HeartbeatPeriod = 2 * time.Millisecond
-	config.AttemptTimeout = 12 * time.Millisecond
-	worker := newTestWorker(t, store, config, adapter)
-	job := claimedJob(worker.Owner(), key)
-	store.claimFn = func(context.Context, string, []AdapterKey, time.Duration) (*Job, error) { return &job, nil }
-	store.retryFn = func(_ context.Context, _ Job, failure SafeError, _ time.Duration) error {
-		if failure.Code != "history_backfill_timeout" || !failure.Retryable {
-			t.Fatalf("timeout failure = %#v", failure)
-		}
-		return nil
-	}
-
-	handled, err := worker.RunOnce(context.Background())
-	if !handled || err == nil || !strings.Contains(err.Error(), "history_backfill_timeout") {
-		t.Fatalf("timeout RunOnce = (%v, %v)", handled, err)
-	}
-}
-
 func TestContextCancellationNeverMutatesClaimedJob(t *testing.T) {
 	t.Parallel()
 	key := testKey("00000000-0000-0000-0000-000000000001", "provider", "stream")
@@ -1268,24 +1241,21 @@ func TestTimedOutAttemptRecordsItsOutcomeThroughShutdown(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	writing := make(chan struct{})
 	var retries atomic.Int64
 	var writeErr error
 	store.retryFn = func(retryCtx context.Context, _ Job, failure SafeError, _ time.Duration) error {
 		// The process is asked to stop in the middle of recording the outcome.
-		close(writing)
 		cancel()
 		<-ctx.Done()
 		writeErr = retryCtx.Err()
 		retries.Add(1)
-		if failure.Code != "history_backfill_timeout" {
+		if failure.Code != "history_backfill_timeout" || !failure.Retryable {
 			t.Errorf("timeout failure = %#v", failure)
 		}
 		return nil
 	}
 
 	handled, err := worker.RunOnce(ctx)
-	<-writing
 	if !handled || err == nil {
 		t.Fatalf("timed-out RunOnce = (%v, %v)", handled, err)
 	}

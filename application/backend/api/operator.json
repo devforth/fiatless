@@ -555,10 +555,6 @@
       "default": ""
     },
     {
-      "name": "SOLANA_HISTORY_FLOOR_SLOT",
-      "default": "0"
-    },
-    {
       "name": "SOLANA_NODE_URL",
       "default": ""
     },

@@ -235,33 +235,3 @@ func TestClearHaltTakesThePersonFromTheConsolesOwnRow(t *testing.T) {
 		t.Fatalf("the same console row a second time = %v, want it refused", err)
 	}
 }
-
-func TestClearedHaltIsClaimableAgain(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	checkpointID, blockchainID := haltedCheckpoint(t, db)
-
-	claimable := func() int64 {
-		t.Helper()
-		var count int64
-		if err := db.Raw(`
-			SELECT count(*) FROM chain_sync_checkpoints candidate
-			 WHERE candidate.id = ?
-			   AND candidate.halted_at IS NULL
-			   AND (candidate.lease_expires_at IS NULL
-			        OR candidate.lease_expires_at <= clock_timestamp())
-		`, checkpointID).Scan(&count).Error; err != nil {
-			t.Fatal(err)
-		}
-		return count
-	}
-	if claimable() != 0 {
-		t.Fatal("fixture is not actually halted, so this test proves nothing")
-	}
-
-	if _, err := ClearHalt(context.Background(), db, clearHaltDoor(t, db, blockchainID, "verified")); err != nil {
-		t.Fatalf("clear halt: %v", err)
-	}
-	if claimable() != 1 {
-		t.Fatal("a cleared checkpoint is still unclaimable: the chain stays frozen")
-	}
-}

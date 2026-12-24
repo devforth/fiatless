@@ -38,15 +38,11 @@ const StallTimeout = 30 * time.Second
 
 // rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
 func NewClient(baseURL string, rps float64, base http.RoundTripper) *Client {
-	return newClient(baseURL, rps, base, StallTimeout)
-}
-
-func newClient(baseURL string, rps float64, base http.RoundTripper, stall time.Duration) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		// Inside the limiter: a request waiting its turn has not stalled.
 		http: &http.Client{Transport: httpclient.NewRateLimitedTransport(rps,
-			httpclient.StallTransport{Base: base, Idle: stall})},
+			httpclient.StallTransport{Base: base, Idle: StallTimeout})},
 		maxValueBytes: MaxValueBytes,
 	}
 }

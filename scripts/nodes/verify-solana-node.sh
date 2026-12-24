@@ -36,16 +36,7 @@
 #        scanner waits on it as solana_node_history_unavailable. See
 #        skipConfirmLookahead in internal/chainsync/solana/source.go.
 #
-#   SN4  getFirstAvailableBlock is at or below SOLANA_HISTORY_FLOOR_SLOT
-#        The history lane refuses a node whose block store starts above the
-#        floor, and every new deposit wallet's history fails with
-#        history_solana_ledger_floor_incomplete. Pass the floor you configure as
-#        the third argument; 0, the setting's default, asks for a full archive.
-#        Raising the floor to fit a node is safe only where no deposit wallet
-#        needs a slot below it: the history of a wallet allocated earlier would
-#        be marked complete without its older deposits.
-#
-#   SN5  getBlock answers as the scanner asks: encoding json, transactionDetails
+#   SN4  getBlock answers as the scanner asks: encoding json, transactionDetails
 #        accounts, maxSupportedTransactionVersion 1
 #        The scanner reads the validator's own parse of each transaction, never
 #        a wire encoding. A node refuses the WHOLE block, not the offending
@@ -56,10 +47,9 @@
 #        sweeps sign under the scanner's block and count a blockhash's age in
 #        heights, so a node without them stops every Solana send.
 #
-#   SN6  getSignaturesForAddress answers
-#        The history lane walks an address's signature index rather than blocks.
-#        This index is NOT accepted as a completeness proof on any cluster: only
-#        a floor this deployment recorded when it allocated the address is.
+#   SN5  getSignaturesForAddress answers
+#        It shows whether a new deposit address was used before Fiatless created
+#        it. Until the node answers, the address is not swept automatically.
 #
 # WHAT IT DELIBERATELY DOES NOT CHECK
 #
@@ -77,10 +67,9 @@
 #   a provider's billing choice and no requirement here is expressed in them.
 #
 # USAGE
-#   SOLANA_NODE_URL_FILE=<file> scripts/nodes/verify-solana-node.sh - [expected-network] [history-floor-slot]
+#   SOLANA_NODE_URL_FILE=<file> scripts/nodes/verify-solana-node.sh - [expected-network]
 #   scripts/nodes/verify-solana-node.sh - ...   (reads SOLANA_NODE_URL from the environment)
 #     expected-network: devnet (default) | mainnet | testnet
-#     history-floor-slot: SOLANA_HISTORY_FLOOR_SLOT as configured (default 0)
 #   A URL given as the first argument still works, but any user of the host sees it in the process list and it stays
 #   in the shell history: give a keyed URL through the file or the environment instead.
 #
@@ -96,12 +85,10 @@ if [ -z "$URL" ] || [ "$URL" = - ]; then
   if [ -n "${SOLANA_NODE_URL_FILE:-}" ]; then URL=$(cat -- "$SOLANA_NODE_URL_FILE") || exit 2
   else URL=${SOLANA_NODE_URL:-}; fi
 fi
-[ -n "$URL" ] || { echo "usage: SOLANA_NODE_URL_FILE=<file> verify-solana-node.sh - [devnet|mainnet|testnet] [history-floor-slot]"; exit 2; }
+[ -n "$URL" ] || { echo "usage: SOLANA_NODE_URL_FILE=<file> verify-solana-node.sh - [devnet|mainnet|testnet]"; exit 2; }
 # curl's config syntax: a backslash and a double quote are escaped inside the quotes.
 CURL_URL="url = \"$(printf '%s' "$URL" | sed 's/[\\"]/\\&/g')\""
 WANT="${2:-devnet}"
-FLOOR="${3:-0}"
-case "$FLOOR" in ''|*[!0-9]*) echo "history-floor-slot '$FLOOR' is not a slot number"; exit 2 ;; esac
 HOST=$(printf '%s' "$URL" | sed -nE \
   's#^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([A-Za-z0-9.-]+(:[0-9]+)?|\[[0-9A-Fa-f:.]+\](:[0-9]+)?)([/?#].*)?$#\1\3#p')
 HOST=${HOST:-"(not shown: the URL names no scheme and plain host)"}
@@ -146,7 +133,7 @@ why() {
 # mistake this script exists to prevent. Running it three times in a row
 # against a public node made getBlocks answer 429 and the first version of this
 # script reported "3 of 6 requirements unmet" for an endpoint that had passed
-# 6 of 6 a minute earlier. A rate refusal says nothing about capability, so it
+# all of them a minute earlier. A rate refusal says nothing about capability, so it
 # gets its own outcome and the verdict stays honest by refusing to conclude.
 # Rate is read from the status and the JSON-RPC code alone: a capability refusal
 # may well mention a rate limit in its message.
@@ -182,7 +169,7 @@ elif [ -n "$RATE" ]; then
 else
   bad "SN1 getLatestBlockhash at finalized: $(why)"
   echo
-  echo "NOT USABLE — 1 of 6 requirements unmet"
+  echo "NOT USABLE — 1 of 5 requirements unmet"
   exit 1
 fi
 
@@ -201,27 +188,19 @@ s=$((HEAD-84)); e=$((s+64))
 call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlocks\",\"params\":[$s,$e,{\"commitment\":\"finalized\"}]}"
 judge "SN3 getBlocks over 64 slots (skip proof)" "$ARRAY"
 
-# SN4: both slots named, the node's and the floor's.
-call '{"jsonrpc":"2.0","id":1,"method":"getFirstAvailableBlock"}'
-FIRST=$(printf '%s' "$BODY" | grep -oE '"result":[0-9]+' | grep -oE '[0-9]+$' | head -1)
-if [ -n "$RATE" ]; then inconclusive "SN4 getFirstAvailableBlock: node refused for RATE, capability unknown — retry when idle"
-elif [ -z "$FIRST" ]; then bad "SN4 getFirstAvailableBlock: $(why)"
-elif [ "$FIRST" -le "$FLOOR" ]; then ok "SN4 first available block $FIRST at or below the history floor $FLOOR"
-else bad "SN4 first available block $FIRST is above the history floor $FLOOR: every new deposit wallet's history would fail; use a node that keeps blocks from $FLOOR, and raise SOLANA_HISTORY_FLOOR_SLOT to $FIRST only where no deposit wallet needs an earlier slot (a wallet's history would be marked complete without its older deposits)"; fi
-
-# SN5: the block, its one transaction list and its height, as the scanner and the signer need them.
+# SN4: the block, its one transaction list and its height, as the scanner and the signer need them.
 call "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"getBlock\",\"params\":[$((HEAD-200)),{\"encoding\":\"json\",\"commitment\":\"finalized\",\"transactionDetails\":\"accounts\",\"maxSupportedTransactionVersion\":1,\"rewards\":false}]}"
-SN5="SN5 getBlock as json accounts at maxSupportedTransactionVersion 1"
-if [ -n "$RATE" ] || ! printf '%s' "$BODY" | grep -qE '"result":\{.*"blockhash":"'; then judge "$SN5" '"result":\{.*"blockhash":"'
+SN4="SN4 getBlock as json accounts at maxSupportedTransactionVersion 1"
+if [ -n "$RATE" ] || ! printf '%s' "$BODY" | grep -qE '"result":\{.*"blockhash":"'; then judge "$SN4" '"result":\{.*"blockhash":"'
 elif [ "$(printf '%s' "$BODY" | grep -oE '"transactions":\[' | wc -l)" -ne 1 ]; then
-  bad "$SN5: the block carries no transaction list, or more than one, so the scanner waits on it as solana_node_answer_malformed"
+  bad "$SN4: the block carries no transaction list, or more than one, so the scanner waits on it as solana_node_answer_malformed"
 elif ! printf '%s' "$BODY" | grep -qE '"blockHeight":[1-9][0-9]*([,}]|$)'; then
-  bad "$SN5: the block carries no blockHeight, so every Solana payout and sweep would wait for a block to sign under"
-else ok "$SN5, with its transaction list and height"; fi
+  bad "$SN4: the block carries no blockHeight, so every Solana payout and sweep would wait for a block to sign under"
+else ok "$SN4, with its transaction list and height"; fi
 
-# SN6
+# SN5
 call '{"jsonrpc":"2.0","id":1,"method":"getSignaturesForAddress","params":["So11111111111111111111111111111111111111112",{"limit":1}]}'
-judge "SN6 getSignaturesForAddress" "$ARRAY"
+judge "SN5 getSignaturesForAddress" "$ARRAY"
 
 # Observation, never a verdict. See the header.
 refused=0

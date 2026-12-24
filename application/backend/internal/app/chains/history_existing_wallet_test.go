@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,483 +16,60 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
-	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
-	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
-	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
-	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
-	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// A wallet with no creation floor has no point to be judged fresh at: every family's composed task refuses it, EVM's
-// node-state job and the other families' freshness probe alike, and only EVM's carries a job.
-func TestAWalletWithNoCreationFloorIsNeverCertified(t *testing.T) {
+// A treasury whose history no provider can prove is named at once, for the console and the CLI to ask for a Count; one
+// that only lacks its index waits for it.
+func TestATreasuryWithNoWalkIsNamedOnlyWhereNoneCouldProveIt(t *testing.T) {
 	t.Parallel()
 	for _, testCase := range []struct {
-		name        string
-		build       func(*testing.T, *gorm.DB) (task func(context.Context) error, wallet uuid.UUID)
-		refusalCode string
-		jobs        int
+		name, status, code string
+		build              func(*testing.T, *gorm.DB) composedChain
 	}{
-		{name: "bitcoin", build: composedBitcoinHistory, refusalCode: historybackfill.UsedBeforeCode},
-		{name: "evm", build: composedEVMHistory, refusalCode: "history_evm_untrusted_floor", jobs: 1},
-		{name: "solana", build: composedSolanaHistory, refusalCode: historybackfill.UsedBeforeCode},
-		{name: "tron", build: composedTronHistory, refusalCode: historybackfill.UsedBeforeCode},
-		{name: "xrpl", build: composedXRPLHistory, refusalCode: historybackfill.UsedBeforeCode},
+		{name: "solana", status: "failed", code: historybackfill.MainWalletUncertifiableCode, build: composedSolanaChain},
+		{name: "tron without Tronscan", status: "pending", build: func(t *testing.T, db *gorm.DB) composedChain {
+			t.Helper()
+			seedBuiltinBindingNetworks(t, db)
+			index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"data":[{"number":0,"hash":"` + tronMainnetGenesis + `"}]}`))
+			}))
+			t.Cleanup(index.Close)
+			chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference),
+				map[string]string{"TRONSCAN_BASE_URL": index.URL})
+			if err != nil {
+				t.Fatalf("provision Tron beside another network's Tronscan: %v", err)
+			}
+			return composedChain{networkID: chain.bundle.NetworkID(), history: chain.bundle.HistoryTask().Do}
+		}},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
-			task, walletID := testCase.build(t, db)
-
-			ctx := context.Background()
-			// A refusing family returns its refusal from the cycle that persisted it; that is the result.
-			for cycle := range 4 {
-				err := task(ctx)
-				if err != nil && testCase.refusalCode == "" {
-					t.Fatalf("history cycle %d: %v", cycle, err)
+			chain := testCase.build(t, db)
+			for range 2 {
+				if err := chain.history(context.Background()); err != nil {
+					t.Fatalf("history cycle: %v", err)
 				}
 			}
-
-			var deposit models.DepositWallet
-			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-				t.Fatalf("read the deposit wallet: %v", err)
-			}
-			switch {
-			case testCase.refusalCode != "":
-				if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
-					t.Fatal("an imported wallet whose floor nothing can vouch for was " +
-						"certified complete; nothing ever re-runs a completed wallet, so " +
-						"deposits below the index's real floor are missed permanently")
-				}
-				if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed {
-					t.Fatalf("an imported wallet is %q after four history cycles; a refusal "+
-						"that never lands on the row leaves it cycling instead of reaching "+
-						"an operator", deposit.HistorySyncStatus)
-				}
-				if deposit.HistorySyncFailureCode == nil ||
-					*deposit.HistorySyncFailureCode != testCase.refusalCode {
-					t.Fatalf("failure code = %v, want the adapter's own refusal %q",
-						deposit.HistorySyncFailureCode, testCase.refusalCode)
-				}
-			case deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted:
-				var jobs []models.HistoryBackfillJob
-				_ = db.Where("deposit_wallet_id = ?", walletID).Find(&jobs).Error
-				t.Fatalf("a pre-cutover wallet is still %q after four history cycles "+
-					"(jobs: %d); every consolidation query requires 'completed', so this "+
-					"address would never be swept and nothing would say so",
-					deposit.HistorySyncStatus, len(jobs))
-			}
-
-			// Enrollment keeps no in-memory memo, so rerunning the closure is a restart.
-			for cycle := range 2 {
-				if err := task(ctx); err != nil {
-					t.Fatalf("post-restart history cycle %d: %v", cycle, err)
-				}
-			}
-			var jobs []models.HistoryBackfillJob
-			if err := db.Where("deposit_wallet_id = ?", walletID).Find(&jobs).Error; err != nil {
-				t.Fatalf("read the wallet's history jobs: %v", err)
-			}
-			if len(jobs) != testCase.jobs {
-				t.Fatalf("the wallet carries %d history jobs after a restart, want %d: a second enrollment "+
-					"imports the same transactions twice, and a probe queues none", len(jobs), testCase.jobs)
+			var treasury struct{ Status, Code string }
+			if err := db.Raw(`
+				SELECT history_sync_status AS status, COALESCE(history_sync_failure_code, '') AS code
+				  FROM wallet_meta WHERE blockchain_id = ?`, chain.networkID).Scan(&treasury).Error; err != nil ||
+				treasury.Status != testCase.status || treasury.Code != testCase.code {
+				t.Fatalf("the treasury's history is %+v (%v), want %q %q", treasury, err, testCase.status, testCase.code)
 			}
 		})
 	}
-}
-
-func TestResumingAFailedWalletReachesTheSameComposedLane(t *testing.T) {
-	t.Parallel()
-	for _, testCase := range []struct {
-		name  string
-		build func(*testing.T, *gorm.DB) (
-			task func(context.Context) error, wallet uuid.UUID, breakIt, repair func())
-		failureCode string
-	}{
-		// The other families' deposit wallets are probed, not walked: a node that cannot answer is waited out.
-		{name: "evm", build: faultedEVMHistory,
-			failureCode: "history_evm_node_state_balance_mismatch"},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			task, walletID, breakProvider, repairProvider := testCase.build(t, db)
-			ctx := context.Background()
-
-			breakProvider()
-			for range 12 {
-				// The failing cycle returns the failure it persisted; ignoring it is deliberate.
-				_ = task(ctx)
-			}
-
-			var deposit models.DepositWallet
-			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-				t.Fatalf("read the deposit wallet: %v", err)
-			}
-			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed {
-				t.Fatalf("a wallet whose provider cannot serve its range is %q, want failed",
-					deposit.HistorySyncStatus)
-			}
-			if deposit.HistorySyncFailureCode == nil ||
-				*deposit.HistorySyncFailureCode != testCase.failureCode {
-				t.Fatalf("failure code = %v, want the adapter's own refusal %q",
-					deposit.HistorySyncFailureCode, testCase.failureCode)
-			}
-
-			// Every family enrols one stream here; streams > 1 is not exercised.
-			failedJobs := jobsOf(t, db, walletID)
-			streams := len(failedJobs)
-			if streams == 0 {
-				t.Fatal("the wallet carries no history jobs, so it never enrolled and " +
-					"the failure above is not the one this test is about")
-			}
-			for _, job := range failedJobs {
-				if job.Generation != 1 {
-					t.Fatalf("generations %v before any resume, want all 1",
-						jobGenerations(failedJobs))
-				}
-				if job.Status != models.HistoryBackfillJobStatusFailed {
-					t.Fatalf("job statuses = %v, want every stream genuinely failed",
-						jobStatuses(failedJobs))
-				}
-			}
-
-			if err := task(ctx); err != nil {
-				t.Fatalf("history cycle over a failed wallet: %v", err)
-			}
-			if jobs := jobsOf(t, db, walletID); len(jobs) != streams {
-				t.Fatalf("history jobs = %d after a failure, want the %d failed streams "+
-					"left alone until an operator decides", len(jobs), streams)
-			}
-
-			repairProvider()
-			if _, err := ops.ResumeWalletHistory(ctx, db, ops.ResumeHistoryRequest{
-				DepositWalletID: walletID, Operator: "operator",
-				Reason: "provider repaired",
-			}); err != nil {
-				t.Fatalf("fiatless history-resume: %v", err)
-			}
-			for cycle := range 12 {
-				if err := task(ctx); err != nil {
-					t.Fatalf("history cycle %d after resume: %v", cycle, err)
-				}
-			}
-
-			jobs := jobsOf(t, db, walletID)
-			if len(jobs) != 2*streams {
-				t.Fatalf("jobs = %d, generations %v; a resumed wallet must take a NEW "+
-					"generation of all %d streams because terminal jobs are immutable "+
-					"by trigger", len(jobs), jobGenerations(jobs), streams)
-			}
-			for _, job := range jobs {
-				switch job.Generation {
-				case 1:
-					if job.Status != models.HistoryBackfillJobStatusFailed {
-						t.Fatalf("generation 1 statuses = %v, want the failure preserved",
-							jobStatuses(jobs))
-					}
-				case 2:
-					if job.Status != models.HistoryBackfillJobStatusCompleted {
-						t.Fatalf("generation 2 statuses = %v, want the resumed streams "+
-							"completed", jobStatuses(jobs))
-					}
-				default:
-					t.Fatalf("unexpected generation %d (all: %v)",
-						job.Generation, jobGenerations(jobs))
-				}
-			}
-			if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-				t.Fatalf("read the deposit wallet: %v", err)
-			}
-			if deposit.HistorySyncStatus != models.DepositHistorySyncStatusCompleted {
-				t.Fatalf("a resumed wallet that imported its whole history is %q, want "+
-					"completed; the terminal generation an operator repaired is not "+
-					"unfinished work, and counting it as such leaves the wallet "+
-					"permanently unsweepable with nothing reporting it",
-					deposit.HistorySyncStatus)
-			}
-		})
-	}
-}
-
-func faultedEVMHistory(t *testing.T, db *gorm.DB) (
-	func(context.Context) error, uuid.UUID, func(), func()) {
-	t.Helper()
-	task, walletID, node := composedEVMHistoryOnStateNode(t, db)
-	// A floor as allocation records it; without one EVM refuses to certify and masks the balance fault.
-	if err := db.Exec(`
-		UPDATE deposit_wallets SET history_floor_position = 0 WHERE id = ?
-	`, walletID).Error; err != nil {
-		t.Fatalf("record the allocated wallet's history floor: %v", err)
-	}
-	return task, walletID,
-		func() { node.balance.Store(1) }, func() { node.balance.Store(0) }
-}
-
-// Two streams on one asset stand in for EVM's native/token pair.
-func TestAFailedStreamNeverMarksAWalletSynchronized(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	ctx := context.Background()
-	networkID := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
-	seedHistoryNetwork(t, db, networkID, "solana-streams", "Solana Devnet",
-		models.BlockchainNetwork(models.SolanaDevnet), 9)
-	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, chainsolana.Stream, solanaTestBlockHash)
-
-	keys := []historybackfill.AdapterKey{
-		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_one"},
-		{BlockchainID: networkID, Provider: "test_provider", Stream: "stream_two"},
-	}
-	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(historybackfill.EnrollmentPlan{
-		BlockchainID: networkID, CheckpointStream: chainsolana.Stream,
-		CheckpointMaxAge: time.Hour, MaxAttempts: 5,
-		Streams: []historybackfill.StreamPlan{
-			{Provider: keys[0].Provider, Stream: keys[0].Stream,
-				AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
-			{Provider: keys[1].Provider, Stream: keys[1].Stream,
-				AssetStandards: []models.AssetStandard{models.AssetStandardNative}},
-		},
-	})
-	if err != nil {
-		t.Fatalf("compose a two-stream activation plan: %v", err)
-	}
-	store, err := historybackfill.NewSQLStore(db, refusingPageWriter{})
-	if err != nil {
-		t.Fatalf("compose the history store: %v", err)
-	}
-	if _, err := enqueuer.EnqueueExistingWallets(ctx, db, []uuid.UUID{networkID}, 5); err != nil {
-		t.Fatalf("enroll the wallet: %v", err)
-	}
-	if jobs := jobsOf(t, db, walletID); len(jobs) != 2 {
-		t.Fatalf("enrolled %d streams, want 2", len(jobs))
-	}
-
-	failing, err := store.Claim(ctx, "worker-a", keys, time.Minute)
-	if err != nil {
-		t.Fatalf("claim the first stream: %v", err)
-	}
-	surviving, err := store.Claim(ctx, "worker-b", keys, time.Minute)
-	if err != nil {
-		t.Fatalf("claim the second stream: %v", err)
-	}
-	if err := store.Fail(ctx, *failing, historybackfill.SafeError{
-		Code: "history_test_permanent", PublicMessage: "Provider cannot serve this range.",
-	}); err != nil {
-		t.Fatalf("fail the first stream: %v", err)
-	}
-	if _, err := ops.ResumeWalletHistory(ctx, db, ops.ResumeHistoryRequest{
-		DepositWalletID: walletID, Operator: "operator", Reason: "investigating",
-	}); err != nil {
-		t.Fatalf("fiatless history-resume: %v", err)
-	}
-	if err := store.Complete(ctx, *surviving); !errors.Is(err, historybackfill.ErrLeaseLost) {
-		t.Fatalf("completing the superseded stream: err = %v, want the lost lease", err)
-	}
-	var survivingStatus string
-	if err := db.Raw(`SELECT status FROM history_backfill_jobs WHERE id = ?`, surviving.ID).
-		Scan(&survivingStatus).Error; err != nil || survivingStatus != "cancelled" {
-		t.Fatalf("the in-flight stream is %q after the resume, %v; want cancelled", survivingStatus, err)
-	}
-
-	var deposit models.DepositWallet
-	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-		t.Fatalf("read the deposit wallet: %v", err)
-	}
-	if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
-		t.Fatalf("the wallet is %q while stream %s is terminally failed and was never "+
-			"re-run; every consolidation query would now treat this address as fully "+
-			"read", deposit.HistorySyncStatus, failing.Stream)
-	}
-}
-
-type refusingPageWriter struct{}
-
-func (refusingPageWriter) WriteHistoryPage(
-	context.Context, *gorm.DB, historybackfill.Job, historybackfill.Page,
-) error {
-	return errors.New("this test must not commit a history page")
-}
-
-func jobsOf(t *testing.T, db *gorm.DB, walletID uuid.UUID) []models.HistoryBackfillJob {
-	t.Helper()
-	var jobs []models.HistoryBackfillJob
-	if err := db.Where("deposit_wallet_id = ?", walletID).
-		Order("generation, stream").Find(&jobs).Error; err != nil {
-		t.Fatalf("read history jobs: %v", err)
-	}
-	return jobs
-}
-
-func jobGenerations(jobs []models.HistoryBackfillJob) []int64 {
-	out := make([]int64, 0, len(jobs))
-	for _, job := range jobs {
-		out = append(out, job.Generation)
-	}
-	return out
-}
-
-func jobStatuses(jobs []models.HistoryBackfillJob) []string {
-	out := make([]string, 0, len(jobs))
-	for _, job := range jobs {
-		out = append(out, string(job.Status))
-	}
-	return out
-}
-
-func composedSolanaHistory(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID) {
-	t.Helper()
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db)
-	return task, walletID
-}
-
-func composedSolanaHistoryOnNode(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
-	t.Helper()
-	networkID := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
-	seedHistoryNetwork(t, db, networkID, "solana-history", "Solana Devnet",
-		models.BlockchainNetwork(models.SolanaDevnet), 9)
-	walletID := seedActiveDepositWallet(t, db, networkID, "solana_base58", solanaTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, chainsolana.Stream, solanaTestBlockHash)
-
-	// Slot 0 is a full archive, which is what the default floor demands.
-	ledgerFloor := &atomic.Int64{}
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Method string `json:"method"`
-			ID     any    `json:"id"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		result := "[]"
-		if request.Method == "getFirstAvailableBlock" {
-			result = strconv.FormatInt(ledgerFloor.Load(), 10)
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":` + result + `}`))
-	}))
-	t.Cleanup(node.Close)
-
-	runtimeConfig := solanaruntime.Config{History: historybackfill.DefaultConfig()}
-	chain := &solanaChain{
-		cfg: solanaConfig{
-			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50, Canonical: runtimeConfig,
-		},
-		deps: Deps{DB: db},
-	}
-	discovery, blocks, err := chain.historySources()
-	if err != nil {
-		t.Fatalf("compose the Solana history sources: %v", err)
-	}
-	freshness, err := chain.freshness()
-	if err != nil {
-		t.Fatalf("compose the Solana freshness probe: %v", err)
-	}
-	assets, err := solanaruntime.LoadAssets(context.Background(), db, solanaruntime.Network{
-		BlockchainID: networkID, HistoryDiscovery: discovery, HistoryBlocks: blocks, Freshness: freshness,
-	}, runtimeConfig)
-	if err != nil {
-		t.Fatalf("compose the Solana history lane: %v", err)
-	}
-	if assets.History == nil {
-		t.Fatal("the composed Solana history lane produced no task")
-	}
-	history := assets.History
-	return func(ctx context.Context) error {
-		return history.Drain(ctx, db, []uuid.UUID{networkID})
-	}, walletID, ledgerFloor
-}
-
-func composedXRPLHistory(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID) {
-	t.Helper()
-	task, walletID, _ := composedXRPLHistoryNarrowing(t, db)
-	return task, walletID
-}
-
-// A pruned rippled narrows the reported range instead of failing; the page otherwise looks complete.
-func composedXRPLHistoryNarrowing(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID, *atomic.Bool) {
-	t.Helper()
-	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
-	seedHistoryNetwork(t, db, networkID, "xrpl-history", "XRPL Testnet",
-		models.BlockchainNetwork(models.XRPLTestnet), 6)
-	walletID := seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, chainxrpl.Stream, xrplTestLedgerHash)
-
-	pruned := &atomic.Bool{}
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Method string           `json:"method"`
-			Params []map[string]any `json:"params"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		min, max := float64(1), float64(1000)
-		if len(request.Params) == 1 {
-			if value, ok := request.Params[0]["ledger_index_min"].(float64); ok {
-				min = value
-			}
-			if value, ok := request.Params[0]["ledger_index_max"].(float64); ok {
-				max = value
-			}
-		}
-		if pruned.Load() {
-			min = max
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
-			"transactions": []any{}, "ledger_index_min": min, "ledger_index_max": max,
-		}})
-	}))
-	t.Cleanup(node.Close)
-
-	runtimeConfig := xrplruntime.Config{
-		History: historybackfill.DefaultConfig(),
-	}
-	chain := &xrplChain{
-		cfg: xrplConfig{
-			Mode: config.ModeTestnet, NodeUrl: node.URL, RPS: 50, Canonical: runtimeConfig,
-		},
-		deps: Deps{DB: db},
-	}
-	discovery, ledgers, err := chain.historySources()
-	if err != nil {
-		t.Fatalf("compose the XRPL history sources: %v", err)
-	}
-	freshness, err := chain.freshness()
-	if err != nil {
-		t.Fatalf("compose the XRPL freshness probe: %v", err)
-	}
-	assets, err := xrplruntime.LoadAssets(context.Background(), db, xrplruntime.Network{
-		BlockchainID: networkID, Reference: xrplruntime.TestnetReference,
-		HistoryDiscovery: discovery, HistoryLedgers: ledgers, Freshness: freshness,
-	}, runtimeConfig)
-	if err != nil {
-		t.Fatalf("compose the XRPL history lane: %v", err)
-	}
-	if assets.History == nil {
-		t.Fatal("the composed XRPL history lane produced no task")
-	}
-	history := assets.History
-	return func(ctx context.Context) error {
-		return history.Drain(ctx, db, []uuid.UUID{networkID})
-	}, walletID, pruned
 }
 
 const (
-	solanaTestAddress   = "6dmNQ5jwLeLk5REvio1JcMshcbvkYMwy26sJ8pbkvStu"
-	solanaTestBlockHash = "3S6nb9RfjNAamP4dNCcVBSGF9M2gGqoHTkQPzGuvSMke"
-	xrplTestAddress     = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
-	xrplTestLedgerHash  = "0x1a00000000000000000000000000000000000000000000000000000000000000"
+	xrplTestAddress    = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
+	xrplTestLedgerHash = "0x1a00000000000000000000000000000000000000000000000000000000000000"
 )
 
 func seedHistoryNetwork(
@@ -631,54 +207,8 @@ func nativeManifest(assetID uuid.UUID, decimals int) []byte {
 	return encoded
 }
 
-const bitcoinHistoryTestAddress = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
-
-func composedBitcoinHistory(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID) {
-	t.Helper()
-	return composedBitcoinHistoryClaiming(t, db, 0)
-}
-
-func composedBitcoinHistoryClaiming(
-	t *testing.T, db *gorm.DB, claimed int,
-) (func(context.Context) error, uuid.UUID) {
-	t.Helper()
-	counter := &atomic.Int64{}
-	counter.Store(int64(claimed))
-	task, walletID := composedBitcoinHistoryCounting(t, db, counter)
-	return task, walletID
-}
-
-func composedBitcoinHistoryCounting(
-	t *testing.T, db *gorm.DB, claimed *atomic.Int64,
-) (func(context.Context) error, uuid.UUID) {
-	t.Helper()
-	chain := provisionedBitcoinChainCounting(t, db, claimed)
-	task := chain.bundle.HistoryTask()
-	if task == nil {
-		t.Fatal("the composed Bitcoin lane produced no history task")
-	}
-	// After Provision, so the wallet's asset is the one provisioning created.
-	networkID := chainids.GetBitcoinBlockchainID(models.BitcoinSignet)
-	walletID := seedActiveDepositWallet(
-		t, db, networkID, "bitcoin_p2wpkh", bitcoinHistoryTestAddress)
-	return task.Do, walletID
-}
-
-// claimed is the confirmed tx count the index reports; above what it serves is an incomplete provider.
-func provisionedBitcoinChainWithIndex(
-	t *testing.T, db *gorm.DB, claimed int,
-) *bitcoinChain {
-	t.Helper()
-	counter := &atomic.Int64{}
-	counter.Store(int64(claimed))
-	return provisionedBitcoinChainCounting(t, db, counter)
-}
-
-func provisionedBitcoinChainCounting(
-	t *testing.T, db *gorm.DB, claimed *atomic.Int64,
-) *bitcoinChain {
+// Over an index that knows no transaction of any address.
+func provisionedBitcoinChain(t *testing.T, db *gorm.DB) *bitcoinChain {
 	t.Helper()
 	seedBuiltinBindingNetworks(t, db)
 	node := newBitcoinNodeServer(t, bitcoinruntime.SignetReference)
@@ -702,8 +232,7 @@ func provisionedBitcoinChainCounting(
 			// The node's hash: an Esplora left at its mainnet default would truthfully report no signet history.
 			_, _ = w.Write([]byte(bitcoinNodeHash(genesis, height)))
 		case strings.HasPrefix(path, "/address/"):
-			_, _ = w.Write([]byte(`{"chain_stats":{"tx_count":` +
-				strconv.FormatInt(claimed.Load(), 10) + `}}`))
+			_, _ = w.Write([]byte(`{"chain_stats":{"tx_count":0}}`))
 		default:
 			http.Error(w, "unexpected index path "+path, http.StatusNotFound)
 		}
@@ -717,137 +246,4 @@ func provisionedBitcoinChainCounting(
 		t.Fatalf("provision testnet Bitcoin: %v", err)
 	}
 	return chain
-}
-
-func TestAnIncompleteBitcoinIndexNeverMarksAWalletSynchronized(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	task, walletID := composedBitcoinHistoryClaiming(t, db, 1)
-
-	ctx := context.Background()
-	for range 4 {
-		// The refusal is the point; a cycle that fails is the lane working.
-		_ = task(ctx)
-	}
-
-	var deposit models.DepositWallet
-	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-		t.Fatalf("read the deposit wallet: %v", err)
-	}
-	if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
-		t.Fatal("a wallet was marked synchronized against an index that served fewer " +
-			"transactions than it claims the address has; its oldest deposits would " +
-			"never be imported and nothing would say so")
-	}
-}
-
-func composedEVMHistory(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID) {
-	t.Helper()
-	task, walletID, _ := composedEVMHistoryOnStateNode(t, db)
-	return task, walletID
-}
-
-// The node answers each account's state, so the wallet's own state decides its history.
-func composedEVMHistoryOnStateNode(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID, *stateNode) {
-	t.Helper()
-	seedBuiltinBindingNetworks(t, db)
-	head := &atomic.Int64{}
-	head.Store(100)
-	node := newStateNode(t, evmSepoliaChainID, head)
-	chain, err := provisionEVMChain(t, db, node.url, nil)
-	if err != nil {
-		t.Fatalf("provision testnet EVM: %v", err)
-	}
-	var task func(context.Context) error
-	for _, scheduled := range chain.Tasks() {
-		if scheduled.Name == "canonical-evm-history-backfill" {
-			task = scheduled.Do
-		}
-	}
-	if task == nil {
-		t.Fatal("the composed EVM schedule carries no history task")
-	}
-	networkID := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
-	walletID := seedActiveDepositWallet(
-		t, db, networkID, "evm_hex", "0x000000000000000000000000000000000000dEaD")
-	return task, walletID, node
-}
-
-const tronHistoryTestAddress = "TQ5NMqJjW8yqvLGCzHqFKZfPjmvSbfLDCF"
-
-func composedTronHistory(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID) {
-	t.Helper()
-	task, walletID, _ := composedTronHistoryClaiming(t, db)
-	return task, walletID
-}
-
-func composedTronHistoryClaiming(
-	t *testing.T, db *gorm.DB,
-) (func(context.Context) error, uuid.UUID, *atomic.Int64) {
-	t.Helper()
-	seedBuiltinBindingNetworks(t, db)
-	claimedTotal := &atomic.Int64{}
-	index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/api/block" {
-			// Tronscan's tip, past any boundary: an imported wallet has no floor and reads it first.
-			_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"number": 1 << 40}}})
-			return
-		}
-		// Tronscan omits total unless asked; total 0 with no rows is the honest empty answer.
-		_ = json.NewEncoder(w).Encode(
-			map[string]any{"total": claimedTotal.Load(), "data": []any{}})
-	}))
-	t.Cleanup(index.Close)
-
-	chain, err := provisionTronChain(t, db,
-		startTronCompositionNode(t, tronruntime.NileReference), map[string]string{
-			"TRONSCAN_BASE_URL": index.URL,
-		})
-	if err != nil {
-		t.Fatalf("provision testnet Tron: %v", err)
-	}
-	task := chain.bundle.HistoryTask()
-	if task == nil {
-		t.Fatal("the composed Tron lane produced no history task")
-	}
-	networkID := chainids.GetTronBlockchainID(models.TronTestnetNile)
-	walletID := seedActiveDepositWallet(
-		t, db, networkID, "tron_base58", tronHistoryTestAddress)
-	return task.Do, walletID, claimedTotal
-}
-
-// Only a floor this deployment recorded certifies a Solana wallet, on every cluster.
-func TestAnImportedSolanaWalletIsRefused(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	task, walletID, _ := composedSolanaHistoryOnNode(t, db)
-
-	ctx := context.Background()
-	var lastErr error
-	for range 4 {
-		lastErr = task(ctx)
-	}
-
-	var deposit models.DepositWallet
-	if err := db.First(&deposit, "id = ?", walletID).Error; err != nil {
-		t.Fatalf("read the deposit wallet: %v", err)
-	}
-	if deposit.HistorySyncStatus == models.DepositHistorySyncStatusCompleted {
-		t.Fatal("an imported Solana wallet was certified complete with no per-wallet " +
-			"floor; its completion rests on a short page nothing can distinguish from a " +
-			"truncated address index")
-	}
-	// No floor, so no point to judge it fresh at: used before.
-	if deposit.HistorySyncFailureCode == nil ||
-		*deposit.HistorySyncFailureCode != historybackfill.UsedBeforeCode {
-		t.Fatalf("failure code = %v, want %s (last cycle: %v)",
-			deposit.HistorySyncFailureCode, historybackfill.UsedBeforeCode, lastErr)
-	}
 }

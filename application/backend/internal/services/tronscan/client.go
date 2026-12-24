@@ -65,10 +65,6 @@ type Client struct {
 
 // baseURL "" means the public endpoint; rps <= 0 disables limiting; a nil base uses httpclient.DefaultTransport.
 func NewClient(baseURL, apiKey string, rps float64, base http.RoundTripper) *Client {
-	return newClient(baseURL, apiKey, rps, base, StallTimeout)
-}
-
-func newClient(baseURL, apiKey string, rps float64, base http.RoundTripper, stall time.Duration) *Client {
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
@@ -79,7 +75,7 @@ func newClient(baseURL, apiKey string, rps float64, base http.RoundTripper, stal
 		apiKey:  apiKey,
 		// Inside the limiter: a request waiting its turn has not stalled.
 		http: &http.Client{Transport: httpclient.NewRateLimitedTransport(rps,
-			httpclient.StallTransport{Base: base, Idle: stall})},
+			httpclient.StallTransport{Base: base, Idle: StallTimeout})},
 	}
 }
 

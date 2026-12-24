@@ -88,7 +88,7 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 
 func composedBitcoinChain(t *testing.T, db *gorm.DB) composedChain {
 	t.Helper()
-	chain := provisionedBitcoinChainWithIndex(t, db, 0)
+	chain := provisionedBitcoinChain(t, db)
 	return composedChain{
 		networkID: chainids.GetBitcoinBlockchainID(models.BitcoinSignet),
 		module:    chain, history: chain.bundle.HistoryTask().Do,

@@ -2,14 +2,11 @@ package ops
 
 import (
 	"context"
-	"io"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -44,26 +41,26 @@ func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 	}
 }
 
-// The commands that took -chain take -network, as a new one does, and an old script's -chain is refused with the new
-// name.
-func TestAnOldChainFlagIsRefusedWithItsNewName(t *testing.T) {
-	renamed := []string{"reanchor", "evm-untraceable-pass", "solana-unreadable-check",
-		"recovery-record-outflow", "recovery-index-floor", "raise-deposit-index"}
+// Flag names come from each command's own -h output; Parse answers it, so the nil database is never touched.
+func TestEveryFlagIsInTheUsageText(t *testing.T) {
+	found := 0
 	for _, command := range usageCommands(t) {
 		if command == "migrate" {
 			continue
 		}
-		want := "flag provided but not defined: -chain"
-		if slices.Contains(renamed, command) {
-			want = command + " takes -network, the network's id, where it took -chain; nothing was changed"
-		}
-		err := Run(context.Background(), nil, Dependencies{}, io.Discard, []string{command, "-chain", uuid.NewString()})
-		if err == nil || err.Error() != want {
-			t.Errorf("%s -chain returned %v, want %q", command, err, want)
+		var out strings.Builder
+		_ = Run(context.Background(), nil, Dependencies{}, &out, []string{command, "-h"})
+		// PrintDefaults writes "  -name type" for a flag and indents its description with a tab.
+		for _, flag := range regexp.MustCompile(`(?m)^  -(\S+)`).FindAllStringSubmatch(out.String(), -1) {
+			found++
+			// Whole words: a bare name would let -nonce match -old-evm-nonce. A bool flag ends its line.
+			if !strings.Contains(Usage, " -"+flag[1]+" ") && !strings.Contains(Usage, " -"+flag[1]+"\n") {
+				t.Errorf("%s -%s is not in the usage text, so an operator cannot discover it", command, flag[1])
+			}
 		}
 	}
-	if strings.Contains(Usage, "-chain") || strings.Count(Usage, "-network <uuid>") != len(renamed) {
-		t.Errorf("the usage names -chain, or -network on other than the %d renamed commands", len(renamed))
+	if found < 40 {
+		t.Fatalf("read %d flags; the -h probe stopped working", found)
 	}
 }
 

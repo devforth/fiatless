@@ -105,7 +105,7 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	if result.AuditEventID == uuid.Nil {
 		t.Fatal("no audit event was recorded for an operator state change")
 	}
-	if result.FailureCode != "history_solana_ledger_floor_incomplete" {
+	if result.FailureCode != "history_evm_node_state_balance_mismatch" {
 		t.Fatalf("cleared code = %q, want the failure the operator is deciding about",
 			result.FailureCode)
 	}
@@ -316,7 +316,7 @@ func seedHistoryOpsWallet(
 	}
 	switch syncStatus {
 	case "failed":
-		code := "history_solana_ledger_floor_incomplete"
+		code := "history_evm_node_state_balance_mismatch"
 		message := "Wallet history synchronization cannot verify this provider response."
 		deposit.HistorySyncStatus = models.DepositHistorySyncStatusFailed
 		deposit.HistorySyncFailureCode = &code

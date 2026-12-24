@@ -12,7 +12,6 @@ import (
 	solana_client "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
@@ -86,20 +85,16 @@ func (c *solanaChain) Provision(ctx context.Context) error {
 		signer = nil
 	}
 	// No "off" path: without history every deposit wallet stays 'pending' and consolidation claims nothing.
-	discovery, blocks, err := c.historySources()
-	if err != nil {
-		return err
-	}
 	freshness, err := c.freshness()
 	if err != nil {
 		return err
 	}
 	bundle, err := solanaruntime.New(
 		c.deps.DB, solana_client.NewRPC(c.nodeURL(), c.cfg.RPS), solanaruntime.Network{
-			BlockchainID:     chainids.GetSolanaBlockchainID(c.network()),
-			Reference:        c.canonicalReference(),
-			Signer:           signer,
-			HistoryDiscovery: discovery, HistoryBlocks: blocks, Freshness: freshness,
+			BlockchainID: chainids.GetSolanaBlockchainID(c.network()),
+			Reference:    c.canonicalReference(),
+			Signer:       signer,
+			Freshness:    freshness,
 		}, config)
 	if err != nil {
 		return fmt.Errorf("compose canonical Solana runtime: %w", err)
@@ -198,7 +193,7 @@ func (c *solanaChain) sweepTasks() []tasks.Task {
 	return append(c.sweepWorker.Tasks(c.cfg.Outbound), sweepPlannerTask("solana", c.sweepPlanner, c.cfg.Sweep.PollInterval))
 }
 
-// Its own client, as each history reader has: none starves another's rate limit.
+// Its own client, not the scanner's: neither starves the other's rate limit.
 func (c *solanaChain) freshness() (*historysolana.Freshness, error) {
 	client := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
 	index, err := historysolana.NewNodeDiscovery(client)
@@ -206,26 +201,6 @@ func (c *solanaChain) freshness() (*historysolana.Freshness, error) {
 		return nil, err
 	}
 	return historysolana.NewFreshness(index, client)
-}
-
-// Own client, not the scanner's: a backfill sharing its rate limiter lets either starve the other.
-func (c *solanaChain) historySources() (historysolana.Discovery, historysolana.BlockSource, error) {
-	rpcClient := solana_client.NewRPC(c.nodeURL(), c.cfg.RPS)
-	discovery, err := historysolana.NewNodeDiscovery(rpcClient)
-	if err != nil {
-		return nil, nil, fmt.Errorf("compose Solana history discovery: %w", err)
-	}
-	// The live scanner's pass too, or a history walk would wait forever on the transaction it skips.
-	passUnreadable, err := chainsolana.ParsePassUnreadable(c.cfg.Canonical.PassUnreadable)
-	if err != nil {
-		return nil, nil, fmt.Errorf("SOLANA_CANONICAL_PASS_UNREADABLE: %w", err)
-	}
-	// Reads at `finalized`; a `confirmed` read could import a transaction the cluster later drops.
-	blocks, err := chainsolana.NewRPCSource(rpcClient, chainsolana.RPCSourceConfig{PassUnreadable: passUnreadable})
-	if err != nil {
-		return nil, nil, fmt.Errorf("compose Solana history block source: %w", err)
-	}
-	return discovery, blocks, nil
 }
 
 func (c *solanaChain) buildWithdrawalWorker(networkID uuid.UUID) (*solanaoutbound.Worker, error) {

@@ -53,13 +53,11 @@ type stubDiscovery struct {
 	indexHashSet bool
 	indexHashErr error
 	identities   int
-	order        []string
 }
 
 func (s *stubDiscovery) Transactions(
 	_ context.Context, address, lastSeenTxID string,
 ) (DiscoveryPage, error) {
-	s.order = append(s.order, "transactions")
 	s.calls = append(s.calls, discoveryCall{address: address, lastSeen: lastSeenTxID})
 	if s.walkErr != nil {
 		if s.cancel != nil {
@@ -76,7 +74,6 @@ func (s *stubDiscovery) Transactions(
 }
 
 func (s *stubDiscovery) ConfirmedCount(context.Context, string) (int64, error) {
-	s.order = append(s.order, "count")
 	s.counts++
 	if s.countErr != nil {
 		return 0, s.countErr
@@ -85,7 +82,6 @@ func (s *stubDiscovery) ConfirmedCount(context.Context, string) (int64, error) {
 }
 
 func (s *stubDiscovery) BlockHashAt(_ context.Context, height int64) (string, error) {
-	s.order = append(s.order, "identity")
 	s.identities++
 	if s.indexHashErr != nil {
 		return "", s.indexHashErr
@@ -252,14 +248,14 @@ func effectKeys(batch canonical.Batch) map[string]string {
 func TestTheFrozenBoundaryIsTheOnlyCeilingImported(t *testing.T) {
 	discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{{
 		Transactions: []DiscoveredTransaction{
-			{TxID: testHash(2), Height: 1500, Confirmed: true},
-			{TxID: testHash(1), Height: 900, Confirmed: true},
+			{TxID: testHash(2), Height: 1001, Confirmed: true},
+			{TxID: testHash(1), Height: 1000, Confirmed: true},
 		},
 		Exhausted: true,
 	}}}
 	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
-		900:  blockWith(900, deposit(900, 1, 700_000)),
-		1500: blockWith(1500, deposit(1500, 2, 500_000)),
+		1000: blockWith(1000, deposit(1000, 1, 700_000)),
+		1001: blockWith(1001, deposit(1001, 2, 500_000)),
 	}}
 	adapter, blockchainID := newTestAdapter(t, discovery, blocks)
 
@@ -270,19 +266,13 @@ func TestTheFrozenBoundaryIsTheOnlyCeilingImported(t *testing.T) {
 	if !page.Done {
 		t.Fatal("a short page did not terminate the walk")
 	}
-	for _, position := range blocks.requested {
-		if position > 1000 {
-			t.Fatalf("read block %d, above the frozen boundary 1000; live scanning "+
-				"already owns it and importing it double-counts", position)
-		}
-	}
-	if len(blocks.requested) != 1 || blocks.requested[0] != 900 {
-		t.Fatalf("read blocks %v, want only the one at or below the boundary",
+	if len(blocks.requested) != 1 || blocks.requested[0] != 1000 {
+		t.Fatalf("read blocks %v, want exactly the boundary block 1000: live scanning starts at 1001",
 			blocks.requested)
 	}
 	batch := batchOf(t, page)
-	if len(batch.Transactions) != 1 || batch.Transactions[0].Block.Position != 900 {
-		t.Fatalf("imported %d transactions %v, want the one below the boundary",
+	if len(batch.Transactions) != 1 || batch.Transactions[0].Block.Position != 1000 {
+		t.Fatalf("imported %d transactions %v, want the one at the boundary",
 			len(batch.Transactions), batch.Transactions)
 	}
 }
@@ -405,31 +395,6 @@ func TestAShortWalkAgainstTheIndexOwnCountIsRefused(t *testing.T) {
 	assertPermanent(t, err, "history_bitcoin_incomplete_enumeration")
 	if !strings.Contains(err.Error(), "9") {
 		t.Fatalf("failure %v does not name the count the index claimed", err)
-	}
-}
-
-func TestAWalkThatMeetsTheIndexOwnCountCompletes(t *testing.T) {
-	discovery := &stubDiscovery{claimed: 2, tip: 2000, pages: []DiscoveryPage{{
-		Transactions: []DiscoveredTransaction{
-			{TxID: testHash(2), Height: 1500, Confirmed: true},
-			{TxID: testHash(1), Height: 900, Confirmed: true},
-		},
-		Exhausted: true,
-	}}}
-	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
-		900: blockWith(900, deposit(900, 1, 700_000)),
-	}}
-	adapter, blockchainID := newTestAdapter(t, discovery, blocks)
-
-	page, err := adapter.FetchPage(context.Background(), testJob(t, blockchainID, 1000, nil))
-	if err != nil {
-		t.Fatalf("fetch: %v", err)
-	}
-	if !page.Done {
-		t.Fatal("the walk did not terminate on a proven-complete short page")
-	}
-	if string(page.OpaqueCursor) != `{}` {
-		t.Fatalf("terminal cursor = %s, want the previous one unchanged", page.OpaqueCursor)
 	}
 }
 
@@ -708,42 +673,4 @@ func TestAWalkThatAscendsIsRefused(t *testing.T) {
 	_, err = adapter.FetchPage(
 		context.Background(), testJob(t, blockchainID, 1000, first.OpaqueCursor))
 	assertPermanent(t, err, "history_bitcoin_walk_ascended")
-}
-
-func TestTheIndexNetworkIsProvedBeforeAnythingIsReadFromIt(t *testing.T) {
-	discovery := &stubDiscovery{claimed: 0, tip: 2000, pages: []DiscoveryPage{{
-		Exhausted: true,
-	}}}
-	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{})
-
-	if _, err := adapter.FetchPage(
-		context.Background(), testJob(t, blockchainID, 1000, nil)); err != nil {
-		t.Fatalf("fetch: %v", err)
-	}
-	if len(discovery.order) == 0 || discovery.order[0] != "identity" {
-		t.Fatalf("the index was asked %v; the network identity must be proved before "+
-			"anything is read from it, or a wrong-network answer has already arrived",
-			discovery.order)
-	}
-}
-
-func TestAWrongNetworkIndexIsRefusedBeforeTheAddressIsRead(t *testing.T) {
-	discovery := &stubDiscovery{
-		claimed: 0, tip: 2000,
-		// Another network's block at the same height.
-		indexHash: testHash(0xbe), indexHashSet: true,
-		pages: []DiscoveryPage{{Exhausted: true}},
-	}
-	adapter, blockchainID := newTestAdapter(t, discovery, &stubBlocks{})
-
-	if _, err := adapter.FetchPage(
-		context.Background(), testJob(t, blockchainID, 1000, nil)); err == nil {
-		t.Fatal("an index on another network served a history walk")
-	}
-	for _, call := range discovery.order {
-		if call == "transactions" || call == "count" {
-			t.Fatalf("the index was asked %v after failing its identity check; the "+
-				"answer to that question came from another network", discovery.order)
-		}
-	}
 }

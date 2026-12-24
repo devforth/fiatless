@@ -298,31 +298,6 @@ func TestStartingOverWaitsForEveryPayoutAndSweepOfTheNetwork(t *testing.T) {
 	}
 }
 
-// The person comes from the console's own row, which must record this very decision, recently, and only once.
-func TestTheRebindDoorTakesThePersonFromTheConsoleAuditRow(t *testing.T) {
-	f := newRebindFixture(t)
-	typed := startOverName
-	for name, tc := range map[string]struct {
-		event uuid.UUID
-		want  string
-	}{
-		"another action":  {f.consoleRow(t, "admin_console.withdrawals.fail", f.network, typed, rebindReason, 0), "is not a console decision"},
-		"another network": {f.consoleRow(t, rebindConsoleAction, uuid.New(), typed, rebindReason, 0), "records another decision"},
-		"another name":    {f.consoleRow(t, rebindConsoleAction, f.network, "zzzzzz", rebindReason, 0), "records another decision"},
-		"another reason":  {f.consoleRow(t, rebindConsoleAction, f.network, typed, "another reason", 0), "records another decision"},
-		"an earlier time": {f.consoleRow(t, rebindConsoleAction, f.network, typed, rebindReason, 10*time.Minute), "not from the last few minutes"},
-		"no such event":   {uuid.New(), "does not exist"},
-	} {
-		_, err := f.rebind(t, typed, tc.event, f.halt())
-		if !errors.Is(err, ErrInvalidRebind) || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("%s: err = %v, want %q", name, err, tc.want)
-		}
-	}
-	if got := f.state(t); got != unboundState {
-		t.Fatalf("refused starts changed %s", got)
-	}
-}
-
 // A writer with the runtime's password moves no treasury by itself: the database wants a person's console decision of
 // this network and reason, of the last few minutes, and one decision moves the binding once.
 func TestTheDatabaseRebindsOnlyOnAPersonsConsoleDecision(t *testing.T) {

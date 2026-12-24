@@ -85,27 +85,25 @@ retention. The treasury is outside the rule: its history is walked, and the
 same standing-permission risk applies to it.
 
 `history_bitcoin_response_too_large`, `history_evm_response_too_large`,
-`history_solana_response_too_large`, `history_tron_response_too_large` and
-`history_xrpl_response_too_large` are an answer larger than the history
-reader takes, or an index page listing more rows than it was asked for,
-refused by name rather than cut into malformed JSON. The same read would be
-refused again, so the wallet fails at once instead of spending its attempts.
-An Esplora page, XRPL's `account_tx` pages, and a Bitcoin, Solana or XRPL
-node's block or ledger, are read a transaction at a time, so only a value no
-valid answer holds is refused (past 256 MiB in an Esplora row, 64 MiB in an
-XRPL transaction or a Bitcoin input or output, 1 MiB in a Solana transaction),
-or an `account_tx` page of more than 1,000 transactions; a Tronscan
-transaction page and a Tron node's block or transaction info are refused past
-256 MiB, far above any answer about standard transactions, and a Tron node's
-also when it lists more entries than its size holds in any valid answer or a
-contract larger than a transaction; a Tronscan
-page is refused when it lists more rows than were asked for, and an EVM node's
-transaction or receipt past the client's ceiling. So the
-node, the index or a proxy in front of it is broken:
-point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL`,
-`TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`, `XRPL_NODE_URL` or the EVM network's
-node URL, whichever the code's family reads, at another one, recreate the
-`api`, then run `fiatless history-resume` for the wallet.
+`history_tron_response_too_large` and `history_xrpl_response_too_large` are an
+answer larger than the history reader takes, or an index page listing more
+rows than it was asked for, refused by name rather than cut into malformed
+JSON. The same read would be refused again, so the wallet fails at once
+instead of spending its attempts. An Esplora page, XRPL's `account_tx` pages,
+and a Bitcoin or XRPL node's block or ledger, are read a transaction at a
+time, so only a value no valid answer holds is refused (past 256 MiB in an
+Esplora row, 64 MiB in an XRPL transaction or a Bitcoin input or output), or
+an `account_tx` page of more than 1,000 transactions; a Tronscan transaction
+page and a Tron node's block or transaction info are refused past 256 MiB, far
+above any answer about standard transactions, and a Tron node's also when it
+lists more entries than its size holds in any valid answer or a contract
+larger than a transaction; a Tronscan page is refused when it lists more rows
+than were asked for, and an EVM node's transaction or receipt past the
+client's ceiling. So the node, the index or a proxy in front of it is broken:
+point `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `TRON_NODE_ADDRESS`,
+`TRONSCAN_BASE_URL`, `XRPL_NODE_URL` or the EVM network's node URL, whichever
+the code's family reads, at another one, recreate the `api`, then run
+`fiatless history-resume` for the wallet.
 
 A `running` wallet whose job waits to retry (`fiatless history` counts it under
 `RETRYING`) names its last failed read in the job's `last_error`:

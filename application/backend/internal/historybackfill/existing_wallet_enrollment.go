@@ -53,13 +53,12 @@ func (e *EnrollmentEnqueuer) EnqueueExistingWallets(
 	}
 	var certifiable, uncertifiable []uuid.UUID
 	for _, network := range networks {
-		// A probe-only plan walks no main wallet: it stays as it is.
+		// Tron without Tronscan has no stream but could certify: its main wallet stays as it is.
 		switch plan := e.plans[network]; {
-		case len(plan.streams) == 0:
-		case plan.certifiesPreexisting:
-			certifiable = append(certifiable, network)
-		default:
+		case !plan.certifiesPreexisting:
 			uncertifiable = append(uncertifiable, network)
+		case len(plan.streams) > 0:
+			certifiable = append(certifiable, network)
 		}
 	}
 	if err := refuseUncertifiableMainWallets(ctx, db, uncertifiable); err != nil {

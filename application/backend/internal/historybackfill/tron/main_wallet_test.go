@@ -321,3 +321,15 @@ func TestTheOwnersTreasuryBalanceAfterBackfill(t *testing.T) {
 		t.Fatalf("after backfill = %+v, want a complete history confirming 17.998 over 5 transactions", after)
 	}
 }
+
+func transferAt(
+	block uint64, blockHash, txHash, from, to, valueSun string,
+) chaintron.Observation {
+	recipient := to
+	return chaintron.Observation{
+		TxHash: txHash, BlockHash: blockHash, BlockNumber: block,
+		ContractType: "TransferContract",
+		From:         from, To: &recipient,
+		ValueSun: valueSun, FeeSun: "1000", Succeeded: true,
+	}
+}

@@ -24,12 +24,6 @@ func runNodeCheck(t *testing.T, answer func(method string, r *http.Request, w ht
 func runNodeCheckIndented(t *testing.T, indent string,
 	answer func(method string, r *http.Request, w http.ResponseWriter) any, url func(base string) string) (string, error) {
 	t.Helper()
-	return runNodeCheckWith(t, indent, answer, url, "devnet")
-}
-
-func runNodeCheckWith(t *testing.T, indent string, answer func(method string, r *http.Request, w http.ResponseWriter) any,
-	url func(base string) string, args ...string) (string, error) {
-	t.Helper()
 	for _, tool := range []string{"bash", "curl"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("%s is not installed: %v", tool, err)
@@ -66,8 +60,8 @@ func runNodeCheckWith(t *testing.T, indent string, answer func(method string, r 
 	t.Cleanup(node.Close)
 	// The keyed URL comes from the environment, never a command line any user of the host can read.
 	endpoint := url(node.URL)
-	cmd := exec.Command("bash", append([]string{filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes",
-		"verify-solana-node.sh"), "-"}, args...)...)
+	cmd := exec.Command("bash", filepath.Join("..", "..", "..", "..", "..", "scripts", "nodes", "verify-solana-node.sh"),
+		"-", "devnet")
 	// The closing 30-read rate observation sleeps 0.1 s a read and is never asserted: a no-op sleep skips its pacing.
 	shim := t.TempDir()
 	if err := os.WriteFile(filepath.Join(shim, "sleep"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -96,55 +90,27 @@ func runNodeCheckWith(t *testing.T, indent string, answer func(method string, r 
 	return string(output), err
 }
 
-// What a node serving the lane answers: a full archive among them.
-func servesTheLane(method string, r *http.Request, w http.ResponseWriter) any {
-	return servesTheLaneFrom(0)(method, r, w)
-}
-
-// A node serving the lane whose block store starts at first.
-func servesTheLaneFrom(first int) func(string, *http.Request, http.ResponseWriter) any {
-	return func(method string, _ *http.Request, _ http.ResponseWriter) any {
-		switch method {
-		case "getBlock":
-			return map[string]any{"blockhash": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", "transactions": []any{},
-				"blockTime": 1763300000, "blockHeight": 287000000}
-		case "getBlocks":
-			return []any{299999700, 299999701}
-		case "getFirstAvailableBlock":
-			return first
-		}
-		return []any{}
+// What a node serving the lane answers.
+func servesTheLane(method string, _ *http.Request, _ http.ResponseWriter) any {
+	switch method {
+	case "getBlock":
+		return map[string]any{"blockhash": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", "transactions": []any{},
+			"blockTime": 1763300000, "blockHeight": 287000000}
+	case "getBlocks":
+		return []any{299999700, 299999701}
 	}
-}
-
-// A node whose block store starts above the history floor fails every new wallet's history, so the
-// check refuses it naming both slots, and passes it once the floor configured is at or above its first block.
-func TestTheNodeCheckScriptComparesTheFirstAvailableBlockWithTheHistoryFloor(t *testing.T) {
-	pruned := servesTheLaneFrom(523108890)
-	for _, test := range []struct {
-		floor, want string
-		usable      bool
-	}{
-		{"0", "FAIL  SN4 first available block 523108890 is above the history floor 0", false},
-		{"523108889", "FAIL  SN4 first available block 523108890 is above the history floor 523108889", false},
-		{"523108890", "PASS  SN4 first available block 523108890 at or below the history floor 523108890", true},
-	} {
-		text, err := runNodeCheckWith(t, "", pruned, func(url string) string { return url + "/" }, "devnet", test.floor)
-		if !strings.Contains(text, test.want) || (err == nil) != test.usable {
-			t.Fatalf("floor %s: the check read (%v):\n%s\nwant %q", test.floor, err, text, test.want)
-		}
-	}
+	return []any{}
 }
 
 // Payouts and sweeps sign under the scanner's block and count a blockhash's age in its heights, and the
 // scanner reads one transaction list per block, so a node whose block lacks either passed the check and stopped every
-// Solana send. The floor's advice no longer sends an existing install past its wallets' history.
+// Solana send.
 func TestTheNodeCheckScriptNeedsTheBlocksHeightAndItsOneTransactionList(t *testing.T) {
 	for _, test := range []struct {
 		name, want string
 		block      map[string]any
 	}{
-		{"no height", "FAIL  SN5 getBlock as json accounts at maxSupportedTransactionVersion 1: the block carries no " +
+		{"no height", "FAIL  SN4 getBlock as json accounts at maxSupportedTransactionVersion 1: the block carries no " +
 			"blockHeight", map[string]any{"transactions": []any{}}},
 		{"a null height", "the block carries no blockHeight",
 			map[string]any{"transactions": []any{}, "blockHeight": nil}},
@@ -163,16 +129,10 @@ func TestTheNodeCheckScriptNeedsTheBlocksHeightAndItsOneTransactionList(t *testi
 				}
 				return servesTheLane(method, r, w)
 			}, func(url string) string { return url + "/" })
-			if err == nil || !strings.Contains(text, test.want) || !strings.Contains(text, "NOT USABLE — 1 of 6") {
+			if err == nil || !strings.Contains(text, test.want) || !strings.Contains(text, "NOT USABLE — 1 of 5") {
 				t.Fatalf("the check read (%v):\n%s\nwant %q", err, text, test.want)
 			}
 		})
-	}
-	text, _ := runNodeCheckWith(t, "", servesTheLaneFrom(523108890), func(url string) string { return url + "/" },
-		"devnet", "0")
-	if !strings.Contains(text, "use a node that keeps blocks from 0, and raise SOLANA_HISTORY_FLOOR_SLOT to "+
-		"523108890 only where no deposit wallet needs an earlier slot") {
-		t.Fatalf("the floor's advice reads:\n%s", text)
 	}
 }
 
@@ -249,10 +209,10 @@ func TestTheNodeCheckScriptPassesOnlyTheResultsTheScannerNeeds(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			text, err := runNodeCheck(t, test.answer, func(url string) string { return url + "/" })
-			if test.usable && (err != nil || !strings.Contains(text, "USABLE — 6 of 6 requirements met")) {
+			if test.usable && (err != nil || !strings.Contains(text, "USABLE — 5 of 5 requirements met")) {
 				t.Fatalf("a node serving the lane was judged %v:\n%s", err, text)
 			}
-			if !test.usable && (err == nil || !strings.Contains(text, "NOT USABLE — 4 of 6 requirements unmet")) {
+			if !test.usable && (err == nil || !strings.Contains(text, "NOT USABLE — 3 of 5 requirements unmet")) {
 				t.Fatalf("a node that %s was judged %v:\n%s", test.name, err, text)
 			}
 		})
@@ -276,7 +236,7 @@ func TestTheNodeCheckScriptJudgesRateByStatusAndCodeAlone(t *testing.T) {
 			return nil
 		}
 	}
-	const inconclusive = "INCONCLUSIVE — 4 of 6 could not be judged"
+	const inconclusive = "INCONCLUSIVE — 3 of 5 could not be judged"
 	for _, test := range []struct {
 		name, indent, want string
 		answer             func(string, *http.Request, http.ResponseWriter) any
@@ -297,7 +257,7 @@ func TestTheNodeCheckScriptJudgesRateByStatusAndCodeAlone(t *testing.T) {
 			func(string, *http.Request, http.ResponseWriter) any {
 				return map[string]any{"code": -32602, "message": "Invalid params: rate limit is 5 slots per request"}
 			}},
-		{"pretty-printed answers", "  ", "USABLE — 6 of 6 requirements met", servesTheLane},
+		{"pretty-printed answers", "  ", "USABLE — 5 of 5 requirements met", servesTheLane},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			text, err := runNodeCheckIndented(t, test.indent, test.answer, func(url string) string { return url + "/" })
