@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	chainsolana "github.com/devforth/fiatless/application/backend/internal/chainsync/solana"
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/solana/solanatest"
@@ -135,10 +134,9 @@ func runtimeRoleDB(t *testing.T, db *gorm.DB) *gorm.DB {
 	return runtime
 }
 
-// A customer deposit wallet asking for SOL, beside the treasury as the network's main wallet.
+// A customer's deposit wallet, beside the treasury as the network's main wallet.
 func seedSOLDepositWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, customer, treasury string) {
 	t.Helper()
-	native := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
 	metaID, treasuryWallet, customerWallet, depositID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	testutil.SeedCustodyRoot(t, db, metaID, blockchainID, treasury)
 	for _, statement := range []struct {
@@ -154,8 +152,6 @@ func seedSOLDepositWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, cus
 			address, status, requested_by
 		  ) VALUES (?, ?, ?, 'skip-proof-customer', 'solana_base58', ?, 'active', 'test')`,
 			[]any{depositID, blockchainID, customerWallet, customer}},
-		{`INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		  VALUES (?, ?, ?)`, []any{depositID, blockchainID, native}},
 	} {
 		if err := db.Exec(statement.sql, statement.args...).Error; err != nil {
 			t.Fatalf("seed the deposit wallet: %v", err)

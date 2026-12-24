@@ -9,7 +9,6 @@ BEGIN
     IF NEW.id IS DISTINCT FROM OLD.id OR
        NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
        NEW.external_id IS DISTINCT FROM OLD.external_id OR
-       NEW.accepts_all_assets IS DISTINCT FROM OLD.accepts_all_assets OR
        NEW.requested_by IS DISTINCT FROM OLD.requested_by OR
        NEW.created_at IS DISTINCT FROM OLD.created_at THEN
         RAISE EXCEPTION 'deposit wallet command identity is immutable'

@@ -119,8 +119,8 @@ func seedDueWallets(t *testing.T, count, tokens int) (*gorm.DB, uuid.UUID) {
 		    RETURNING id, address)
 		INSERT INTO deposit_wallets (
 			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by,
-			history_sync_status, history_sync_completed_at, accepts_all_assets
-		) SELECT id, ?, id, 'due-' || address, 'default', address, 'active', 'pace test', 'completed', now(), true
+			history_sync_status, history_sync_completed_at
+		) SELECT id, ?, id, 'due-' || address, 'default', address, 'active', 'pace test', 'completed', now()
 		    FROM made`,
 		metaID, count, network)
 	for position := int64(1); position <= 10; position++ {

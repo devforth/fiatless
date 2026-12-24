@@ -58,12 +58,6 @@ func newHistoryActivationFixture(t *testing.T) historyActivationFixture {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: asset.NetworkID,
-		ChainAssetID: asset.AssetID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
 	hash := "0xblock100"
 	position := int64(100)
 	checkpointID := uuid.New()
@@ -95,7 +89,7 @@ func (f historyActivationFixture) enroll(ctx context.Context) (historybackfill.E
 	return enqueuer.EnqueueExistingWallets(ctx, f.db, []uuid.UUID{f.blockchainID}, 5)
 }
 
-// Another active wallet beside the fixture's, at index, asking for the native asset, with its creation floor.
+// Another active wallet beside the fixture's, at index, with its creation floor.
 func (f historyActivationFixture) addWallet(t *testing.T, index uint32) uuid.UUID {
 	t.Helper()
 	walletID := uuid.New()
@@ -110,9 +104,6 @@ func (f historyActivationFixture) addWallet(t *testing.T, index uint32) uuid.UUI
 		VALUES (?, ?, ?, ?, 'evm_hex', ?, 'active', 'pending',
 		        'history-test')`,
 		walletID, f.blockchainID, walletID, "history-wallet-"+walletID.String(), address)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?)`, walletID, f.blockchainID, f.assetID)
 	testutil.SetCreationFloor(t, f.db, walletID)
 	return walletID
 }

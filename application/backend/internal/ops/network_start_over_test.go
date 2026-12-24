@@ -52,11 +52,6 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, history_sync_status, history_sync_completed_at
 		) VALUES (?, ?, ?, 'customer-1', 'default', ?, 'active', 'start over test', 'completed',
 		          now())`, n.deposit, id, n.deposit, customer)
-	exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
-			created_at)
-		SELECT ?, blockchain_id, id, clock_timestamp() FROM chain_assets
-		 WHERE id = ?`, n.deposit, asset)
 	hash := func(position int) string { return fmt.Sprintf("%s%056d", suffix, position) }
 	for position := 4; position <= 5; position++ {
 		exec(`

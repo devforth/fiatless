@@ -154,7 +154,6 @@ type DepositWallet struct {
 	BlockchainID              uuid.UUID `gorm:"type:uuid"`
 	WalletID                  *uuid.UUID
 	ExternalID                string
-	AcceptsAllAssets          bool
 	ActualAddressType         *string
 	Address                   *string
 	Status                    DepositWalletStatus
@@ -167,13 +166,6 @@ type DepositWallet struct {
 	RequestedBy          string
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
-}
-
-type DepositWalletRequestedAsset struct {
-	DepositWalletID uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID    uuid.UUID `gorm:"type:uuid"`
-	ChainAssetID    uuid.UUID `gorm:"type:uuid;primaryKey"`
-	CreatedAt       time.Time
 }
 
 type Withdrawal struct {

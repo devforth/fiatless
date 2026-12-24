@@ -592,20 +592,6 @@ func seedActiveDepositWallet(
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
-	var asset struct {
-		ID uuid.UUID `gorm:"column:id"`
-	}
-	if err := db.Raw(`
-		SELECT id FROM chain_assets WHERE blockchain_id = ? AND asset_key = 'native'
-	`, networkID).Scan(&asset).Error; err != nil || asset.ID == uuid.Nil {
-		t.Fatalf("read the seeded native asset: %v", err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: networkID,
-		ChainAssetID: asset.ID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed requested asset: %v", err)
-	}
 	return walletID
 }
 

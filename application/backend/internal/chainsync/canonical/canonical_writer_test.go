@@ -174,12 +174,6 @@ func TestCanonicalWriterPreservesWithdrawalRoleWhenOwnershipAddsDepositRole(t *t
 	}).Error; err != nil {
 		t.Fatalf("activate deposit wallet: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: depositID, BlockchainID: network.BlockchainID,
-		ChainAssetID: network.AssetID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("attach requested asset: %v", err)
-	}
 
 	replay, err := writer.Write(context.Background(), batch)
 	if err != nil {

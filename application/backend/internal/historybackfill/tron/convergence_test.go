@@ -30,7 +30,7 @@ type tronCanonicalCounts struct {
 func TestLiveAndHistoryImportTheSameTronBlockExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID)
 	seedTronLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
@@ -199,7 +199,7 @@ func seedTronNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID) {
 }
 
 func seedTronWallet(
-	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
 	now := time.Now().UTC()
@@ -217,10 +217,6 @@ func seedTronWallet(
 		Status:            models.DepositWalletStatusActive,
 		HistorySyncStatus: models.DepositHistorySyncStatusPending,
 		RequestedBy:       "tron-convergence-test", CreatedAt: now, UpdatedAt: now,
-	})
-	mustSeed(t, db, &models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: networkID,
-		ChainAssetID: assetID, CreatedAt: now,
 	})
 	return walletID
 }

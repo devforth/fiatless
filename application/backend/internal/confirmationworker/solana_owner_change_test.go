@@ -97,11 +97,6 @@ func seedSolanaCustomers(t *testing.T) solanaCustomers {
 				address, status, requested_by
 			) VALUES (?, ?, ?, 'customer-a', 'solana_base58', ?, 'active', 'owner-change-test')`,
 			depositID, f.blockchainID, walletID, address)
-		for _, asset := range []uuid.UUID{f.native, f.token} {
-			mustExec(t, db, `
-				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-				VALUES (?, ?, ?)`, depositID, f.blockchainID, asset)
-		}
 	}
 	return f
 }

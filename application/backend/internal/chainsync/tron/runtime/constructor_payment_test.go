@@ -101,12 +101,6 @@ func TestTRXAConstructorPaysToACustomerIsCredited(t *testing.T) {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
 	native := provisioning.DeriveCanonicalAssetID(blockchainID, "native")
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: depositID, BlockchainID: blockchainID, ChainAssetID: native,
-		CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed requested TRX: %v", err)
-	}
 
 	// Block 2, the control: a deployed forwarder called with 2 TRX pays the customer.
 	node.blocks[2] = block(2, 2, 1, tvmCall(t, 0x61, 0x11, 0xcc, 2_000_000, false))

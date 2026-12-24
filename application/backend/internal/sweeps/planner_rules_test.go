@@ -37,7 +37,7 @@ func TestAPlanningRaceLeavesOneLiveSweepAndNoLoneTopUp(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
 			f.sweepOnly(t, f.token)
-			wallet, address := f.wallet(t, f.token)
+			wallet, address := f.wallet(t)
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerEVMNode(f.seed.treasury)
 			node.tokens[common.HexToAddress(address)] = units(9_000_000)
@@ -80,7 +80,7 @@ func TestAPlanningRaceLeavesOneLiveSweepAndNoLoneTopUp(t *testing.T) {
 }
 
 // A token sweeps first, holding its address's native back while it is live; a token the address cannot sweep
-// (here the deposit refuses it) holds nothing back, so the requested native still sweeps.
+// (here the deposit refuses it) holds nothing back, so the native still sweeps.
 func TestATokenSweepsFirstButNeverHoldsNativeBackForever(t *testing.T) {
 	t.Parallel()
 	for name, refused := range map[string]bool{"a plannable token goes first": false,
@@ -88,7 +88,7 @@ func TestATokenSweepsFirstButNeverHoldsNativeBackForever(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
-			wallet, address := f.wallet(t, f.native, f.token)
+			wallet, address := f.wallet(t)
 			f.credit(t, wallet, f.native, "25")
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerEVMNode(f.seed.treasury)
@@ -144,7 +144,7 @@ func TestATokenRefusingTheTreasurySitsThePassOut(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
 			f.sweepOnly(t, f.token)
-			wallet, address := f.wallet(t, f.token)
+			wallet, address := f.wallet(t)
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerEVMNode(f.seed.treasury)
 			node.tokens[common.HexToAddress(address)] = units(9_000_000)
@@ -167,7 +167,7 @@ func TestATokenRefusingTheTreasurySitsThePassOut(t *testing.T) {
 	t.Run("a family with no probe keeps the recorded refusal", func(t *testing.T) {
 		t.Parallel()
 		f := newPlannerFixture(t, solanaPlannerSeed())
-		wallet, address := f.wallet(t, f.token)
+		wallet, address := f.wallet(t)
 		f.credit(t, wallet, f.token, "9")
 		testutil.MustExec(t, f.db, `INSERT INTO treasury_transfer_refusals (blockchain_id, chain_asset_id)
 			VALUES (?, ?)`, f.network, f.token)
@@ -188,7 +188,7 @@ func TestATronTokenOverTheFeeCapOrRefusedIsAnswered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, tronPlannerSeed())
-			wallet, address := f.wallet(t, f.token)
+			wallet, address := f.wallet(t)
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerTronNode()
 			node.tokens[address] = units(9_000_000)
@@ -215,8 +215,8 @@ func TestTheFreshGateHoldsEveryPassAndSweepNowSaysWhy(t *testing.T) {
 	f := newPlannerFixture(t, evmPlannerSeed())
 	f.sweepOnly(t, f.native)
 	node := newPlannerEVMNode(f.seed.treasury)
-	used, usedAddress := f.wallet(t, f.native)
-	unchecked, uncheckedAddress := f.wallet(t, f.native)
+	used, usedAddress := f.wallet(t)
+	unchecked, uncheckedAddress := f.wallet(t)
 	for wallet, address := range map[uuid.UUID]string{used: usedAddress, unchecked: uncheckedAddress} {
 		f.credit(t, wallet, f.native, "25")
 		node.native[common.HexToAddress(address)] = ether(25)
@@ -249,7 +249,7 @@ func TestAStillWalletWaitsForNews(t *testing.T) {
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
 	f.sweepOnly(t, f.native)
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	node := newPlannerEVMNode(f.seed.treasury)
 	planner := f.planner(t, f.evmFamily(node))
 	pass := func(reads int) {
@@ -288,7 +288,7 @@ func TestAConfirmationAfterAVerdictIsNews(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	var transaction struct {
 		ID uuid.UUID `gorm:"column:id"`
@@ -324,7 +324,7 @@ func TestAReorgAfterAVerdictIsNews(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	f.credit(t, wallet, f.native, "-25")
 	node := newPlannerEVMNode(f.seed.treasury)
@@ -356,7 +356,7 @@ func TestASweepWhoseTopUpFailedEndsAndNoTopUpRepeats(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
 			f.sweepOnly(t, f.token)
-			wallet, address := f.wallet(t, f.token)
+			wallet, address := f.wallet(t)
 			f.credit(t, wallet, f.token, "9")
 			node := newPlannerEVMNode(f.seed.treasury)
 			node.tokens[common.HexToAddress(address)] = units(9_000_000)
@@ -408,7 +408,7 @@ func TestASweepWhoseTopUpFoundTheGasThereStaysQueued(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
-	wallet, address := f.wallet(t, f.token)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.token, "9")
 	node := newPlannerEVMNode(f.seed.treasury)
 	node.tokens[common.HexToAddress(address)] = units(9_000_000)
@@ -437,7 +437,7 @@ func TestAShortFeePayerAnswersEveryWalletAndThePassAfterItsFundingPlans(t *testi
 	ctx := context.Background()
 	f := newPlannerFixture(t, solanaPlannerSeed())
 	f.sweepOnly(t, f.native)
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	// The rent-exempt minimum and two signatures at 5,000 lamports, one lamport short.
 	treasury := solanaoutbound.TreasuryBalance{Lamports: 890_880 + 10_000 - 1, RentExemptLamports: 890_880}
@@ -466,7 +466,7 @@ func TestNoRowIsQueuedThatTheLedgerCannotHold(t *testing.T) {
 	seed := evmPlannerSeed()
 	seed.fund = "0.0001"
 	f := newPlannerFixture(t, seed)
-	wallet, address := f.wallet(t, f.token)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.token, "9")
 	node := newPlannerEVMNode(f.seed.treasury)
 	node.gasPrice = 1_000_000_000
@@ -495,7 +495,7 @@ func TestANodeBehindTheLedgerWritesNoVerdict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	node := newPlannerEVMNode(f.seed.treasury)
 	planner := f.planner(t, f.evmFamily(node))
@@ -515,9 +515,9 @@ func TestANodeBehindTheLedgerWritesNoVerdict(t *testing.T) {
 func TestARefusedRowNeverStopsAPass(t *testing.T) {
 	t.Parallel()
 	f := newPlannerFixture(t, evmPlannerSeed())
-	token, tokenAddress := f.wallet(t, f.token)
+	token, tokenAddress := f.wallet(t)
 	f.credit(t, token, f.token, "9")
-	native, nativeAddress := f.wallet(t, f.native)
+	native, nativeAddress := f.wallet(t)
 	f.credit(t, native, f.native, "25")
 	node := newPlannerEVMNode(f.seed.treasury)
 	node.tokens[common.HexToAddress(tokenAddress)] = units(9_000_000)
@@ -540,7 +540,7 @@ func TestAPolicyRowSwitchedOffPlansNothing(t *testing.T) {
 	f.sweepOnly(t, f.native)
 	node := newPlannerEVMNode(f.seed.treasury)
 	planner := f.planner(t, f.evmFamily(node))
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	node.native[common.HexToAddress(address)] = ether(25)
 	swept := func() bool { return len(rowsFrom(f.rows(t), wallet, "sweep")) == 1 }
@@ -587,7 +587,7 @@ func TestARowChangedWhileItsWalletIsPricedQueuesNothing(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, evmPlannerSeed())
 			node := newPlannerEVMNode(f.seed.treasury)
-			wallet, address := f.wallet(t, f.native)
+			wallet, address := f.wallet(t)
 			f.credit(t, wallet, f.native, "25")
 			node.native[common.HexToAddress(address)] = ether(25)
 			family := f.evmFamily(node)
@@ -612,7 +612,7 @@ func TestAPolicyAmountPlansAlikeHoweverItIsWritten(t *testing.T) {
 			f := newPlannerFixture(t, evmPlannerSeed())
 			f.policy(t, f.native, amounts[0], amounts[1])
 			node := newPlannerEVMNode(f.seed.treasury)
-			wallet, address := f.wallet(t, f.native)
+			wallet, address := f.wallet(t)
 			f.credit(t, wallet, f.native, "25")
 			node.native[common.HexToAddress(address)] = ether(25)
 			outcome, err := f.planner(t, f.evmFamily(node)).RunNow(context.Background(), f.network)
@@ -638,10 +638,10 @@ func TestAnUnreadablePolicySkipsItsOwnAsset(t *testing.T) {
 			f := newPlannerFixture(t, evmPlannerSeed())
 			f.policy(t, f.token, minimum, "0")
 			node := newPlannerEVMNode(f.seed.treasury)
-			token, tokenAddress := f.wallet(t, f.token)
+			token, tokenAddress := f.wallet(t)
 			f.credit(t, token, f.token, "9")
 			node.tokens[common.HexToAddress(tokenAddress)] = units(9_000_000)
-			native, nativeAddress := f.wallet(t, f.native)
+			native, nativeAddress := f.wallet(t)
 			f.credit(t, native, f.native, "25")
 			node.native[common.HexToAddress(nativeAddress)] = ether(25)
 			if err := f.planner(t, f.evmFamily(node)).Tick(context.Background()); err != nil {
@@ -663,7 +663,7 @@ func TestAFailedPolicyRefreshFailsThePass(t *testing.T) {
 	ctx, failed := context.Background(), errors.New("the policies cannot be read")
 	f := newPlannerFixture(t, evmPlannerSeed())
 	node := newPlannerEVMNode(f.seed.treasury)
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	node.native[common.HexToAddress(address)] = ether(25)
 	planner, err := NewPlanner(f.runtime, func(context.Context) error { return failed }, "planner-test",
@@ -687,7 +687,7 @@ func TestAnIntervalPacesAutoSweepButNotSweepNow(t *testing.T) {
 	node := newPlannerEVMNode(f.seed.treasury)
 	planner := f.planner(t, f.evmFamily(node))
 	funded := func() uuid.UUID {
-		wallet, address := f.wallet(t, f.native)
+		wallet, address := f.wallet(t)
 		f.credit(t, wallet, f.native, "25")
 		node.native[common.HexToAddress(address)] = ether(25)
 		return wallet
@@ -723,7 +723,7 @@ func TestOnlyAWalletsOwnRepeatedFailureSetsItAside(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	node := newPlannerEVMNode(f.seed.treasury)
 	node.native[common.HexToAddress(address)] = ether(25)

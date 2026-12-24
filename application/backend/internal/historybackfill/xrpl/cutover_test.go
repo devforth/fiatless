@@ -17,7 +17,7 @@ import (
 func TestTheCutoverLedgerItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	// NextPosition 1001, so the frozen boundary is H = 1000.
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()

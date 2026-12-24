@@ -45,8 +45,8 @@ func requireHeadsPayments(t *testing.T, db *gorm.DB, when string) {
 	}
 }
 
-// A network for the verdicts: the treasury (index 0), customer A asking for the native asset, customer B accepting
-// every asset and asking for a token too, a hot wallet of ours and a stranger.
+// A network for the verdicts: the treasury (index 0), customers A and B, a token, a hot wallet of ours and a
+// stranger.
 type verdictNetwork struct {
 	*paymentFixture
 	namespace           string
@@ -86,12 +86,9 @@ func seedVerdictNetwork(t *testing.T, db *gorm.DB, namespace string) *verdictNet
 	other := n.wallet(t, n.customerB)
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by,
-			accepts_all_assets
-		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'pending verdicts test', true)`,
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by
+		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'pending verdicts test')`,
 		other, f.blockchainID, other, "customer-b-"+other.String()[:8], n.customerB)
-	mustExec(t, f.db, `INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-	                   VALUES (?, ?, ?)`, other, f.blockchainID, n.token)
 	n.hotWalletID = n.wallet(t, n.hot)
 	return n
 }

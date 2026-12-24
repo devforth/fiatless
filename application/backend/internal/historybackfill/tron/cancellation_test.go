@@ -42,7 +42,7 @@ func TestCancellationDoesNotConsumeAnAttempt(t *testing.T) {
 func TestRestartsDuringAHungTronscanReadSpendNoAttempt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID)
 	seedTronLiveCheckpoint(t, db, networkID)
 	enrollTronWallet(t, db, networkID, depositWalletID)
 

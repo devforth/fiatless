@@ -347,7 +347,7 @@ func TestASolanaReadUnansweredAfterTheClaimSpendsNoAttempt(t *testing.T) {
 // A sweep of this network in flight, holding the fee and rent the treasury pays as its fee payer.
 func (f *fixture) holdSweepFee(t *testing.T, lamports int64) {
 	t.Helper()
-	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "solana-sweep-holder", f.nativeAssetID)
+	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "solana-sweep-holder")
 	sweep := uuid.New()
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `

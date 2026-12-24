@@ -17,8 +17,8 @@ func TestABalanceVerdictHoldsAsLongAsTheWalletWasStillUpToAWeek(t *testing.T) {
 	t.Parallel()
 	f := newPlannerFixture(t, evmPlannerSeed())
 	f.sweepOnly(t, f.native)
-	recent, _ := f.wallet(t, f.native)
-	old, _ := f.wallet(t, f.native)
+	recent, _ := f.wallet(t)
+	old, _ := f.wallet(t)
 	testutil.WithTriggersDisabled(t, f.db, "deposit_wallets", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `UPDATE deposit_wallets SET created_at = now() - interval '30 days'
 			WHERE blockchain_id = ?`, f.network)

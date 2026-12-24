@@ -20,7 +20,7 @@ func TestAnOpenReorgCaseHoldsItsAddress(t *testing.T) {
 	ctx := context.Background()
 	f := newPlannerFixture(t, solanaPlannerSeed())
 	f.sweepOnly(t, f.native)
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	node := &plannerSolanaNode{reference: f.seed.reference,
 		lamports: map[string]*big.Int{address: new(big.Int).Mul(big.NewInt(25), big.NewInt(1e9))},

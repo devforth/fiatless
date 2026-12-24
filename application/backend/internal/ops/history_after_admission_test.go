@@ -126,7 +126,7 @@ type admissionNetwork struct {
 	enqueuer                        *historybackfill.EnrollmentEnqueuer
 }
 
-// A customer's deposit wallet asked for the native asset at revision 1, as POST /wallets pins it.
+// A customer's deposit wallet, created at revision 1 as POST /wallets writes it.
 func seedAdmissionNetwork(t *testing.T, family admissionFamily) admissionNetwork {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
@@ -188,12 +188,6 @@ func seedAdmissionNetwork(t *testing.T, family admissionFamily) admissionNetwork
 	}
 	if err := db.Exec(`UPDATE deposit_wallets SET history_floor_position = 100 WHERE id = ?`, depositID).Error; err != nil {
 		t.Fatalf("record the history floor: %v", err)
-	}
-	if err := db.Exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?)`, depositID, blockchainID,
-		provisioning.DeriveCanonicalAssetID(blockchainID, "native")).Error; err != nil {
-		t.Fatalf("seed the requested asset: %v", err)
 	}
 
 	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(family.plan(blockchainID))
@@ -282,9 +276,9 @@ type admissionHistoryState struct {
 	Status    string  `gorm:"column:history_sync_status"`
 	Code      *string `gorm:"column:history_sync_failure_code"`
 	Sweepable bool    `gorm:"column:sweepable"`
-	// The newest job's revision, and whether its snapshot holds the requested asset.
+	// The newest job's revision, and whether its snapshot holds the native asset.
 	JobRevision *int64 `gorm:"column:job_revision"`
-	Requested   bool   `gorm:"column:requested"`
+	Native      bool   `gorm:"column:native"`
 }
 
 func (s admissionHistoryState) String() string {
@@ -295,8 +289,8 @@ func (s admissionHistoryState) String() string {
 	if s.JobRevision != nil {
 		job = fmt.Sprint(*s.JobRevision)
 	}
-	return fmt.Sprintf("status=%s code=%s sweepable=%t newest job at revision %s, holding the requested asset %t",
-		s.Status, code, s.Sweepable, job, s.Requested)
+	return fmt.Sprintf("status=%s code=%s sweepable=%t newest job at revision %s, holding the native asset %t",
+		s.Status, code, s.Sweepable, job, s.Native)
 }
 
 func (n admissionNetwork) state(t *testing.T) admissionHistoryState {
@@ -306,7 +300,7 @@ func (n admissionNetwork) state(t *testing.T) admissionHistoryState {
 	if err := n.db.Raw(`
 		SELECT deposit.history_sync_status, deposit.history_sync_failure_code,
 		       (deposit.status = 'active' AND deposit.history_sync_status = 'completed') AS sweepable,
-		       newest.allowlist_revision AS job_revision, snapshot.chain_asset_id IS NOT NULL AS requested
+		       newest.allowlist_revision AS job_revision, snapshot.chain_asset_id IS NOT NULL AS native
 		  FROM deposit_wallets AS deposit
 		  LEFT JOIN LATERAL (
 		       SELECT job.id, job.allowlist_revision FROM history_backfill_jobs AS job
@@ -314,9 +308,8 @@ func (n admissionNetwork) state(t *testing.T) admissionHistoryState {
 		        ORDER BY job.generation DESC LIMIT 1) AS newest ON TRUE
 		  LEFT JOIN history_backfill_job_assets AS snapshot
 		    ON snapshot.history_backfill_job_id = newest.id
-		   AND snapshot.chain_asset_id IN (SELECT chain_asset_id FROM deposit_wallet_requested_assets
-		                                    WHERE deposit_wallet_id = deposit.id)
-		 WHERE deposit.id = ?`, n.depositID).Scan(&state).Error; err != nil {
+		   AND snapshot.chain_asset_id = ?
+		 WHERE deposit.id = ?`, provisioning.DeriveCanonicalAssetID(n.blockchainID, "native"), n.depositID).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
 	return state
@@ -325,9 +318,9 @@ func (n admissionNetwork) state(t *testing.T) admissionHistoryState {
 func (n admissionNetwork) requireWalkedAt(t *testing.T, revision int64) {
 	t.Helper()
 	state := n.state(t)
-	if state.JobRevision == nil || *state.JobRevision != revision || !state.Requested {
+	if state.JobRevision == nil || *state.JobRevision != revision || !state.Native {
 		t.Fatalf("after the enrollment pass: %s; want a job at the scanner's revision %d "+
-			"holding the asset the wallet requested", state, revision)
+			"holding the native asset", state, revision)
 	}
 	n.walk(t, true)
 	if state = n.state(t); !state.Sweepable {

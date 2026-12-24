@@ -51,12 +51,6 @@ func addExistingWalletERC20Asset(t *testing.T, fixture historyActivationFixture)
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := fixture.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: fixture.walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: assetID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
 	return assetID
 }
 
@@ -120,12 +114,6 @@ func seedActiveHistoryStatusWallet(
 		deposit.HistorySyncFailureMessage = &message
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&deposit).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: fixture.assetID, CreatedAt: createdAt,
-	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	return walletID

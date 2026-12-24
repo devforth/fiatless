@@ -11,7 +11,6 @@ import (
 
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/routes/blockchains"
@@ -151,8 +150,7 @@ func TestTheRunbookBringsBitcoinBackFromAReorgDeeperThanTheDepth(t *testing.T) {
 				Reference: bitcoinruntime.SignetReference}
 			r.mine(1, 1, 2, nil)
 			r.mustCompose(5, "at the defaults")
-			customer := testutil.SeedDepositWallet(t, owner, r.network.BlockchainID, "customer",
-				provisioning.DeriveCanonicalAssetID(r.network.BlockchainID, "native"))
+			customer := testutil.SeedDepositWallet(t, owner, r.network.BlockchainID, "customer")
 			if err := owner.Raw(`SELECT address FROM deposit_wallets WHERE id = ?`, customer).
 				Scan(&r.paidTo).Error; err != nil {
 				t.Fatal(err)

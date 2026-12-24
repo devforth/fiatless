@@ -1567,7 +1567,7 @@ func (w *Writer) resolveOwners(
 			Joins("JOIN wallet_meta AS metadata ON metadata.id = wallet.meta_id").
 			Joins(`CROSS JOIN LATERAL (SELECT deposit.id, deposit.blockchain_id, deposit.status, deposit.address
 				FROM deposit_wallets AS deposit WHERE deposit.wallet_id = wallet.id OFFSET 0) AS deposit`).
-			// What the address accepts decides what is credited there: an all-assets address takes any active asset.
+			// What the address accepts, every active asset of its network, decides what is credited there.
 			Joins(`CROSS JOIN LATERAL (SELECT accepted.chain_asset_id FROM deposit_wallet_accepted_assets AS accepted
 				WHERE accepted.deposit_wallet_id = deposit.id AND accepted.blockchain_id = deposit.blockchain_id
 				  AND accepted.chain_asset_id IN ? OFFSET 0) AS requested`, assets).

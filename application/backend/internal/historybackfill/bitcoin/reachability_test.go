@@ -25,8 +25,8 @@ import (
 // newest-first, so the spend arrives before the deposit it consumed.
 func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	networkID, _ := seedBitcoinNetwork(t, db)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 
 	const boundaryPosition = 1000
@@ -132,8 +132,8 @@ func TestAPreCutoverWalletReachesItsExactOutpoints(t *testing.T) {
 
 func TestRestartingTheLaneChangesNothing(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	networkID, _ := seedBitcoinNetwork(t, db)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 
 	page := DiscoveryPage{
@@ -408,7 +408,7 @@ func seedBitcoinNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID
 }
 
 func seedDepositWallet(
-	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
 	now := time.Now().UTC()
@@ -430,12 +430,6 @@ func seedDepositWallet(
 		RequestedBy:       "history-reachability-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: networkID,
-		ChainAssetID: assetID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed requested asset: %v", err)
 	}
 	return walletID
 }

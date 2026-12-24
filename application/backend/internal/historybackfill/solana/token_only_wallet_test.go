@@ -18,11 +18,11 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// A wallet opened for one SPL token alone: until its history completes no sweep selects it.
-func TestATokenOnlySolanaWalletCompletesItsHistory(t *testing.T) {
+// A wallet on a network with an SPL token: until its history completes no sweep selects it.
+func TestASolanaWalletWithATokenCompletesItsHistory(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	networkID, tokenID := seedSolanaNetworkWithMint(t, db, usdcMint)
-	walletID := enqueueSolanaTokenHistory(t, db, networkID, tokenID)
+	networkID, _ := seedSolanaNetworkWithMint(t, db, usdcMint)
+	walletID := enqueueSolanaTokenHistory(t, db, networkID)
 
 	worker := newHistoryWorker(t, db, networkID)
 	for cycle := range 3 {
@@ -45,7 +45,7 @@ func TestARefusedSolanaHistoryAssetFailsAtOnceAndNamesTheAsset(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	// The key names one mint, the identity another: walking it would read another token account.
 	networkID, tokenID := seedSolanaNetworkWithMint(t, db, address(0xbb))
-	walletID := enqueueSolanaTokenHistory(t, db, networkID, tokenID)
+	walletID := enqueueSolanaTokenHistory(t, db, networkID)
 
 	_, err := newHistoryWorker(t, db, networkID).RunOnce(context.Background())
 	if err == nil ||
@@ -66,10 +66,10 @@ func TestARefusedSolanaHistoryAssetFailsAtOnceAndNamesTheAsset(t *testing.T) {
 	}
 }
 
-// Seeds a wallet that names only the token, as POST /wallets writes one.
-func enqueueSolanaTokenHistory(t *testing.T, db *gorm.DB, networkID, tokenID uuid.UUID) uuid.UUID {
+// Seeds a wallet and enrolls its history.
+func enqueueSolanaTokenHistory(t *testing.T, db *gorm.DB, networkID uuid.UUID) uuid.UUID {
 	t.Helper()
-	walletID := seedDepositWallet(t, db, networkID, tokenID)
+	walletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(EnrollmentPlan(networkID, time.Minute, 5))
 	if err != nil {

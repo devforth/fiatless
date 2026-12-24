@@ -153,23 +153,6 @@ func seedActiveTronWallet(t *testing.T, db *gorm.DB, blockchainID uuid.UUID) uui
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
 	}
-	// Read back Provision's asset and revision: the insert guard refuses any revision but the asset state's.
-	var asset struct {
-		ID       uuid.UUID `gorm:"column:id"`
-		Revision int64     `gorm:"column:registered_revision"`
-	}
-	if err := db.Raw(`
-		SELECT id, registered_revision FROM chain_assets
-		WHERE blockchain_id = ? AND asset_key = 'native'
-	`, blockchainID).Scan(&asset).Error; err != nil || asset.ID == uuid.Nil {
-		t.Fatalf("read the provisioned native asset: %v", err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: blockchainID,
-		ChainAssetID: asset.ID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed requested asset: %v", err)
-	}
 	return walletID
 }
 

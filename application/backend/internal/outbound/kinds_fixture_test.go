@@ -129,10 +129,10 @@ func (f *kindsFixture) account(asset uuid.UUID) uuid.UUID {
 	return f.nativeAccount
 }
 
-// A customer address requesting both assets; returns its wallet id and address.
+// A customer address; returns its wallet id and address.
 func (f *kindsFixture) depositWallet(t *testing.T) (uuid.UUID, string) {
 	t.Helper()
-	wallet := testutil.SeedDepositWallet(t, f.db, f.network, "kinds-"+uuid.NewString()[:8], f.native, f.token)
+	wallet := testutil.SeedDepositWallet(t, f.db, f.network, "kinds-"+uuid.NewString()[:8])
 	return wallet, f.text(t, `SELECT address FROM deposit_wallets WHERE id = ?`, wallet)
 }
 

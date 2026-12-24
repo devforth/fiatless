@@ -8,12 +8,12 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-func TestExternalAPIRequestedAssetWithoutAccountIsNotSpendable(t *testing.T) {
+func TestExternalAPIAcceptedAssetWithoutAccountIsNotSpendable(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedExternalAssetFixture(t, db, "ethereum", new(18), ledger.AmountModelAtomicInteger)
 	store := repositoriestest.NewExternalStore(t, db, fixture.NetworkID)
-	seedBalanceWallet(t, db, fixture.NetworkID, fixture.AssetID)
+	testutil.SeedDepositWallet(t, db, fixture.NetworkID, "balance")
 
 	balances, err := store.GetLedgerBalances(t.Context(), fixture.NetworkID)
 	if err != nil {
@@ -22,6 +22,6 @@ func TestExternalAPIRequestedAssetWithoutAccountIsNotSpendable(t *testing.T) {
 	if len(balances) != 1 || balances[0].ChainAssetID != fixture.AssetID ||
 		balances[0].Confirmed.String() != "0" || balances[0].Held.String() != "0" ||
 		balances[0].Available.String() != "0" || balances[0].Spendable {
-		t.Fatalf("requested-only asset balance = %#v", balances)
+		t.Fatalf("balance of an accepted asset without an account = %#v", balances)
 	}
 }

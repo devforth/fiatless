@@ -14,8 +14,8 @@ import (
 func claimBothStreams(t *testing.T, fixture *enrollmentFixture) (uuid.UUID, *historybackfill.SQLStore, *historybackfill.Job, *historybackfill.Job) {
 	t.Helper()
 	ctx := context.Background()
-	walletID := fixture.seedWallet(t, "event-order", time.Now().UTC().Add(-time.Hour), 1)
-	requestERC20(t, fixture, walletID)
+	walletID := fixture.seedWallet(t, "event-order", time.Now().UTC().Add(-time.Hour))
+	addERC20(t, fixture)
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5); err != nil {
 		t.Fatalf("enroll the wallet: %v", err)
 	}

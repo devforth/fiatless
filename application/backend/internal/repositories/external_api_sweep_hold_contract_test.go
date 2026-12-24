@@ -17,9 +17,7 @@ func TestExternalAPIWalletBalancesIncludeOnlyActiveSweepFeeHolds(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
-	seedBalanceWallet(
-		t, db, fixture.BlockchainID, fixture.NativeAssetID,
-	)
+	testutil.SeedDepositWallet(t, db, fixture.BlockchainID, "balance")
 	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 	testutil.CreditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
 

@@ -73,7 +73,7 @@ func seedNetwork(t *testing.T, db *gorm.DB, reference string) network {
 		INSERT INTO chain_sweep_policies (chain_asset_id, blockchain_id, minimum_sweep_amount, changed_by, change_reason)
 		VALUES (?, ?, 1, 'sweep-route-test', 'test')`, n.native, networkID)
 	for index := range 3 {
-		id := testutil.SeedDepositWallet(t, db, networkID, fmt.Sprintf("sweep-route-%d", index), n.native)
+		id := testutil.SeedDepositWallet(t, db, networkID, fmt.Sprintf("sweep-route-%d", index))
 		var address string
 		if err := db.Raw(`SELECT address FROM deposit_wallets WHERE id = ?`, id).Row().Scan(&address); err != nil {
 			t.Fatalf("read the customer address: %v", err)

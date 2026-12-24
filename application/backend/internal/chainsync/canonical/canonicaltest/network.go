@@ -159,12 +159,6 @@ func (network Network) SeedWallet(
 	}).Error; err != nil {
 		t.Fatalf("seed active canonical writer deposit wallet: %v", err)
 	}
-	if err := network.DB.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: depositID, BlockchainID: network.BlockchainID,
-		ChainAssetID: network.AssetID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed canonical writer requested asset: %v", err)
-	}
 	return Wallet{WalletID: walletID, Address: address}
 }
 

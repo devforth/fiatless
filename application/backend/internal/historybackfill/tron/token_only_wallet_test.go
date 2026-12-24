@@ -27,7 +27,7 @@ import (
 func TestATronWalletsHistoryCreditsTRXAndItsToken(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, nativeID, tokenID := seedTronNetworkWithToken(t, db, usdtContract)
-	walletID := seedTronWallet(t, db, networkID, tokenID)
+	walletID := seedTronWallet(t, db, networkID)
 	seedTronLiveCheckpoint(t, db, networkID)
 	enrollTronWallet(t, db, networkID, walletID)
 
@@ -82,7 +82,7 @@ func TestARefusedTronHistoryAssetFailsAtOnceAndNamesTheAsset(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	// The key says USDT, the identity another contract: walking it would read the wrong token's history.
 	networkID, nativeID, tokenID := seedTronNetworkWithToken(t, db, otherAddress)
-	walletID := seedTronWallet(t, db, networkID, tokenID)
+	walletID := seedTronWallet(t, db, networkID)
 	seedTronLiveCheckpoint(t, db, networkID)
 	enrollTronWallet(t, db, networkID, walletID)
 	worker := newTronConvergenceWorker(t, db, networkID, nativeID, &stubDiscovery{}, &stubBlocks{})

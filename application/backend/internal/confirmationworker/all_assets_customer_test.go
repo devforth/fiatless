@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Customer D was created without a list: an all-assets address, with no requested row.
+// Customer D, one more address beside the fixture's.
 func seedAllAssetsCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 	t.Helper()
 	address := common.HexToAddress("0x" + strings.Repeat("d4", 20)).Hex()
@@ -23,8 +23,8 @@ func seedAllAssetsCustomer(t *testing.T, f evmCustomers) (string, uuid.UUID) {
 	mustExec(t, f.db, `
 		INSERT INTO deposit_wallets (
 			id, blockchain_id, wallet_id, external_id, actual_address_type,
-			address, status, requested_by, accepts_all_assets
-		) VALUES (?, ?, ?, 'customer-d4', 'evm_hex', ?, 'active', 'all-assets-test', true)`,
+			address, status, requested_by
+		) VALUES (?, ?, ?, 'customer-d4', 'evm_hex', ?, 'active', 'all-assets-test')`,
 		depositID, f.blockchainID, walletID, address)
 	return address, depositID
 }

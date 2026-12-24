@@ -22,8 +22,8 @@ import (
 // Driven end to end because every seam here fails silently: the wallet just stays 'pending'.
 func TestAllocatingADepositWalletCompletesItsHistory(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	networkID, assetID := seedSolanaNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	networkID, _ := seedSolanaNetwork(t, db)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 
 	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
@@ -176,7 +176,7 @@ func seedSolanaNetwork(t *testing.T, db *gorm.DB) (networkID, assetID uuid.UUID)
 }
 
 func seedDepositWallet(
-	t *testing.T, db *gorm.DB, networkID, assetID uuid.UUID,
+	t *testing.T, db *gorm.DB, networkID uuid.UUID,
 ) uuid.UUID {
 	t.Helper()
 	now := time.Now().UTC()
@@ -198,12 +198,6 @@ func seedDepositWallet(
 		RequestedBy:       "history-reachability-test", CreatedAt: now, UpdatedAt: now,
 	}).Error; err != nil {
 		t.Fatalf("seed deposit wallet: %v", err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: networkID,
-		ChainAssetID: assetID, CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("seed requested asset: %v", err)
 	}
 	return walletID
 }

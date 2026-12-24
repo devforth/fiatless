@@ -69,8 +69,8 @@ func (f *enrollmentFixture) address(t *testing.T, walletID uuid.UUID) string {
 func TestTheFreshnessPassCertifiesOrRefusesWithoutAJob(t *testing.T) {
 	t.Parallel()
 	f := newEnrollmentFixture(t)
-	fresh := f.seedWallet(t, "fresh", time.Now().UTC(), 1)
-	used := f.seedWallet(t, "used", time.Now().UTC(), 1)
+	fresh := f.seedWallet(t, "fresh", time.Now().UTC())
+	used := f.seedWallet(t, "used", time.Now().UTC())
 	for _, wallet := range []uuid.UUID{fresh, used} {
 		testutil.SetCreationFloor(t, f.db, wallet)
 	}
@@ -103,9 +103,9 @@ func TestTheFreshnessPassCertifiesOrRefusesWithoutAJob(t *testing.T) {
 func TestAWalletWithNoFloorIsUsedBeforeWithoutAskingTheNode(t *testing.T) {
 	t.Parallel()
 	f := newEnrollmentFixture(t)
-	floorless := f.seedWallet(t, "floorless", time.Now().UTC(), 1)
+	floorless := f.seedWallet(t, "floorless", time.Now().UTC())
 	// A clamped read of no checkpoint writes 0, genesis: no point either.
-	clamped := f.seedWallet(t, "clamped", time.Now().UTC(), 1)
+	clamped := f.seedWallet(t, "clamped", time.Now().UTC())
 	testutil.MustExec(t, f.db, `UPDATE deposit_wallets SET history_floor_position = 0 WHERE id = ?`, clamped)
 	probe := &scriptedProbe{}
 	_, _ = f.probedEnqueuer(t, probe).EnqueueExistingWallets(context.Background(), f.db, []uuid.UUID{f.blockchainID}, 10)
@@ -121,8 +121,8 @@ func TestAWalletWithNoFloorIsUsedBeforeWithoutAskingTheNode(t *testing.T) {
 func TestAProbeThatWaitsSpendsNothingAndStopsThePass(t *testing.T) {
 	t.Parallel()
 	f := newEnrollmentFixture(t)
-	first := f.seedWallet(t, "first", time.Now().UTC().Add(-time.Minute), 1)
-	second := f.seedWallet(t, "second", time.Now().UTC(), 1)
+	first := f.seedWallet(t, "first", time.Now().UTC().Add(-time.Minute))
+	second := f.seedWallet(t, "second", time.Now().UTC())
 	for _, wallet := range []uuid.UUID{first, second} {
 		testutil.SetCreationFloor(t, f.db, wallet)
 	}
@@ -147,7 +147,7 @@ func TestAProbeThatWaitsSpendsNothingAndStopsThePass(t *testing.T) {
 func TestTheFreshnessProbeHoldsNoLockWhileTheNodeAnswers(t *testing.T) {
 	t.Parallel()
 	f := newEnrollmentFixture(t)
-	wallet := f.seedWallet(t, "held", time.Now().UTC(), 1)
+	wallet := f.seedWallet(t, "held", time.Now().UTC())
 	testutil.SetCreationFloor(t, f.db, wallet)
 	probe := &scriptedProbe{entered: make(chan string, 1), block: make(chan struct{})}
 	pass := make(chan error, 1)
@@ -173,7 +173,7 @@ func TestTheFreshnessProbeHoldsNoLockWhileTheNodeAnswers(t *testing.T) {
 	).Error; err != nil {
 		t.Fatalf("the checkpoint was locked across the node call: %v", err)
 	}
-	another := f.seedWallet(t, "created-meanwhile", time.Now().UTC(), 1)
+	another := f.seedWallet(t, "created-meanwhile", time.Now().UTC())
 	close(probe.block)
 	if err := <-pass; err != nil {
 		t.Fatalf("pass: %v", err)

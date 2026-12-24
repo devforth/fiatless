@@ -14,8 +14,8 @@ import (
 // edge and is read twice. The values differ so a dropped coin cannot hide behind an equal sum.
 func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	networkID, _ := seedBitcoinNetwork(t, db)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 

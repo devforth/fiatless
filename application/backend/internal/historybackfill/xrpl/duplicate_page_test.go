@@ -17,7 +17,7 @@ import (
 func TestADuplicatePageDeliversTheSameRowsOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedXRPLNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 

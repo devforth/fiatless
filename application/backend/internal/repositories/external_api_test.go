@@ -41,26 +41,6 @@ func seedCountHead(t *testing.T, db *gorm.DB, networkID uuid.UUID, required int6
 	}
 }
 
-func seedBalanceWallet(
-	t *testing.T,
-	db *gorm.DB,
-	networkID uuid.UUID,
-	assetIDs ...uuid.UUID,
-) uuid.UUID {
-	t.Helper()
-	now := time.Now().UTC().Truncate(time.Microsecond)
-	walletID := testutil.SeedDepositWallet(t, db, networkID, "balance-"+uuid.NewString())
-	for _, assetID := range assetIDs {
-		if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-			DepositWalletID: walletID, BlockchainID: networkID,
-			ChainAssetID: assetID, CreatedAt: now,
-		}).Error; err != nil {
-			t.Fatalf("seed balance wallet asset %s: %v", assetID, err)
-		}
-	}
-	return walletID
-}
-
 func debitOutboundAdjustment(
 	t *testing.T,
 	db *gorm.DB,
@@ -346,10 +326,7 @@ func TestExternalAPILedgerBalancesUseTheExactLedgerAndOnlyActiveHolds(t *testing
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	store := repositoriestest.NewExternalStore(t, db, fixture.BlockchainID)
-	seedBalanceWallet(
-		t, db, fixture.BlockchainID,
-		fixture.NativeAssetID, fixture.TokenAssetID,
-	)
+	testutil.SeedDepositWallet(t, db, fixture.BlockchainID, "balance")
 
 	tokenAccount := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
 	testutil.CreditOutboundAccount(t, db, tokenAccount, testutil.MustParseExactAmount("100.123456"))
@@ -558,45 +535,15 @@ func TestExternalAPIFailureProjectionUsesOnlySafeStructuredFields(t *testing.T) 
 	}
 }
 
-func TestExternalAPIDatabaseGuardsAssetStateAndWithdrawalLink(t *testing.T) {
+func TestExternalAPIDatabaseGuardsWithdrawalLeaseAndLink(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedExternalAssetFixture(t, db, "bitcoin", new(8), ledger.AmountModelAtomicInteger)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	guardWalletID := testutil.SeedDepositWallet(t, db, fixture.NetworkID, "guard-wallet")
 	leaseOwner := "invalid-queued-lease"
 	leaseAcquiredAt := now
 	leaseExpiresAt := now.Add(time.Minute)
-	if err := db.Model(&models.CanonicalAsset{}).Where("id = ?", fixture.AssetID).Updates(map[string]any{
-		"state": models.ChainAssetStateQuarantined, "reason_code": "test_quarantine",
-		"deposit_enabled": false, "withdraw_enabled": false,
-	}).Error; err != nil {
-		t.Fatalf("quarantine asset: %v", err)
-	}
-	requested := models.DepositWalletRequestedAsset{
-		DepositWalletID: guardWalletID, BlockchainID: fixture.NetworkID,
-		ChainAssetID: fixture.AssetID,
-	}
-	if err := db.Omit(clause.Associations).Create(&requested).Error; err == nil {
-		t.Fatal("quarantined deposit asset unexpectedly attached")
-	}
-
-	verifiedPosition := int64(2)
-	if err := db.Model(&models.CanonicalAsset{}).Where("id = ?", fixture.AssetID).Updates(map[string]any{
-		"state": models.ChainAssetStateActive, "reason_code": nil,
-		"deposit_enabled": true, "withdraw_enabled": true,
-		"verified_position": verifiedPosition,
-	}).Error; err != nil {
-		t.Fatalf("reactivate asset: %v", err)
-	}
-	otherNetwork := testutil.SeedExternalAssetFixture(t, db, "tron", new(6), ledger.AmountModelAtomicInteger)
-	crossChainRequested := requested
-	crossChainRequested.BlockchainID = otherNetwork.NetworkID
-	crossChainRequested.ChainAssetID = otherNetwork.AssetID
-	if err := db.Omit(clause.Associations).Create(&crossChainRequested).Error; err == nil {
-		t.Fatal("deposit asset from another blockchain unexpectedly attached")
-	}
 	invalidWithdrawalLease := models.Withdrawal{
 		ExternalID: testutil.NewExternalID(),
 		ID:         uuid.New(), BlockchainID: fixture.NetworkID,

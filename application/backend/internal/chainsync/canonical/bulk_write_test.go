@@ -262,10 +262,6 @@ func TestAPaymentToAnAddressTwoCustomersHoldIsRefused(t *testing.T) {
 			address, status, requested_by
 		) VALUES (?, ?, ?, 'bulk-twin', 'evm_hex', ?, 'active', 'bulk-write-test')`,
 		twinDeposit, f.blockchainID, twin, strings.ToLower(f.deposit))
-	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?), (?, ?, ?)`, f.depositID, f.blockchainID, f.assetID,
-		twinDeposit, f.blockchainID, f.assetID)
 	writer, err := NewWriter(f.db, WithAddressMode(f.blockchainID, AddressCaseInsensitive))
 	if err != nil {
 		t.Fatal(err)

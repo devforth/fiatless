@@ -15,8 +15,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// count wallets requesting assets, in the order a pass enrols them: by deposit wallet id.
-func (f *plannerFixture) orderedWallets(t *testing.T, count int, assets ...uuid.UUID) ([]uuid.UUID, []string) {
+// count wallets, in the order a pass enrols them: by deposit wallet id.
+func (f *plannerFixture) orderedWallets(t *testing.T, count int) ([]uuid.UUID, []string) {
 	t.Helper()
 	type made struct {
 		id      uuid.UUID
@@ -24,7 +24,7 @@ func (f *plannerFixture) orderedWallets(t *testing.T, count int, assets ...uuid.
 	}
 	wallets := make([]made, count)
 	for i := range wallets {
-		wallets[i].id, wallets[i].address = f.wallet(t, assets...)
+		wallets[i].id, wallets[i].address = f.wallet(t)
 	}
 	slices.SortFunc(wallets, func(a, b made) int { return bytes.Compare(a.id[:], b.id[:]) })
 	ids, addresses := make([]uuid.UUID, count), make([]string, count)
@@ -54,7 +54,7 @@ func TestAFrozenSolanaTokenAccountIsItsWalletsVerdictAndTheOthersSweep(t *testin
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, solanaPlannerSeed())
-			wallets, addresses := f.orderedWallets(t, 2, f.token)
+			wallets, addresses := f.orderedWallets(t, 2)
 			node := f.splDeposits(t, wallets, addresses)
 			node.frozen[addresses[frozen]] = true
 			outcome, err := f.planner(t, f.solanaFamily(node)).RunNow(context.Background(), f.network)
@@ -74,7 +74,7 @@ func TestAFreezeHeldOverManyPassesStopsNone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, solanaPlannerSeed())
-	wallets, addresses := f.orderedWallets(t, 3, f.token)
+	wallets, addresses := f.orderedWallets(t, 3)
 	node := f.splDeposits(t, wallets[:2], addresses[:2])
 	node.frozen[addresses[0]] = true
 	planner := f.planner(t, f.solanaFamily(node), WithQuietPeriod(time.Millisecond))
@@ -111,7 +111,7 @@ func TestAnEmptiedWalletFrozenAfterItsVerdictLapsedStopsNoPass(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, solanaPlannerSeed())
-	wallets, addresses := f.orderedWallets(t, 2, f.token)
+	wallets, addresses := f.orderedWallets(t, 2)
 	f.credit(t, wallets[0], f.token, "9")
 	f.credit(t, wallets[0], f.token, "-9")
 	node := f.splDeposits(t, nil, nil)
@@ -138,7 +138,7 @@ func TestAFrozenSolanaTreasuryTokenAccountHoldsTheTokenAsTheTreasurys(t *testing
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, solanaPlannerSeed())
-	wallets, addresses := f.orderedWallets(t, 1, f.token)
+	wallets, addresses := f.orderedWallets(t, 1)
 	node := f.splDeposits(t, wallets, addresses)
 	node.frozen[f.seed.treasury] = true
 	planner := f.planner(t, f.solanaFamily(node))
@@ -159,7 +159,7 @@ func TestAFrozenSolanaTreasuryTokenAccountHoldsTheTokenAsTheTreasurys(t *testing
 func TestAnXRPLAccountTheNodeDoesNotShowWaitsAlone(t *testing.T) {
 	t.Parallel()
 	f := newPlannerFixture(t, xrplPlannerSeed())
-	wallets, addresses := f.orderedWallets(t, 2, f.native)
+	wallets, addresses := f.orderedWallets(t, 2)
 	for _, wallet := range wallets {
 		f.credit(t, wallet, f.native, "25")
 	}
@@ -181,7 +181,7 @@ func TestATokenRefusedVerdictNamesItsWalletInTheLog(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 	f := newPlannerFixture(t, solanaPlannerSeed())
-	wallets, addresses := f.orderedWallets(t, 2, f.token)
+	wallets, addresses := f.orderedWallets(t, 2)
 	node := f.splDeposits(t, wallets, addresses)
 	node.frozen[addresses[0]] = true
 	if _, err := f.planner(t, f.solanaFamily(node)).RunNow(context.Background(), f.network); err != nil {

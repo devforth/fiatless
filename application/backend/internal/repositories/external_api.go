@@ -1626,7 +1626,6 @@ func (s *SQLExternalAPIStore) createDepositWallet(ctx context.Context, claim Ide
 			BlockchainID:         params.NetworkID,
 			WalletID:             &walletID,
 			ExternalID:           params.ExternalID,
-			AcceptsAllAssets:     true,
 			ActualAddressType:    &source.AddressType,
 			Address:              &address,
 			Status:               models.DepositWalletStatusActive,

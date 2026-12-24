@@ -23,7 +23,7 @@ func TestATronscanThatDoesNotServeThePathSpendsAttemptsAndEndsNamed(t *testing.T
 		t.Run(http.StatusText(code), func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			networkID, assetID := seedTronNetwork(t, db)
-			depositWalletID := seedTronWallet(t, db, networkID, assetID)
+			depositWalletID := seedTronWallet(t, db, networkID)
 			seedTronLiveCheckpoint(t, db, networkID)
 			enrollTronWallet(t, db, networkID, depositWalletID)
 			index := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

@@ -22,8 +22,8 @@ func SetCreationFloor(t *testing.T, db *gorm.DB, depositWalletID uuid.UUID) {
 }
 
 // A customer address as POST /wallets writes it, without the API: its address from DepositAddresses, the wallet
-// active with its history pending, and each asset requested.
-func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalID string, assets ...uuid.UUID) uuid.UUID {
+// active with its history pending.
+func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalID string) uuid.UUID {
 	t.Helper()
 	walletID := uuid.New()
 	address, err := DepositAddresses(networkID, "seeded-"+networkID.String()[:8]+"-")(context.Background(), db, walletID)
@@ -35,16 +35,6 @@ func SeedDepositWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID, externalI
 		       history_sync_status, requested_by)
 		VALUES (?, ?, ?, ?, 'seeded', ?, 'active', 'pending', 'seeded-test')`,
 		walletID, networkID, walletID, externalID, address)
-	for _, asset := range assets {
-		requested := db.Exec(`
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id, created_at)
-			SELECT ?, asset.blockchain_id, asset.id, clock_timestamp()
-			  FROM chain_assets AS asset WHERE asset.id = ? AND asset.blockchain_id = ?`,
-			walletID, asset, networkID)
-		if requested.Error != nil || requested.RowsAffected != 1 {
-			t.Fatalf("request asset %s for the seeded wallet: %d row(s), %v", asset, requested.RowsAffected, requested.Error)
-		}
-	}
 	return walletID
 }
 

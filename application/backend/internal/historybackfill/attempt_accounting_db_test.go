@@ -17,7 +17,7 @@ import (
 func TestAttemptAccountingMovesOnlyBehindALiveLease(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
-	fixture.seedWallet(t, "accounting", time.Now().UTC().Add(-time.Hour), 1)
+	fixture.seedWallet(t, "accounting", time.Now().UTC().Add(-time.Hour))
 
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
@@ -95,7 +95,7 @@ func TestAttemptAccountingMovesOnlyBehindALiveLease(t *testing.T) {
 func TestEveryRetryIsRecordedAndBackPressureSpendsNothing(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
-	fixture.seedWallet(t, "retries", time.Now().UTC().Add(-time.Hour), 1)
+	fixture.seedWallet(t, "retries", time.Now().UTC().Add(-time.Hour))
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
 	); err != nil {

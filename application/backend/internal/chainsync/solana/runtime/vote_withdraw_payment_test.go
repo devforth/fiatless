@@ -100,11 +100,6 @@ func TestASOLPaymentFromAVoteAccountIsCredited(t *testing.T) {
 		depositID, blockchainID, walletIDs[customer.String()], customer.String()).Error; err != nil {
 		t.Fatalf("seed the deposit wallet: %v", err)
 	}
-	if err := db.Exec(`
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?)`, depositID, blockchainID, native).Error; err != nil {
-		t.Fatalf("seed the requested SOL asset: %v", err)
-	}
 
 	// Slot 101: an ordinary 2 SOL transfer (the control). Slot 102: 3 SOL withdrawn from a vote account.
 	node.blocks[101] = slotBlock(0x11, 0x10, transfer(t, 0x71, payer, customer, 2_000_000_000, 5_000))

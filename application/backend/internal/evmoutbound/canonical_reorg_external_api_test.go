@@ -40,7 +40,7 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 		t, withdrawal, "reorged", models.WithdrawalStatusConfirmed,
 	)
 
-	seedCanonicalReorgExternalAPIWallet(t, fixture, withdrawal.AssetID)
+	testutil.SeedDepositWallet(t, fixture.broadcast.db, fixture.transaction.BlockchainID, "canonical-reorg-api")
 	balances, err := store.GetLedgerBalances(t.Context(), networkID)
 	if err != nil {
 		t.Fatal(err)
@@ -90,16 +90,6 @@ func TestCanonicalReorgExternalAPIOverlayFailsClosedUntilResolution(t *testing.T
 	if principal.Available.String() != "0" || principal.Spendable {
 		t.Fatalf("open reorg principal balance after the refused writes = %#v", principal)
 	}
-}
-
-func seedCanonicalReorgExternalAPIWallet(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	assetID uuid.UUID,
-) uuid.UUID {
-	t.Helper()
-	return testutil.SeedDepositWallet(t, fixture.broadcast.db, fixture.transaction.BlockchainID,
-		"canonical-reorg-api", assetID)
 }
 
 func externalReorgBalanceForAsset(

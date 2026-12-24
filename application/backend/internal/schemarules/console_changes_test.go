@@ -390,7 +390,7 @@ func liveTables(f *liveFixture) []liveTable {
 	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
 	var incidentTransactionID, incidentID uuid.UUID
 	var countPostingID, countAuditID, countConsoleAuditID uuid.UUID
-	var arrivalID, openArrivalID, decisionAuditID, otherDeposit, shareTransactionID, askedWallet uuid.UUID
+	var otherDeposit, askedWallet uuid.UUID
 	var reorg struct {
 		withdrawalID, intentID, transactionID, blockID uuid.UUID
 		txHash, blockHash                              string
@@ -938,81 +938,12 @@ func liveTables(f *liveFixture) []liveTable {
 			bookkeeping: &liveWrite{"the same reading, recorded again", runtime, headroom("", 9_000_000).apply},
 		},
 		{
-			// The Cases badge's arrivals: one stays open for the follow that changes nothing.
-			table: "unrequested_arrival_incidents",
-			setup: func(t *testing.T) {
-				otherDeposit, openArrivalID, decisionAuditID = f.secondDeposit(t), uuid.New(), uuid.New()
-				mustExec(t, f.db, `
-					INSERT INTO unrequested_arrival_incidents (id, blockchain_id, deposit_wallet_id, chain_asset_id, amount)
-					VALUES (?, ?, ?, ?, 1)`, openArrivalID, f.blockchainID, otherDeposit, f.assetID)
-				mustExec(t, f.db, `
-					INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
-					VALUES (?, 'admin_user', 'operator:live-test', 'unrequested_arrival.accept', 'unrequested_arrival_incident', ?,
-					        clock_timestamp())`, decisionAuditID, uuid.NewString())
-			},
-			changes: []liveWrite{
-				{"the confirmation worker raises an arrival", runtime, func(t *testing.T, tx *gorm.DB) {
-					arrivalID = uuid.New()
-					write(t, tx, 1, `
-						INSERT INTO unrequested_arrival_incidents (id, blockchain_id, deposit_wallet_id, chain_asset_id, amount)
-						VALUES (?, ?, ?, ?, 2)`, arrivalID, f.blockchainID, f.depositID, f.assetID)
-				}},
-				{"more of it arrives", runtime, func(t *testing.T, tx *gorm.DB) {
-					write(t, tx, 1, `
-						UPDATE unrequested_arrival_incidents SET amount = 3, last_seen_at = clock_timestamp()
-						 WHERE id = ? AND status = 'open'`, arrivalID)
-				}},
-				{"an operator accepts it", runtime, func(t *testing.T, tx *gorm.DB) {
-					write(t, tx, 1, `
-						UPDATE unrequested_arrival_incidents
-						   SET status = 'accepted', amount = 3, closed_at = clock_timestamp(), decided_by = 'operator-live-test',
-						       decision_reason = 'the customer asked for it', audit_event_id = ?
-						 WHERE id = ? AND status = 'open'`, decisionAuditID, arrivalID)
-				}},
-			},
-			bookkeeping: &liveWrite{"a follow that finds the amount unchanged", runtime, func(t *testing.T, tx *gorm.DB) {
-				write(t, tx, 1, `
-					UPDATE unrequested_arrival_incidents SET amount = amount, last_seen_at = clock_timestamp()
-					 WHERE id = ? AND status = 'open'`, openArrivalID)
-			}},
-		},
-		{
-			table: "unrequested_arrival_payments",
-			setup: func(t *testing.T) {
-				mustExec(t, f.db, `
-					INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount) VALUES (?, ?, 1)`,
-					openArrivalID, uuid.New())
-			},
-			changes: []liveWrite{
-				{"a payment adds its share", runtime, func(t *testing.T, tx *gorm.DB) {
-					shareTransactionID = uuid.New()
-					write(t, tx, 1, `
-						INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount) VALUES (?, ?, 1)`,
-						openArrivalID, shareTransactionID)
-				}},
-				{"its share grows", runtime, func(t *testing.T, tx *gorm.DB) {
-					write(t, tx, 1, `
-						INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount) VALUES (?, ?, 2)
-						ON CONFLICT (incident_id, chain_transaction_id) DO UPDATE SET amount = EXCLUDED.amount`,
-						openArrivalID, shareTransactionID)
-				}},
-				{"the follow forgets it", runtime, func(t *testing.T, tx *gorm.DB) {
-					write(t, tx, 1, `
-						DELETE FROM unrequested_arrival_payments WHERE incident_id = ? AND chain_transaction_id = ?`,
-						openArrivalID, shareTransactionID)
-				}},
-			},
-			bookkeeping: &liveWrite{"a share written again unchanged", runtime, func(t *testing.T, tx *gorm.DB) {
-				write(t, tx, 1, `
-					INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount)
-					SELECT incident_id, chain_transaction_id, amount FROM unrequested_arrival_payments WHERE incident_id = ?
-					ON CONFLICT (incident_id, chain_transaction_id) DO UPDATE SET amount = EXCLUDED.amount`, openArrivalID)
-			}},
-		},
-		{
 			// The Cases badge's deposit gaps: the second customer's stays open for the reading that moves only its block.
 			table: "deposit_gap_incidents",
-			setup: func(t *testing.T) { f.gap("", otherDeposit, 100, "5", "4").apply(t, f.db) },
+			setup: func(t *testing.T) {
+				otherDeposit = f.secondDeposit(t)
+				f.gap("", otherDeposit, 100, "5", "4").apply(t, f.db)
+			},
 			changes: []liveWrite{
 				f.gap("the reconciliation finds more on chain than the ledger counts", f.depositID, 100, "5", "4"),
 				f.gap("the next reading finds more still", f.depositID, 101, "6", "4"),

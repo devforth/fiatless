@@ -47,7 +47,7 @@ func TestEveryTriggerLivesInTheFileOfTheFunctionItRuns(t *testing.T) {
 			homes[table+"."+name] = path
 		}
 	}
-	if len(homes) < 200 {
+	if len(homes) < 130 {
 		t.Fatalf("read %d triggers from the definition files: the statement no longer matches them", len(homes))
 	}
 	migrations, err := filepath.Glob(filepath.Join(dir, "*.up.sql"))
@@ -177,7 +177,7 @@ func TestEveryFunctionBodyParses(t *testing.T) {
 		 ORDER BY 1`).Scan(&functions).Error; err != nil {
 		t.Fatalf("read the functions: %v", err)
 	}
-	if len(functions) < 150 {
+	if len(functions) < 120 {
 		t.Fatalf("read %d functions: the query no longer sees the schema", len(functions))
 	}
 	for _, function := range functions {

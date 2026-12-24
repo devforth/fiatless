@@ -61,8 +61,8 @@ func TestAPassQueuesEachFamilysRows(t *testing.T) {
 		t.Run(seed.name, func(t *testing.T) {
 			t.Parallel()
 			f := newPlannerFixture(t, seed)
-			native, nativeAddress := f.wallet(t, f.native)
-			dust, dustAddress := f.wallet(t, f.native)
+			native, nativeAddress := f.wallet(t)
+			dust, dustAddress := f.wallet(t)
 			f.credit(t, native, f.native, "25")
 			f.credit(t, dust, f.native, "0.000001")
 			scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(seed.nativeDecimals)), nil)
@@ -70,7 +70,6 @@ func TestAPassQueuesEachFamilysRows(t *testing.T) {
 			var token uuid.UUID
 			var tokenAddress string
 			if f.token != uuid.Nil {
-				// Created without a list: the planner reaches the token through the all-assets arm.
 				token, tokenAddress = f.wallet(t)
 				f.credit(t, token, f.token, "9")
 			}

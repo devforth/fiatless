@@ -15,7 +15,7 @@ func TestAPassKeepsTheNetworksLiveGasTopUpsUnderTheCap(t *testing.T) {
 	f := newPlannerFixture(t, evmPlannerSeed())
 	node := newPlannerEVMNode(f.seed.treasury)
 	for range maxLiveTopUps + 1 {
-		wallet, address := f.wallet(t, f.token)
+		wallet, address := f.wallet(t)
 		f.credit(t, wallet, f.token, "9")
 		node.tokens[common.HexToAddress(address)] = units(9_000_000)
 	}

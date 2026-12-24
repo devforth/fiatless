@@ -25,8 +25,8 @@ func (noPageWriter) WriteHistoryPage(
 	return nil
 }
 
-// requestERC20 gives the wallet a second history stream: the fixture plans its token stream only for an ERC-20.
-func requestERC20(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) {
+// An active ERC-20, which gives every wallet a second history stream: the fixture plans its token stream only for one.
+func addERC20(t *testing.T, fixture *enrollmentFixture) {
 	t.Helper()
 	canonical, err := assets.NewEVMERC20("0x00000000000000000000000000000000000000BE")
 	if err != nil {
@@ -44,10 +44,6 @@ func requestERC20(t *testing.T, fixture *enrollmentFixture, walletID uuid.UUID) 
 		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
 		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
 	})
-	mustCreate(t, fixture.db, &models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-		ChainAssetID: assetID, CreatedAt: time.Now().UTC(),
-	})
 }
 
 // The enrollment fixture's two streams.
@@ -64,8 +60,8 @@ func evmStreamKeys(blockchainID uuid.UUID) (native, token historybackfill.Adapte
 func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
-	walletID := fixture.seedWallet(t, "trapped", time.Now().UTC().Add(-time.Hour), 1)
-	requestERC20(t, fixture, walletID)
+	walletID := fixture.seedWallet(t, "trapped", time.Now().UTC().Add(-time.Hour))
+	addERC20(t, fixture)
 
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5,
@@ -153,8 +149,8 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 func TestTwoReplicasFinishingOneWalletDoNotRollEachOtherBack(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
-	walletID := fixture.seedWallet(t, "two-replicas", time.Now().UTC().Add(-time.Hour), 1)
-	requestERC20(t, fixture, walletID)
+	walletID := fixture.seedWallet(t, "two-replicas", time.Now().UTC().Add(-time.Hour))
+	addERC20(t, fixture)
 
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5,

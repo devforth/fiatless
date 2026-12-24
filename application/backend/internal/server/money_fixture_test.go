@@ -119,7 +119,7 @@ func (n *moneyNetwork) hash() string {
 	return fmt.Sprintf("%064x", n.next())
 }
 
-// An active deposit wallet that asked for the native asset, so its credits carry its wallet id.
+// An active deposit wallet, so its credits carry its wallet id.
 func (n *moneyNetwork) depositWallet(t *testing.T) moneyWallet {
 	t.Helper()
 	index := n.next()
@@ -133,10 +133,6 @@ func (n *moneyNetwork) depositWallet(t *testing.T) moneyWallet {
 		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'money not moving test',
 		          now() - interval '1 hour', now())`,
 		wallet.depositID, n.blockchainID, wallet.walletID, "customer-"+wallet.depositID.String(), wallet.address)
-	mustSeed(t, n.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, blockchain_id, id FROM chain_assets WHERE id = ?`,
-		wallet.depositID, n.assetID)
 	return wallet
 }
 

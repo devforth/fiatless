@@ -92,13 +92,8 @@ var databaseRoleAdminReads = append(
 	"treasury_payout_headroom",
 	// Each network's auto sweep switch, which the network pages show.
 	"chain_sweep_switches",
-	// The Cases page: undecided arrivals per payment, counted for its badge.
-	"unrequested_arrivals",
-	"unrequested_arrival_incidents",
-	"unrequested_arrival_payments",
-	// An asset's coin symbol, a view, so no read needs chain_assets; what an address asked for.
+	// An asset's coin symbol, a view, so no read needs chain_assets.
 	"chain_asset_symbols",
-	"deposit_wallet_requested_assets",
 	// What moved the money where the ledger counts more at a customer address; a view, no address.
 	"deposit_gap_outflows",
 	// The Assets page: each asset's network, contract and capabilities; a view, so no read needs
@@ -109,7 +104,7 @@ var databaseRoleAdminReads = append(
 	"confirmation_policies",
 	// A network's page reads its newest fee limits; the change goes through the api's door.
 	"evm_fee_policies",
-	// What a customer address accepts, the all-assets mode included; a view, read by the customer pages.
+	// What a customer address accepts; a view, read by the customer pages.
 	"deposit_wallet_accepted_assets",
 	// A network its node's plan reads cheaply, which Home and its page warn of.
 	"node_read_modes",

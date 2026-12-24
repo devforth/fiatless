@@ -21,7 +21,6 @@ var immutableTables = map[string]string{
 	"bitcoin_transaction_intents":             "Bitcoin transaction intents are immutable",
 	"chain_runtime_identities":                "chain runtime identities are immutable; insert an explicit binding before activation",
 	"confirmation_policies":                   "confirmation policies are immutable; create a new version",
-	"deposit_wallet_requested_assets":         "requested deposit assets are immutable",
 	"evm_fee_policies":                        "EVM fee policies are immutable; write the next revision",
 	"history_backfill_job_assets":             "history backfill job asset snapshots are immutable",
 	"outbound_canonical_reorg_account_fences": "outbound canonical reorg ownership links are append-only",

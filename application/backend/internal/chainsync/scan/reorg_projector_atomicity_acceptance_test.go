@@ -137,10 +137,6 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 			RequestedBy: "projection-failure-test",
 			CreatedAt:   now, UpdatedAt: now,
 		},
-		&models.DepositWalletRequestedAsset{
-			DepositWalletID: walletID, BlockchainID: fixture.blockchainID,
-			ChainAssetID: fixture.assetID, CreatedAt: now,
-		},
 	}
 	for _, row := range rows {
 		if err := fixture.db.Omit(clause.Associations).Create(row).Error; err != nil {

@@ -659,7 +659,7 @@ func TestATronTopUpsFeeHoldComesOffTheTreasuryHeadroom(t *testing.T) {
 // A gas top-up of this network in flight from the treasury to a deposit address, holding a network fee.
 func (f adoptionFixture) holdTopUpFee(t *testing.T, sun int64) {
 	t.Helper()
-	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "tron-top-up-target", f.assetID)
+	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "tron-top-up-target")
 	topUp := uuid.New()
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -686,7 +686,7 @@ func TestATronSweepsFeeHoldLeavesTheTreasuryHeadroomAlone(t *testing.T) {
 // A sweep of this network in flight, holding a network fee: the rows the planner and the sweep lane will write.
 func (f adoptionFixture) holdDepositFee(t *testing.T, sun int64) {
 	t.Helper()
-	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "tron-sweep-holder", f.assetID)
+	wallet := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "tron-sweep-holder")
 	sweep := uuid.New()
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `

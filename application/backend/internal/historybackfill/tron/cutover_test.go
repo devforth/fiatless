@@ -16,7 +16,7 @@ import (
 func TestTheCutoverBlockItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedTronNetwork(t, db)
-	depositWalletID := seedTronWallet(t, db, networkID, assetID)
+	depositWalletID := seedTronWallet(t, db, networkID)
 	// NextPosition 1001, so the frozen boundary is H = 1000.
 	seedTronLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()

@@ -30,7 +30,7 @@ func TestADepositNoDecoderUnderstoodOpensAGapOnceTwoReadingsAgree(t *testing.T) 
 	f.mustRun(t, view)
 
 	f.requireOpen(t, f.deposit, f.native, KindDepositGap, 5, "8", "5", "3")
-	// The token the wallet requested was read too, and agrees.
+	// The token was read too, and agrees.
 	f.requireNoIncident(t, f.deposit, f.token)
 	if view.readCalls != 2 || view.foreground {
 		t.Fatalf("reader called %d times (foreground %v), want 2 behind the scanner", view.readCalls, view.foreground)

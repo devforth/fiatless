@@ -49,12 +49,6 @@ func NewCanonicalIngestFixture(t *testing.T) CanonicalIngestFixture {
 	}).Error; err != nil {
 		t.Fatalf("seed active deposit wallet: %v", err)
 	}
-	if err := db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: asset.NetworkID,
-		ChainAssetID: asset.AssetID,
-	}).Error; err != nil {
-		t.Fatalf("seed requested history asset: %v", err)
-	}
 	checkpointID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.ChainSyncCheckpoint{
 		ID: checkpointID, BlockchainID: asset.NetworkID,

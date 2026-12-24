@@ -100,11 +100,6 @@ func seedEVMCustomersOn(t *testing.T, reference string) evmCustomers {
 				address, status, requested_by
 			) VALUES (?, ?, ?, ?, 'evm_hex', ?, 'active', 'own-spend-test')`,
 			wallet.deposit, f.blockchainID, wallet.id, "customer-"+strings.ToLower(wallet.address[2:4]), wallet.address)
-		for _, asset := range []uuid.UUID{f.native, f.token} {
-			mustExec(t, db, `
-				INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-				VALUES (?, ?, ?)`, wallet.deposit, f.blockchainID, asset)
-		}
 	}
 	return f
 }

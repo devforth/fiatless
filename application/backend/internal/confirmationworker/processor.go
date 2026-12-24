@@ -743,7 +743,7 @@ func ownedEffectsQuery(events string) string {
 		  AND btrim(effect.address) = bitcoin_link.address
 		UNION ALL
 		-- An internal move (a sweep or a gas top-up) posts its legs and fees from effects: what no wallet names at its
-		-- sender or receiver, the treasury's side and a deposit address that does not request the asset.
+		-- sender or receiver, the treasury's side and a deposit address in an asset that was not active.
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,

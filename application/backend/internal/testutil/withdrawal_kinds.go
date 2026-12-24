@@ -39,7 +39,7 @@ func SeedKindFixture(t *testing.T) KindFixture {
 
 func (f KindFixture) NewWallet(t *testing.T, externalID string) (uuid.UUID, string) {
 	t.Helper()
-	wallet := SeedDepositWallet(t, f.DB, f.Network.BlockchainID, externalID, f.Network.TokenAssetID)
+	wallet := SeedDepositWallet(t, f.DB, f.Network.BlockchainID, externalID)
 	var address string
 	if err := f.DB.Raw(`SELECT address FROM deposit_wallets WHERE id = ?`, wallet).Scan(&address).Error; err != nil ||
 		address == "" {

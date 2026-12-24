@@ -20,11 +20,11 @@ func TestARetryablePoisonCannotStarveTheEnrollmentQueue(t *testing.T) {
 	base := time.Now().UTC().Add(-time.Hour)
 
 	// Oldest, so it heads the scan.
-	poisoned := fixture.seedWallet(t, "poisoned-retryable", base, 1)
+	poisoned := fixture.seedWallet(t, "poisoned-retryable", base)
 	poisonWalletEnrollment(t, fixture, poisoned)
 	healthy := []uuid.UUID{
-		fixture.seedWallet(t, "healthy-a", base.Add(time.Second), 1),
-		fixture.seedWallet(t, "healthy-b", base.Add(2*time.Second), 1),
+		fixture.seedWallet(t, "healthy-a", base.Add(time.Second)),
+		fixture.seedWallet(t, "healthy-b", base.Add(2*time.Second)),
 	}
 
 	enqueuer := fixture.enqueuer(t)
@@ -49,7 +49,7 @@ func TestARetryablePoisonCannotStarveTheEnrollmentQueue(t *testing.T) {
 			"— a wallet that left the pending set would not test starvation", state)
 	}
 
-	latecomer := fixture.seedWallet(t, "latecomer", base.Add(3*time.Second), 1)
+	latecomer := fixture.seedWallet(t, "latecomer", base.Add(3*time.Second))
 	second, err := enqueuer.EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5)
 	if err == nil || !strings.Contains(err.Error(), "poisoned wallet") {

@@ -90,7 +90,7 @@ func claimKeepsFailing(t *testing.T, refuse func(t *testing.T, db *gorm.DB, wall
 	base := time.Now().UTC().Add(-time.Hour)
 	wallets := make([]uuid.UUID, 10)
 	for index := range wallets {
-		wallets[index] = fixture.seedWallet(t, fmt.Sprintf("wallet-%d", index), base.Add(time.Duration(index)*time.Second), 1)
+		wallets[index] = fixture.seedWallet(t, fmt.Sprintf("wallet-%d", index), base.Add(time.Duration(index)*time.Second))
 	}
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, len(wallets)); err != nil {
@@ -182,7 +182,7 @@ func TestAHistoryJobWhoseOutcomeKeepsFailingIsSetAside(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newEnrollmentFixture(t)
 			ctx := context.Background()
-			wallet := fixture.seedWallet(t, "poison", time.Now().UTC().Add(-time.Hour), 1)
+			wallet := fixture.seedWallet(t, "poison", time.Now().UTC().Add(-time.Hour))
 			if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 				ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5); err != nil {
 				t.Fatalf("enroll the wallet: %v", err)
@@ -220,7 +220,7 @@ func TestAHistoryJobWhoseOutcomeKeepsFailingIsSetAside(t *testing.T) {
 func TestASuccessEndsAHistoryJobsRunAndALostLeaseNeverCounts(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
-	wallet := fixture.seedWallet(t, "flaky", time.Now().UTC().Add(-time.Hour), 1)
+	wallet := fixture.seedWallet(t, "flaky", time.Now().UTC().Add(-time.Hour))
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5); err != nil {
 		t.Fatalf("enroll the wallet: %v", err)
@@ -275,7 +275,7 @@ func TestASuccessEndsAHistoryJobsRunAndALostLeaseNeverCounts(t *testing.T) {
 func TestATransientFailureNeverCountsTowardSettingAHistoryJobAside(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	ctx := context.Background()
-	wallet := fixture.seedWallet(t, "busy", time.Now().UTC().Add(-time.Hour), 1)
+	wallet := fixture.seedWallet(t, "busy", time.Now().UTC().Add(-time.Hour))
 	if _, err := fixture.enqueuer(t).EnqueueExistingWallets(
 		ctx, fixture.db, []uuid.UUID{fixture.blockchainID}, 5); err != nil {
 		t.Fatalf("enroll the wallet: %v", err)

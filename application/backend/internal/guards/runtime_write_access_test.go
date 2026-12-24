@@ -117,7 +117,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
-		"unrequested_arrival_dismissals": "what a dismissal covered is evidence; nothing edits it",
 		// The recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
 		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
@@ -169,8 +168,6 @@ func deleteWithheld() map[string]string {
 		"signed_transaction_intents", "task_health",
 		"treasury_counts", "treasury_custody",
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",
-		"unrequested_arrival_dismissals",
-		"unrequested_arrival_incidents",
 		"webhook_endpoints", "xrpl_account_reserves",
 		"xrpl_supported_issuers", "xrpl_trust_lines",
 		"withdrawal_settlement_rulings",
@@ -185,7 +182,7 @@ func deleteWithheld() map[string]string {
 		"asset_allowlist_revisions", "blockchains", "chain_assets", "chain_effects", "chain_event_observations",
 		"chain_events", "chain_runtime_identities", "chain_signer_bindings", "chain_sweep_policies",
 		"chain_sync_checkpoints", "chain_transactions", "chains", "coins", "confirmation_policies",
-		"confirmation_policy_heads", "deposit_wallet_requested_assets", "deposit_wallets", "evm_account_nonce_states",
+		"confirmation_policy_heads", "deposit_wallets", "evm_account_nonce_states",
 		"evm_nonce_allocations", "history_backfill_job_assets", "history_backfill_jobs", "ledger_account_balances",
 		"ledger_accounts", "ledger_chain_transaction_roles", "ledger_postings", "outbound_broadcast_attempts",
 		"outbound_canonical_reorg_account_fences", "outbound_canonical_reorg_cases",

@@ -265,18 +265,6 @@ func (f *nodeStateFixture) allocate(t *testing.T, afterCreation func(common.Addr
 	}).Error; err != nil {
 		t.Fatalf("create the deposit wallet: %v", err)
 	}
-	// At the latest revision, as POST /wallets pins it.
-	var revision int64
-	if err := f.db.Raw(`SELECT max(revision) FROM asset_allowlist_revisions WHERE blockchain_id = ?`,
-		f.blockchainID).Scan(&revision).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := f.db.Omit(clause.Associations).Create(&models.DepositWalletRequestedAsset{
-		DepositWalletID: walletID, BlockchainID: f.blockchainID, ChainAssetID: f.assetID,
-		CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("request the native asset: %v", err)
-	}
 	testutil.SetCreationFloor(t, f.db, walletID)
 	if afterCreation != nil {
 		afterCreation(address)
@@ -653,13 +641,7 @@ func TestOneWalkRelinksATokenRecordedBeforeTheWallet(t *testing.T) {
 		f.scan(t)
 		transfer = transaction.Hash()
 	}
-	wallet := f.allocate(t, func(common.Address) {
-		testutil.MustExec(t, f.db, `
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id,
-			                                              created_at)
-			SELECT id, blockchain_id, ?, created_at FROM deposit_wallets WHERE blockchain_id = ?
-		`, token, f.blockchainID)
-	})
+	wallet := f.allocate(t, nil)
 	var unlinked int64
 	if err := f.db.Raw(`SELECT count(*) FROM chain_effects WHERE address = ? AND chain_asset_id = ? AND wallet_id IS NULL`,
 		strings.ToLower(wallet.address.Hex()), token).Scan(&unlinked).Error; err != nil || unlinked != 1 {

@@ -330,15 +330,6 @@ func seedHistoryOpsWallet(
 	if err := db.Omit(clause.Associations).Create(&deposit).Error; err != nil {
 		t.Fatalf("seed deposit wallet (%s): %v", syncStatus, err)
 	}
-	if err := db.Exec(`
-		INSERT INTO deposit_wallet_requested_assets (
-			deposit_wallet_id, blockchain_id, chain_asset_id
-		)
-		SELECT ?, ?, asset.id FROM chain_assets AS asset
-		WHERE asset.blockchain_id = ? AND asset.asset_key = 'native'
-	`, walletID, networkID, networkID).Error; err != nil {
-		t.Fatalf("seed requested asset: %v", err)
-	}
 	return walletID
 }
 
@@ -380,10 +371,10 @@ func seedHistoryOpsStreamJob(
 				history_backfill_job_id, deposit_wallet_id, blockchain_id,
 				chain_asset_id
 			)
-			SELECT ?, requested.deposit_wallet_id, requested.blockchain_id,
-			       requested.chain_asset_id
-			FROM deposit_wallet_requested_assets AS requested
-			WHERE requested.deposit_wallet_id = ?
+			SELECT ?, accepted.deposit_wallet_id, accepted.blockchain_id,
+			       accepted.chain_asset_id
+			FROM deposit_wallet_accepted_assets AS accepted
+			WHERE accepted.deposit_wallet_id = ?
 		`, jobID, walletID).Error
 	}); err != nil {
 		t.Fatalf("seed history job: %v", err)

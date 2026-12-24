@@ -36,7 +36,7 @@ func TestAHistoryJobCoversWhatItsAddressAccepts(t *testing.T) {
 	depositsOff := asset(models.AssetStandardEVMERC20, true)
 	listed := asset(models.AssetStandardEVMERC20, false)
 	asset(models.AssetStandardTronTRC10, true)
-	wallet := fixture.seedWallet(t, "customer", time.Now().UTC().Add(-time.Hour), 0)
+	wallet := fixture.seedWallet(t, "customer", time.Now().UTC().Add(-time.Hour))
 
 	err := fixture.db.Transaction(func(tx *gorm.DB) error {
 		return insertHistoryJob(tx, fixture.blockchainID, wallet, listed, 1)

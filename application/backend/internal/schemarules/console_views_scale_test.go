@@ -83,12 +83,11 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 	}); err != nil {
 		t.Fatal(err)
 	}
-	// Autovacuum's first analyze after a clear takes one table: the movements' or the requests' timed out 143's join.
+	// Autovacuum's first analyze after a clear takes one table: the movements' timed out 143's join.
 	// Fresh statistics come vacuumed, as autovacuum leaves them: unvacuumed, the planner's range probes read rows.
 	for _, state := range []struct{ label, sql, analyze string }{
 		{"statistics from before the airdrops", "", ""},
 		{"no statistics but the movements'", clearStatistics, "wallet_movements"},
-		{"no statistics but the requested assets'", clearStatistics, "deposit_wallet_requested_assets"},
 		{"no statistics", clearStatistics, ""}, {"fresh statistics", "VACUUM ANALYZE", ""},
 	} {
 		if state.sql != "" {
@@ -131,11 +130,6 @@ func seedAirdrops(t *testing.T, customers, airdrops, pendingAirdrops, history in
 		SELECT made.id, ?, made.id, 'many-' || made.address, 'default', made.address, 'active',
 		       'console scale test'
 		  FROM made`, meta, customers, f.blockchainID)
-	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT deposit.id, asset.blockchain_id, asset.id
-		  FROM deposit_wallets AS deposit JOIN chain_assets AS asset ON asset.id = ?
-		 WHERE deposit.external_id LIKE 'many-%'`, f.assetID)
 	// Statistics from before the airdrops: the customers analyzed, nothing written since.
 	mustExec(t, f.db, `ANALYZE`)
 	var payment, pending uuid.UUID

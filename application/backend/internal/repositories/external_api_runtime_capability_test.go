@@ -266,7 +266,6 @@ func commandArtifactCounts(t *testing.T, db *gorm.DB) externalCommandArtifactCou
 	counts := make(externalCommandArtifactCounts)
 	for _, table := range []string{
 		"deposit_wallets",
-		"deposit_wallet_requested_assets",
 		"withdrawals",
 		"withdrawal_reservations",
 		"ledger_postings",

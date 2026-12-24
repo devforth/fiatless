@@ -84,7 +84,7 @@ func TestCanonicalEVMOutboundLifecycleFromAuthenticatedCommandThroughSettlement(
 	ctx := context.Background()
 	fixture := seedOutboundLifecycleFixture(t)
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-	seedOutboundLifecycleBalanceWallet(t, fixture)
+	testutil.SeedDepositWallet(t, fixture.db, fixture.blockchainID, "outbound-lifecycle-balance")
 
 	externalStore, err := repositories.NewExternalAPIStore(
 		repositories.NewSQLBlockchainRepository(fixture.db),
@@ -317,12 +317,6 @@ func seedOutboundLifecycleCheckpoint(t *testing.T, db *gorm.DB, blockchainID uui
 		NodeHeadsObservedAt: &now, LastSuccessfulScanAt: &now,
 		ScannerStale: false, ScannerLag: &lag, CreatedAt: now, UpdatedAt: now,
 	})
-}
-
-func seedOutboundLifecycleBalanceWallet(t *testing.T, fixture preparationFixture) uuid.UUID {
-	t.Helper()
-	return testutil.SeedDepositWallet(t, fixture.db, fixture.blockchainID, "outbound-lifecycle-balance",
-		fixture.nativeAssetID)
 }
 
 func outboundLifecyclePrincipal(t *testing.T) apiauth.Principal {

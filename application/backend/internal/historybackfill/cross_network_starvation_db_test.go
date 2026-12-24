@@ -23,10 +23,10 @@ func TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass(t *testing.T) 
 	base := time.Now().UTC().Add(-time.Hour)
 
 	// Oldest, so the scan reaches it first; its retryable failure persists.
-	poisoned := fixture.seedWallet(t, "poisoned-network-a", base, 1)
+	poisoned := fixture.seedWallet(t, "poisoned-network-a", base)
 	poisonWalletEnrollment(t, fixture, poisoned)
 
-	healthy := fixture.seedWalletOn(t, second, "healthy-network-b", base.Add(time.Second), 1)
+	healthy := fixture.seedWalletOn(t, second, "healthy-network-b", base.Add(time.Second))
 
 	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(
 		historybackfill.EVMEnrollmentPlan(fixture.blockchainID, time.Minute, 4),
@@ -60,7 +60,6 @@ func TestAPoisonedWalletCannotStarveTheOtherNetworksOfTheSamePass(t *testing.T) 
 
 type enrollmentNetwork struct {
 	blockchainID uuid.UUID
-	assetID      uuid.UUID
 	metaID       uuid.UUID
 }
 
@@ -109,12 +108,12 @@ func (f *enrollmentFixture) secondNetwork(t *testing.T) enrollmentNetwork {
 	})
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, metaID, blockchainID, "0x"+strings.Repeat("44", 20))
-	return enrollmentNetwork{blockchainID: blockchainID, assetID: assetID, metaID: metaID}
+	return enrollmentNetwork{blockchainID: blockchainID, metaID: metaID}
 }
 
 func (f *enrollmentFixture) seedWalletOn(
 	t *testing.T, network enrollmentNetwork,
-	label string, createdAt time.Time, requests int64,
+	label string, createdAt time.Time,
 ) uuid.UUID {
 	t.Helper()
 	f.index++
@@ -134,12 +133,5 @@ func (f *enrollmentFixture) seedWalletOn(
 		RequestedBy:       "enrollment-test",
 		CreatedAt:         createdAt, UpdatedAt: createdAt,
 	})
-	if requests > 0 {
-		mustCreate(t, f.db, &models.DepositWalletRequestedAsset{
-			DepositWalletID: walletID, BlockchainID: network.blockchainID,
-			ChainAssetID: network.assetID,
-			CreatedAt:    createdAt,
-		})
-	}
 	return walletID
 }

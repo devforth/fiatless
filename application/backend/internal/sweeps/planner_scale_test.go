@@ -97,7 +97,7 @@ func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
 	}
 
 	// Three passes, each finding the wallet's sweep gone stale: one failed row for the quiet period.
-	wallet, address := f.wallet(t, f.native)
+	wallet, address := f.wallet(t)
 	f.credit(t, wallet, f.native, "25")
 	node.native[common.HexToAddress(address)] = ether(25)
 	for range 3 {
@@ -121,7 +121,7 @@ func TestTenThousandStillWalletsCostOnePassThenNone(t *testing.T) {
 func TestAPassReadsEachEffectsEventAndTransactionByKey(t *testing.T) {
 	t.Parallel()
 	f := newPlannerFixture(t, evmPlannerSeed())
-	wallet, _ := f.wallet(t, f.native)
+	wallet, _ := f.wallet(t)
 	f.credit(t, wallet, f.native, "2")
 	planner := f.planner(t, f.evmFamily(newPlannerEVMNode(f.seed.treasury)))
 	network := plannedNetwork{ID: f.network, profile: mustProfile(t, f.seed.namespace)}

@@ -100,8 +100,7 @@ func newEnrollmentFixture(t *testing.T) *enrollmentFixture {
 	}
 }
 
-// requests <= 0 seeds a wallet with no requested asset.
-func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt time.Time, requests int64) uuid.UUID {
+func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt time.Time) uuid.UUID {
 	t.Helper()
 	f.index++
 	walletID := uuid.New()
@@ -120,16 +119,10 @@ func (f *enrollmentFixture) seedWallet(t *testing.T, label string, createdAt tim
 		RequestedBy:       "enrollment-test",
 		CreatedAt:         createdAt, UpdatedAt: createdAt,
 	})
-	if requests > 0 {
-		mustCreate(t, f.db, &models.DepositWalletRequestedAsset{
-			DepositWalletID: walletID, BlockchainID: f.blockchainID,
-			ChainAssetID: f.assetID, CreatedAt: createdAt,
-		})
-	}
 	return walletID
 }
 
-// A native and a token stream, so a wallet that requests a token has two jobs that finish apart.
+// A native and a token stream, so on a network with a token a wallet has two jobs that finish apart.
 func (f *enrollmentFixture) enqueuer(t *testing.T) *historybackfill.EnrollmentEnqueuer {
 	t.Helper()
 	native, token := evmStreamKeys(f.blockchainID)
@@ -185,7 +178,7 @@ func mustCreate(t *testing.T, db *gorm.DB, record any) {
 // An operator changing the asset's state holds its row: a new customer's history is planned beside it.
 func TestANewWalletsHistoryIsPlannedWhileADoorHoldsItsAsset(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
-	walletID := fixture.seedWallet(t, "beside-a-door", time.Now().UTC().Add(-time.Hour), 1)
+	walletID := fixture.seedWallet(t, "beside-a-door", time.Now().UTC().Add(-time.Hour))
 	door := fixture.db.Begin()
 	defer door.Rollback()
 	testutil.MustExec(t, door, `UPDATE chain_assets SET withdraw_enabled = false WHERE id = ?`, fixture.assetID)
@@ -200,7 +193,7 @@ func TestANewWalletsHistoryIsPlannedWhileADoorHoldsItsAsset(t *testing.T) {
 // A network with no active asset: deterministic, and no retry can change it, so the wallet fails at once with the reason.
 func TestAPermanentEnrollmentRefusalFailsTheWalletAtOnce(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
-	refused := fixture.seedWallet(t, "refused", time.Now().UTC().Add(-time.Hour), 0)
+	refused := fixture.seedWallet(t, "refused", time.Now().UTC().Add(-time.Hour))
 	testutil.MustExec(t, fixture.db, `UPDATE chain_assets SET state = 'quarantined', reason_code = 'test',
 		deposit_enabled = false, withdraw_enabled = false WHERE id = ?`, fixture.assetID)
 
@@ -245,7 +238,7 @@ func TestAPermanentEnrollmentRefusalFailsTheWalletAtOnce(t *testing.T) {
 func TestAScannerThatIsBehindNeverSpendsAnEnrollmentAttempt(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	logs := captureLogs(t)
-	waiting := fixture.seedWallet(t, "waiting", time.Now().UTC().Add(-time.Hour), 1)
+	waiting := fixture.seedWallet(t, "waiting", time.Now().UTC().Add(-time.Hour))
 	if err := fixture.db.Exec(
 		`UPDATE chain_sync_checkpoints SET scanner_stale = TRUE WHERE blockchain_id = ?`,
 		fixture.blockchainID,
@@ -294,10 +287,10 @@ func TestAStaleNetworkSitsOutThePassWithoutStarvingTheOther(t *testing.T) {
 	second := fixture.secondNetwork(t)
 	base := time.Now().UTC().Add(-time.Hour)
 	stale := []uuid.UUID{
-		fixture.seedWallet(t, "stale-a", base, 1),
-		fixture.seedWallet(t, "stale-b", base.Add(time.Second), 1),
+		fixture.seedWallet(t, "stale-a", base),
+		fixture.seedWallet(t, "stale-b", base.Add(time.Second)),
 	}
-	healthy := fixture.seedWalletOn(t, second, "healthy", base.Add(2*time.Second), 1)
+	healthy := fixture.seedWalletOn(t, second, "healthy", base.Add(2*time.Second))
 	if err := fixture.db.Exec(
 		`UPDATE chain_sync_checkpoints SET scanner_stale = TRUE WHERE blockchain_id = ?`, fixture.blockchainID,
 	).Error; err != nil {
@@ -346,7 +339,7 @@ func waits(logs *bytes.Buffer, network uuid.UUID) int {
 
 func TestASuccessfulEnrollmentClearsTheFailureBudget(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
-	wallet := fixture.seedWallet(t, "recovers", time.Now().UTC().Add(-time.Hour), 1)
+	wallet := fixture.seedWallet(t, "recovers", time.Now().UTC().Add(-time.Hour))
 	const spent = 3
 	// Three earlier failed passes, as recordEnrollmentFailure leaves them.
 	if err := fixture.db.Exec(`
@@ -396,8 +389,8 @@ func (a *drainProbeAdapter) FetchPage(
 func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	base := time.Now().UTC().Add(-time.Hour)
-	poisonWalletEnrollment(t, fixture, fixture.seedWallet(t, "poisoned", base, 1))
-	healthy := fixture.seedWallet(t, "healthy", base.Add(time.Second), 1)
+	poisonWalletEnrollment(t, fixture, fixture.seedWallet(t, "poisoned", base))
+	healthy := fixture.seedWallet(t, "healthy", base.Add(time.Second))
 
 	writer, err := canonical.NewWriter(fixture.db)
 	if err != nil {
@@ -462,7 +455,7 @@ func TestTheHistoryTaskDrainsEvenWhenAnEnrollmentAttemptFails(t *testing.T) {
 func TestAMainWalletOnAnUncertifiableProviderIsRecordedNotWalked(t *testing.T) {
 	fixture := newEnrollmentFixture(t)
 	base := time.Now().UTC().Add(-time.Hour)
-	deposit := fixture.seedWallet(t, "deposit", base, 1)
+	deposit := fixture.seedWallet(t, "deposit", base)
 	mainWalletID := uuid.New()
 	mustCreate(t, fixture.db, &models.Wallet{
 		ID: mainWalletID, Address: "0x" + strings.Repeat("33", 20), MetaID: fixture.metaID,

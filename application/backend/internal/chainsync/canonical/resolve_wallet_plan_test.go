@@ -79,12 +79,6 @@ func requireOwnersResolvedByIndex(t *testing.T, wallets int, forceIndex bool) {
 			         address, 'active', 'owner-plan-test'
 			    FROM wallets WHERE meta_id = ?`, blockchainID, metaID)
 	})
-	testutil.WithTriggersDisabled(t, db, "deposit_wallet_requested_assets", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-			SELECT id, blockchain_id, ? FROM deposit_wallets WHERE blockchain_id = ?`,
-			asset.ID, blockchainID)
-	})
 	testutil.MustExec(t, db, `ANALYZE`)
 
 	var customer struct {

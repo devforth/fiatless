@@ -301,7 +301,7 @@ func (l *raceLane) scanTo(t *testing.T, next int64) []scan.Outcome {
 // A reused address: its wallets row is derived only now, so the scanner did not track the earlier blocks.
 func (l *raceLane) createAndEnroll(t *testing.T) {
 	t.Helper()
-	l.walletID = seedTronWallet(t, l.db, l.networkID, l.assetID)
+	l.walletID = seedTronWallet(t, l.db, l.networkID)
 	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(EnrollmentPlan(l.networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatal(err)

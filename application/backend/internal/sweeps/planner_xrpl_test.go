@@ -10,8 +10,8 @@ import (
 func TestXRPLAnswersAnUnfundedAddressAndATreasuryThatRefuses(t *testing.T) {
 	t.Parallel()
 	f := newPlannerFixture(t, xrplPlannerSeed())
-	unfunded, _ := f.wallet(t, f.native)
-	funded, fundedAddress := f.wallet(t, f.native)
+	unfunded, _ := f.wallet(t)
+	funded, fundedAddress := f.wallet(t)
 	f.credit(t, funded, f.native, "25")
 	source := XRPLAccount{BalanceDrops: 25_000_000, ReserveBaseDrops: 1_000_000, ReserveIncrementDrops: 200_000}
 	node := &plannerXRPLNode{reference: f.seed.reference, accounts: map[string]XRPLAccount{

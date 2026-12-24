@@ -76,8 +76,6 @@ func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
 			HistorySyncStatus: models.DepositHistorySyncStatusPending,
 			RequestedBy:       "treasury-halt-test", CreatedAt: now, UpdatedAt: now,
 		},
-		&models.DepositWalletRequestedAsset{DepositWalletID: depositID, BlockchainID: network, ChainAssetID: native,
-			CreatedAt: now},
 	} {
 		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
 			t.Fatalf("seed %T: %v", row, err)

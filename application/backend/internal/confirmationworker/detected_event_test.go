@@ -100,9 +100,6 @@ func seedDetectedNetwork(t *testing.T, family detectedFamily, required int64) *d
 			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by
 		) VALUES (?, ?, ?, 'customer-42', ?, ?, 'active', 'detected-test')`,
 		n.deposit, n.blockchainID, walletID, family.addressType, family.customer)
-	mustExec(t, n.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?)`, n.deposit, n.blockchainID, n.native)
 	takeDetections(t, n.db)
 	return n
 }

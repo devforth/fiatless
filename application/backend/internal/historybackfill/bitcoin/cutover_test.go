@@ -19,8 +19,8 @@ import (
 // The two deposits differ in value so an off-by-one in either direction changes the total.
 func TestTheCutoverHeightItselfIsImported(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	networkID, _ := seedBitcoinNetwork(t, db)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 
 	const cutoverHeight, liveHeight uint64 = 1000, 1001
 	// The imported block IS the boundary, so the checkpoint must carry blockWith's hash for it;

@@ -33,8 +33,8 @@ const (
 	tokenContract   = "0xaA8E23Fb1079EA71e0a56F48a2aA51851D8433D0"
 )
 
-// An EVM network as ingestion leaves it: a treasury, one active deposit wallet that requested the token, and a live
-// checkpoint. Effects store the address lowercase, as the writer does.
+// An EVM network as ingestion leaves it: a treasury, one active deposit wallet, a token, and a live checkpoint.
+// Effects store the address lowercase, as the writer does.
 type fixture struct {
 	db                *gorm.DB
 	network           uuid.UUID
@@ -98,7 +98,7 @@ func seedConfirming(t *testing.T, confirmations int64) *fixture {
 	return f
 }
 
-// An active wallet, as allocation leaves it (its deposit and wallet ids are one), that requested the token.
+// An active wallet, as allocation leaves it (its deposit and wallet ids are one).
 func (f *fixture) addDepositWallet(t *testing.T, address, history string) uuid.UUID {
 	t.Helper()
 	return f.addDepositWalletWithID(t, uuid.New(), address, history)
@@ -116,14 +116,10 @@ func (f *fixture) addDepositWalletWithID(t *testing.T, id uuid.UUID, address, hi
 		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'recon test', ?,
 		          CASE WHEN ? = 'completed' THEN now() END)`,
 		id, f.network, id, fmt.Sprintf("customer-%d", f.wallet), address, history, history)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, blockchain_id, id FROM chain_assets WHERE id = ?`,
-		id, f.token)
 	return id
 }
 
-// count more active wallets that requested the token, nothing ever recorded at them, inserted at once.
+// count more active wallets, nothing ever recorded at them, inserted at once.
 func (f *fixture) addQuietWallets(t *testing.T, count int) {
 	t.Helper()
 	testutil.MustExec(t, f.db, `
@@ -137,10 +133,6 @@ func (f *fixture) addQuietWallets(t *testing.T, count int) {
 			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by, history_sync_status, history_sync_completed_at
 		) SELECT id, ?, id, 'quiet-' || address, 'default', address, 'active', 'recon test',
 		         'completed', now() FROM made`, f.metaID, count, f.network)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT deposit.id, deposit.blockchain_id, ? FROM deposit_wallets AS deposit
-		 WHERE deposit.blockchain_id = ? AND deposit.external_id LIKE 'quiet-%'`, f.token, f.network)
 }
 
 // The scanner through position, every block canonical.

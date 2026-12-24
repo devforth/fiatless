@@ -22,8 +22,8 @@ import (
 // cannot prove recordBlocks' NULL-only anchor guard: one row per (position, hash) makes both paths equal.
 func TestHistoryLeavesABlockTheLiveScannerOwnsAlone(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	networkID, _ := seedBitcoinNetwork(t, db)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 
 	const overlapPosition = 900
@@ -160,7 +160,7 @@ func enrollDepositWallet(
 func TestLiveAndHistoryImportTheSameBitcoinTransactionExactlyOnce(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 	ctx := context.Background()
 
@@ -314,7 +314,7 @@ func seedLiveBlockAt(
 func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedBitcoinNetwork(t, db)
-	depositWalletID := seedDepositWallet(t, db, networkID, assetID)
+	depositWalletID := seedDepositWallet(t, db, networkID)
 	seedLiveCheckpoint(t, db, networkID)
 	enrollDepositWallet(t, db, networkID, depositWalletID)
 
