@@ -15,7 +15,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -27,13 +26,10 @@ type Deps struct {
 	// Bounded to the chain's composition and cancelled once it returns: never keep it.
 	Context context.Context
 	// Mode is the validated process mode; chains must not decode MODE again.
-	Mode                       config.Mode
-	Repos                      *repositories.Repositories
-	Scheduler                  gocron.Scheduler
-	DB                         *gorm.DB
-	DynamicEVMProfiles         *runtimeconfig.DynamicProfileCatalog
-	DynamicEVMAdmissionTimeout time.Duration
-	DynamicEVMMaxNetworks      int
+	Mode      config.Mode
+	Repos     *repositories.Repositories
+	Scheduler gocron.Scheduler
+	DB        *gorm.DB
 }
 
 const (

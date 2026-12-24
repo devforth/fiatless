@@ -73,11 +73,9 @@ func (a *App) RetryLeftOutChains(
 		next := time.Now().Add(backoff)
 		a.publish(Waiting{Failures: failures, NextAttempt: next, Backoff: backoff, Attempts: attempts})
 		for _, failure := range failures {
-			if slices.Contains(names, failure.Chain) {
-				applog.L().Warn("chain waiting to compose; the process continues without it",
-					"chain", failure.Chain, "error", failure.Err,
-					"next_attempt", next.UTC().Format(time.RFC3339), "attempts", attempts)
-			}
+			applog.L().Warn("chain waiting to compose; the process continues without it",
+				"chain", failure.Chain, "error", failure.Err,
+				"next_attempt", next.UTC().Format(time.RFC3339), "attempts", attempts)
 		}
 		timer := time.NewTimer(backoff)
 		select {
@@ -189,7 +187,7 @@ func (a *App) composeAtStart(ctx context.Context, chain chains.Chain) (chains.Ch
 	return chain, composed, failures, nil
 }
 
-// The chains startup left out in whole or in part; the dynamic EVM catalog is no chain and is not retried.
+// The chains startup left out in whole or in part.
 func (a *App) leftOutChains() []string {
 	var names []string
 	for _, chain := range chains.All() {
@@ -202,9 +200,7 @@ func (a *App) leftOutChains() []string {
 
 // One attempt on fresh copies: those that compose more than startup did, and every failure still left.
 func (a *App) composeAgain(ctx context.Context, names []string) ([]string, []ChainFailure) {
-	left := slices.DeleteFunc(slices.Clone(a.ChainFailures), func(failure ChainFailure) bool {
-		return slices.Contains(names, failure.Chain)
-	})
+	var left []ChainFailure
 	var recovered []string
 	for _, chain := range chains.All() {
 		name := chain.Name()

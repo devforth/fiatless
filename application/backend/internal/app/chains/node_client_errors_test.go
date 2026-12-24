@@ -83,7 +83,7 @@ func TestNoNodeClientShowsItsURLKeyOrFollowsARedirect(t *testing.T) {
 			return err
 		},
 		"EVM node (ETHEREUM_NODE_URL)": func(base string) error {
-			node, err := eth_client.NewRestrictedEthereumClient(base, 0, true)
+			node, err := eth_client.NewRestrictedEthereumClient(base, 0)
 			if err != nil {
 				return err
 			}

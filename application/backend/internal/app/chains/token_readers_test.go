@@ -75,9 +75,11 @@ func readDecimals(t *testing.T, network uuid.UUID) (int, error) {
 func TestTheCLIReadsATokenThroughTheNodeOfTheNetworkItLists(t *testing.T) {
 	t.Setenv("ETHEREUM_NODE_URL", erc20Node(t, 11155111, 6))
 	t.Setenv("BSC_NODE_URL", erc20Node(t, 97, 18))
+	added := addEVMNetwork(t, addedChainID, erc20Node(t, addedChainID, 9), nil)
 	for network, want := range map[uuid.UUID]int{
 		chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia): 6,
 		chainids.GetBSCBlockchainID(models.BSCTestnet):                  18,
+		added: 9,
 	} {
 		if got, err := readDecimals(t, network); err != nil || got != want {
 			t.Fatalf("decimals read for %s = %d (%v), want %d", network, got, err, want)

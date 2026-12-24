@@ -147,7 +147,7 @@ func TestMainnetEVMCertifiesAFreshWalletFromItsOwnNode(t *testing.T) {
 	seedBuiltinEVMSignerBinding(t, owner, networkID, ethereumEnvSignerProfile, address, path)
 	if err := evmprovisioning.SeedEVMCanonical(ctx, owner, []evmprovisioning.Network{{
 		BlockchainID: networkID, ChainID: evmEthereumMainnetChainID,
-		NativeDecimals: 18, RequiredConfirmations: 12,
+		RequiredConfirmations: 12,
 	}}, "node-state-mainnet"); err != nil {
 		t.Fatalf("perform the audited mainnet canonical EVM provisioning step: %v", err)
 	}

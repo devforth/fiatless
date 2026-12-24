@@ -106,14 +106,14 @@ func (e *RPCTransportError) Unwrap() error {
 	return e.cause
 }
 
-// HTTP only: a WebSocket dialer would bypass the resolved-IP guard.
-func NewRestrictedEthereumClient(rawURL string, rps float64, allowPrivate bool) (*EthereumClient, error) {
+// HTTP only: a WebSocket dialer would bypass the transport that keeps the URL out of every error.
+func NewRestrictedEthereumClient(rawURL string, rps float64) (*EthereumClient, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" ||
 		(parsed.Scheme != "http" && parsed.Scheme != "https") {
 		return nil, &RPCTransportError{cause: ErrInvalidRestrictedRPCEndpoint}
 	}
-	restrictedTransport := httpclient.NewRestrictedTransport(allowPrivate)
+	restrictedTransport := httpclient.NewRestrictedTransport(true)
 	rateTransport := httpclient.NewRateLimitedTransport(rps, restrictedTransport)
 	httpClient := &http.Client{
 		Transport: &restrictedRPCEndpointTransport{

@@ -17,7 +17,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/db"
@@ -33,9 +32,8 @@ import (
 const SchedulerStopTimeout = 10 * time.Second
 
 type App struct {
-	Config             *config.Config
-	Repositories       *repositories.Repositories
-	DynamicEVMProfiles *runtimeconfig.DynamicProfileCatalog
+	Config       *config.Config
+	Repositories *repositories.Repositories
 
 	Chains []chains.Chain
 
@@ -68,12 +66,6 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("validate application config: %w", err)
 	}
-	// Only dynamic EVM networks read the catalog: a nil one leaves each of them out, not the process.
-	dynamicEVMProfiles, catalogErr := runtimeconfig.ParseDynamicProfileCatalog(
-		cfg.DynamicEVM.SignerProfilesJSON,
-		cfg.DynamicEVM.NodeProfilesJSON,
-		cfg.DynamicEVM.AllowPrivateEndpoints,
-	)
 	applog.Init(slog.LevelInfo)
 
 	database, err := db.Connect(ctx, cfg.Database.ConnectionString())
@@ -104,13 +96,9 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 
 	a := &App{
-		Config:             cfg,
-		Repositories:       repos,
-		DynamicEVMProfiles: dynamicEVMProfiles,
-		Scheduler:          scheduler,
-	}
-	if catalogErr != nil {
-		a.ChainFailures = append(a.ChainFailures, leaveOut("dynamic EVM profile catalog", catalogErr))
+		Config:       cfg,
+		Repositories: repos,
+		Scheduler:    scheduler,
 	}
 
 	for _, chain := range chains.All() {
@@ -123,7 +111,6 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 		a.Chains = append(a.Chains, composed...)
 		a.ChainFailures = append(a.ChainFailures, failures...)
 	}
-	warnHeldSeeds(chains.DynamicHeldSeeds(dynamicEVMProfiles, cfg.Mode))
 
 	if err := markComposedChains(ctx, database, a.Chains); err != nil {
 		return nil, err
@@ -173,11 +160,7 @@ func leaveOut(chain string, err error) ChainFailure {
 
 func (a *App) chainDeps(ctx context.Context) chains.Deps {
 	return chains.Deps{
-		Context: ctx, Mode: a.Config.Mode, Repos: a.Repositories, Scheduler: a.Scheduler,
-		DB:                         a.Repositories.DB,
-		DynamicEVMProfiles:         a.DynamicEVMProfiles,
-		DynamicEVMAdmissionTimeout: config.DynamicEVMAdmissionTimeout,
-		DynamicEVMMaxNetworks:      config.DynamicEVMMaxNetworks,
+		Context: ctx, Mode: a.Config.Mode, Repos: a.Repositories, Scheduler: a.Scheduler, DB: a.Repositories.DB,
 	}
 }
 
@@ -322,7 +305,7 @@ func buildWithdrawalExhaustionTask(
 const composedChainsLock = "fiatless:chains.is_active"
 
 // Shared by every replica and joined by money selectors: raise what this replica composed; lower only a
-// seeded family nothing ever provisioned (a staged dynamic chain stays the operator's).
+// seeded family nothing ever provisioned (a chain an EVM_<chain id>_NODE_URL added stays as it is).
 func markComposedChains(ctx context.Context, database *gorm.DB, enabled []chains.Chain) error {
 	composed := chains.EnabledBlockchainIDs(enabled)
 	seeded := make([]uuid.UUID, 0, len(builtins.Chains))

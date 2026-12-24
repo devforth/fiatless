@@ -26,28 +26,24 @@ import (
 	"github.com/google/uuid"
 )
 
-const knobDynamicChainID int64 = 42161
-
-// Sepolia and BSC testnet at the schedule's prefetch depth, and a dynamic network at its profile's 16.
+// Sepolia, BSC testnet and an added network.
 func TestEachEVMNetworkCarriesItsOwnScannerSchedule(t *testing.T) {
 	t.Parallel()
 	chain := &evmChain{}
 	chain.cfg.Mode = config.ModeTestnet
-	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(node.Close)
 	chain.registry = registry.NewRegistry()
-	chain.builtinChainIDs = map[int64]bool{evmSepoliaChainID: true, 97: true}
-	chain.dynamicRuntime = map[int64]dynamicEVMRuntime{knobDynamicChainID: {provider: "approved-rpc", prefetchDepth: 16}}
-	chain.canonicalRPC = map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, 97: node, knobDynamicChainID: node}
+	chain.canonicalRPC = map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, 97: node, addedChainID: node}
 	for chainID, blockchainID := range map[int64]uuid.UUID{
 		evmSepoliaChainID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
-		97:                chainids.GetBSCBlockchainID(models.BSCTestnet), knobDynamicChainID: uuid.New(),
+		97:                chainids.GetBSCBlockchainID(models.BSCTestnet), addedChainID: uuid.New(),
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
-			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, blockchainID, 60,
+			wallet.NewBIP44KeyGenerator(evmTestMnemonic, ""), nil, blockchainID, 60,
 		)); err != nil {
 			t.Fatal(err)
 		}
@@ -57,9 +53,10 @@ func TestEachEVMNetworkCarriesItsOwnScannerSchedule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	depths := map[int64]int{}
+	if len(networks) != 3 {
+		t.Fatalf("%d networks compose, want 3", len(networks))
+	}
 	for _, network := range networks {
-		depths[network.ChainID] = network.PrefetchDepth
 		if !network.RequireTraces {
 			t.Fatalf("testnet network eip155:%d does not require traces", network.ChainID)
 		}
@@ -74,23 +71,22 @@ func TestEachEVMNetworkCarriesItsOwnScannerSchedule(t *testing.T) {
 				network.NodeCallBound, want)
 		}
 	}
-	requirePrefetchDepths(t, depths, map[int64]int{evmSepoliaChainID: 0, 97: 0, knobDynamicChainID: 16})
 }
 
 func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 	t.Parallel()
-	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeMainnet},
-		registry: registry.NewRegistry(), builtinChainIDs: map[int64]bool{56: true},
+		cfg:          evmConfig{Mode: config.ModeMainnet},
+		registry:     registry.NewRegistry(),
 		canonicalRPC: map[int64]*eth_client.EthereumClient{56: node},
 	}
 	if err := chain.registry.RegisterEVMManager(56, evm_wallet.NewWalletManager(
-		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, chainids.GetBSCBlockchainID(models.BSCMainnet), 60,
+		wallet.NewBIP44KeyGenerator(evmTestMnemonic, ""), nil, chainids.GetBSCBlockchainID(models.BSCMainnet), 60,
 	)); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +132,7 @@ func traceRefusingEVMNode(t *testing.T, upstream string) string {
 
 func TestATestnetNodeWithoutTracesComposesAndIsNamedAsAGap(t *testing.T) {
 	networks := newIsolatedEVMNetworks(t)
-	healthyRPC := isolatedRPCEnv(isolatedHealthyChainID)
+	healthyRPC := fmt.Sprintf("EVM_%d_NODE_URL", isolatedHealthyChainID)
 	t.Setenv(healthyRPC, traceRefusingEVMNode(t, os.Getenv(healthyRPC)))
 	chain := networks.boot(t, nil)
 	if err := chain.Provision(context.Background()); err != nil {
@@ -150,33 +146,5 @@ func TestATestnetNodeWithoutTracesComposesAndIsNamedAsAGap(t *testing.T) {
 	// The node's own refusal never reaches /readyz: the line names what the plan lacks.
 	if strings.Contains(gaps[0], "does not exist") || strings.Contains(gaps[0], "-32601") {
 		t.Fatalf("coverage gap %q quotes the node's raw answer", gaps[0])
-	}
-}
-
-// Through real admission: the published runtime keeps no secret, but it must keep the depth.
-func TestADynamicNetworkTakesItsPrefetchDepthFromItsNodeProfile(t *testing.T) {
-	chain := newIsolatedEVMNetworks(t).boot(t, nil)
-	networks, err := chain.canonicalNetworks()
-	if err != nil {
-		t.Fatal(err)
-	}
-	depths := map[int64]int{}
-	for _, network := range networks {
-		depths[network.ChainID] = network.PrefetchDepth
-	}
-	requirePrefetchDepths(t, depths, map[int64]int{
-		isolatedHealthyChainID: isolatedHealthyPrefetchDepth, isolatedFailingChainID: 0,
-	})
-}
-
-func requirePrefetchDepths(t *testing.T, got, want map[int64]int) {
-	t.Helper()
-	if len(got) != len(want) {
-		t.Fatalf("prefetch depths = %v, want %v", got, want)
-	}
-	for chainID, depth := range want {
-		if got[chainID] != depth {
-			t.Fatalf("prefetch depths = %v, want %v", got, want)
-		}
 	}
 }

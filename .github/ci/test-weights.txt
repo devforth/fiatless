@@ -82,7 +82,6 @@
 1 github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address
 1 github.com/devforth/fiatless/application/backend/internal/blockchains/solana/wallet
 1 github.com/devforth/fiatless/application/backend/internal/blockchains/solana/address
-1 github.com/devforth/fiatless/application/backend/internal/blockchains/evm/chainsource
 1 github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/withdrawal
 1 github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet
 1 github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/address

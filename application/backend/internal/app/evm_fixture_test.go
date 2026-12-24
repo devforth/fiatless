@@ -12,12 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
-	"gorm.io/gorm"
 )
 
 // Chain id -> the height a reorg replaced: that block and every later one carry other contents.
@@ -109,38 +107,36 @@ func evmTestRequestedHeight(params []any, tip int64) int64 {
 	return height
 }
 
-// Staged dynamic networks, each with its own node profile, sharing one signer.
-type dynamicEVMFixture struct {
-	admin *gorm.DB
+// Networks the environment adds, each with its own node, under Ethereum's seed.
+type addedEVMNetworks struct {
 	heads map[int64]*atomic.Int64
 }
 
-func newDynamicEVMFixture(t *testing.T, admin *gorm.DB, chainIDs ...int64) *dynamicEVMFixture {
+func addEVMNetworks(t *testing.T, chainIDs ...int64) *addedEVMNetworks {
 	t.Helper()
-	fixture := &dynamicEVMFixture{admin: admin, heads: map[int64]*atomic.Int64{}}
-	var nodes []string
+	added := &addedEVMNetworks{heads: map[int64]*atomic.Int64{}}
 	for _, chainID := range chainIDs {
-		stageDynamicEVMNetworkWith(t, admin, runtimeconfig.DynamicEVMMetaV1{
-			SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion, Environment: "testnet",
-			ChainID: chainID, SignerProfile: "app-signer",
-			NodeProfile: fmt.Sprintf("app-node-%d", chainID), Slip44: 60, NativeDecimals: 18,
-		})
 		head := &atomic.Int64{}
 		head.Store(100)
-		fixture.heads[chainID] = head
+		added.heads[chainID] = head
 		// Keyed like a provider URL: no recorded failure may repeat it.
-		t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", chainID),
+		t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", chainID),
 			evmTestNode(t, chainID, head)+"/rpc-path-secret?key=query-secret")
-		nodes = append(nodes, fmt.Sprintf(
-			`{"id":"app-node-%d","environment":"testnet","chain_id":%d,"provider":"approved-rpc",`+
-				`"rpc_url_env":"APP_%d_RPC_URL","rps":50}`, chainID, chainID, chainID))
+		t.Setenv(fmt.Sprintf("EVM_%d_RPS", chainID), "50")
 	}
-	t.Setenv("APP_DYNAMIC_MNEMONIC", compositionMnemonic)
-	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
-	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON",
-		`[{"id":"app-signer","environment":"testnet","mnemonic_env":"APP_DYNAMIC_MNEMONIC"}]`)
-	t.Setenv("EVM_DYNAMIC_NODE_PROFILES_JSON", "["+strings.Join(nodes, ",")+"]")
-	return fixture
+	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
+	return added
+}
+
+// The added networks' fee limits, without which they only receive.
+func setFeeLimits(t *testing.T, chainIDs ...int64) {
+	t.Helper()
+	for _, chainID := range chainIDs {
+		for name, value := range map[string]string{"GAS_LIMIT": "1000000", "FEE_PER_GAS_ATOMIC": "100000000000",
+			"TOTAL_FEE_ATOMIC": "1000000000000000"} {
+			t.Setenv(fmt.Sprintf("EVM_%d_MAXIMUM_%s", chainID, name), value)
+		}
+	}
 }
 
 var compositionMnemonic = testutil.PrivateMnemonic

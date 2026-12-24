@@ -3,8 +3,6 @@ package blockchains
 import (
 	"errors"
 	"fmt"
-	"math"
-	"math/big"
 	"net/http"
 	"strings"
 
@@ -169,7 +167,7 @@ func (h *FeePolicyHandler) SetFeePolicy(w http.ResponseWriter, r *http.Request) 
 
 // The ceilings as given; each estimation field as given, else the current revision's, else the default.
 func (request SetFeePolicyRequest) policy(current evmoutbound.NetworkPolicy, valid bool) (evmoutbound.NetworkPolicy, error) {
-	policy, err := ceilingsPolicy(request.MaximumGasLimit, request.MaximumFeePerGasAtomic, request.MaximumTotalFeeAtomic)
+	policy, err := evmoutbound.CeilingsPolicy(request.MaximumGasLimit, request.MaximumFeePerGasAtomic, request.MaximumTotalFeeAtomic)
 	if err != nil {
 		return policy, err
 	}
@@ -195,22 +193,6 @@ func (request SetFeePolicyRequest) policy(current evmoutbound.NetworkPolicy, val
 		return policy, errors.New("each fee multiplier is 10000 to 100000 basis points, slow <= normal <= fast")
 	}
 	return policy, nil
-}
-
-// The three ceilings, in the chain's gas and its native wei, with the default estimation.
-func ceilingsPolicy(gasLimit uint64, perGas, total string) (evmoutbound.NetworkPolicy, error) {
-	if gasLimit == 0 || gasLimit > math.MaxInt64 {
-		return evmoutbound.NetworkPolicy{}, errors.New("maximum_gas_limit must be a whole number of gas above 0")
-	}
-	maximumFeePerGas, ok := new(big.Int).SetString(perGas, 10)
-	if !ok || maximumFeePerGas.String() != perGas || maximumFeePerGas.Sign() <= 0 || maximumFeePerGas.BitLen() > 256 {
-		return evmoutbound.NetworkPolicy{}, errors.New("maximum_fee_per_gas_atomic must be a whole number of wei above 0")
-	}
-	maximumTotalFee, ok := new(big.Int).SetString(total, 10)
-	if !ok || maximumTotalFee.String() != total || maximumTotalFee.Sign() <= 0 || maximumTotalFee.BitLen() > 256 {
-		return evmoutbound.NetworkPolicy{}, errors.New("maximum_total_fee_atomic must be a whole number of wei above 0")
-	}
-	return evmoutbound.WithEstimationDefaults(gasLimit, maximumFeePerGas, maximumTotalFee), nil
 }
 
 func feePolicyChange(blockchainID uuid.UUID, revision, previous int64, policy evmoutbound.NetworkPolicy) FeePolicyChange {

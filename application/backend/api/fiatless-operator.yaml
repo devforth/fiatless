@@ -33,7 +33,7 @@ tags:
   - name: Sweeping
     description: Sweep policies, each network's Auto sweep, Sweep now and each network's sweeps.
   - name: Networks
-    description: Adding an EVM network, a network's confirmation count and payout fee limits, and listing a token.
+    description: A network's confirmation count and payout fee limits, and listing a token.
   - name: Coins
     description: The coins each network's assets settle as.
   - name: Transactions
@@ -1932,106 +1932,6 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /networks/evm/available:
-    get:
-      operationId: listKnownEVMChains
-      tags: [Networks]
-      summary: List known EVM chains
-      description: |
-        The public EVM chain list from chainid.network, read at most once an
-        hour, to fill in the Add EVM network form.
-      x-required-scopes: [admin:chains]
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-      responses:
-        '200':
-          description: The known chains.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/KnownEVMChains'
-              example:
-                chains:
-                  - name: Base Sepolia Testnet
-                    chain: ETH
-                    chain_id: 84532
-                    native_currency:
-                      name: Sepolia Ether
-                      symbol: ETH
-                      decimals: 18
-                    slip44: 1
-                    rpcs:
-                      - url: https://sepolia.base.org
-                        variables: null
-                      - url: https://base-sepolia-rpc.publicnode.com
-                        variables: null
-                      - url: wss://base-sepolia-rpc.publicnode.com
-                        variables: null
-                      - url: https://base-sepolia-rpc.blockreq.com/v1/rpc/public
-                        variables: null
-                    explorers:
-                      - https://sepolia.basescan.org
-                      - https://base-sepolia.blockscout.com
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /networks:
-    post:
-      operationId: addEVMNetwork
-      tags: [Networks]
-      summary: Add an EVM network
-      description: |
-        Stages an EVM network and its native coin, with an audit event, after
-        the chosen node profile reports the chain id.
-        Nothing runs until the next restart, which admits every staged network
-        or refuses to start. The request names signer and node profiles from
-        the install's settings, never a secret.
-
-        Refused with `409` when the network conflicts with one already staged
-        or the most networks a restart admits are staged.
-      x-required-scopes: [admin:chains]
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AddEVMNetworkRequest'
-      responses:
-        '202':
-          description: Staged; it runs after the next restart.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/StagedEVMNetwork'
-              example:
-                id: 4d3e3d15-47df-5d29-bb16-eb60ef534a72
-                status: pending_restart
-                config_digest: '911936614b72193d23f89d83f3e473c5388df5d8847a214ed76ba7f94d0d77f2'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '409':
-          $ref: '#/components/responses/StateConflict'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
   /networks/{network_id}/confirmation-policy:
     post:
       operationId: setConfirmationPolicy
@@ -2104,8 +2004,9 @@ paths:
 
         A built-in network starts from compiled limits: 200,000 gas, 50 gwei and
         0.005 ETH a payout on Ethereum and Sepolia; 200,000 gas, 5 gwei and
-        0.001 BNB on BSC and its testnet. A network added with Add an EVM
-        network starts from the limits it was added with.
+        0.001 BNB on BSC and its testnet. A network that `EVM_<chain id>_NODE_URL`
+        turned on starts from its `EVM_<chain id>_MAXIMUM_*` settings; without
+        them it pays and sweeps nothing until its limits are set here.
 
         The three ceilings are required. Each basis-point field left out keeps
         the newest revision's value, or the default: the gas estimate +20%
@@ -4838,150 +4739,6 @@ components:
         audit_event_id:
           type: string
           format: uuid
-
-    KnownEVMChains:
-      type: object
-      additionalProperties: false
-      required: [chains]
-      properties:
-        chains:
-          type: [array, 'null']
-          items:
-            $ref: '#/components/schemas/KnownEVMChain'
-
-    KnownEVMChain:
-      type: object
-      additionalProperties: false
-      required: [name, chain, chain_id, native_currency, slip44, rpcs, explorers]
-      properties:
-        name:
-          type: string
-        chain:
-          type: string
-        chain_id:
-          type: integer
-        native_currency:
-          type: object
-          additionalProperties: false
-          required: [name, symbol, decimals]
-          properties:
-            name:
-              type: string
-            symbol:
-              type: string
-            decimals:
-              type: integer
-        slip44:
-          type: integer
-          minimum: 0
-        rpcs:
-          type: [array, 'null']
-          items:
-            type: object
-            additionalProperties: false
-            required: [url, variables]
-            properties:
-              url:
-                type: string
-              variables:
-                type: [array, 'null']
-                items:
-                  type: string
-                description: The `${NAME}` placeholders in `url`.
-        explorers:
-          type: [array, 'null']
-          items:
-            type: string
-
-    AddEVMNetworkRequest:
-      type: object
-      additionalProperties: false
-      required:
-        - name
-        - symbol
-        - chain_id
-        - native_name
-        - native_symbol
-        - native_decimals
-        - slip44
-        - signer_profile
-        - node_profile
-        - maximum_gas_limit
-        - maximum_fee_per_gas_atomic
-        - maximum_total_fee_atomic
-      description: |
-        The three fee ceilings are the first revision of the network's fee
-        policy, with the default estimation (Set payout fee limits). They are
-        required: a ceiling in one chain's wei blocks or overspends on another.
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 255
-          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
-        symbol:
-          type: string
-          minLength: 1
-          maxLength: 50
-          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
-        chain_id:
-          type: integer
-          minimum: 1
-          description: Not a built-in Ethereum or BSC chain id.
-        explorer_url:
-          type: string
-          maxLength: 2048
-          description: |
-            Empty, or a credential-free `https` URL with an ASCII host name, an
-            internationalized one in its `xn--` form; one without `{{tx_id}}`
-            gets `/tx/{{tx_id}}` appended. Control, format, line separator and
-            replacement (U+FFFD) characters are refused.
-        native_name:
-          type: string
-          minLength: 1
-          maxLength: 255
-          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
-        native_symbol:
-          type: string
-          minLength: 1
-          maxLength: 50
-          description: Trimmed. Control, format, line separator and replacement (U+FFFD) characters are refused.
-        native_decimals:
-          type: integer
-          const: 18
-        slip44:
-          type: integer
-          minimum: 0
-          maximum: 2147483647
-          description: The coin type the network's keys derive under.
-        signer_profile:
-          type: string
-          description: A signer profile the install's settings name.
-        node_profile:
-          type: string
-          description: A node profile the install's settings name; it must report `chain_id`.
-        maximum_gas_limit:
-          $ref: '#/components/schemas/MaximumGasLimit'
-        maximum_fee_per_gas_atomic:
-          $ref: '#/components/schemas/WeiCeiling'
-        maximum_total_fee_atomic:
-          $ref: '#/components/schemas/WeiCeiling'
-
-    StagedEVMNetwork:
-      type: object
-      additionalProperties: false
-      required: [id, status, config_digest]
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: The network's `id`.
-        status:
-          type: string
-          const: pending_restart
-        config_digest:
-          type: string
-          description: The SHA-256 of the network's staged settings, in hex.
 
     SetConfirmationPolicyRequest:
       type: object

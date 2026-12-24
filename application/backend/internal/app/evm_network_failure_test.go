@@ -1,37 +1,18 @@
 package app
 
 import (
-	"encoding/json"
-	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/devforth/fiatless/application/backend/internal/chainids"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
-	"github.com/devforth/fiatless/application/backend/internal/models"
-
-	"gorm.io/datatypes"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
-const deadDynamicEVMChainID int64 = 80003
-
-// A staged network whose node is down at boot is reported; the process and every other chain run.
-func TestADeadDynamicEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
-	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	stageDynamicEVMNetwork(t, admin, deadDynamicEVMChainID)
+// An added network whose node is down at boot is reported; the process and every other chain run.
+func TestADeadAddedEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
 	dead := httptest.NewServer(nil)
 	dead.Close()
-	t.Setenv("APP_DYNAMIC_RPC_URL", dead.URL+"/rpc-path-secret?key=query-secret")
-	t.Setenv("APP_DYNAMIC_MNEMONIC", compositionMnemonic)
-	t.Setenv("EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS", "true")
-	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON",
-		`[{"id":"app-signer","environment":"testnet","mnemonic_env":"APP_DYNAMIC_MNEMONIC"}]`)
-	t.Setenv("EVM_DYNAMIC_NODE_PROFILES_JSON", fmt.Sprintf(
-		`[{"id":"app-node","environment":"testnet","chain_id":%d,"provider":"approved-rpc",`+
-			`"rpc_url_env":"APP_DYNAMIC_RPC_URL","rps":50}]`, deadDynamicEVMChainID))
+	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
+	t.Setenv("EVM_80003_NODE_URL", dead.URL+"/rpc-path-secret?key=query-secret")
 
 	application := composeApp(t)
 
@@ -48,8 +29,7 @@ func TestADeadDynamicEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
 	failure := application.ChainFailures[0]
 	reason := failure.Err.Error()
 	if failure.Chain != "EVM (Ethereum/BSC)" ||
-		!strings.Contains(reason, fmt.Sprintf("eip155:%d", deadDynamicEVMChainID)) ||
-		!strings.Contains(reason, "dynamic EVM node identity preflight failed") {
+		!strings.Contains(reason, "network eip155:80003: the node at EVM_80003_NODE_URL failed its chain id check") {
 		t.Fatalf("the recorded failure %s: %q does not name the network and why it is out",
 			failure.Chain, reason)
 	}
@@ -59,54 +39,10 @@ func TestADeadDynamicEVMNodeLeavesEveryOtherChainRunning(t *testing.T) {
 		}
 	}
 
-	// Still the operator's: the next restart must try the network again.
-	var active bool
-	if err := admin.Raw(`SELECT is_active FROM chains WHERE code = ?`,
-		fmt.Sprintf("evm-%d", deadDynamicEVMChainID)).Scan(&active).Error; err != nil {
-		t.Fatalf("read the staged chain: %v", err)
-	}
-	if !active {
-		t.Fatal("one boot with a dead node switched the staged chain off; no later " +
-			"restart loads it and the console refuses to stage it again")
-	}
-
 	if err := application.StartTasks(); err != nil {
 		t.Fatalf("StartTasks failed while one EVM network was left out: %v", err)
 	}
 	if len(application.Scheduler.Jobs()) == 0 {
 		t.Fatal("nothing was scheduled, so 'every other chain runs' is unproven")
-	}
-}
-
-func stageDynamicEVMNetwork(t *testing.T, db *gorm.DB, chainID int64) {
-	t.Helper()
-	stageDynamicEVMNetworkWith(t, db, runtimeconfig.DynamicEVMMetaV1{
-		SchemaVersion: runtimeconfig.DynamicEVMSchemaVersion, Environment: "testnet",
-		ChainID: chainID, SignerProfile: "app-signer", NodeProfile: "app-node", Slip44: 60, NativeDecimals: 18,
-	})
-}
-
-// The three rows the console's Add EVM Chain door stages.
-func stageDynamicEVMNetworkWith(t *testing.T, db *gorm.DB, meta runtimeconfig.DynamicEVMMetaV1) {
-	t.Helper()
-	code := fmt.Sprintf("evm-%d", meta.ChainID)
-	coinID := chainids.DeriveCoinID(code + "-native")
-	chainRowID := chainids.DeriveChainID(code)
-	blockchainID := chainids.DeriveBlockchainID(code)
-	encoded, err := json.Marshal(meta)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored := datatypes.JSON(encoded)
-	for _, row := range []any{
-		&models.Coin{ID: coinID, Code: code + "-native", Name: code, Symbol: "DYN"},
-		&models.Chain{ID: chainRowID, Code: code, Name: code, Symbol: "DYN",
-			NativeCoinID: &coinID, IsActive: true},
-		&models.Blockchain{ID: blockchainID, ChainID: chainRowID, Name: code, Symbol: "DYN",
-			Network: "EVM", Meta: &stored},
-	} {
-		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
-			t.Fatalf("stage the dynamic network: %v", err)
-		}
 	}
 }

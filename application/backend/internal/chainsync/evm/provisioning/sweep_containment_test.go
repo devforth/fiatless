@@ -16,7 +16,7 @@ func TestSeedEVMCanonicalKeepsSweepingDisabled(t *testing.T) {
 	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
 	networks := []provisioning.Network{{
 		BlockchainID: sepolia, ChainID: 11155111,
-		NativeDecimals: 18, RequiredConfirmations: 12,
+		RequiredConfirmations: 12,
 	}}
 
 	for attempt := 1; attempt <= 2; attempt++ {

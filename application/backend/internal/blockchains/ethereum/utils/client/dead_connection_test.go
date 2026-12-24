@@ -54,7 +54,7 @@ func TestAnEVMNodeConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testin
 			}
 			t.Cleanup(node.Close)
 			proxy := testutil.NewBlackhole(t, node.Listener.Addr().String())
-			client, err := NewRestrictedEthereumClient(scheme+"://"+proxy.Addr, 0, true)
+			client, err := NewRestrictedEthereumClient(scheme+"://"+proxy.Addr, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

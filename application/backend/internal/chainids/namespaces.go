@@ -9,7 +9,7 @@ func DeriveChainID(code string) uuid.UUID {
 	return uuid.NewSHA1(ChainIDNamespace, []byte(code))
 }
 
-// Never change: re-adding a dynamic EVM network must resolve to the same blockchains.id.
+// Never change: an EVM network taken out of the settings and added again must resolve to the same blockchains.id.
 var BlockchainIDNamespace = uuid.MustParse("c3e1f0a4-5b62-4d8e-9f10-2a3b4c5d6e7f")
 
 func DeriveBlockchainID(key string) uuid.UUID {

@@ -51,6 +51,16 @@ type SetConfirmationPolicyResponse struct {
 	ActivatedAt               time.Time `json:"at"`
 }
 
+type Handler struct{ db *gorm.DB }
+
+func NewHandler(db *gorm.DB) *Handler { return &Handler{db: db} }
+
+// A network's confirmation count is an operator's to change.
+func (h *Handler) RegisterConfirmationPolicy(router *routes.Router) {
+	router.Handle("POST /api/v1/networks/{network_id}/confirmation-policy",
+		apperr.Wrap(h.SetConfirmationPolicy))
+}
+
 // Versions are immutable: insert the next one and move the head in one transaction.
 // A higher count also governs every transaction still confirming, and one that lands again (the writer's); a confirmed
 // one keeps the version it captured, and so does every one when the count is lowered.
@@ -85,7 +95,7 @@ func (h *Handler) SetConfirmationPolicy(w http.ResponseWriter, r *http.Request) 
 	door := ops.ConsoleDoor{Operator: operator, Reason: reason, ConsoleAuditEventID: request.ConsoleAuditEventID}
 
 	var response SetConfirmationPolicyResponse
-	err = h.repos.DB.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
+	err = h.db.WithContext(r.Context()).Transaction(func(tx *gorm.DB) error {
 		person, err := ops.ConsoleDoorActor(tx, confirmationPolicyConsoleAction, blockchainID.String(), door,
 			map[string]any{"required_confirmation_count": request.RequiredConfirmationCount,
 				"change_reason": request.ChangeReason}, confirmationPolicyAction)

@@ -8,8 +8,8 @@ payments on Bitcoin, Ethereum mainnet and its L2s (such as Arbitrum, Base,
 Optimism and Linea), other EVM chains (such as BNB Smart Chain and Polygon),
 TRON, Solana and XRPL, with ERC-20 and TRC-20 tokens such as USDT and USDC on
 the chains that carry them; payouts and sweeps run on every one of these
-networks. Ethereum mainnet and BNB Smart Chain are built in; you add the other
-EVM chains in the console. Solana support is early: it has known issues and
+networks. Ethereum mainnet and BNB Smart Chain are built in; each other EVM
+chain is one setting. Solana support is early: it has known issues and
 has not yet been tested against a production mainnet node.
 Custody stays with the operator: every address is derived from the
 operator's own seeds and every payout is signed on the operator's server, so no

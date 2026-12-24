@@ -132,14 +132,10 @@ func TestAReplicaCannotLowerAFamilyAnotherIsRaising(t *testing.T) {
 func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 	genesis := heldGenesisNode(t, 2)
 	admin := composeEnvironment(t, genesis.url)
-	newDynamicEVMFixture(t, admin, healthyEVMChainID)
+	addEVMNetworks(t, healthyEVMChainID)
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		t.Fatalf("load the configuration: %v", err)
-	}
-	var staged int64
-	if err := admin.Raw(`SELECT count(*) FROM coins`).Scan(&staged).Error; err != nil {
-		t.Fatalf("count the staged coins: %v", err)
 	}
 	// A replica that started first and has not committed its seed yet.
 	seeding := admin.Begin()
@@ -205,8 +201,9 @@ func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 	if err := admin.Raw(`SELECT count(*) FROM coins`).Scan(&coins).Error; err != nil {
 		t.Fatalf("count the seeded coins: %v", err)
 	}
-	if coins-staged != int64(len(builtins.Coins)) {
-		t.Fatalf("the seed left %d coins, want %d", coins-staged, len(builtins.Coins))
+	// One more: the added network's native coin.
+	if want := int64(len(builtins.Coins) + 1); coins != want {
+		t.Fatalf("the two starts left %d coins, want %d", coins, want)
 	}
 }
 

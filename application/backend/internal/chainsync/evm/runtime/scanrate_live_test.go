@@ -36,7 +36,7 @@ func TestLiveScanRateAgainstARealNode(t *testing.T) {
 	cfg := loadScanRateConfig(t)
 	ctx := context.Background()
 
-	free, err := eth_client.NewRestrictedEthereumClient(cfg.URL, 0, false)
+	free, err := eth_client.NewRestrictedEthereumClient(cfg.URL, 0)
 	if err != nil {
 		t.Fatalf("unlimited client: %v", err)
 	}
@@ -228,7 +228,7 @@ func runScanBurst(t *testing.T, ctx context.Context, cfg scanRateConfig, free *e
 	db := testutil.NewPostgresDB(t)
 	blockchainID := uuid.New()
 	fixture := seedRuntimeNetwork(t, db, blockchainID, cfg.ChainID)
-	client, err := eth_client.NewRestrictedEthereumClient(cfg.URL, cfg.RPS, false)
+	client, err := eth_client.NewRestrictedEthereumClient(cfg.URL, cfg.RPS)
 	if err != nil {
 		t.Fatalf("limited client: %v", err)
 	}
@@ -236,11 +236,11 @@ func runScanBurst(t *testing.T, ctx context.Context, cfg scanRateConfig, free *e
 	node := newTimedNode(client)
 	network := fixture.network
 	network.Node = node
-	// Zero keeps the schedule's depth.
-	network.PrefetchDepth = cfg.Prefetch
 	statements := &statementTimer{}
 	config := testRuntimeConfig()
 	config.MaxReorgDepth = 64
+	// Zero takes the default depth.
+	config.Schedule.LivePrefetchDepth = cfg.Prefetch
 	bundle, err := evmruntime.NewBundle(ctx, db.Session(&gorm.Session{Logger: statements}),
 		[]evmruntime.Network{network}, config)
 	if err != nil {

@@ -210,8 +210,7 @@ func TestConfigValidateMode(t *testing.T) {
 		}
 		if err := (Config{
 			Mode: mode, Database: database, APIAuth: auth,
-			Webhooks:   validWebhookConfig(),
-			DynamicEVM: validDynamicEVMConfig(),
+			Webhooks: validWebhookConfig(),
 		}).Validate(); err != nil {
 			t.Fatalf("Validate(%q): %v", mode, err)
 		}
@@ -224,7 +223,7 @@ func TestConfigValidateMode(t *testing.T) {
 	}
 	err := (Config{
 		Mode: Mode("production"), APIAuth: auth,
-		Webhooks: validWebhookConfig(), DynamicEVM: validDynamicEVMConfig(),
+		Webhooks: validWebhookConfig(),
 	}).Validate()
 	if err == nil || !strings.Contains(err.Error(), "MODE") {
 		t.Fatalf("Validate(invalid mode) = %v, want MODE error", err)
@@ -309,29 +308,6 @@ func TestDatabaseConfigValidation(t *testing.T) {
 	}
 }
 
-func TestDynamicEVMConfigEnvironmentAndDefaults(t *testing.T) {
-	defaults := loadConfigFromMap(t, nil).DynamicEVM
-	if defaults.AllowPrivateEndpoints {
-		t.Fatal("private endpoints must default to disabled")
-	}
-	// No alias: the old name is ignored, so private endpoints stay refused.
-	if loadConfigFromMap(t, map[string]string{"EVM_DYNAMIC_ALLOW_PRIVATE_RPC": "true"}).DynamicEVM.AllowPrivateEndpoints {
-		t.Fatal("EVM_DYNAMIC_ALLOW_PRIVATE_RPC still opens private endpoints")
-	}
-
-	cfg := loadConfigFromMap(t, map[string]string{
-		"EVM_DYNAMIC_SIGNER_PROFILES_JSON":    `[{"id":"signer"}]`,
-		"EVM_DYNAMIC_NODE_PROFILES_JSON":      `[{"id":"node"}]`,
-		"EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS": "true",
-	}).DynamicEVM
-	if cfg.SignerProfilesJSON != `[{"id":"signer"}]` || cfg.NodeProfilesJSON != `[{"id":"node"}]` {
-		t.Fatalf("catalog environment mapping = %#v", cfg)
-	}
-	if !cfg.AllowPrivateEndpoints {
-		t.Fatalf("dynamic EVM environment mapping = %#v", cfg)
-	}
-}
-
 func validWebhookConfig() WebhookConfig {
 	return WebhookConfig{SigningKey: strings.Repeat("A", 43)}
 }
@@ -356,8 +332,6 @@ func TestEveryNetworkNeedsAWebhookSigningKey(t *testing.T) {
 		t.Fatalf("a 32-byte key: %v", err)
 	}
 }
-
-func validDynamicEVMConfig() DynamicEVMConfig { return DynamicEVMConfig{} }
 
 func TestLoadConfigRejectsUnknownMode(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-secret"))

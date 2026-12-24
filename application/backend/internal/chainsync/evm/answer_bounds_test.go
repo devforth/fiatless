@@ -67,7 +67,7 @@ func TestAnEmptyTransactionListIsRefusedAtItsFirstEntry(t *testing.T) {
 		_, _ = w.Write(compressed.Bytes())
 	}))
 	defer server.Close()
-	client, err := ethclient.NewRestrictedEthereumClient(server.URL, 0, true)
+	client, err := ethclient.NewRestrictedEthereumClient(server.URL, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

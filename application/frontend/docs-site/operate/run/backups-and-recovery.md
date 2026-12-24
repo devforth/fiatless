@@ -784,13 +784,9 @@ Switch no chain family off, and retire no network, while a recovery is open: a
 scanner runs only while the api runs its network. Where a family is off, now or
 at the point, and its network holds a payout not yet final, run the network
 until its scanner catches up: configure it and recreate the api, which turns
-the family on; its payouts stay held until the accept. A console-added EVM
-network has a family of its own (code `evm-<chain id>`) that a start does not
-turn on: set `chains.is_active` back to `true` for that code first, as
-[A network nothing runs](../install/deploy.md#a-network-nothing-runs) says, then
-recreate the api. A network nothing runs is not read at all: a transfer its old
-instance sent after the point is listed only once it runs again, after the
-accept, as an outside outflow. Retire one only when the old instance shows it
+the family on; its payouts stay held until the accept. A network nothing runs is
+not read at all: a transfer its old instance sent after the point is listed only
+once it runs again, after the accept, as an outside outflow. Retire one only when the old instance shows it
 sent nothing there after the point, checked on an explorer, and it holds no
 payout not yet final; then re-check the list of networks in
 [Accepting a recovery](#accepting-a-recovery).

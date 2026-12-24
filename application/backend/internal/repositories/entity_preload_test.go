@@ -6,14 +6,12 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
-	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )
 
-// Also pins that JOIN-based active reads keep the child's id/name/symbol, not the parent's.
 func TestEntityReadsPreloadParents(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -34,23 +32,5 @@ func TestEntityReadsPreloadParents(t *testing.T) {
 	}
 	if bc.Chain.ID == uuid.Nil || bc.Chain.ID != bc.ChainID {
 		t.Fatalf("Chain not preloaded correctly: chain.ID=%s chainID=%s", bc.Chain.ID, bc.ChainID)
-	}
-
-	activeBcs, err := repos.Blockchain.GetActiveBlockchains(ctx, nil)
-	if err != nil {
-		t.Fatalf("GetActiveBlockchains: %v", err)
-	}
-	var found *models.Blockchain
-	for _, b := range activeBcs {
-		if b.ID == ethMainnet {
-			found = b
-			break
-		}
-	}
-	if found == nil {
-		t.Fatalf("GetActiveBlockchains did not return eth mainnet by its real id (column collision?)")
-	}
-	if found.Chain.ID == uuid.Nil || found.Chain.ID != found.ChainID {
-		t.Fatalf("active blockchain Chain not preloaded: chain.ID=%s chainID=%s", found.Chain.ID, found.ChainID)
 	}
 }

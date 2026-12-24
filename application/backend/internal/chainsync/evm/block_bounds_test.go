@@ -176,7 +176,7 @@ func receiptNode(t *testing.T, size int) (*RPCSource, *atomic.Int64) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	client, err := ethclient.NewRestrictedEthereumClient(server.URL, 0, true)
+	client, err := ethclient.NewRestrictedEthereumClient(server.URL, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

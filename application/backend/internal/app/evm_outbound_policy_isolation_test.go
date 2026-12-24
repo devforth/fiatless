@@ -1,38 +1,22 @@
 package app
 
 import (
-	"math/big"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
-	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
-
-// A console-added network's fee policy, as Add EVM chain stages it with the network.
-func stageFeePolicies(t *testing.T, admin *gorm.DB, chainIDs ...int64) {
-	t.Helper()
-	for _, chainID := range chainIDs {
-		policy := evmoutbound.WithEstimationDefaults(
-			1_000_000, big.NewInt(100_000_000_000), big.NewInt(1_000_000_000_000_000))
-		if _, err := evmoutbound.WritePolicyRevision(admin, evmNetworkID(chainID), 0, policy,
-			"test", "staged with the network"); err != nil {
-			t.Fatalf("stage the fee policy of eip155:%d: %v", chainID, err)
-		}
-	}
-}
 
 // A network without a fee policy keeps its deposits: it scans and issues addresses, and only its payouts and sweeps,
 // which the policy prices, stay off while the other network pays out. Nothing is left out, so nothing retries.
 func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
-	stageFeePolicies(t, admin, healthyEVMChainID)
+	fixture := addEVMNetworks(t, healthyEVMChainID, misconfiguredEVMChainID)
+	setFeeLimits(t, healthyEVMChainID)
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
 	priced, unpriced := evmNetworkID(healthyEVMChainID), evmNetworkID(misconfiguredEVMChainID)
 
@@ -90,7 +74,6 @@ func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
 // a restart writes nothing more.
 func TestABuiltInEVMNetworkPaysOutUnderItsCompiledDefault(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	newDynamicEVMFixture(t, admin)
 	head := &atomic.Int64{}
 	head.Store(100)
 	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)

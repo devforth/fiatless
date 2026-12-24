@@ -156,11 +156,11 @@ func (f *reanchorFixture) nodes(configuredURL string) ReanchorNodeOpener {
 		if network != f.network {
 			return nil, nil, errors.New("asked for another network")
 		}
-		configured, err := eth_client.NewRestrictedEthereumClient(configuredURL, 0, true)
+		configured, err := eth_client.NewRestrictedEthereumClient(configuredURL, 0)
 		if err != nil {
 			return nil, nil, err
 		}
-		archive, err := eth_client.NewRestrictedEthereumClient(archiveURL, 0, true)
+		archive, err := eth_client.NewRestrictedEthereumClient(archiveURL, 0)
 		if err != nil {
 			configured.Close()
 			return nil, nil, err

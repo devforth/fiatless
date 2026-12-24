@@ -143,8 +143,6 @@ func TestAMainnetProcessNeverShowsItsSeed(t *testing.T) {
 	} {
 		want[network+" "+family+"_WALLET_MNEMONIC"] = 1
 	}
-	// No network uses that profile, yet its seed is in this process.
-	want["dynamic EVM signer profile leak-check LEAK_CHECK_DYNAMIC_WALLET_MNEMONIC"] = 1
 	if !maps.Equal(warned, want) {
 		t.Fatalf("startup seed warnings = %v, want one per network %v", warned, want)
 	}

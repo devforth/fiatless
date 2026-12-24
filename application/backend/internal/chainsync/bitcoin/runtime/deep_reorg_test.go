@@ -13,9 +13,7 @@ import (
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
-	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes/blockchains"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -118,7 +116,7 @@ func (r *deepReorg) raiseCount(count int64) {
 			fmt.Sprintf(`{"required_confirmation_count":%d,"change_reason":"a deeper reorg"}`, count))))
 	request.Header.Set("Content-Type", "application/json")
 	request.SetPathValue("network_id", id)
-	handler := blockchains.NewHandler(repositories.NewRepositories(r.db), nil, 0, config.ModeMainnet)
+	handler := blockchains.NewHandler(r.db)
 	if err := handler.SetConfirmationPolicy(httptest.NewRecorder(), testutil.AsAPIKey(r.t, request, "console")); err != nil {
 		r.t.Fatalf("raise the count to %d: %v", count, err)
 	}

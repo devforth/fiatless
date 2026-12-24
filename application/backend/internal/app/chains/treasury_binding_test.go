@@ -41,8 +41,7 @@ func TestABuiltinBindingThatFailsItsChecksumIsRefusedAsMistyped(t *testing.T) {
 			}).Error; err != nil {
 				t.Fatalf("store the hand-typed binding: %v", err)
 			}
-			err := admitBuiltinEVMSignerBinding(context.Background(), db, ethereum, ethereumEnvSignerProfile, address,
-				path)
+			err := admitEVMSigner(context.Background(), db, evmSigner{ethereum, ethereumEnvSignerProfile, address, path})
 			var halt *provisioning.TreasuryHalt
 			if !errors.Is(err, provisioning.ErrSignerAddressMistyped) || !errors.As(err, &halt) || halt.Bound != stored {
 				t.Fatalf("admission against %q = %v, want a halt for ErrSignerAddressMistyped", stored, err)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ import (
 func TestReadinessNamesEachNetworkTheDatabaseScannedThatThisStartDoesNotRun(t *testing.T) {
 	bitcoin := "Bitcoin SIGNET (" + chainids.GetBitcoinBlockchainID(models.BitcoinSignet).String() + ")"
 	sepolia := "Ethereum SEPOLIA (" + chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia).String() + ")"
-	dynamic := chainids.DeriveBlockchainID(fmt.Sprintf("evm-%d", app.HealthyEVMChainID)).String()
+	added := chainids.DeriveBlockchainID(fmt.Sprintf("evm-%d", app.HealthyEVMChainID)).String()
 
 	t.Run("a restart with every setting it had is not degraded by them", func(t *testing.T) {
 		boot := app.StartedOnceWithThreeNetworks(t)
@@ -30,7 +31,7 @@ func TestReadinessNamesEachNetworkTheDatabaseScannedThatThisStartDoesNotRun(t *t
 
 	t.Run("a start that lost every secret names each network it no longer watches", func(t *testing.T) {
 		boot := app.StartedOnceWithThreeNetworks(t)
-		for _, name := range []string{"BITCOIN_WALLET_MNEMONIC", "ETHEREUM_WALLET_MNEMONIC", "APP_DYNAMIC_MNEMONIC"} {
+		for _, name := range []string{"BITCOIN_WALLET_MNEMONIC", "ETHEREUM_WALLET_MNEMONIC"} {
 			t.Setenv(name, "")
 		}
 		application := boot()
@@ -42,18 +43,25 @@ func TestReadinessNamesEachNetworkTheDatabaseScannedThatThisStartDoesNotRun(t *t
 		if !strings.Contains(unwatched, bitcoin) || !strings.Contains(unwatched, sepolia) {
 			t.Fatalf("the chains check %q does not name %s and %s", chains.Detail, bitcoin, sepolia)
 		}
-		// The dynamic network's catalog entry no longer resolves, so it is left out and named with that reason.
-		if strings.Contains(unwatched, dynamic) || !strings.Contains(chains.Detail, "network eip155:") {
-			t.Fatalf("the dynamic network is not reported as left out alone: %q", chains.Detail)
+		// The added network's own setting is still there, so it is left out and named with that reason.
+		if strings.Contains(unwatched, added) ||
+			!strings.Contains(chains.Detail, "network eip155:80002: EVM_80002_NODE_URL needs ETHEREUM_WALLET_MNEMONIC") {
+			t.Fatalf("the added network is not reported as left out alone: %q", chains.Detail)
 		}
 	})
 
 	t.Run("a start without one network's settings names that network alone", func(t *testing.T) {
-		boot := app.StartedOnceWithThreeNetworks(t)
-		t.Setenv("ETHEREUM_WALLET_MNEMONIC", "")
-		code, chains := readinessChains(t, boot())
-		if unwatched := unwatchedNetworks(t, code, chains); unwatched != sepolia {
-			t.Fatalf("named %q, want only %s", unwatched, sepolia)
+		for setting, want := range map[string]string{"ETHEREUM_NODE_URL": sepolia, "EVM_80002_NODE_URL": "EVM-80002 EVM (" + added + ")"} {
+			boot := app.StartedOnceWithThreeNetworks(t)
+			// Setenv restores it; Unsetenv is what a removed line is.
+			t.Setenv(setting, "")
+			if err := os.Unsetenv(setting); err != nil {
+				t.Fatal(err)
+			}
+			code, chains := readinessChains(t, boot())
+			if unwatched := unwatchedNetworks(t, code, chains); unwatched != want {
+				t.Fatalf("without %s named %q, want only %s", setting, unwatched, want)
+			}
 		}
 	})
 

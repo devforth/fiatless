@@ -163,7 +163,7 @@ func realOperatorNames(t *testing.T) operatorNames {
 			}
 		}
 	}
-	// The templates also name the console's and compose's settings, and dynamic networks' secret names.
+	// The templates also name the console's and compose's settings, and an added EVM network's.
 	for _, template := range []string{".env.example", "application/deploy/production/production.env.reference"} {
 		text, err := os.ReadFile(filepath.Join(repositoryRoot, template))
 		if err != nil {

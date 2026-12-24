@@ -53,7 +53,6 @@ var (
 		"internal/outbound/claim.go":                    3,
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
-		"internal/routes/blockchains/routes.go":         1,
 		"internal/sqlfrag/sqlfrag.go":                   2, // NoRepeatHold reads an XRPL issuer as withdrawal_transfer_movement does
 		"internal/sweeps/profile.go":                    8, // the sweep families by namespace: namespace and stream
 		"internal/treasurycustody/evaluate.go":          2,

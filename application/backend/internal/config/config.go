@@ -30,26 +30,12 @@ const (
 )
 
 type Config struct {
-	Port       string           `env:"PORT, default=8080"`
-	Database   DatabaseConfig   `env:", prefix=DATABASE_"`
-	Mode       Mode             `env:"MODE, default=testnet"`
-	APIAuth    APIAuthConfig    `env:", prefix=API_AUTH_"`
-	Webhooks   WebhookConfig    `env:", prefix=WEBHOOK_"`
-	DynamicEVM DynamicEVMConfig `env:", prefix=EVM_DYNAMIC_"`
-	Rates      RatesConfig      `env:", prefix=RATES_"`
-}
-
-const (
-	DynamicEVMAdmissionTimeout = 15 * time.Second
-	DynamicEVMMaxNetworks      = 32
-)
-
-// The catalog JSON holds public metadata and secret env-var NAMES only, never the secrets.
-type DynamicEVMConfig struct {
-	SignerProfilesJSON string `env:"SIGNER_PROFILES_JSON"`
-	NodeProfilesJSON   string `env:"NODE_PROFILES_JSON"`
-	// Lets a dynamic network's node sit on a private address.
-	AllowPrivateEndpoints bool `env:"ALLOW_PRIVATE_ENDPOINTS, default=false"`
+	Port     string         `env:"PORT, default=8080"`
+	Database DatabaseConfig `env:", prefix=DATABASE_"`
+	Mode     Mode           `env:"MODE, default=testnet"`
+	APIAuth  APIAuthConfig  `env:", prefix=API_AUTH_"`
+	Webhooks WebhookConfig  `env:", prefix=WEBHOOK_"`
+	Rates    RatesConfig    `env:", prefix=RATES_"`
 }
 
 // Hashed keys only; there is no disabled mode and no built-in credential.

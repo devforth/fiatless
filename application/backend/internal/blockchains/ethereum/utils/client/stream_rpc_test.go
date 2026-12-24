@@ -37,7 +37,7 @@ func streamingNode(t *testing.T, answer func(w io.Writer, method string)) *Ether
 		answer(w, request.Method)
 	}))
 	t.Cleanup(server.Close)
-	client, err := NewRestrictedEthereumClient(server.URL, 0, true)
+	client, err := NewRestrictedEthereumClient(server.URL, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

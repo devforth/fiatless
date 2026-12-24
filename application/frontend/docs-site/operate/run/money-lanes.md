@@ -13,7 +13,7 @@ Payouts are off until you turn them on, one switch per chain family, read at sta
 
 | Setting | Pays out on |
 |---|---|
-| `EVM_OUTBOUND_ENABLED` | Ethereum, BSC and every network added from the console |
+| `EVM_OUTBOUND_ENABLED` | Ethereum, BSC and any other EVM network |
 | `TRON_OUTBOUND_ENABLED` | Tron: TRX and TRC-20 tokens |
 | `BITCOIN_OUTBOUND_ENABLED` | Bitcoin |
 | `SOLANA_OUTBOUND_ENABLED` | Solana |
@@ -93,14 +93,14 @@ above a limit waits, unsigned and uncharged, until the fee falls or the limit is
 **EVM networks** pay within each network's fee limits: the most gas one transfer may sign, the most a gas unit may cost
 and the most one payout may spend. Ethereum and Sepolia start at 200,000 gas, 50 gwei and 0.005 ETH; BSC and its testnet
 at 200,000 gas, 5 gwei and 0.001 BNB. A USDT or USDC payout signed about 86,000 gas at most (measured 2026-11-12). A
-network added from the console starts at the limits it was added with: there is no default, because a ceiling in one
-chain's units blocks or overspends on another. Review and change them on the network's page (**Fee limits**, Change); a
-change applies at the next start of the api. Saving asks for a code from your authenticator app. Under **Estimation**
-the same form sets how a fee is estimated, each as a percent: the gas limit of the node's estimate (120 to start), the
-base fee of the latest block's (200), and the slow, normal and fast priority fee of the node's suggestion (100, 120 and
-150). The backend's fee-policy route takes a change only with the console's audit row of it. Each change is a new
-revision; none is edited. A network without valid limits keeps crediting deposits and pays and sweeps
-nothing: its page says Not set, and `/readyz` names it under `money_lanes` to an `admin:metrics` key.
+network you add starts at the limits [its settings](../connect/evm-nodes.md#dynamic-networks) give: there is no default,
+because a ceiling in one chain's units blocks or overspends on another. Review and change them on the network's page
+(**Fee limits**, Change); a change applies at the next start of the api. Saving asks for a code from your authenticator
+app. Under **Estimation** the same form sets how a fee is estimated, each as a percent: the gas limit of the node's
+estimate (120 to start), the base fee of the latest block's (200), and the slow, normal and fast priority fee of the
+node's suggestion (100, 120 and 150). The backend's fee-policy route takes a change only with the console's audit row of
+it. Each change is a new revision; none is edited. A network without valid limits keeps crediting deposits and pays and
+sweeps nothing: its page says Not set, and `/readyz` names it under `money_lanes` to an `admin:metrics` key.
 
 A payout whose gas passes the gas limit fails. One priced past either fee limit waits until the fee falls. Every
 payout waits until the treasury holds the most one payout may spend besides it.
@@ -156,7 +156,7 @@ takes its mainnet's figures. Any other asset waits until you set its minimum.
 | Tron, Nile | 50 TRX | USDT and USDC: 20 | 0 |
 | Solana | 0.05 SOL | USDC: 10 | 0 |
 | XRPL | 20 XRP | none | 0 |
-| A network added from the console | none | none | |
+| Any other EVM network | none | none | |
 
 **Pace.** Auto sweep opens a pass for an asset on the lane's own tick, or, once you set an interval on the network's
 page (1 to 10,080 minutes), only when its newest pass started that long ago. **Sweep now** opens a pass at once,
@@ -250,6 +250,6 @@ The payout limits know them by contract, never by the coin's name:
 | Sepolia, Solana devnet | Circle's test USDC |
 | Nile | The test USDT `TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf` |
 
-Any other contract listed as USDT or USDC needs a fresh price, or its payouts wait. So do USDT and USDC on a network you
-added from the console. If one of them loses its peg, the limits still count it as 1 USD: choose **All manual** until it
+Any other contract listed as USDT or USDC needs a fresh price, or its payouts wait. So do USDT and USDC on any other EVM
+network. If one of them loses its peg, the limits still count it as 1 USD: choose **All manual** until it
 is back.

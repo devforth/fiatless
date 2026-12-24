@@ -16,7 +16,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	historyevm "github.com/devforth/fiatless/application/backend/internal/historybackfill/evm"
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -125,12 +124,12 @@ func provisionedEVMCapabilityBundle(
 	return bundle
 }
 
-// Scope: the chain module is hand-assembled (Init cannot run two dynamic networks here); the bundle and sweep composition are real.
+// Scope: the chain module is hand-assembled; the bundle and sweep composition are real.
 func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	sweeping := seedDynamicBindingNetwork(t, db, evmSweepCompositionChainID)
-	skipped := seedDynamicBindingNetwork(t, db, evmSkippedSweepChainID)
+	sweeping := seedAddedNetwork(t, db, evmSweepCompositionChainID)
+	skipped := seedAddedNetwork(t, db, evmSkippedSweepChainID)
 	networks := map[int64]uuid.UUID{
 		evmSweepCompositionChainID: sweeping,
 		evmSkippedSweepChainID:     skipped,
@@ -138,9 +137,9 @@ func TestThePublishedCapabilityDropsSweepingForASkippedNetwork(t *testing.T) {
 	if err := provisioning.SeedEVMCanonical(
 		context.Background(), db, []provisioning.Network{
 			{BlockchainID: sweeping, ChainID: evmSweepCompositionChainID,
-				NativeDecimals: 18, RequiredConfirmations: 12},
+				RequiredConfirmations: 12},
 			{BlockchainID: skipped, ChainID: evmSkippedSweepChainID,
-				NativeDecimals: 18, RequiredConfirmations: 12},
+				RequiredConfirmations: 12},
 		}, "evm-capability-test"); err != nil {
 		t.Fatalf("seed canonical EVM config: %v", err)
 	}
@@ -197,15 +196,14 @@ func evmCapabilityChain(
 	t *testing.T, db *gorm.DB, networks map[int64]uuid.UUID,
 ) *evmChain {
 	t.Helper()
-	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 10, true)
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 10)
 	if err != nil {
 		t.Fatalf("build node client: %v", err)
 	}
 	t.Cleanup(node.Close)
 
-	generator := keywallet.NewBIP44KeyGenerator(dynamicTestMnemonic, "")
+	generator := keywallet.NewBIP44KeyGenerator(evmTestMnemonic, "")
 	chainRegistry := registry.NewRegistry()
-	dynamic := make(map[int64]dynamicEVMRuntime, len(networks))
 	for chainID, blockchainID := range networks {
 		manager := &evmSweepResolverManager{
 			blockchainID: blockchainID,
@@ -214,28 +212,16 @@ func evmCapabilityChain(
 		if err := chainRegistry.RegisterEVMManager(chainID, manager); err != nil {
 			t.Fatalf("register EVM manager for chain %d: %v", chainID, err)
 		}
-		dynamic[chainID] = dynamicEVMRuntime{
-			blockchainID: blockchainID, chainID: chainID,
-			provider: "evm-capability-test", nativeDecimals: 18, slip44: 60,
-		}
-	}
-	sweepManager, ok := chainRegistry.GetEVMManagers()[evmSweepCompositionChainID]
-	if !ok {
-		t.Fatal("the sweeping network was not registered")
 	}
 	return &evmChain{
 		cfg: evmConfig{
-			Mode:  config.ModeTestnet,
-			Sweep: evmSweepConfig{},
+			Mode:             config.ModeTestnet,
+			EthereumMnemonic: evmTestMnemonic,
 		},
 		// Provision sets it from the bundle before it composes the lanes.
 		sweepReorgDepth: 64,
 		deps:            Deps{DB: db},
 		registry:        chainRegistry,
-		dynamicRuntime:  dynamic,
-		dynamicDepositKeys: map[int64]*evmoutbound.DepositKeys{
-			evmSweepCompositionChainID: dynamicDepositKeysForTest(t, sweepManager),
-		},
 		// Only the sweeping network has one. The other is the unready network.
 		canonicalRPC: map[int64]*eth_client.EthereumClient{
 			evmSweepCompositionChainID: node,

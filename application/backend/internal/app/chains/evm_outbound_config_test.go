@@ -2,11 +2,8 @@ package chains
 
 import (
 	"context"
-	"math/big"
 	"os"
 	"testing"
-
-	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
@@ -33,16 +30,6 @@ func TestEVMOutboundConfigEnvironmentDefaultsAndOverrides(t *testing.T) {
 	}
 	if !configured.Enabled || configured.PollInterval != 0 {
 		t.Fatalf("unexpected EVM outbound overrides: %#v", configured)
-	}
-}
-
-// What a console-added network's tests pay out under, as Add EVM chain stages it with the network.
-func stageEVMFeePolicy(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
-	t.Helper()
-	policy := evmoutbound.WithEstimationDefaults(1_000_000, big.NewInt(100_000_000_000), big.NewInt(1_000_000_000_000_000))
-	policy.BaseFeeHeadroomBPS = 15_000
-	if _, err := evmoutbound.WritePolicyRevision(db, networkID, 0, policy, "test", "staged with the network"); err != nil {
-		t.Fatalf("stage the fee policy of %s: %v", networkID, err)
 	}
 }
 

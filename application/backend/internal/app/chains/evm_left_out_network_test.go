@@ -10,6 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/registry"
 )
 
 // Readiness names a scanned network no failure claims, so a network left out must claim its own id.
@@ -26,8 +27,8 @@ func TestALeftOutEVMNetworkClaimsItsOwnNetwork(t *testing.T) {
 		{config.ModeMainnet, 56, chainids.GetBSCBlockchainID(models.BSCMainnet)},
 		{config.ModeTestnet, 80002, chainids.DeriveBlockchainID("evm-80002")},
 	} {
-		chain := &evmChain{cfg: evmConfig{Mode: test.mode}}
-		chain.reportLeftOut(test.chainID, errors.New("node refused"))
+		chain := &evmChain{cfg: evmConfig{Mode: test.mode}, registry: registry.NewRegistry()}
+		chain.dropNetwork(test.chainID, errors.New("node refused"))
 		failures := chain.NetworkFailures()
 		var leftOut *NetworkLeftOut
 		if len(failures) != 1 || !errors.As(failures[0], &leftOut) || leftOut.Network != test.want {

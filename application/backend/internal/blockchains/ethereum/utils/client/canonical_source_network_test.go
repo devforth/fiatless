@@ -35,7 +35,7 @@ func networkEndpoint(t *testing.T, variable, fallback string) string {
 
 func networkClient(t *testing.T, url string) *EthereumClient {
 	t.Helper()
-	client, err := NewRestrictedEthereumClient(url, 0, false)
+	client, err := NewRestrictedEthereumClient(url, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

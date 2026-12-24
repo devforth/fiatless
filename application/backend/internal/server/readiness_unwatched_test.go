@@ -14,7 +14,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
-	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
@@ -85,19 +84,6 @@ func TestReadinessNamesANetworkTheDatabaseScannedThatNothingHereWatches(t *testi
 		requireReady(t, router)
 	})
 
-	t.Run("a dynamic EVM network pending restart is named only once it has a checkpoint", func(t *testing.T) {
-		ownerDB := testutil.NewPostgresDB(t)
-		// The console stages it under ids derived from its chain id; the restart provisions it.
-		staged := seedNetwork(t, ownerDB, "evm-80009", "EVM", chainids.DeriveBlockchainID("evm-80009"))
-		router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB))
-		requireReady(t, router)
-
-		seedCheckpoint(t, ownerDB, staged)
-		if detail := requireOnlyChainsFailed(t, router); !strings.Contains(detail, "evm-80009 EVM ("+staged.String()+")") {
-			t.Fatalf("chains check = %q, want the provisioned network named", detail)
-		}
-	})
-
 	t.Run("a retired network is not named", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
 		retired := seedScannedNetwork(t, ownerDB, "Retired")
@@ -129,7 +115,7 @@ func requireReady(t *testing.T, router *routes.Router) {
 	}
 }
 
-// A network under its own active family, as seeding or the console stages one; nothing has scanned it.
+// A network under its own active family, as seeding writes one; nothing has scanned it.
 func seedNetwork(t *testing.T, db *gorm.DB, name, network string, blockchainID uuid.UUID) uuid.UUID {
 	t.Helper()
 	coinID, chainID := uuid.New(), uuid.New()

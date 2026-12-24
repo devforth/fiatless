@@ -80,9 +80,8 @@ func TestOperatorReferenceMatchesTheCode(t *testing.T) {
 		CLI:      cli,
 		Settings: settings,
 		Facts: map[string]int{
-			"dynamic_evm_max_networks": config.DynamicEVMMaxNetworks,
-			"fail_payout_overdue_h":    int(ops.PayoutOverdueAfter.Hours()),
-			"postgres_floor":           postgresFloor(t),
+			"fail_payout_overdue_h": int(ops.PayoutOverdueAfter.Hours()),
+			"postgres_floor":        postgresFloor(t),
 		},
 	}); err != nil {
 		t.Fatal(err)

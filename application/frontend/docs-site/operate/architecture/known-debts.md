@@ -43,7 +43,7 @@ Considered for later releases, in no fixed order:
   `chain_id` means a network's chain on `blockchains` and the EIP-155 number elsewhere, and payouts live in
   `withdrawals`. The [glossary](index.md#glossary) maps them; the renames touch most of the code.
 - **Ethereum and BSC are built in.** Their settings and a few branches are fixed in the code, while every other EVM
-  network comes from data added in the console. Describing all of them with the same network data means renaming
+  network comes from its own `EVM_<chain id>_` settings. Describing all of them with the same network data means renaming
   settings, so it waits for a settings clean-up.
 - **Defensive nil checks.** Many methods check their receiver, context and dependencies on every call instead of once
   in their constructor. New code validates in constructors

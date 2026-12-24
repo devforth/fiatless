@@ -7,64 +7,24 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	sweep_routes "github.com/devforth/fiatless/application/backend/internal/routes/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-
-	"github.com/sethvargo/go-envconfig"
 )
 
-// Real addDynamic, not a hand-built resolver map: the mnemonic is dropped before buildSweepLane runs.
-func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T) {
+func TestAnAddedNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	nodeURL := evmCompositionNodeFor(t, dynamicProvisionChainID)
-	blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
 	// Sweeping prices with the network's fee policy; unpriced, the network is skipped for an unrelated reason.
-	stageEVMFeePolicy(t, db, blockchainID)
-
-	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
-	t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-
-	chain := &evmChain{}
-	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target: chain.Config(),
-		Lookuper: envconfig.MapLookuper(map[string]string{
-			// No built-in mnemonic, so the sweepKeyMaterial fallback cannot stand in for a lost resolver.
-			"EVM_OUTBOUND_ENABLED": "true",
-		}),
-	}); err != nil {
-		t.Fatalf("process EVM configuration: %v", err)
+	blockchainID := addEVMNetwork(t, addedChainID, evmCompositionNodeFor(t, addedChainID), addedFeeLimits)
+	chain, err := provisionEVMChain(t, db, "", map[string]string{"EVM_OUTBOUND_ENABLED": "true"})
+	if err != nil {
+		t.Fatalf("provision the added network: %v", err)
 	}
 
-	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
-		DB: db, Repos: repositories.NewRepositories(db),
-		DynamicEVMProfiles:         dynamicProvisionCatalog(t),
-		DynamicEVMAdmissionTimeout: 10 * time.Second,
-		DynamicEVMMaxNetworks:      8,
-	})
-	if err != nil || !enabled {
-		t.Fatalf("initialize a sweep-enabled dynamic-only EVM chain: enabled=%v err=%v",
-			enabled, err)
-	}
-	if err := chain.Provision(context.Background()); err != nil {
-		t.Fatalf("provision the dynamic network: %v", err)
-	}
-
-	keys, ok := chain.dynamicDepositKeys[dynamicProvisionChainID]
-	if !ok || keys == nil {
-		t.Fatalf("real composition left no deposit keys for chain %d; "+
-			"the publish loop dropped the signer the lane derives from",
-			dynamicProvisionChainID)
-	}
-
-	// The payout lane checks a gas top-up's destination by the same keys: without them it refuses every top-up.
+	// The payout lane checks a gas top-up's destination by the deposit keys: without them it refuses every top-up.
 	payouts := reflect.ValueOf(chain.withdrawalWorker).Elem().FieldByName("networks").MapIndex(reflect.ValueOf(blockchainID))
-	if payouts.FieldByName("DepositKeys").Pointer() != reflect.ValueOf(keys).Pointer() {
+	if payouts.FieldByName("DepositKeys").IsNil() {
 		t.Fatal("the composed payout lane holds no deposit keys of its network")
 	}
 
@@ -108,14 +68,14 @@ func TestADynamicEVMNetworkSweepsWithWhatRealCompositionLeftBehind(t *testing.T)
 		t.Fatalf("Sweep now: %v", err)
 	}
 
-	// Anti-vacuity: without the resolver, the same call must skip the network.
-	delete(chain.dynamicDepositKeys, dynamicProvisionChainID)
+	// Anti-vacuity: without the seed, the same call must skip the network.
+	chain.cfg.EthereumMnemonic = ""
 	chain.sweepAssetKeys = nil
-	_, _, withoutResolver, err := chain.buildSweepLane(
+	_, _, withoutSeed, err := chain.buildSweepLane(
 		context.Background(), realCompositionSweepFeePolicies())
 	if err == nil {
-		if _, took := withoutResolver[blockchainID]; took {
-			t.Fatal("the lane composed the network with its sweep resolver removed: " +
+		if _, took := withoutSeed[blockchainID]; took {
+			t.Fatal("the lane composed the network with its seed removed: " +
 				"the successful composition above does not depend on the signer " +
 				"real composition produced")
 		}
@@ -135,32 +95,11 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			head := &atomic.Int64{}
 			head.Store(100)
-			nodeURL := evmCompositionNodeWithOracle(t, dynamicProvisionChainID, head, test.oracleCode)
-			blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
-			stageEVMFeePolicy(t, db, blockchainID)
-			t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
-			t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-
-			chain := &evmChain{}
-			if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-				Target: chain.Config(),
-				Lookuper: envconfig.MapLookuper(map[string]string{
-					"EVM_OUTBOUND_ENABLED": "true",
-				}),
-			}); err != nil {
-				t.Fatalf("process EVM configuration: %v", err)
-			}
-			if enabled, err := chain.Init(Deps{
-				Context: context.Background(), Mode: config.ModeTestnet,
-				DB: db, Repos: repositories.NewRepositories(db),
-				DynamicEVMProfiles:         dynamicProvisionCatalog(t),
-				DynamicEVMAdmissionTimeout: 10 * time.Second,
-				DynamicEVMMaxNetworks:      8,
-			}); err != nil || !enabled {
-				t.Fatalf("initialize the EVM chain: enabled=%v err=%v", enabled, err)
-			}
-			if err := chain.Provision(context.Background()); err != nil {
-				t.Fatalf("provision the dynamic network: %v", err)
+			blockchainID := addEVMNetwork(t, addedChainID,
+				evmCompositionNodeWithOracle(t, addedChainID, head, test.oracleCode), addedFeeLimits)
+			chain, err := provisionEVMChain(t, db, "", map[string]string{"EVM_OUTBOUND_ENABLED": "true"})
+			if err != nil {
+				t.Fatalf("provision the added network: %v", err)
 			}
 			if chain.withdrawalWorker == nil || chain.sweepWorker == nil {
 				t.Fatalf("composed payout %v and sweep %v lanes, want both", chain.withdrawalWorker, chain.sweepWorker)
@@ -176,7 +115,7 @@ func TestAnOPStackNetworkComposesLanesThatHoldItsL1Fee(t *testing.T) {
 
 func realCompositionSweepFeePolicies() map[int64]evmoutbound.NetworkPolicy {
 	return map[int64]evmoutbound.NetworkPolicy{
-		dynamicProvisionChainID: {
+		addedChainID: {
 			GasHeadroomBPS: 10_000, BaseFeeHeadroomBPS: 10_000,
 			SlowFeeMultiplierBPS: 10_000, NormalFeeMultiplierBPS: 10_000,
 			FastFeeMultiplierBPS: 10_000, MaximumGasLimit: 100_000,

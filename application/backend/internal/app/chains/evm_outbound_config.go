@@ -30,9 +30,14 @@ type evmOutboundConfig struct {
 	PollInterval time.Duration
 }
 
-// Each running network's newest fee policy revision; a built-in network takes its compiled default as its first. A
-// network without a valid one pays and sweeps nothing while its deposits run, and refused says why.
+// Each running network's newest fee policy revision; a built-in network takes its compiled default as its first,
+// an added one the limits in its settings. A network without a valid one pays and sweeps nothing while its deposits run, and refused says why.
 func (c *evmChain) feePolicies(ctx context.Context) (map[int64]evmoutbound.NetworkPolicy, map[int64]error, error) {
+	added, _ := c.addedNetworks()
+	settings := make(map[int64]*evmoutbound.NetworkPolicy, len(added))
+	for _, spec := range added {
+		settings[spec.chainID] = spec.fees
+	}
 	managers := c.registry.GetEVMManagers()
 	chainIDs := make(map[uuid.UUID]int64, len(managers))
 	networkIDs := make([]uuid.UUID, 0, len(managers))
@@ -40,9 +45,14 @@ func (c *evmChain) feePolicies(ctx context.Context) (map[int64]evmoutbound.Netwo
 		networkID := manager.GetBlockchainID()
 		chainIDs[networkID] = chainID
 		networkIDs = append(networkIDs, networkID)
-		if policy, ok := evmoutbound.DefaultPolicy(chainID); ok {
+		policy, ok := evmoutbound.DefaultPolicy(chainID)
+		reason := "the compiled default"
+		if fees := settings[chainID]; fees != nil {
+			policy, ok, reason = *fees, true, "the settings of its first start"
+		}
+		if ok {
 			_, err := evmoutbound.WritePolicyRevision(c.deps.DB.WithContext(ctx), networkID, 0, policy,
-				"fiatless", "the compiled default")
+				"fiatless", reason)
 			if err != nil && !errors.Is(err, evmoutbound.ErrPolicyRevisionTaken) {
 				return nil, nil, fmt.Errorf("seed the fee policy of network eip155:%d: %w", chainID, err)
 			}

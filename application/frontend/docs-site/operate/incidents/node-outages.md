@@ -53,7 +53,7 @@ blocks carry deposits that nothing would credit.
 ## Switching provider {#switching-provider}
 
 Set the network's node setting (`ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `BITCOIN_NODE_URL`,
-`SOLANA_NODE_URL`, `XRPL_NODE_URL`, or the variable a console network's node profile names) and recreate the api:
+`SOLANA_NODE_URL`, `XRPL_NODE_URL`, or `EVM_8453_NODE_URL` for chain 8453) and recreate the api:
 
 ```sh
 docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api

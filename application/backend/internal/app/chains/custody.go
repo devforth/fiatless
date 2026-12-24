@@ -3,11 +3,7 @@ package chains
 import (
 	"errors"
 	"fmt"
-	"os"
-	"strings"
 
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
-	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
 )
@@ -72,22 +68,6 @@ func HeldSeeds(chain Chain) []HeldSeed {
 		if seed.mnemonic != "" {
 			held = append(held, seed.held())
 		}
-	}
-	return held
-}
-
-// Every signer profile this mode resolves, from the catalog: its seed is held whether or not a network composed.
-func DynamicHeldSeeds(catalog *runtimeconfig.DynamicProfileCatalog, mode config.Mode) []HeldSeed {
-	var held []HeldSeed
-	for _, signer := range catalog.Signers() {
-		mnemonic := os.Getenv(signer.MnemonicEnv)
-		if signer.Environment != string(mode) || strings.TrimSpace(mnemonic) == "" {
-			continue
-		}
-		held = append(held, seedSetting{
-			network: "dynamic EVM signer profile " + signer.ID, setting: signer.MnemonicEnv,
-			passphraseSetting: signer.PassphraseEnv, mnemonic: mnemonic, passphrase: os.Getenv(signer.PassphraseEnv),
-		}.held())
 	}
 	return held
 }

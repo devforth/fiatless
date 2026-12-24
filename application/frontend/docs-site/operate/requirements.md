@@ -18,7 +18,7 @@ What you need before you start, the rule Fiatless holds for each, and what it co
 
 **Outbound**, the install connects to: each network's node; Tronscan if you run Tron; an Esplora index if you run
 Bitcoin; your merchants' webhook URLs; the price sources, only with `RATES_ENABLED`; the console assistant's provider,
-only with its key set; `https://chainid.network`, only when someone opens Add EVM chain; and your DNS resolvers.
+only with its key set; and your DNS resolvers.
 
 ## The database {#database}
 

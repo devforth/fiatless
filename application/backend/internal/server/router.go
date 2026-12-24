@@ -8,7 +8,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/app"
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
@@ -111,13 +110,9 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	// And reading a Bitcoin transaction's inputs and outputs.
 	transaction_routes.NewHandler(appDatabase(a), chains.CollectBitcoinTransactionReaders(a.Chains)).Register(router)
 
-	blockchains := blockchain_routes.NewHandler(
-		a.Repositories, a.DynamicEVMProfiles, config.DynamicEVMAdmissionTimeout, a.Config.Mode,
-	)
 	// And changing a network's confirmation count.
-	blockchains.RegisterConfirmationPolicy(router)
-	// And adding an EVM network, coins and tokens.
-	blockchains.Register(router)
+	blockchain_routes.NewHandler(appDatabase(a)).RegisterConfirmationPolicy(router)
+	// And adding coins and tokens.
 	coin_routes.NewHandler(a.Repositories).Register(router)
 	asset_routes.NewHandler(appDatabase(a), chains.CollectTokenDescribers(a.Chains)).Register(router)
 

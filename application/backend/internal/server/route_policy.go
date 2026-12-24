@@ -54,8 +54,6 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/admin/rates/sources", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/rates/sources", []apiauth.Scope{apiauth.ScopeAdminChains}},
 
-	{http.MethodGet, "/api/v1/networks/evm/available", []apiauth.Scope{apiauth.ScopeAdminChains}},
-	{http.MethodPost, "/api/v1/networks", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/networks/{network_id}/confirmation-policy",
 		[]apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/networks/{network_id}/fee-policy", []apiauth.Scope{apiauth.ScopeAdminChains}},

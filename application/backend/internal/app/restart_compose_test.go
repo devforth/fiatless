@@ -17,13 +17,13 @@ func TestARestartComposesANetworkWhoseNodeStopsAnsweringAtItsLastRead(t *testing
 	chainBound, readBound := composeAttemptTimeout, scan.ProvisionReadTimeout
 	t.Cleanup(func() { composeAttemptTimeout, scan.ProvisionReadTimeout = chainBound, readBound })
 	composeAttemptTimeout, scan.ProvisionReadTimeout = 20*time.Second, time.Second
-	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	fixture := addEVMNetworks(t, healthyEVMChainID, lateEVMChainID)
 	handler := evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID])
 	boot := func(answers int64) (*App, int64, time.Duration) {
 		t.Helper()
 		url, asked, _ := stopsAnsweringAfter(t, handler, answers)
-		t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
+		t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
 		started := time.Now()
 		application := composeApp(t)
 		took := time.Since(started)

@@ -11,10 +11,8 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
-	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -71,7 +69,7 @@ func TestThePolicyDoorsTakeNoBareKey(t *testing.T) {
 	const fee = `{"maximum_gas_limit":200000,"maximum_fee_per_gas_atomic":"1","maximum_total_fee_atomic":"1",` +
 		`"change_reason":"cap"}`
 	const count = `{"required_confirmation_count":1,"change_reason":"faster"}`
-	handler := NewHandler(repositories.NewRepositories(db), nil, 0, config.ModeMainnet)
+	handler := NewHandler(db)
 	call := func(door, body string) error {
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+sepolia+"/"+door, strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")

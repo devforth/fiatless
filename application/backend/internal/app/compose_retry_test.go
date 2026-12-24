@@ -69,10 +69,10 @@ func TestAChainLeftOutAtBootComposesOnceItsNodeAnswers(t *testing.T) {
 
 // A network left out of a chain that composed is retried too, and the restart runs it beside the others.
 func TestANetworkLeftOutAtBootComposesOnceItsNodeAnswers(t *testing.T) {
-	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	fixture := addEVMNetworks(t, healthyEVMChainID, lateEVMChainID)
 	url, up := refusedUntilUp(t, evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID]))
-	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
 
 	application := composeApp(t)
 	requireComposed(t, application, "Bitcoin", evmChainName)
@@ -102,22 +102,16 @@ func TestAWaitingChainReportsWhatItsLatestAttemptMet(t *testing.T) {
 	var ready atomic.Bool
 	url, up := refusedUntilUp(t, loadingNode(bitcoinGenesisHandler(t, signetGenesis), &ready))
 	composeEnvironment(t, url)
-	// No chain, so never retried: its reason must outlive every attempt.
-	t.Setenv("EVM_DYNAMIC_NODE_PROFILES_JSON", "{")
 	application := composeApp(t)
-	if failures := application.ChainFailures; len(failures) != 2 ||
-		failures[0].Chain != "dynamic EVM profile catalog" || failures[1].Chain != "Bitcoin" ||
-		!strings.Contains(failures[1].Err.Error(), "connection refused") {
-		t.Fatalf("startup left out %v, want the catalog and Bitcoin's refused node", failures)
-	}
+	requireOnlyFailure(t, application, "Bitcoin", "connection refused")
 
 	recomposed, _ := retryLeftOut(t, application, 20*time.Millisecond, 80*time.Millisecond)
 	up()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
 		failures := application.LeftOut().Failures
-		if len(failures) == 2 && failures[0].Chain == "dynamic EVM profile catalog" &&
-			failures[1].Chain == "Bitcoin" && strings.Contains(failures[1].Err.Error(), "Loading block index") {
+		if len(failures) == 1 && failures[0].Chain == "Bitcoin" &&
+			strings.Contains(failures[0].Err.Error(), "Loading block index") {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -135,7 +129,7 @@ func TestAWaitingChainReportsWhatItsLatestAttemptMet(t *testing.T) {
 // A node that answers for another network never composes, so it never restarts the chains that run.
 func TestAChainThatNeverComposesNeverRestartsTheOthers(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, "deadbeef"))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID)
+	fixture := addEVMNetworks(t, healthyEVMChainID)
 	application := composeApp(t)
 	requireComposed(t, application, evmChainName)
 	requireOnlyFailure(t, application, "Bitcoin", "provision")
@@ -262,17 +256,17 @@ func TestANodeThatNeverAnswersHoldsBackNothingElse(t *testing.T) {
 
 // An attempt that composes a chain in part asks for no restart and runs nothing, so it keeps nothing open.
 func TestAnAttemptThatComposesInPartKeepsNoConnectionOpen(t *testing.T) {
-	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	fixture := addEVMNetworks(t, healthyEVMChainID, lateEVMChainID)
 	healthyURL, healthy := countedServer(t, evmTestHandler(t, healthyEVMChainID, fixture.heads[healthyEVMChainID]))
-	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", healthyEVMChainID), healthyURL+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", healthyEVMChainID), healthyURL+"/rpc-path-secret?key=query-secret")
 	// Answers for another network, so every attempt composes the healthy network alone.
 	wrongURL, wrong := countedServer(t, evmTestHandler(t, healthyEVMChainID, fixture.heads[lateEVMChainID]))
-	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), wrongURL+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", lateEVMChainID), wrongURL+"/rpc-path-secret?key=query-secret")
 
 	application := composeApp(t)
 	requireComposed(t, application, "Bitcoin", evmChainName)
-	requireOnlyFailure(t, application, evmChainName, fmt.Sprintf("network eip155:%d", lateEVMChainID), "identity")
+	requireOnlyFailure(t, application, evmChainName, fmt.Sprintf("network eip155:%d", lateEVMChainID), "chain id check")
 	// What the composed network itself holds open stays; the attempts may add nothing to it.
 	node, dialled := healthy.open.Load(), healthy.accepted.Load()
 
@@ -369,11 +363,11 @@ func TestANodeThatStopsAnsweringMidCompositionLeavesOutOnlyItsNetwork(t *testing
 	// A healthy composition asks the network's node 14 times; the first is Init's preflight, bounded on its own.
 	for answers := int64(1); answers < 14; answers++ {
 		t.Run(fmt.Sprintf("its node after %d answers", answers), func(t *testing.T) {
-			admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-			fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+			composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+			fixture := addEVMNetworks(t, healthyEVMChainID, lateEVMChainID)
 			url, asked, answer := stopsAnsweringAfter(t,
 				evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID]), answers)
-			t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
+			t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", lateEVMChainID), url+"/rpc-path-secret?key=query-secret")
 			requireOnlyTheStuckNetworkLeftOut(t, asked, answers, answer)
 		})
 	}

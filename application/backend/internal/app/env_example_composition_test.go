@@ -54,7 +54,7 @@ func readEnvExample(t *testing.T) map[string]envExampleLine {
 		}
 	}
 	// A parser that stopped matching would compose the code defaults and pass vacuously.
-	if len(shipped) < 80 {
+	if len(shipped) < 55 {
 		t.Fatalf("parsed only %d assignments out of .env.example; the file and "+
 			"this parser have diverged, so nothing below is reading the shipped "+
 			"configuration", len(shipped))

@@ -12,7 +12,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
-	evmprovisioning "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -41,47 +40,30 @@ func evmNetworkID(chainID int64) uuid.UUID {
 func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 	for _, test := range []struct {
 		name         string
-		misconfigure func(t *testing.T, admin *gorm.DB)
+		misconfigure func(t *testing.T)
 		leftOut      int64
 		composed     []int64
 		reason       string
 	}{
 		{
-			name: "its metadata does not decode",
-			misconfigure: func(t *testing.T, admin *gorm.DB) {
-				execAdmin(t, admin, `UPDATE blockchains SET meta = ? WHERE id = ?`,
-					`{"schema_version":1,"chain_id":80003,"rpc_url":"https://node.invalid/key"}`,
-					evmNetworkID(misconfiguredEVMChainID))
+			name: "its node URL is empty",
+			misconfigure: func(t *testing.T) {
+				t.Setenv("EVM_80003_NODE_URL", "")
 			},
 			leftOut: misconfiguredEVMChainID, composed: []int64{healthyEVMChainID},
-			reason: "decode dynamic EVM metadata v1",
+			reason: "EVM_80003_NODE_URL: create evm-80003 rpc client",
 		},
 		{
-			name: "its node URL env is unset",
-			misconfigure: func(t *testing.T, _ *gorm.DB) {
-				t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", misconfiguredEVMChainID), "")
+			name: "its node serves another chain",
+			misconfigure: func(t *testing.T) {
+				t.Setenv("EVM_80003_NODE_URL", evmTestNode(t, 137, &atomic.Int64{})+"/rpc-path-secret")
 			},
 			leftOut: misconfiguredEVMChainID, composed: []int64{healthyEVMChainID},
-			reason: "RPC reference is unresolved",
-		},
-		{
-			name: "its native asset disagrees on decimals",
-			misconfigure: func(t *testing.T, admin *gorm.DB) {
-				// The start's seed is insert-only, so the asset seeded here is the one it checks.
-				if err := evmprovisioning.SeedEVMCanonical(context.Background(), admin, []evmprovisioning.Network{{
-					BlockchainID: evmNetworkID(misconfiguredEVMChainID), ChainID: misconfiguredEVMChainID,
-					NativeDecimals: 6, RequiredConfirmations: 12,
-				}}, "degraded-composition-test"); err != nil {
-					t.Fatalf("seed a 6-decimal native asset: %v", err)
-				}
-			},
-			leftOut: misconfiguredEVMChainID, composed: []int64{healthyEVMChainID},
-			reason: "native decimals disagree: metadata=18 canonical_asset=6",
+			reason: "EVM RPC chain ID 137 differs from configured 80003",
 		},
 		{
 			name: "a built-in network's node URL is not an http one",
-			misconfigure: func(t *testing.T, _ *gorm.DB) {
-				t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
+			misconfigure: func(t *testing.T) {
 				t.Setenv("ETHEREUM_NODE_URL", "ftp://node.invalid/rpc-path-secret")
 			},
 			leftOut: sepoliaChainID, composed: []int64{healthyEVMChainID, misconfiguredEVMChainID},
@@ -90,8 +72,8 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-			fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
-			test.misconfigure(t, admin)
+			fixture := addEVMNetworks(t, healthyEVMChainID, misconfiguredEVMChainID)
+			test.misconfigure(t)
 
 			application := composeApp(t)
 			requireComposed(t, application, "Bitcoin", evmChainName)
@@ -143,7 +125,7 @@ func TestAChainThatCannotInitializeLeavesOnlyItselfOut(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-			fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID)
+			fixture := addEVMNetworks(t, healthyEVMChainID)
 			for name, value := range test.env {
 				t.Setenv(name, value)
 			}
@@ -174,44 +156,6 @@ func TestAnUnreadableChainClaimsTheNetworkOfTheProcessMode(t *testing.T) {
 		!slices.Equal(failures[0].Networks, want) {
 		t.Fatalf("failures %v (error %v), want Bitcoin's read failure claiming %s", failures, err, want)
 	}
-}
-
-// The catalog only names dynamic networks' secrets: unreadable, it takes them out and nothing else.
-func TestAnUnreadableProfileCatalogLeavesOutOnlyTheDynamicNetworks(t *testing.T) {
-	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	newDynamicEVMFixture(t, admin, misconfiguredEVMChainID)
-	t.Setenv("EVM_DYNAMIC_NODE_PROFILES_JSON", "{")
-	head := &atomic.Int64{}
-	head.Store(100)
-	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
-	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head))
-
-	application := composeApp(t)
-	requireComposed(t, application, "Bitcoin", evmChainName)
-	if got := chains.EnabledBlockchainIDs([]chains.Chain{composedChain(t, application, evmChainName)}); !slices.Equal(got, []uuid.UUID{evmNetworkID(sepoliaChainID)}) {
-		t.Fatalf("EVM runs %v, want only the built-in Sepolia network", got)
-	}
-	var catalog, network bool
-	for _, failure := range application.ChainFailures {
-		reason := failure.Err.Error()
-		switch {
-		case failure.Chain == "dynamic EVM profile catalog" &&
-			strings.Contains(reason, "EVM_DYNAMIC_NODE_PROFILES_JSON is not") && strings.Contains(reason, "recreate the api"):
-			catalog = true
-		case failure.Chain == evmChainName &&
-			strings.Contains(reason, fmt.Sprintf("network eip155:%d", misconfiguredEVMChainID)):
-			network = true
-		default:
-			t.Fatalf("unexpected failure %s: %v", failure.Chain, failure.Err)
-		}
-	}
-	if !catalog || !network {
-		t.Fatalf("failures = %v, want the catalog and the dynamic network it took out", application.ChainFailures)
-	}
-	sepolia := evmNetworkID(sepoliaChainID)
-	requireScans(t, application, admin, head, sepolia)
-	requireScheduled(t, application, []string{"canonical-evm-live-" + sepolia.String()},
-		evmNetworkID(misconfiguredEVMChainID).String())
 }
 
 // Classified as the process's own: these still stop it rather than run without them.

@@ -11,15 +11,15 @@ import (
 )
 
 const (
-	defaultNativeDecimals = 18
-	provisioningReason    = "canonical EVM provisioning"
-	verificationSource    = "provisioning:evm"
+	// Every EVM lane reads the native coin in wei.
+	nativeDecimals     = 18
+	provisioningReason = "canonical EVM provisioning"
+	verificationSource = "provisioning:evm"
 )
 
 type Network struct {
 	BlockchainID          uuid.UUID
 	ChainID               int64
-	NativeDecimals        int
 	RequiredConfirmations int64
 }
 
@@ -27,10 +27,6 @@ type Network struct {
 func SeedEVMCanonical(ctx context.Context, db *gorm.DB, networks []Network, owner string) error {
 	sharedNetworks := make([]shared.Network, 0, len(networks))
 	for _, network := range networks {
-		decimals := network.NativeDecimals
-		if decimals == 0 {
-			decimals = defaultNativeDecimals
-		}
 		reference := ""
 		if network.ChainID > 0 {
 			reference = strconv.FormatInt(network.ChainID, 10)
@@ -38,7 +34,7 @@ func SeedEVMCanonical(ctx context.Context, db *gorm.DB, networks []Network, owne
 		sharedNetworks = append(sharedNetworks, shared.Network{
 			BlockchainID: network.BlockchainID,
 			Namespace:    "eip155", Reference: reference,
-			NativeDecimals:        decimals,
+			NativeDecimals:        nativeDecimals,
 			RequiredConfirmations: network.RequiredConfirmations,
 			ProvisioningReason:    provisioningReason,
 			VerificationSource:    verificationSource,

@@ -38,7 +38,7 @@ func SeedOutboundAssetFixtureNamed(t *testing.T, db *gorm.DB, code, namespace st
 	}
 	chainID := uuid.New()
 	if err := db.Omit(clause.Associations).Create(&models.Chain{
-		ID: chainID, Code: code, Name: "Outbound dynamic EVM", Symbol: "OETH",
+		ID: chainID, Code: code, Name: "Outbound EVM", Symbol: "OETH",
 		NativeCoinID: &nativeCoinID, IsActive: true,
 	}).Error; err != nil {
 		t.Fatalf("seed outbound EVM chain: %v", err)

@@ -12,13 +12,14 @@ used before Fiatless.
 
 Each network has its own seed setting, with an optional passphrase beside it: `ETHEREUM_WALLET_MNEMONIC`,
 `BSC_WALLET_MNEMONIC`, `TRON_WALLET_MNEMONIC`, `BITCOIN_WALLET_MNEMONIC`, `SOLANA_WALLET_MNEMONIC` and
-`XRPL_WALLET_MNEMONIC`, each with its `_PASSPHRASE`; a network added from the console takes the seed its signer
-profile names. A network runs only when its seed is set. Index 0 of a network's seed is its treasury, and each
-customer address takes the next index, from 1:
+`XRPL_WALLET_MNEMONIC`, each with its `_PASSPHRASE`. [Any other EVM network](../connect/evm-nodes.md#dynamic-networks)
+runs on Ethereum's seed and passphrase, at the same path, so its treasury and its customer addresses are the same
+addresses as Ethereum's. A network runs only when its seed is set. Index 0 of a network's seed is its treasury, and
+each customer address takes the next index, from 1:
 
 | Network | Path | Notes |
 |---|---|---|
-| Ethereum, BSC and networks added from the console | `m/44'/60'/0'/0/<index>` | A console network uses its profile's coin type in place of 60 |
+| Ethereum, BSC and any other EVM network | `m/44'/60'/0'/0/<index>` | Coin type 60 on every EVM network |
 | Tron | `m/44'/195'/0'/0/<index>` | |
 | XRPL | `m/44'/144'/0'/0/<index>` | |
 | Solana | `m/44'/501'/0'/0'/<index>'` | SLIP-0010, every level hardened. A wallet that derives another Solana path shows other addresses |

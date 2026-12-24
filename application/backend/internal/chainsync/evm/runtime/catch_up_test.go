@@ -154,21 +154,6 @@ func TestTheLiveScannerDoesNotReadTheHeadForEveryBlockBehindIt(t *testing.T) {
 	}
 }
 
-func TestAnOutOfRangeScannerKnobLeavesOnlyItsNetworkOut(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	blockchainID := uuid.New()
-	fixture := seedRuntimeNetwork(t, db, blockchainID, 1)
-	for _, depth := range []int{-1, runtimeconfig.MaximumLivePrefetchDepth + 1} {
-		network := fixture.network
-		network.PrefetchDepth = depth
-		_, err := evmruntime.NewBundle(context.Background(), db, []evmruntime.Network{network}, testRuntimeConfig())
-		if !errors.Is(err, evmruntime.ErrInvalidConfiguration) || !strings.Contains(err.Error(), "prefetch depth") {
-			t.Fatalf("prefetch depth %d: err = %v", depth, err)
-		}
-		requirePinnedOn(t, err, blockchainID)
-	}
-}
-
 // A network's own poll paces its live scanner; zero keeps the schedule's 10 s. Every run keeps the schedule's 8 s.
 func TestANetworksScannerPollPacesItsLiveTask(t *testing.T) {
 	for _, tc := range []struct{ poll, cycle, timeout time.Duration }{
@@ -376,10 +361,10 @@ func TestAnOutOfRangeScannerPollLeavesOnlyItsNetworkOut(t *testing.T) {
 	}
 }
 
-func TestANetworksPrefetchDepthBoundsTheBlocksInFlight(t *testing.T) {
-	bundle, node, blockchainID, _ := provisionCatchUpRuntime(t, func(network *evmruntime.Network, config *evmruntime.Config) {
+func TestThePrefetchDepthBoundsTheBlocksInFlight(t *testing.T) {
+	bundle, node, blockchainID, _ := provisionCatchUpRuntime(t, func(_ *evmruntime.Network, config *evmruntime.Config) {
 		config.Schedule.LiveDrainMaxSteps = 1
-		network.PrefetchDepth = 2
+		config.Schedule.LivePrefetchDepth = 2
 	})
 	if err := liveTaskOf(t, bundle, blockchainID).Do(context.Background()); err != nil {
 		t.Fatal(err)

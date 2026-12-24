@@ -48,7 +48,7 @@ func TestBatchCallContextIsOneRequest(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client, err := NewRestrictedEthereumClient(server.URL, 1000, true)
+	client, err := NewRestrictedEthereumClient(server.URL, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

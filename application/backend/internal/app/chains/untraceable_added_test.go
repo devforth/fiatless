@@ -11,34 +11,30 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
-const untraceableDynamicPosition = 101
+const untraceableAddedPosition = 101
 
-// A network added from the console, node and archive in one: composition's chain, whose block 101 holds a call that
+// A network added by its settings, node and archive in one: composition's chain, whose block 101 holds a call that
 // pays the main wallet 42 wei and a transaction no node traces, so the block's trace and that one's answer time out.
 // Each block after it up to last holds one more such transaction.
-type untraceableDynamicChain struct {
+type untraceableAddedChain struct {
 	chainID             int64
 	tip                 atomic.Int64
 	paying, untraceable common.Hash
@@ -50,9 +46,9 @@ type untraceableDynamicChain struct {
 }
 
 // Composition's header, with a transactions root other than the empty one where the block holds transactions.
-func (c *untraceableDynamicChain) header(height int64) *types.Header {
+func (c *untraceableAddedChain) header(height int64) *types.Header {
 	header := evmCompositionHeaderFor(c.chainID, height)
-	if height > untraceableDynamicPosition {
+	if height > untraceableAddedPosition {
 		header.ParentHash = c.header(height - 1).Hash()
 	}
 	if listed := c.transactionsAt(height); len(listed) > 0 {
@@ -61,20 +57,20 @@ func (c *untraceableDynamicChain) header(height int64) *types.Header {
 	return header
 }
 
-func (c *untraceableDynamicChain) transactionsAt(height int64) []common.Hash {
+func (c *untraceableAddedChain) transactionsAt(height int64) []common.Hash {
 	switch {
-	case height == untraceableDynamicPosition:
+	case height == untraceableAddedPosition:
 		return []common.Hash{c.paying, c.untraceable}
-	case height > untraceableDynamicPosition && height <= c.last:
+	case height > untraceableAddedPosition && height <= c.last:
 		return []common.Hash{crypto.Keccak256Hash([]byte("untraceable at " + strconv.FormatInt(height, 10)))}
 	}
 	return nil
 }
 
-func newUntraceableDynamicChain(t *testing.T, chainID int64, payee common.Address) *untraceableDynamicChain {
+func newUntraceableAddedChain(t *testing.T, chainID int64, payee common.Address) *untraceableAddedChain {
 	t.Helper()
-	c := &untraceableDynamicChain{
-		chainID: chainID, payee: payee, last: untraceableDynamicPosition,
+	c := &untraceableAddedChain{
+		chainID: chainID, payee: payee, last: untraceableAddedPosition,
 		paying:      crypto.Keccak256Hash([]byte("paying")),
 		untraceable: crypto.Keccak256Hash([]byte("untraceable")),
 		sender:      common.HexToAddress("0x5000000000000000000000000000000000000005"),
@@ -101,7 +97,7 @@ func newUntraceableDynamicChain(t *testing.T, chainID int64, payee common.Addres
 	return c
 }
 
-func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []json.RawMessage) (any, any) {
+func (c *untraceableAddedChain) answer(t *testing.T, method string, params []json.RawMessage) (any, any) {
 	timeout := map[string]any{"code": -32000, "message": "execution timeout"}
 	var subject string
 	if len(params) > 0 {
@@ -124,7 +120,7 @@ func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []j
 		}
 		return c.block(t, height), nil
 	case "eth_getBlockReceipts":
-		for height := int64(untraceableDynamicPosition); height <= c.last; height++ {
+		for height := int64(untraceableAddedPosition); height <= c.last; height++ {
 			header := c.header(height)
 			if subject != header.Hash().Hex() {
 				continue
@@ -165,7 +161,7 @@ func (c *untraceableDynamicChain) answer(t *testing.T, method string, params []j
 	return nil, nil
 }
 
-func (c *untraceableDynamicChain) block(t *testing.T, height int64) map[string]any {
+func (c *untraceableAddedChain) block(t *testing.T, height int64) map[string]any {
 	header := c.header(height)
 	encoded, err := json.Marshal(header)
 	if err != nil {
@@ -189,79 +185,52 @@ func (c *untraceableDynamicChain) block(t *testing.T, height int64) map[string]a
 	return block
 }
 
-// The network row, its profile catalog's settings and the environment they name, as the console stages them.
-func seedUntraceableDynamicNetwork(t *testing.T, db *gorm.DB, nodeURL string) (uuid.UUID, config.DynamicEVMConfig) {
-	t.Helper()
-	blockchainID := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
-	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
-	t.Setenv("DYNAMIC_PROVISION_RPC_URL", nodeURL)
-	return blockchainID, dynamicProvisionProfiles(t)
-}
-
-// The configured seed's m/44'/60'/0'/0/0 address: the dynamic network's main wallet, which the scanner tracks.
-var dynamicMainWallet = func() common.Address {
-	key, err := wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, "").CreatePrivateKey(60, 0, 0, 0)
+// The configured seed's m/44'/60'/0'/0/0 address: an added network's main wallet, which the scanner tracks.
+var evmTestTreasury = func() common.Address {
+	key, err := wallet.NewBIP44KeyGenerator(evmTestMnemonic, "").CreatePrivateKey(60, 0, 0, 0)
 	if err != nil {
 		panic(err)
 	}
 	return crypto.PubkeyToAddress(key.PublicKey)
 }()
 
-// The network composed and provisioned as a testnet process does with only it configured; returns its live task.
-func composeDynamicNetwork(
-	t *testing.T, db *gorm.DB, blockchainID uuid.UUID, profiles config.DynamicEVMConfig,
-) tasks.Task {
+// The network added by its settings, composed and provisioned as a testnet process does; returns its live task.
+func composeAddedNetwork(t *testing.T, db *gorm.DB, nodeURL string) (uuid.UUID, tasks.Task) {
 	t.Helper()
-	ctx := context.Background()
-	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(profiles.SignerProfilesJSON, profiles.NodeProfilesJSON,
-		profiles.AllowPrivateEndpoints)
+	blockchainID := addEVMNetwork(t, addedChainID, nodeURL, nil)
+	composed, err := provisionEVMChain(t, db, "", nil)
 	if err != nil {
-		t.Fatal(err)
-	}
-	composed := &evmChain{}
-	if err := envconfig.ProcessWith(ctx, &envconfig.Config{Target: composed.Config(),
-		Lookuper: envconfig.MapLookuper(map[string]string{})}); err != nil {
-		t.Fatal(err)
-	}
-	if enabled, err := composed.Init(Deps{Context: ctx, Mode: config.ModeTestnet, DB: db,
-		Repos: repositories.NewRepositories(db), DynamicEVMProfiles: catalog,
-		DynamicEVMAdmissionTimeout: 10 * time.Second, DynamicEVMMaxNetworks: 8,
-	}); err != nil || !enabled {
-		t.Fatalf("compose the dynamic network: %v %v", enabled, err)
+		t.Fatalf("provision the added network: %v", err)
 	}
 	t.Cleanup(func() { _ = composed.Close() })
-	if err := composed.Provision(ctx); err != nil {
-		t.Fatalf("provision the dynamic network: %v", err)
-	}
 	live, ok := taskNamed(composed.Tasks(), "canonical-evm-live-"+blockchainID.String())
 	if !ok {
 		t.Fatalf("no live task among %v", taskNames(composed))
 	}
-	return live
+	return blockchainID, live
 }
 
-// On a console-added network, a block no node traces waits out a pause unasked, then resumes from the pass
-// evm-untraceable-pass leaves through the network's node profile.
-func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *testing.T) {
+// On an added network, a block no node traces waits out a pause unasked, then resumes from the pass
+// evm-untraceable-pass leaves through the network's configured node.
+func TestAnAddedNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
-	chain := newUntraceableDynamicChain(t, dynamicProvisionChainID, dynamicMainWallet)
-	blockchainID, profiles := seedUntraceableDynamicNetwork(t, db, chain.url)
-	live := composeDynamicNetwork(t, db, blockchainID, profiles)
+	chain := newUntraceableAddedChain(t, addedChainID, evmTestTreasury)
+	blockchainID, live := composeAddedNetwork(t, db, chain.url)
 	if err := live.Do(ctx); err != nil {
 		t.Fatalf("the scanner at the head: %v", err)
 	}
 
-	chain.tip.Store(untraceableDynamicPosition)
+	chain.tip.Store(untraceableAddedPosition)
 	var err error
 	for try, again := range []string{"at the next cycle", "from "} {
 		err = live.Do(ctx)
 		if checkpoint := readLiveCheckpoint(t, db, blockchainID); err == nil || errors.Is(err, tasks.ErrBackingOff) ||
 			!strings.Contains(err.Error(), "execution timeout") || !strings.Contains(err.Error(), "asked again "+again) ||
-			checkpoint.NextPosition != untraceableDynamicPosition || checkpoint.LastError == nil ||
+			checkpoint.NextPosition != untraceableAddedPosition || checkpoint.LastError == nil ||
 			*checkpoint.LastError != chainevm.NodeTraceFailed {
 			t.Fatalf("try %d of the untraceable block: checkpoint %+v, step error %v; want a wait at %d named %s",
-				try+1, checkpoint, err, untraceableDynamicPosition, chainevm.NodeTraceFailed)
+				try+1, checkpoint, err, untraceableAddedPosition, chainevm.NodeTraceFailed)
 		}
 	}
 	traces := chain.blockTraces.Load()
@@ -273,19 +242,19 @@ func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *te
 	var out strings.Builder
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		// As the binary opens them: the process's settings and its database role.
-		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
+		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(config.ModeTestnet)}
 		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-network", blockchainID.String(),
 			"-tx", chain.untraceable.Hex(), "-archive", strings.Replace(chain.url, "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "a call loop no node traces"})
 	})
 	if err != nil {
-		t.Fatalf("evm-untraceable-pass on the dynamic network: %v\n%s", err, out.String())
+		t.Fatalf("evm-untraceable-pass on the added network: %v\n%s", err, out.String())
 	}
 
 	if err := live.Do(ctx); err != nil {
 		t.Fatalf("the passed block: %v", err)
 	}
-	if checkpoint := readLiveCheckpoint(t, db, blockchainID); checkpoint.NextPosition != untraceableDynamicPosition+1 ||
+	if checkpoint := readLiveCheckpoint(t, db, blockchainID); checkpoint.NextPosition != untraceableAddedPosition+1 ||
 		checkpoint.LastError != nil || checkpoint.Stale || chain.blockTraces.Load() != traces {
 		t.Fatalf("after the pass: checkpoint %+v, %d block traces (were %d); want the block committed untraced",
 			checkpoint, chain.blockTraces.Load(), traces)
@@ -296,7 +265,7 @@ func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *te
 		  JOIN chain_events AS event ON event.id = effect.event_id
 		 WHERE event.blockchain_id = ? AND event.event_key = ? AND lower(effect.address) = ?
 		   AND effect.raw_amount = '42'`,
-		blockchainID, "evm:"+chain.paying.Hex()+":native:trace:0", strings.ToLower(dynamicMainWallet.Hex())).
+		blockchainID, "evm:"+chain.paying.Hex()+":native:trace:0", strings.ToLower(evmTestTreasury.Hex())).
 		Scan(&credited).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -305,38 +274,37 @@ func TestADynamicNetworkWaitingOnAnUntraceableBlockResumesFromItsDoorsPass(t *te
 	}
 }
 
-// On a console-added network: three blocks in a row no node traces, one door run with -blocks
+// On an added network: three blocks in a row no node traces, one door run with -blocks
 // 3, and the live task reads all three from their passes without asking their traces again.
-func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.T) {
+func TestAnAddedNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
-	chain := newUntraceableDynamicChain(t, dynamicProvisionChainID, dynamicMainWallet)
-	chain.last = untraceableDynamicPosition + 2
-	blockchainID, profiles := seedUntraceableDynamicNetwork(t, db, chain.url)
-	live := composeDynamicNetwork(t, db, blockchainID, profiles)
+	chain := newUntraceableAddedChain(t, addedChainID, evmTestTreasury)
+	chain.last = untraceableAddedPosition + 2
+	blockchainID, live := composeAddedNetwork(t, db, chain.url)
 	if err := live.Do(ctx); err != nil {
 		t.Fatalf("the scanner at the head: %v", err)
 	}
 	chain.tip.Store(chain.last + 2)
-	if err := live.Do(ctx); err == nil || readLiveCheckpoint(t, db, blockchainID).NextPosition != untraceableDynamicPosition {
-		t.Fatalf("the first untraceable block: %v; want a wait at %d", err, untraceableDynamicPosition)
+	if err := live.Do(ctx); err == nil || readLiveCheckpoint(t, db, blockchainID).NextPosition != untraceableAddedPosition {
+		t.Fatalf("the first untraceable block: %v; want a wait at %d", err, untraceableAddedPosition)
 	}
 
 	untraced := []string{chain.untraceable.Hex()}
-	for height := int64(untraceableDynamicPosition + 1); height <= chain.last; height++ {
+	for height := int64(untraceableAddedPosition + 1); height <= chain.last; height++ {
 		untraced = append(untraced, chain.transactionsAt(height)[0].Hex())
 	}
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
+		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(config.ModeTestnet)}
 		err = ops.Run(ctx, runtime, nodes, &out, []string{"evm-untraceable-pass", "-network", blockchainID.String(),
 			"-blocks", "3", "-tx", strings.Join(untraced, ","),
 			"-archive", strings.Replace(chain.url, "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "a run of call loops no node traces"})
 	})
 	if err != nil {
-		t.Fatalf("evm-untraceable-pass -blocks 3 on the dynamic network: %v\n%s", err, out.String())
+		t.Fatalf("evm-untraceable-pass -blocks 3 on the added network: %v\n%s", err, out.String())
 	}
 
 	traces := chain.blockTraces.Load()
@@ -354,7 +322,7 @@ func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.
 		  JOIN chain_events AS event ON event.id = effect.event_id
 		 WHERE event.blockchain_id = ? AND event.event_key = ? AND lower(effect.address) = ?
 		   AND effect.raw_amount = '42'`,
-		blockchainID, "evm:"+chain.paying.Hex()+":native:trace:0", strings.ToLower(dynamicMainWallet.Hex())).
+		blockchainID, "evm:"+chain.paying.Hex()+":native:trace:0", strings.ToLower(evmTestTreasury.Hex())).
 		Scan(&credited).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -363,13 +331,12 @@ func TestADynamicNetworksRunOfUntraceableBlocksResumesFromOneDoorRun(t *testing.
 	}
 }
 
-// The other door through the same opener, on a network added from the console whose node pruned the gap.
-func TestADynamicNetworkWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t *testing.T) {
+// The other door through the same opener, on an added network whose node pruned the gap.
+func TestAnAddedNetworkWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAnchor(t *testing.T) {
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
-	chain := testutil.NewFakeEVMChain(t, dynamicProvisionChainID, 20)
-	blockchainID, profiles := seedUntraceableDynamicNetwork(t, db, chain.PrunedURL())
-	live := composeDynamicNetwork(t, db, blockchainID, profiles)
+	chain := testutil.NewFakeEVMChain(t, addedChainID, 20)
+	blockchainID, live := composeAddedNetwork(t, db, chain.PrunedURL())
 	if err := live.Do(ctx); err != nil || readLiveCheckpoint(t, db, blockchainID).NextPosition != 21 {
 		t.Fatalf("the scanner did not reach the head: %v", err)
 	}
@@ -384,14 +351,14 @@ func TestADynamicNetworkWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAn
 	var out strings.Builder
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, runtime)}
+		nodes := ops.Dependencies{ReanchorNodes: ReanchorNodes(config.ModeTestnet)}
 		err = ops.Run(ctx, runtime, nodes, &out, []string{"reanchor", "-network", blockchainID.String(),
 			"-anchor", strconv.FormatUint(chain.Finalized(), 10),
 			"-archive", strings.Replace(chain.ArchiveURL(), "127.0.0.1", "localhost", 1),
 			"-operator", "oncall@example.com", "-reason", "receipts pruned past the outage"})
 	})
 	if err != nil {
-		t.Fatalf("reanchor on the dynamic network: %v\n%s", err, out.String())
+		t.Fatalf("reanchor on the added network: %v\n%s", err, out.String())
 	}
 	if err := live.Do(ctx); err != nil {
 		t.Fatalf("after the door: %v", err)
@@ -402,76 +369,52 @@ func TestADynamicNetworkWedgedPastItsNodesRetentionResumesFromTheReanchorDoorsAn
 	}
 }
 
-// The door's nodes on a network added from the console: its node profile's endpoint, under the checks the built-in
-// networks' doors make, and a row composition would refuse is refused naming why.
-func TestReanchorNodesOpenADynamicNetworksNodeFromItsProfile(t *testing.T) {
+// The door's nodes on an added network: the node its setting names, under the checks the built-in networks' doors make.
+func TestReanchorNodesOpenAnAddedNetworksNodeFromItsSetting(t *testing.T) {
 	ctx := context.Background()
-	db := testutil.NewPostgresDB(t)
-	chain := newUntraceableDynamicChain(t, dynamicProvisionChainID, dynamicMainWallet)
-	blockchainID, profiles := seedUntraceableDynamicNetwork(t, db, chain.url)
-	open := ReanchorNodes(&config.Config{Mode: config.ModeTestnet, DynamicEVM: profiles}, db)
+	chain := newUntraceableAddedChain(t, addedChainID, evmTestTreasury)
+	blockchainID := addEVMNetwork(t, addedChainID, chain.url, nil)
+	open := ReanchorNodes(config.ModeTestnet)
+	archiveURL := strings.Replace(chain.url, "127.0.0.1", "localhost", 1)
 
-	configured, archive, err := open(ctx, blockchainID, strings.Replace(chain.url, "127.0.0.1", "localhost", 1))
+	configured, archive, err := open(ctx, blockchainID, archiveURL)
 	if err != nil {
-		t.Fatalf("open the dynamic network's nodes: %v", err)
+		t.Fatalf("open the added network's nodes: %v", err)
 	}
 	configured.Close()
 	archive.Close()
 
-	t.Run("an archive on the profile node's host", func(t *testing.T) {
-		_, _, err := open(ctx, blockchainID, chain.url+"/v1/secret-key")
-		if err == nil || !strings.Contains(err.Error(), `-archive is on the host of the rpc_url_env of node profile `+
-			`"dynamic-provision-node", the node the scanner reads`) || strings.Contains(err.Error(), "secret-key") ||
+	refused := func(t *testing.T, network uuid.UUID, archiveURL, want string) {
+		t.Helper()
+		_, _, err := open(ctx, network, archiveURL)
+		if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "secret-key") ||
 			strings.Contains(err.Error(), chain.url) {
-			t.Fatalf("error = %v, want another host required, naming the profile and no URL", err)
+			t.Fatalf("error = %v, want %q and no URL", err, want)
 		}
+	}
+	t.Run("an archive on the configured node's host", func(t *testing.T) {
+		refused(t, blockchainID, chain.url+"/v1/secret-key",
+			"-archive is on the host of EVM_80002_NODE_URL, the node the scanner reads")
 	})
-	t.Run("a profile node of another chain", func(t *testing.T) {
-		t.Setenv("DYNAMIC_PROVISION_RPC_URL", testutil.NewFakeEVMChain(t, 97, 5).PrunedURL())
-		_, _, err := open(ctx, blockchainID, strings.Replace(chain.url, "127.0.0.1", "localhost", 1))
-		if err == nil || !strings.Contains(err.Error(), `verify the node at the rpc_url_env of node profile `+
-			`"dynamic-provision-node": EVM RPC chain ID 97 differs`) {
-			t.Fatalf("error = %v, want the configured node's chain refused", err)
-		}
+	t.Run("a configured node of another chain", func(t *testing.T) {
+		t.Setenv("EVM_80002_NODE_URL", testutil.NewFakeEVMChain(t, 97, 5).PrunedURL())
+		refused(t, blockchainID, archiveURL, "verify the node at EVM_80002_NODE_URL: EVM RPC chain ID 97 differs")
 	})
 	t.Run("an archive of another chain", func(t *testing.T) {
-		_, _, err := open(ctx, blockchainID,
-			strings.Replace(testutil.NewFakeEVMChain(t, 97, 5).ArchiveURL(), "127.0.0.1", "localhost", 1))
-		if err == nil || !strings.Contains(err.Error(), "verify the -archive endpoint: EVM RPC chain ID 97 differs") {
-			t.Fatalf("error = %v, want the archive's chain refused", err)
-		}
+		refused(t, blockchainID, strings.Replace(testutil.NewFakeEVMChain(t, 97, 5).ArchiveURL(), "127.0.0.1", "localhost", 1),
+			"verify the -archive endpoint: EVM RPC chain ID 97 differs")
 	})
-	t.Run("a row this process does not compose", func(t *testing.T) {
-		for name, cfg := range map[string]*config.Config{
-			"another mode":     {Mode: config.ModeMainnet, DynamicEVM: profiles},
-			"no node profiles": {Mode: config.ModeTestnet},
-		} {
-			_, _, err := ReanchorNodes(cfg, db)(ctx, blockchainID, "https://archive.example.com/v1/key")
-			if err == nil || !strings.Contains(err.Error(), "network "+blockchainID.String()+" does not compose in "+
-				"this process, so the door reads no node of it") || strings.Contains(err.Error(), "/v1/key") {
-				t.Fatalf("%s: error = %v, want the row's refusal named", name, err)
-			}
-		}
-	})
-	t.Run("another family's network beside a dynamic one", func(t *testing.T) {
-		_, _, err := open(ctx, chainids.GetTronBlockchainID(models.TronTestnetNile),
-			strings.Replace(chain.url, "127.0.0.1", "localhost", 1))
-		if err == nil || !strings.Contains(err.Error(), "is not an EVM network a testnet process scans") {
-			t.Fatalf("error = %v, want the network refused, not the dynamic one's node opened", err)
-		}
-	})
-	t.Run("no network beside a dynamic one", func(t *testing.T) {
-		_, _, err := open(ctx, uuid.Nil, strings.Replace(chain.url, "127.0.0.1", "localhost", 1))
-		if err == nil || !strings.Contains(err.Error(), "no network given: name it with -network") {
-			t.Fatalf("error = %v, want a nil network refused, not the only dynamic network's node opened", err)
-		}
-	})
-	t.Run("an inactive network", func(t *testing.T) {
-		testutil.MustExec(t, db, `UPDATE chains SET is_active = false WHERE id = (
-			SELECT chain_id FROM blockchains WHERE id = ?)`, blockchainID)
-		_, _, err := open(ctx, blockchainID, strings.Replace(chain.url, "127.0.0.1", "localhost", 1))
-		if err == nil || !strings.Contains(err.Error(), "is not an EVM network a testnet process scans") {
-			t.Fatalf("error = %v, want an inactive network refused", err)
-		}
+	for name, network := range map[string]uuid.UUID{
+		"another family's network":   chainids.GetTronBlockchainID(models.TronTestnetNile),
+		"no network":                 uuid.Nil,
+		"a network no setting names": chainids.DeriveBlockchainID("evm-80003"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused(t, network, archiveURL, "is not an EVM network a testnet process scans")
+		})
+	}
+	t.Run("a misconfigured network", func(t *testing.T) {
+		t.Setenv("EVM_80002_RPS", "fast")
+		refused(t, blockchainID, archiveURL, "EVM_80002_RPS must be a number above 0")
 	})
 }

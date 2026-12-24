@@ -28,23 +28,23 @@ const evmSweepCompositionChainID int64 = 137
 func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gorm.DB, uuid.UUID) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	blockchainID := seedDynamicBindingNetwork(t, db, evmSweepCompositionChainID)
+	blockchainID := seedAddedNetwork(t, db, evmSweepCompositionChainID)
 	if err := provisioning.SeedEVMCanonical(
 		context.Background(), db, []provisioning.Network{{
 			BlockchainID: blockchainID, ChainID: evmSweepCompositionChainID,
-			NativeDecimals: 18, RequiredConfirmations: 12,
+			RequiredConfirmations: 12,
 		}}, "evm-sweep-composition-test"); err != nil {
 		t.Fatalf("seed canonical EVM config: %v", err)
 	}
 
 	// A restricted client that never dials. buildSweepLane only binds it.
-	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 10, true)
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 10)
 	if err != nil {
 		t.Fatalf("build node client: %v", err)
 	}
 	t.Cleanup(node.Close)
 
-	generator := wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, "")
+	generator := wallet.NewBIP44KeyGenerator(evmTestMnemonic, "")
 	manager := &evmSweepResolverManager{
 		blockchainID: blockchainID,
 		wallet:       evmSweepResolverDerivedWallet(t, generator, 60, 0),
@@ -57,23 +57,13 @@ func evmSweepCompositionFixture(t *testing.T, mode config.Mode) (*evmChain, *gor
 
 	chain := &evmChain{
 		cfg: evmConfig{
-			Mode:  mode,
-			Sweep: evmSweepConfig{},
+			Mode:             mode,
+			EthereumMnemonic: evmTestMnemonic,
 		},
 		// Provision sets it from the bundle before it composes the lanes.
 		sweepReorgDepth: 64,
 		deps:            Deps{DB: db},
 		registry:        chainRegistry,
-		// The shape addDynamic leaves: no secret, only the resolver composed while it was in scope.
-		dynamicRuntime: map[int64]dynamicEVMRuntime{
-			evmSweepCompositionChainID: {
-				blockchainID: blockchainID, chainID: evmSweepCompositionChainID,
-				provider: "evm-sweep-composition", nativeDecimals: 18, slip44: 60,
-			},
-		},
-		dynamicDepositKeys: map[int64]*evmoutbound.DepositKeys{
-			evmSweepCompositionChainID: dynamicDepositKeysForTest(t, manager),
-		},
 		canonicalRPC: map[int64]*eth_client.EthereumClient{
 			evmSweepCompositionChainID: node,
 		},
@@ -234,15 +224,6 @@ func TestEVMSweepRequiresAFeePolicy(t *testing.T) {
 	}
 }
 
-func dynamicDepositKeysForTest(t *testing.T, manager registry.EVMWalletManager) *evmoutbound.DepositKeys {
-	t.Helper()
-	keys, err := evmoutbound.NewDepositKeys(manager, wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), 60)
-	if err != nil {
-		t.Fatalf("compose the dynamic deposit keys: %v", err)
-	}
-	return keys
-}
-
 func TestOneUnreadyNetworkDoesNotSuppressTheOthers(t *testing.T) {
 	t.Parallel()
 	chain, _, readyID := evmSweepCompositionFixture(t, config.ModeTestnet)
@@ -302,7 +283,7 @@ func TestAnEVMChainWhoseEveryFeePolicyIsBrokenStillTakesDeposits(t *testing.T) {
 	plantBrokenFeePolicy(t, db, sepolia, 2)
 	plantBrokenFeePolicy(t, db, bsc, 1)
 	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
-		"BSC_WALLET_MNEMONIC":  dynamicTestMnemonic,
+		"BSC_WALLET_MNEMONIC":  evmTestMnemonic,
 		"BSC_NODE_URL":         evmCompositionNodeFor(t, evmBSCTestnetChainID),
 		"BSC_RPS":              "50",
 		"EVM_OUTBOUND_ENABLED": "true",

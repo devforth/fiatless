@@ -8,10 +8,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
-	"github.com/devforth/fiatless/application/backend/internal/chainids"
-	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -49,7 +46,7 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0, config.ModeMainnet)
+	handler := NewHandler(runtime)
 	set := func(body string) error {
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 			strings.NewReader(testutil.ConsoleBoundBody(t, db, "admin_console.confirmation_policy.configure",
@@ -116,34 +113,12 @@ func TestTheConfirmationPolicyDoorRecordsTheKeyAndRefusesAnAmbiguousBody(t *test
 	}
 }
 
-func TestTheStagingDoorRecordsTheKeyThatStagedTheNetwork(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	status, body := postBlockchain(t, runtimeStagingHandler(t, db, 137, "0x89"), validDynamicEVMRequest(137))
-	if status != http.StatusAccepted {
-		t.Fatalf("stage = %d %v", status, body)
-	}
-	id := chainids.DeriveBlockchainID("evm-137")
-	rows := doorAuditRows(t, db, "blockchain.stage", id.String())
-	if len(rows) != 1 || rows[0].ActorID != "operator:console" || rows[0].Before != "" ||
-		!strings.Contains(rows[0].After, `"code": "evm-137"`) || !strings.Contains(rows[0].After, body["config_digest"].(string)) {
-		t.Fatalf("audit rows %+v, want one naming operator:console with the staged digest", rows)
-	}
-	// The same network with a member in another case is refused before anything is staged.
-	if status, _ := postBlockchain(t, runtimeStagingHandler(t, db, 138, "0x8a"),
-		`{"name":"Other","symbol":"O","chain_id":138,"CHAIN_ID":137}`); status != http.StatusBadRequest {
-		t.Fatalf("an ambiguous staging body = %d, want 400", status)
-	}
-	if rows := doorAuditRows(t, db, "blockchain.stage", chainids.DeriveBlockchainID("evm-138").String()); len(rows) != 0 {
-		t.Fatalf("a refused staging left audit rows %+v", rows)
-	}
-}
-
 // An API door's row names the request that made the change (the request middleware puts its id, the peer
 // and the user agent on the request's context); a console call's id is the console request's own.
 func TestAnAPIDoorsAuditRowNamesTheRequestThatMadeTheChange(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	tron := seedPolicyNetwork(t, db, "tron", "0x2b6653dc", string(models.TronTestnetNile), 19)
-	handler := NewHandler(repositories.NewRepositories(db), nil, 0, config.ModeMainnet)
+	handler := NewHandler(db)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 		strings.NewReader(testutil.ConsoleBoundBody(t, db, "admin_console.confirmation_policy.configure", "blockchain",
 			tron.String(), `{"required_confirmation_count": 25, "change_reason": "raise Nile to 25"}`)))

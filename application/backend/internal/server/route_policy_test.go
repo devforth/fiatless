@@ -50,8 +50,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		t.Fatalf("public route count = %d, want 3", len(publicRoutePatterns))
 	}
 
-	if len(apiRoutePolicies) != 61 {
-		t.Fatalf("policy count = %d, want 61", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 59 {
+		t.Fatalf("policy count = %d, want 59", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -152,9 +152,8 @@ func TestRouterMountsNoLegacyRoute(t *testing.T) {
 		t.Fatalf("the routers differ by mode:\nmainnet %v\ntestnet %v", patterns[config.ModeMainnet],
 			patterns[config.ModeTestnet])
 	}
-	// Listing a token, adding a network or a coin, sweeping, a network's counts and fee limits, Bitcoin evidence.
+	// Listing a token, adding a coin, sweeping, a network's counts and fee limits, Bitcoin evidence.
 	for _, pattern := range []string{
-		"GET /api/v1/networks/evm/available", "POST /api/v1/networks",
 		"GET /api/v1/networks/{network_id}/assets/describe", "POST /api/v1/networks/{network_id}/assets",
 		"POST /api/v1/networks/{network_id}/assets/{asset_id}/enable", "GET /api/v1/coins",
 		"POST /api/v1/coins", "POST /api/v1/sweeps/sessions", "GET /api/v1/sweeps", "GET /api/v1/sweeps/assets",

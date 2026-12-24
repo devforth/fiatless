@@ -2,6 +2,7 @@ package evmoutbound
 
 import (
 	"errors"
+	"math"
 	"math/big"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
@@ -51,6 +52,22 @@ func WithEstimationDefaults(maximumGasLimit uint64, maximumFeePerGas, maximumTot
 		FastFeeMultiplierBPS: DefaultFastFeeMultiplierBPS, MaximumGasLimit: maximumGasLimit,
 		MaximumFeePerGasAtomic: maximumFeePerGas, MaximumTotalFeeAtomic: maximumTotalFee,
 	}
+}
+
+// The three ceilings as an operator writes them, in the chain's gas and its native wei, with the default estimation.
+func CeilingsPolicy(gasLimit uint64, perGas, total string) (NetworkPolicy, error) {
+	if gasLimit == 0 || gasLimit > math.MaxInt64 {
+		return NetworkPolicy{}, errors.New("maximum_gas_limit must be a whole number of gas above 0")
+	}
+	maximumFeePerGas, ok := new(big.Int).SetString(perGas, 10)
+	if !ok || maximumFeePerGas.String() != perGas || maximumFeePerGas.Sign() <= 0 || maximumFeePerGas.BitLen() > 256 {
+		return NetworkPolicy{}, errors.New("maximum_fee_per_gas_atomic must be a whole number of wei above 0")
+	}
+	maximumTotalFee, ok := new(big.Int).SetString(total, 10)
+	if !ok || maximumTotalFee.String() != total || maximumTotalFee.Sign() <= 0 || maximumTotalFee.BitLen() > 256 {
+		return NetworkPolicy{}, errors.New("maximum_total_fee_atomic must be a whole number of wei above 0")
+	}
+	return WithEstimationDefaults(gasLimit, maximumFeePerGas, maximumTotalFee), nil
 }
 
 // Atomic values are native-asset units.

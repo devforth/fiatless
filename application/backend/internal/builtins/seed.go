@@ -20,12 +20,7 @@ const seedLock = "fiatless:seed"
 
 // Insert-only: an existing row is never updated from this seed.
 func Seed(ctx context.Context, repos *repositories.Repositories) error {
-	return repos.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Replicas booting at once on an empty database would each insert the rows the other checked for.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, seedLock).Error; err != nil {
-			return err
-		}
-		repos := repositories.NewRepositories(tx)
+	return seeding(ctx, repos, func(repos *repositories.Repositories) error {
 		if err := initCoins(ctx, repos); err != nil {
 			return err
 		}
@@ -36,6 +31,64 @@ func Seed(ctx context.Context, repos *repositories.Repositories) error {
 	})
 }
 
+// The coin, chain and network of an EVM network the environment adds, code evm-<chain id>: insert-only too, and its
+// environment is what the API tells a testnet by.
+func SeedEVMNetwork(ctx context.Context, repos *repositories.Repositories, code, name, symbol, environment string) error {
+	nativeCoinID := chainids.DeriveCoinID(code + "-native")
+	meta := datatypes.JSON(fmt.Sprintf(`{"environment": %q}`, environment))
+	return seeding(ctx, repos, func(repos *repositories.Repositories) error {
+		if err := addCoin(ctx, repos, models.Coin{
+			ID: nativeCoinID, Code: code + "-native", Name: name, Symbol: symbol,
+		}); err != nil {
+			return err
+		}
+		if err := addChain(ctx, repos, models.Chain{
+			ID: chainids.DeriveChainID(code), Code: code, Name: name, Symbol: symbol,
+			NativeCoinID: &nativeCoinID, IsActive: true,
+		}); err != nil {
+			return err
+		}
+		return addBlockchain(ctx, repos, models.Blockchain{
+			ID: chainids.DeriveBlockchainID(code), ChainID: chainids.DeriveChainID(code), Name: name, Symbol: symbol,
+			Network: "EVM", Meta: &meta,
+		})
+	})
+}
+
+func seeding(ctx context.Context, repos *repositories.Repositories, write func(*repositories.Repositories) error) error {
+	return repos.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Replicas booting at once on an empty database would each insert the rows the other checked for.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(?, 0))`, seedLock).Error; err != nil {
+			return err
+		}
+		return write(repositories.NewRepositories(tx))
+	})
+}
+
+func addCoin(ctx context.Context, repos *repositories.Repositories, coin models.Coin) error {
+	_, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: coin.ID})
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	return repos.Coin.AddCoin(ctx, &coin)
+}
+
+func addChain(ctx context.Context, repos *repositories.Repositories, chain models.Chain) error {
+	_, err := repos.Chain.GetChain(ctx, &models.Chain{ID: chain.ID})
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	return repos.Chain.AddChain(ctx, &chain)
+}
+
+func addBlockchain(ctx context.Context, repos *repositories.Repositories, blockchain models.Blockchain) error {
+	_, err := repos.Blockchain.GetBlockchainByID(ctx, blockchain.ID)
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	return repos.Blockchain.AddBlockchain(ctx, &blockchain)
+}
+
 func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 	for _, coin := range Coins {
 		encoded, err := json.Marshal(coin.RateSources)
@@ -43,7 +96,7 @@ func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 			return err
 		}
 		rateSources := datatypes.JSON(encoded)
-		c := models.Coin{
+		if err := addCoin(ctx, repos, models.Coin{
 			ID:          coin.CoinID(),
 			Code:        coin.Code,
 			Name:        coin.Name,
@@ -52,16 +105,8 @@ func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 			RateSources: &rateSources,
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
-		}
-
-		existing, err := repos.Coin.GetCoin(ctx, &models.Coin{ID: c.ID})
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		}); err != nil {
 			return err
-		}
-		if existing == nil {
-			if err := repos.Coin.AddCoin(ctx, &c); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -71,7 +116,7 @@ func initCoins(ctx context.Context, repos *repositories.Repositories) error {
 func initChains(ctx context.Context, repos *repositories.Repositories) error {
 	for _, chain := range Chains {
 		nativeCoinID := chain.NativeCoinID()
-		c := models.Chain{
+		if err := addChain(ctx, repos, models.Chain{
 			ID:           chain.ChainID(),
 			Code:         chain.Code,
 			Name:         chain.Name,
@@ -81,16 +126,8 @@ func initChains(ctx context.Context, repos *repositories.Repositories) error {
 			IsActive:     true,
 			CreatedAt:    time.Now(),
 			UpdatedAt:    time.Now(),
-		}
-
-		existing, err := repos.Chain.GetChain(ctx, &models.Chain{ID: c.ID})
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		}); err != nil {
 			return err
-		}
-		if existing == nil {
-			if err := repos.Chain.AddChain(ctx, &c); err != nil {
-				return err
-			}
 		}
 	}
 
@@ -204,14 +241,8 @@ func initBlockchains(ctx context.Context, repos *repositories.Repositories) erro
 		}
 		blockchain.ChainID = chainID
 
-		existing, err := repos.Blockchain.GetBlockchainByID(ctx, blockchain.ID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := addBlockchain(ctx, repos, blockchain); err != nil {
 			return err
-		}
-		if existing == nil {
-			if err := repos.Blockchain.AddBlockchain(ctx, &blockchain); err != nil {
-				return err
-			}
 		}
 	}
 

@@ -17,21 +17,21 @@ const ReadinessAPIKey = "composition-readiness-api-key"
 // For the readiness test in app_test: the server imports app, so only an external package can serve /readyz.
 func ComposeWithAChainAndANetworkLeftOut(t *testing.T) *App {
 	t.Helper()
-	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
-	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", misconfiguredEVMChainID), "")
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	addEVMNetworks(t, healthyEVMChainID, misconfiguredEVMChainID)
+	t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", misconfiguredEVMChainID), evmTestNode(t, 137, &atomic.Int64{}))
 	t.Setenv("BITCOIN_WALLET_ADDRESS_TYPE", "bech32")
 	return composeApp(t)
 }
 
 const HealthyEVMChainID = healthyEVMChainID
 
-// One start runs Bitcoin, built-in Sepolia and a dynamic EVM network, so each holds a scanner checkpoint;
+// One start runs Bitcoin, built-in Sepolia and an added EVM network, so each holds a scanner checkpoint;
 // boot starts again over that database with the environment as the caller left it.
 func StartedOnceWithThreeNetworks(t *testing.T) (boot func() *App) {
 	t.Helper()
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	newDynamicEVMFixture(t, admin, healthyEVMChainID)
+	addEVMNetworks(t, healthyEVMChainID)
 	head := &atomic.Int64{}
 	head.Store(100)
 	t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)

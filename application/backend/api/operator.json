@@ -184,7 +184,7 @@
           },
           {
             "name": "reanchor",
-            "description": "Move an EVM live scanner (Ethereum, BSC or a network added from the console) that waits on a block its node no longer keeps (evm_node_state_unavailable or evm_node_history_unavailable), or answers past the client's ceiling (evm_node_response_too_large), to a finalized block, skipping the blocks between. Refused unless the archive endpoint proves that nothing of this deployment moved in them: every tracked address has the same native balance, nonce and token balances at both ends, and no listed token's transfer touches one. Nothing in the skipped blocks is credited. Prefer a node that serves those blocks: the scanner then reads them all.",
+            "description": "Move an EVM live scanner that waits on a block its node no longer keeps (evm_node_state_unavailable or evm_node_history_unavailable), or answers past the client's ceiling (evm_node_response_too_large), to a finalized block, skipping the blocks between. Refused unless the archive endpoint proves that nothing of this deployment moved in them: every tracked address has the same native balance, nonce and token balances at both ends, and no listed token's transfer touches one. Nothing in the skipped blocks is credited. Prefer a node that serves those blocks: the scanner then reads them all.",
             "flags": [
               {
                 "flag": "-network <uuid>",
@@ -214,7 +214,7 @@
           },
           {
             "name": "evm-untraceable-pass",
-            "description": "Let an EVM live scanner (Ethereum, BSC or a network added from the console) that waits on a block its node cannot trace (evm_node_trace_failed) read it without the block's trace. Each transaction is traced alone on the configured node; those named in -tx must fail their own trace and are read with no internal transfers, after the archive's replay of each shows what it paid tracked addresses. Refused unless every other transaction traces, and unless -uncredited names what the untraced ones paid this deployment, which is then not credited by the scanner. The scanner reads the block at its next cycle.",
+            "description": "Let an EVM live scanner that waits on a block its node cannot trace (evm_node_trace_failed) read it without the block's trace. Each transaction is traced alone on the configured node; those named in -tx must fail their own trace and are read with no internal transfers, after the archive's replay of each shows what it paid tracked addresses. Refused unless every other transaction traces, and unless -uncredited names what the untraced ones paid this deployment, which is then not credited by the scanner. The scanner reads the block at its next cycle.",
             "flags": [
               {
                 "flag": "-network <uuid>",
@@ -581,18 +581,6 @@
       "default": ""
     },
     {
-      "name": "EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS",
-      "default": "false"
-    },
-    {
-      "name": "EVM_DYNAMIC_NODE_PROFILES_JSON",
-      "default": ""
-    },
-    {
-      "name": "EVM_DYNAMIC_SIGNER_PROFILES_JSON",
-      "default": ""
-    },
-    {
       "name": "EVM_MAX_REORG_DEPTH",
       "default": "128"
     },
@@ -742,7 +730,6 @@
     }
   ],
   "facts": {
-    "dynamic_evm_max_networks": 32,
     "fail_payout_overdue_h": 1,
     "postgres_floor": 19
   }

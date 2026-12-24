@@ -52,8 +52,6 @@ type Network struct {
 	Node         Node
 	// The account state the history proof reads; the node itself in production.
 	State historyevm.NodeStateReader
-	// Blocks read ahead of the scanner; zero takes the schedule's depth.
-	PrefetchDepth int
 	// How often the live scanner looks for blocks, at most the schedule's poll; zero takes it. A drain starts no step after it.
 	ScannerPollInterval time.Duration
 	// A block with transactions is never committed without its traces; every composed network sets it.
@@ -219,10 +217,6 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s decoder: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
 		}
-		prefetchDepth := network.configured.PrefetchDepth
-		if prefetchDepth == 0 {
-			prefetchDepth = resolved.Schedule.LivePrefetchDepth
-		}
 		scanner, err := scan.NewScanner(db, scan.Envelopes(network.source), decoder, writer, scan.Config{
 			Stream:            chainevm.Stream,
 			BlockchainID:      network.configured.BlockchainID,
@@ -236,7 +230,7 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 			AddressMode:       canonical.AddressCaseInsensitive,
 			// Behind the head, a head read per block cost a quarter of the node budget and a round trip per step.
 			HeadsReuse:    chainevm.DefaultHeadsMemoWindow,
-			PrefetchDepth: prefetchDepth,
+			PrefetchDepth: resolved.Schedule.LivePrefetchDepth,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s scanner: %v", ErrInvalidConfiguration, network.configured.BlockchainID, err)
@@ -634,10 +628,6 @@ func validateNetwork(network Network, schedulePoll time.Duration) error {
 		trimmedProvider == "" || network.NodeProvider != trimmedProvider || len(network.NodeProvider) > 100 ||
 		interfaceNil(network.Node) || interfaceNil(network.State) {
 		return fmt.Errorf("%w: canonical network identity, node and node state are required", ErrInvalidConfiguration)
-	}
-	if network.PrefetchDepth < 0 || network.PrefetchDepth > runtimeconfig.MaximumLivePrefetchDepth {
-		return fmt.Errorf("%w: network %s scanner prefetch depth must be 0..%d",
-			ErrInvalidConfiguration, network.BlockchainID, runtimeconfig.MaximumLivePrefetchDepth)
 	}
 	// Longer than the schedule's would outrun the watchdog's stale-after bound.
 	if network.ScannerPollInterval < 0 || network.ScannerPollInterval > schedulePoll {

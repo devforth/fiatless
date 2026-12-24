@@ -49,8 +49,6 @@ type openAPIBodies struct {
 	request   any
 	responses map[string]any
 	errors    any
-	// Its handler can send a nil slice, which encodes as null.
-	nilSlices bool
 	// Every map its handler sends is made, so none encodes as null.
 	madeMaps bool
 }
@@ -156,12 +154,6 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	}},
 	"setAutoSweep": {request: sweeps.SetNetworkSwitchRequest{}, responses: map[string]any{
 		"200": sweeps.NetworkSwitchResponse{}, "409": doorRefusal{},
-	}},
-	"listKnownEVMChains": {nilSlices: true, responses: map[string]any{
-		"200": blockchains.GetAvailableEVMChainsResponse{},
-	}},
-	"addEVMNetwork": {request: blockchains.CreateEVMChainRequestBody{}, responses: map[string]any{
-		"202": blockchains.CreateEVMChainResponse{},
 	}},
 	"setConfirmationPolicy": {request: blockchains.SetConfirmationPolicyRequest{}, responses: map[string]any{
 		"200": blockchains.SetConfirmationPolicyResponse{},
@@ -447,7 +439,7 @@ func checkOpenAPIBodies(doc testutil.OpenAPIDocument, table map[string]openAPIBo
 			checker.fail("%s: documented, but no Go types are mapped", operation.id)
 			continue
 		}
-		checker.nilSlices, checker.madeMaps = bodies.nilSlices, bodies.madeMaps
+		checker.madeMaps = bodies.madeMaps
 		errorType := reflect.TypeFor[apperr.Envelope]()
 		if bodies.errors != nil {
 			errorType = reflect.TypeOf(bodies.errors)
@@ -501,7 +493,6 @@ type openAPIChecker struct {
 	doc       testutil.OpenAPIDocument
 	constants map[string][]string
 	problems  []string
-	nilSlices bool
 	madeMaps  bool
 }
 
@@ -516,9 +507,6 @@ func (c *openAPIChecker) compare(goType reflect.Type, schema map[string]any, pat
 	if problem != "" {
 		c.fail("%s: %s", path, problem)
 		return
-	}
-	if c.nilSlices && base.Kind() == reflect.Slice && kind == "array" {
-		nullable = true
 	}
 	if c.madeMaps && goType.Kind() == reflect.Map {
 		nullable = false

@@ -45,11 +45,11 @@ func refusingFirstHeads(next http.Handler) (http.Handler, *atomic.Int64) {
 // on its second attempt, before any lane runs, and nothing is left to retry.
 func TestAStartComposesANetworkWhoseNodeRefusedItsFirstPreflight(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, lateEVMChainID)
+	fixture := addEVMNetworks(t, healthyEVMChainID, lateEVMChainID)
 	handler, refused := refusingFirstHeads(evmTestHandler(t, lateEVMChainID, fixture.heads[lateEVMChainID]))
 	node := httptest.NewServer(handler)
 	t.Cleanup(node.Close)
-	t.Setenv(fmt.Sprintf("APP_%d_RPC_URL", lateEVMChainID), node.URL+"/rpc-path-secret?key=query-secret")
+	t.Setenv(fmt.Sprintf("EVM_%d_NODE_URL", lateEVMChainID), node.URL+"/rpc-path-secret?key=query-secret")
 
 	application := composeApp(t)
 	if refused.Load() != 1 {

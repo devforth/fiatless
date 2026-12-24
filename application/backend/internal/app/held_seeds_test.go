@@ -22,7 +22,6 @@ import (
 	"google.golang.org/grpc"
 	"gorm.io/gorm"
 
-	"github.com/devforth/fiatless/application/backend/internal/app/chains"
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/builtins"
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
@@ -39,11 +38,11 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/wallets/tron"
 )
 
-// Every process warns once per seed it holds, testnet included, naming the network and the setting only; the seed
-// report names the variable each dynamic signer profile reads.
+// Every process warns once per seed it holds, testnet included, naming the network and the setting only; the networks
+// added beside Ethereum hold no seed of their own.
 func TestATestnetProcessIsWarnedOnceAboutEachSeedItHolds(t *testing.T) {
-	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	newDynamicEVMFixture(t, admin, healthyEVMChainID)
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	addEVMNetworks(t, healthyEVMChainID)
 	cfg, err := config.LoadConfig()
 	if err != nil {
 		t.Fatalf("load the configuration: %v", err)
@@ -65,18 +64,13 @@ func TestATestnetProcessIsWarnedOnceAboutEachSeedItHolds(t *testing.T) {
 		}
 	}
 	want := []warning{
+		{Level: "WARN", Network: "Ethereum", Setting: "ETHEREUM_WALLET_MNEMONIC"},
 		{Level: "WARN", Network: "Bitcoin", Setting: "BITCOIN_WALLET_MNEMONIC"},
-		{Level: "WARN", Network: "dynamic EVM signer profile app-signer", Setting: "APP_DYNAMIC_MNEMONIC"},
 	}
 	if !slices.Equal(warned, want) {
 		t.Fatalf("testnet seed warnings = %+v, want one per held seed %+v", warned, want)
 	}
 	requireSeedUnsaid(t, output.read(), compositionMnemonic)
-	held := chains.DynamicHeldSeeds(application.DynamicEVMProfiles, config.ModeTestnet)
-	wantHeld := []chains.HeldSeed{{Network: "dynamic EVM signer profile app-signer", Setting: "APP_DYNAMIC_MNEMONIC"}}
-	if !slices.Equal(held, wantHeld) {
-		t.Fatalf("held seeds = %v, want %v", held, wantHeld)
-	}
 }
 
 // No word of the seed: none of compositionMnemonic's is one the process says on its own.
@@ -159,13 +153,10 @@ func ComposeMainnetHoldingSeeds(t *testing.T, seed, passphrase string, bound boo
 	for _, setting := range []string{"ETHEREUM_RPS", "BSC_RPS", "TRON_RPS"} {
 		t.Setenv(setting, "1000")
 	}
-	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL", "LEAK_CHECK_DYNAMIC"} {
+	for _, family := range []string{"ETHEREUM", "BSC", "TRON", "BITCOIN", "SOLANA", "XRPL"} {
 		t.Setenv(family+"_WALLET_MNEMONIC", seed)
 		t.Setenv(family+"_WALLET_PASSPHRASE", passphrase)
 	}
-	// No network uses it, yet its seed is in this process.
-	t.Setenv("EVM_DYNAMIC_SIGNER_PROFILES_JSON", `[{"id":"leak-check","environment":"mainnet",`+
-		`"mnemonic_env":"LEAK_CHECK_DYNAMIC_WALLET_MNEMONIC","passphrase_env":"LEAK_CHECK_DYNAMIC_WALLET_PASSPHRASE"}]`)
 	head := &atomic.Int64{}
 	head.Store(100)
 	t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, 1, head))
@@ -237,7 +228,7 @@ func auditMainnetCustody(t *testing.T, admin *gorm.DB) {
 			generator.GetDerivationPath(wallet.EthereumCoinType, 0, 0, 0))
 		audited = append(audited, evmprovisioning.Network{
 			BlockchainID: network.id, ChainID: network.chainID,
-			NativeDecimals: 18, RequiredConfirmations: 12,
+			RequiredConfirmations: 12,
 		})
 	}
 	if err := evmprovisioning.SeedEVMCanonical(

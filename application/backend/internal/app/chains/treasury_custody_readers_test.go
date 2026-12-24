@@ -156,7 +156,7 @@ func TestTheComposedEVMReaderRecordsEachNetworksTreasury(t *testing.T) {
 	}
 	chain, err := provisionEVMChain(t, db,
 		rpcNodeBefore(t, evmCompositionNode(t), balanceAt(evmSepoliaChainID)), map[string]string{
-			"BSC_WALLET_MNEMONIC": dynamicTestMnemonic,
+			"BSC_WALLET_MNEMONIC": evmTestMnemonic,
 			"BSC_NODE_URL": rpcNodeBefore(t, evmCompositionNodeFor(t, evmBSCTestnetChainID),
 				balanceAt(evmBSCTestnetChainID)),
 			"BSC_RPS": "50",

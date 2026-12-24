@@ -22,7 +22,7 @@ func TestRestrictedEthereumClientRedirectErrorRedactsSourceAndTargetCredentials(
 	defer server.Close()
 
 	client, err := NewRestrictedEthereumClient(
-		server.URL+"/source-path-secret?token=source-query-secret", 1000, true,
+		server.URL+"/source-path-secret?token=source-query-secret", 1000,
 	)
 	if err != nil {
 		t.Fatalf("construct restricted client: %v", err)
@@ -41,38 +41,9 @@ func TestRestrictedEthereumClientRedirectErrorRedactsSourceAndTargetCredentials(
 	}
 }
 
-func TestRestrictedEthereumClientDialPolicyErrorRedactsEndpoint(t *testing.T) {
-	client, err := NewRestrictedEthereumClient(
-		"http://127.0.0.1:8545/path-secret?token=query-secret", 1000, false,
-	)
-	if err != nil {
-		t.Fatalf("construct restricted client: %v", err)
-	}
-	defer client.Close()
-	_, err = client.BlockNumber(context.Background())
-	if !errors.Is(err, httpclient.ErrNonPublicAddress) {
-		t.Fatalf("dial-policy error = %v, want ErrNonPublicAddress", err)
-	}
-	for _, secret := range []string{"127.0.0.1", "8545", "path-secret", "query-secret"} {
-		if strings.Contains(err.Error(), secret) {
-			t.Fatalf("dial-policy error leaked %q: %v", secret, err)
-		}
-	}
-	// The stand-in says the URL is withheld, not a host an operator would think is misconfigured.
-	if !strings.Contains(err.Error(), `"http://node-url-withheld.invalid"`) {
-		t.Fatalf("dial-policy error %v does not say the node URL is withheld", err)
-	}
-	var stream json.RawMessage
-	if err := client.StreamCall(context.Background(), "eth_blockNumber", nil, func(s *httpclient.JSONStream) error {
-		return s.Decode(&stream)
-	}); err == nil || !strings.Contains(err.Error(), `"http://node-url-withheld.invalid"`) {
-		t.Fatalf("a streamed call's error %v does not say the node URL is withheld", err)
-	}
-}
-
 func TestNewRestrictedEthereumClientRedactsCredentialURL(t *testing.T) {
 	secret := "never-log-this-rpc-password"
-	_, err := NewRestrictedEthereumClient("http://operator:"+secret+"@rpc.example.test", 1, false)
+	_, err := NewRestrictedEthereumClient("http://operator:"+secret+"@rpc.example.test", 1)
 	if err == nil {
 		t.Fatal("credential-bearing endpoint returned nil")
 	}
@@ -106,7 +77,7 @@ func TestRestrictedEthereumClientAllowsPrivateJSONRPCOnlyWithOverride(t *testing
 	}))
 	defer server.Close()
 
-	client, err := NewRestrictedEthereumClient(server.URL, 1000, true)
+	client, err := NewRestrictedEthereumClient(server.URL, 1000)
 	if err != nil {
 		t.Fatalf("construct allow-private client: %v", err)
 	}
@@ -142,7 +113,7 @@ func TestClosingARestrictedEthereumClientClosesItsConnection(t *testing.T) {
 	server.Start()
 	defer server.Close()
 
-	client, err := NewRestrictedEthereumClient(server.URL, 1000, true)
+	client, err := NewRestrictedEthereumClient(server.URL, 1000)
 	if err != nil {
 		t.Fatalf("construct the client: %v", err)
 	}

@@ -14,9 +14,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/apperr"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
-	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -58,7 +56,7 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pool.Close() })
-	handler := NewHandler(repositories.NewRepositories(runtime), nil, 0, config.ModeMainnet)
+	handler := NewHandler(runtime)
 	set := func(network uuid.UUID, count int64) error {
 		body := fmt.Sprintf(`{"required_confirmation_count":%d,"change_reason":"door test"}`, count)
 		request := httptest.NewRequest(http.MethodPost,
@@ -140,7 +138,7 @@ func TestARaisedCountReachesTheTransactionsStillConfirming(t *testing.T) {
 		}
 		return state
 	}
-	handler := NewHandler(repositories.NewRepositories(testutil.RuntimeRoleDB(t, db)), nil, 0, config.ModeMainnet)
+	handler := NewHandler(testutil.RuntimeRoleDB(t, db))
 	set := func(count int64) {
 		t.Helper()
 		request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
@@ -194,7 +192,7 @@ func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	// The process clock moves on; the transaction's database time does not.
 	testutil.MustExec(t, outer, "SELECT pg_sleep(0.05)")
 
-	handler := NewHandler(repositories.NewRepositories(outer), nil, 0, config.ModeMainnet)
+	handler := NewHandler(outer)
 	request := httptest.NewRequest(http.MethodPost, "/api/v1/networks/"+tron.String()+"/confirmation-policy",
 		strings.NewReader(testutil.ConsoleBoundBody(t, db, "admin_console.confirmation_policy.configure", "blockchain",
 			tron.String(), `{"required_confirmation_count":20,"change_reason":"clock test"}`)))

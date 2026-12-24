@@ -33,7 +33,7 @@ func TestARestartAfterAReorgOfTheAnchoredTipKeepsTheEVMNetwork(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-			fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID)
+			fixture := addEVMNetworks(t, healthyEVMChainID)
 			network, head := evmNetworkID(healthyEVMChainID), fixture.heads[healthyEVMChainID]
 			requireScans(t, composeApp(t), admin, head, network)
 			tip := nextPosition(t, admin, network) - 1
@@ -76,7 +76,7 @@ func TestARestartAfterAReorgOfTheAnchoredTipKeepsTheEVMNetwork(t *testing.T) {
 // A restart keeps a halted network as a running process does, so Clear halt resumes it with no second restart.
 func TestARestartKeepsAHaltedEVMNetworkForClearHalt(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID)
+	fixture := addEVMNetworks(t, healthyEVMChainID)
 	network, head := evmNetworkID(healthyEVMChainID), fixture.heads[healthyEVMChainID]
 	requireScans(t, composeApp(t), admin, head, network)
 	execAdmin(t, admin, `UPDATE chain_sync_checkpoints

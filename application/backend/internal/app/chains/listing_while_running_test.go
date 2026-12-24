@@ -83,7 +83,7 @@ func TestAListingWhileRunningKeepsItsNetworkOpen(t *testing.T) {
 	sepoliaTip.Store(100)
 	bscTip.Store(100)
 	evm, err := provisionEVMChain(t, db, evmCompositionNodeAt(t, evmSepoliaChainID, sepoliaTip), map[string]string{
-		"BSC_WALLET_MNEMONIC":  dynamicTestMnemonic,
+		"BSC_WALLET_MNEMONIC":  evmTestMnemonic,
 		"BSC_NODE_URL":         evmCompositionNodeAt(t, evmBSCTestnetChainID, bscTip),
 		"EVM_OUTBOUND_ENABLED": "true",
 	})

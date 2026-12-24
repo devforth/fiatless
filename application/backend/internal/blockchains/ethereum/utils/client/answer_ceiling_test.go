@@ -30,7 +30,7 @@ func TestAWholeAnswerPastTheCeilingIsRefusedAsItInflates(t *testing.T) {
 		_, _ = w.Write(compressed.Bytes())
 	}))
 	defer server.Close()
-	client, err := NewRestrictedEthereumClient(server.URL+"/key", 0, true)
+	client, err := NewRestrictedEthereumClient(server.URL+"/key", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

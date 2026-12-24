@@ -37,17 +37,6 @@ func (r *SQLBlockchainRepository) AddBlockchain(ctx context.Context, blockchain 
 	return wrap("add blockchain", r.db.WithContext(ctx).Create(blockchain).Error)
 }
 
-func (r *SQLBlockchainRepository) GetActiveBlockchains(ctx context.Context, filter *models.Blockchain) ([]*models.Blockchain, error) {
-	var blockchains []*models.Blockchain
-	query := r.blockchainsQuery(ctx, filter).
-		Joins("JOIN chains ON chains.id = blockchains.chain_id").
-		Where("chains.is_active = ?", true)
-	if err := query.Find(&blockchains).Error; err != nil {
-		return nil, wrap("list active blockchains", err)
-	}
-	return blockchains, nil
-}
-
 func (r *SQLBlockchainRepository) blockchainsQuery(ctx context.Context, filter *models.Blockchain) *gorm.DB {
 	query := r.db.WithContext(ctx).Model(&models.Blockchain{}).Preload("Chain")
 	if filter != nil {

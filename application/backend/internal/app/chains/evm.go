@@ -19,6 +19,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/provisioning"
@@ -41,6 +42,12 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
 )
+
+// How long a node has to answer its chain id at a start.
+const nodeAdmissionTimeout = 15 * time.Second
+
+var errNoEVMNetworkRemains = errors.New(
+	"no EVM network remains to compose; each one left out is reported with its reason")
 
 type evmConfig struct {
 	// No env tag: the root config owns MODE.
@@ -70,11 +77,6 @@ type evmChain struct {
 	cfg      evmConfig
 	registry *registry.Registry
 	deps     Deps
-
-	builtinChainIDs map[int64]bool
-	dynamicRuntime  map[int64]dynamicEVMRuntime
-	// Composed while the network's secret was in scope; the mnemonic itself is never retained.
-	dynamicDepositKeys map[int64]*evmoutbound.DepositKeys
 
 	// Raw client: the manager's wrapped client hides the chainevm.RPC capability the runtime needs.
 	canonicalRPC     map[int64]*eth_client.EthereumClient
@@ -154,10 +156,11 @@ func (c *evmChain) ApplyProcessMode(mode config.Mode) error {
 }
 
 func (c *evmChain) BlockchainIDs() []uuid.UUID {
-	return []uuid.UUID{
-		chainids.GetEthereumBlockchainID(c.ethNetwork()),
-		chainids.GetBSCBlockchainID(c.bscNetwork()),
+	var ids []uuid.UUID
+	for _, spec := range c.specs() {
+		ids = append(ids, spec.blockchainID)
 	}
+	return ids
 }
 
 func (c *evmChain) RuntimeBlockchainIDs() []uuid.UUID {
@@ -205,44 +208,48 @@ func (c *evmChain) Init(d Deps) (bool, error) {
 	}
 	c.deps = d
 	c.registry = registry.NewRegistry()
-	c.builtinChainIDs = make(map[int64]bool)
-	c.dynamicDepositKeys = make(map[int64]*evmoutbound.DepositKeys)
-	c.dynamicRuntime = make(map[int64]dynamicEVMRuntime)
 	c.canonicalRPC = make(map[int64]*eth_client.EthereumClient)
 	c.halts = nil
 
-	// Every step of a built-in network is its own (node, key, custody), so a failure leaves out only it.
-	if c.cfg.EthereumMnemonic != "" {
-		if err := c.addEthereum(d); err != nil {
-			c.dropNetwork(getEVMChainID(c.ethNetwork()), err)
-		}
+	added, misnamed := c.addedNetworks()
+	for _, err := range misnamed {
+		c.leaveOut(err)
+	}
+	var specs []evmSpec
+	switch {
+	case c.cfg.EthereumMnemonic == "":
+	case c.cfg.EthereumNodeUrl == "" && len(added) > 0:
+		// Their seed is Ethereum's, so it alone does not ask for Ethereum.
+		applog.L().Warn("Ethereum is off: " + ethereumNodeSetting + " is not set, and its seed serves the added networks")
+	default:
+		specs = append(specs, c.ethereumSpec())
 	}
 	if c.cfg.BSCMnemonic != "" {
-		if err := c.addBSC(d); err != nil {
-			c.dropNetwork(getBSCChainID(c.bscNetwork()), err)
-		}
+		specs = append(specs, c.bscSpec())
 	}
-	if err := c.addDynamic(d); err != nil {
-		return false, err
+	// Every step of a network is its own (node, key, custody), so a failure leaves out only it.
+	for _, spec := range append(specs, added...) {
+		if err := c.addNetwork(d, spec); err != nil {
+			c.dropNetwork(spec.chainID, err)
+		}
 	}
 	return c.registry.HasEVMManagers(), nil
 }
 
 // Leaves one network out of this process and reports it; the others compose without it.
 func (c *evmChain) dropNetwork(chainID int64, err error) {
-	c.reportLeftOut(chainID, err)
+	c.leaveOut(&NetworkLeftOut{Network: c.networkID(chainID), Err: fmt.Errorf("network eip155:%d: %w", chainID, err)})
 	// Every consumer reads the registry, so this is what takes the network out.
 	c.registry.RemoveEVMManager(chainID)
 	delete(c.halts, c.networkID(chainID))
 }
 
-func (c *evmChain) reportLeftOut(chainID int64, err error) {
-	err = &NetworkLeftOut{Network: c.networkID(chainID), Err: fmt.Errorf("network eip155:%d: %w", chainID, err)}
+func (c *evmChain) leaveOut(err error) {
 	c.networkFailures = append(c.networkFailures, err)
 	applog.L().Error("EVM network left out; the others continue", "error", err)
 }
 
-// A built-in's id is fixed per mode; a dynamic network's derives from its chain ID, as staging derives it.
+// A built-in's id is fixed per mode; an added network's derives from its chain ID.
 func (c *evmChain) networkID(chainID int64) uuid.UUID {
 	switch chainID {
 	case getEVMChainID(c.ethNetwork()):
@@ -280,9 +287,6 @@ func (c *evmChain) Provision(ctx context.Context) error {
 	if err := provisioning.SeedEVMCanonical(
 		ctx, c.deps.DB, c.canonicalSeedNetworks(), c.cfg.CanonicalRuntime.Owner); err != nil {
 		return fmt.Errorf("seed canonical EVM config: %w", err)
-	}
-	if networks, err = c.validateDynamicNativeDecimals(ctx, networks); err != nil {
-		return fmt.Errorf("validate dynamic EVM native decimals: %w", err)
 	}
 	bundle, networks, err := c.provisionBundle(ctx, networks)
 	if err != nil {
@@ -401,7 +405,7 @@ func (c *evmChain) buildSweepLane(
 		}
 		opStack := c.opStackNetworks[blockchainID]
 		networks[blockchainID] = evmoutbound.Network{
-			Provider: c.canonicalProviderName(chainID), Node: node, DepositKeys: keys, Policy: feePolicy,
+			Provider: canonicalProviderName(chainID), Node: node, DepositKeys: keys, Policy: feePolicy,
 			OPStack: opStack,
 		}
 		families[blockchainID] = sweeps.EVMFamily{Node: node, Network: sweeps.EVMNetwork{
@@ -444,28 +448,19 @@ func (c *evmChain) buildSweepLane(
 
 // The sweep lane signs with them; the payout lane checks a gas top-up's destination by them.
 func (c *evmChain) depositKeys(chainID int64, manager registry.EVMWalletManager) (*evmoutbound.DepositKeys, error) {
-	if keys, ok := c.dynamicDepositKeys[chainID]; ok {
-		return keys, nil
+	seed := c.ethereumSeed()
+	if isBSC(chainID) {
+		seed = c.bscSeed()
 	}
-	mnemonic, passphrase, coinType := c.sweepKeyMaterial(chainID)
-	if mnemonic == "" {
+	if seed.mnemonic == "" {
 		return nil, errors.New("no configured signer mnemonic")
 	}
-	keys, err := evmoutbound.NewDepositKeys(manager, wallet.NewBIP44KeyGenerator(mnemonic, passphrase), coinType)
+	keys, err := evmoutbound.NewDepositKeys(manager, wallet.NewBIP44KeyGenerator(seed.mnemonic, seed.passphrase),
+		wallet.EthereumCoinType)
 	if err != nil {
 		return nil, fmt.Errorf("compose sweep signer: %w", err)
 	}
 	return keys, nil
-}
-
-func (c *evmChain) sweepKeyMaterial(chainID int64) (string, string, uint32) {
-	switch chainID {
-	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
-		return c.cfg.EthereumMnemonic, c.cfg.EthereumPassphrase, wallet.EthereumCoinType
-	case getBSCChainID(models.BSCMainnet), getBSCChainID(models.BSCTestnet):
-		return c.cfg.BSCMnemonic, c.cfg.BSCPassphrase, wallet.EthereumCoinType
-	}
-	return "", "", wallet.EthereumCoinType
 }
 
 func (c *evmChain) buildWithdrawalWorker(
@@ -495,7 +490,7 @@ func (c *evmChain) buildWithdrawalWorker(
 		// Without keys the sweep lane skips the network, named there, so nothing plans a top-up and one is refused.
 		keys, _ := c.depositKeys(chainID, manager)
 		networks[manager.GetBlockchainID()] = evmoutbound.Network{
-			Provider:    c.canonicalProviderName(chainID),
+			Provider:    canonicalProviderName(chainID),
 			Node:        node,
 			Signer:      mainWallet,
 			DepositKeys: keys,
@@ -580,13 +575,11 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			continue
 		}
 		networks = append(networks, evmruntime.Network{
-			BlockchainID: manager.GetBlockchainID(),
-			ChainID:      chainID,
-			NodeProvider: c.canonicalProviderName(chainID),
-			Node:         node,
-			State:        node,
-			// Zero keeps the schedule's depth.
-			PrefetchDepth:       c.dynamicRuntime[chainID].prefetchDepth,
+			BlockchainID:        manager.GetBlockchainID(),
+			ChainID:             chainID,
+			NodeProvider:        canonicalProviderName(chainID),
+			Node:                node,
+			State:               node,
 			ScannerPollInterval: scannerPollInterval(chainID),
 			RequireTraces:       true,
 			NodeCallBound:       scannerNodeCallBound(chainID),
@@ -613,14 +606,9 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 		if chainID == getEVMChainID(c.ethNetwork()) {
 			confirmations = ethereumConfirmations
 		}
-		decimals := 18
-		if dynamic, ok := c.dynamicRuntime[chainID]; ok {
-			decimals = dynamic.nativeDecimals
-		}
 		out = append(out, provisioning.Network{
 			BlockchainID:          manager.GetBlockchainID(),
 			ChainID:               chainID,
-			NativeDecimals:        decimals,
 			RequiredConfirmations: confirmations,
 		})
 	}
@@ -628,17 +616,12 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 }
 
 // Recorded on scanner leases and checkpoints; keep it stable per network.
-func (c *evmChain) canonicalProviderName(chainID int64) string {
-	if dynamic, ok := c.dynamicRuntime[chainID]; ok {
-		return dynamic.provider
-	}
-	if c.builtinChainIDs[chainID] {
-		switch chainID {
-		case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
-			return "ethereum"
-		case getBSCChainID(models.BSCMainnet), getBSCChainID(models.BSCTestnet):
-			return "bsc"
-		}
+func canonicalProviderName(chainID int64) string {
+	switch {
+	case isBSC(chainID):
+		return "bsc"
+	case isBuiltinEVM(chainID):
+		return "ethereum"
 	}
 	return "evm-" + strconv.FormatInt(chainID, 10)
 }
@@ -663,7 +646,18 @@ func isBSC(chainID int64) bool {
 	return chainID == getBSCChainID(models.BSCMainnet) || chainID == getBSCChainID(models.BSCTestnet)
 }
 
-type builtinEVMSpec struct {
+func isBuiltinEVM(chainID int64) bool {
+	return isBSC(chainID) ||
+		chainID == getEVMChainID(models.EthereumMainnet) || chainID == getEVMChainID(models.EthereumTestnetSepolia)
+}
+
+const (
+	ethereumNodeSetting = "ETHEREUM_NODE_URL"
+	bscNodeSetting      = "BSC_NODE_URL"
+)
+
+// One network as its settings describe it.
+type evmSpec struct {
 	name          string
 	chainID       int64
 	blockchainID  uuid.UUID
@@ -672,45 +666,63 @@ type builtinEVMSpec struct {
 	rps           float64
 	seed          seedSetting
 	signerProfile string
+
+	// An added network's alone: its first rows' name and symbol, its first fee limits, and why its settings leave it out.
+	title, symbol string
+	fees          *evmoutbound.NetworkPolicy
+	err           error
 }
 
-func (c *evmChain) addEthereum(d Deps) error {
+func (c *evmChain) ethereumSpec() evmSpec {
 	network := c.ethNetwork()
-	return c.addBuiltinEVM(d, builtinEVMSpec{
+	return evmSpec{
 		name:          "ethereum",
 		chainID:       getEVMChainID(network),
 		blockchainID:  chainids.GetEthereumBlockchainID(network),
-		nodeSetting:   "ETHEREUM_NODE_URL",
+		nodeSetting:   ethereumNodeSetting,
 		nodeURL:       c.cfg.EthereumNodeUrl,
 		rps:           c.cfg.EthereumRPS,
 		seed:          c.ethereumSeed(),
 		signerProfile: ethereumEnvSignerProfile,
-	})
+	}
 }
 
-func (c *evmChain) addBSC(d Deps) error {
+func (c *evmChain) bscSpec() evmSpec {
 	network := c.bscNetwork()
-	return c.addBuiltinEVM(d, builtinEVMSpec{
+	return evmSpec{
 		name:          "bsc",
 		chainID:       getBSCChainID(network),
 		blockchainID:  chainids.GetBSCBlockchainID(network),
-		nodeSetting:   "BSC_NODE_URL",
+		nodeSetting:   bscNodeSetting,
 		nodeURL:       c.cfg.BSCNodeUrl,
 		rps:           c.cfg.BSCRPS,
 		seed:          c.bscSeed(),
 		signerProfile: bscEnvSignerProfile,
-	})
+	}
 }
 
-// Proves the node's chain id before any custody row is written.
-func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
+// Every network this process could run, configured or not.
+func (c *evmChain) specs() []evmSpec {
+	added, _ := c.addedNetworks()
+	return append([]evmSpec{c.ethereumSpec(), c.bscSpec()}, added...)
+}
+
+// Proves the node's chain id before any row is written.
+func (c *evmChain) addNetwork(d Deps, spec evmSpec) error {
+	if spec.err != nil {
+		return spec.err
+	}
+	if spec.seed.mnemonic == "" {
+		return fmt.Errorf("%s needs %s, the seed of every network added by its chain id; set it and recreate the api "+
+			"with the new environment", spec.nodeSetting, spec.seed.setting)
+	}
 	if err := spec.seed.refusal(); err != nil {
 		return err
 	}
 	if err := nodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL); err != nil {
 		return err
 	}
-	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps, true)
+	rpcClient, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps)
 	if err != nil {
 		return fmt.Errorf("%s: create %s rpc client: %w; set the node's https:// URL and recreate the api with the new "+
 			"environment", spec.nodeSetting, spec.name, err)
@@ -725,11 +737,7 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	admissionTimeout := d.DynamicEVMAdmissionTimeout
-	if admissionTimeout <= 0 {
-		admissionTimeout = 15 * time.Second
-	}
-	preflightContext, cancel := context.WithTimeout(ctx, admissionTimeout)
+	preflightContext, cancel := context.WithTimeout(ctx, nodeAdmissionTimeout)
 	err = runtimeconfig.VerifyRPCChainID(preflightContext, rpcClient, spec.chainID)
 	cancel()
 	if err != nil {
@@ -755,8 +763,15 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 			"with the new environment; "+
 			"see https://fiatless.devforth.io/operate/install/launch-checklist#seeds-and-keys", spec.name, err, spec.seed.setting, reviewed)
 	}
-	err = admitBuiltinEVMSignerBinding(d.Context, d.DB, spec.blockchainID, spec.signerProfile,
-		mainWallet.GetAddress().String(), generator.GetDerivationPath(wallet.EthereumCoinType, 0, 0, 0))
+	if !isBuiltinEVM(spec.chainID) {
+		if err := builtins.SeedEVMNetwork(ctx, d.Repos, spec.name, spec.title, spec.symbol, string(c.cfg.Mode)); err != nil {
+			return fmt.Errorf("write the rows of %s: %w", spec.name, err)
+		}
+	}
+	err = admitEVMSigner(ctx, d.DB, evmSigner{
+		blockchainID: spec.blockchainID, profile: spec.signerProfile, mainAddress: mainWallet.GetAddress().String(),
+		mainDerivationPath: generator.GetDerivationPath(wallet.EthereumCoinType, 0, 0, 0),
+	})
 	from := fmt.Sprintf("admit %s signer binding from %s and %s", spec.name, spec.seed.setting,
 		spec.seed.passphraseSetting)
 	halted := c.halted(spec.chainID, err, from)
@@ -772,7 +787,6 @@ func (c *evmChain) addBuiltinEVM(d Deps, spec builtinEVMSpec) error {
 		return fmt.Errorf("register %s wallet manager: %w", spec.name, err)
 	}
 	c.canonicalRPC[spec.chainID] = rpcClient
-	c.builtinChainIDs[spec.chainID] = true
 	keepRPC = true
 	return nil
 }
@@ -872,36 +886,42 @@ func (c *evmChain) TokenDescribers() map[uuid.UUID]tokenmeta.Describer {
 	return describers
 }
 
-// Built-in networks only: a dynamic network's node lives in its database row and profile catalog.
 func (c *evmChain) openTokenReader(ctx context.Context, blockchainID uuid.UUID) (tokenmeta.Describer, func(), error) {
-	node, _, err := c.dialBuiltinNode(ctx, blockchainID)
+	spec, err := c.spec(blockchainID)
+	if err != nil {
+		return nil, nil, err
+	}
+	node, err := c.dialNode(ctx, spec)
 	if err != nil {
 		return nil, nil, err
 	}
 	return evmtokenmeta.NewERC20Describer(node), node.Close, nil
 }
 
-// The setting, URL, rate and chain ID of a built-in network's configured node.
-func (c *evmChain) builtinNode(blockchainID uuid.UUID) (string, string, float64, int64) {
-	if blockchainID == chainids.GetBSCBlockchainID(c.bscNetwork()) {
-		return "BSC_NODE_URL", c.cfg.BSCNodeUrl, c.cfg.BSCRPS, getBSCChainID(c.bscNetwork())
+// The network's settings, for a door to read its node by.
+func (c *evmChain) spec(blockchainID uuid.UUID) (evmSpec, error) {
+	for _, spec := range c.specs() {
+		if spec.blockchainID == blockchainID {
+			return spec, spec.err
+		}
 	}
-	return "ETHEREUM_NODE_URL", c.cfg.EthereumNodeUrl, c.cfg.EthereumRPS, getEVMChainID(c.ethNetwork())
+	return evmSpec{}, fmt.Errorf("network %s is not an EVM network a %s process scans: the door reads the node of "+
+		"Ethereum (%s), of BSC (%s) or of a network added by EVM_<chain id>_NODE_URL", blockchainID, c.cfg.Mode,
+		ethereumNodeSetting, bscNodeSetting)
 }
 
-// The network's configured node, proven to serve it; also returns the chain ID it serves.
-func (c *evmChain) dialBuiltinNode(ctx context.Context, blockchainID uuid.UUID) (*eth_client.EthereumClient, int64, error) {
-	name, nodeURL, rps, chainID := c.builtinNode(blockchainID)
-	if err := nodeTransportGate(c.cfg.Mode, name, nodeURL); err != nil {
-		return nil, 0, err
+// The network's configured node, proven to serve it.
+func (c *evmChain) dialNode(ctx context.Context, spec evmSpec) (*eth_client.EthereumClient, error) {
+	if err := nodeTransportGate(c.cfg.Mode, spec.nodeSetting, spec.nodeURL); err != nil {
+		return nil, err
 	}
-	node, err := eth_client.NewRestrictedEthereumClient(nodeURL, rps, true)
+	node, err := eth_client.NewRestrictedEthereumClient(spec.nodeURL, spec.rps)
 	if err != nil {
-		return nil, 0, fmt.Errorf("%s: %w", name, err)
+		return nil, fmt.Errorf("%s: %w", spec.nodeSetting, err)
 	}
-	if err := runtimeconfig.VerifyRPCChainID(ctx, node, chainID); err != nil {
+	if err := runtimeconfig.VerifyRPCChainID(ctx, node, spec.chainID); err != nil {
 		node.Close()
-		return nil, 0, fmt.Errorf("verify the node at %s: %w", name, err)
+		return nil, fmt.Errorf("verify the node at %s: %w", spec.nodeSetting, err)
 	}
-	return node, chainID, nil
+	return node, nil
 }

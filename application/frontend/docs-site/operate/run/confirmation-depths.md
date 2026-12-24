@@ -15,16 +15,16 @@ At a network's first start the install writes its confirmation policy at this de
 |---|---|---|
 | Ethereum, Sepolia | 64 | Ethereum finalizes a block about two epochs (64 slots) after it, about 13 minutes |
 | BSC, BSC testnet | 12 | Fast finality makes a block final once its child is justified, 3 deep; 12, about 5 seconds, leaves margin |
-| A network added from the console | 12 | No default fits every chain: read the chain's own finality |
+| Any other EVM network | 12 | No default fits every chain: read the chain's own finality |
 | Tron, Nile | 25 | Tron solidifies a block about 19 deep; 25 leaves margin |
 | Bitcoin | 6 | Above `BITCOIN_CANONICAL_MAX_REORG_DEPTH` (5), the deepest rewind the scanner follows |
 | Solana | 8 | About 3 seconds of slots |
 | XRPL | Validated ledger | A validated ledger is final |
 
 Any count from 1 up is accepted. A count below a chain's finality (Ethereum 64, BSC 3, Tron 19) lets a reorg take
-back a deposit that was already credited, and a payout already settled: choose it knowing that. A network added from
-the console has no built-in figure, so read its chain's finality and set its count before it takes deposits; a chain
-whose blocks come faster than a second, such as Base, needs at least 64 so its scanner's runs stay inside the count
+back a deposit that was already credited, and a payout already settled: choose it knowing that. An EVM network you add
+has no figure of its own, so read its chain's finality and set its count before it takes deposits; a chain whose blocks
+come faster than a second, such as Base, needs at least 64 so its scanner's runs stay inside the count
 ([EVM nodes](../connect/evm-nodes.md#rate-and-latency)).
 
 ## Changing a depth {#rotate-a-policy}

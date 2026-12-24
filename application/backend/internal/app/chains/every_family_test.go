@@ -34,8 +34,7 @@ var (
 // the operator's own. Again on the same database it is a restart.
 func composeEveryFamily(t *testing.T, db *gorm.DB) map[string]Chain {
 	t.Helper()
-	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
-	t.Setenv("DYNAMIC_PROVISION_RPC_URL", evmCompositionNodeFor(t, dynamicProvisionChainID))
+	addEVMNetwork(t, addedChainID, evmCompositionNodeFor(t, addedChainID), addedFeeLimits)
 	tronNode := startTronCompositionNode(t, tronruntime.NileReference)
 	families := map[string]Chain{
 		"evm": &evmChain{}, "tron": &tronChain{}, "solana": &solanaChain{}, "xrpl": &xrplChain{}, "bitcoin": &bitcoinChain{},
@@ -43,8 +42,8 @@ func composeEveryFamily(t *testing.T, db *gorm.DB) map[string]Chain {
 	for family, chain := range families {
 		if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
 			Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
-				"ETHEREUM_WALLET_MNEMONIC": dynamicTestMnemonic, "ETHEREUM_NODE_URL": evmCompositionNode(t),
-				"BSC_WALLET_MNEMONIC": dynamicTestMnemonic, "BSC_NODE_URL": evmCompositionNodeFor(t, evmBSCTestnetChainID),
+				"ETHEREUM_WALLET_MNEMONIC": evmTestMnemonic, "ETHEREUM_NODE_URL": evmCompositionNode(t),
+				"BSC_WALLET_MNEMONIC": evmTestMnemonic, "BSC_NODE_URL": evmCompositionNodeFor(t, evmBSCTestnetChainID),
 				"EVM_OUTBOUND_ENABLED": "true",
 				"TRON_WALLET_MNEMONIC": tronCompositionMnemonic, "TRON_NODE_ADDRESS": tronNode,
 				"TRON_SOLIDITY_NODE_ADDRESS": tronNode, "TRONSCAN_BASE_URL": emptyTronscan(t),
@@ -62,8 +61,6 @@ func composeEveryFamily(t *testing.T, db *gorm.DB) map[string]Chain {
 		}
 		enabled, err := chain.Init(Deps{
 			Context: context.Background(), Mode: config.ModeTestnet, DB: db, Repos: repositories.NewRepositories(db),
-			DynamicEVMProfiles: dynamicProvisionCatalog(t), DynamicEVMAdmissionTimeout: 10 * time.Second,
-			DynamicEVMMaxNetworks: 8,
 		})
 		if err != nil || !enabled {
 			t.Fatalf("initialize %s: enabled=%v err=%v", family, enabled, err)
@@ -82,7 +79,7 @@ func composeEveryFamily(t *testing.T, db *gorm.DB) map[string]Chain {
 func TestEveryNetworkStartsAtItsCountAndKeepsAStoredOne(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	dynamic := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
+	added := chainids.DeriveBlockchainID("evm-80002")
 	counts := func() map[uuid.UUID]int64 {
 		t.Helper()
 		var rows []struct {
@@ -104,7 +101,7 @@ func TestEveryNetworkStartsAtItsCountAndKeepsAStoredOne(t *testing.T) {
 	}
 	composeEveryFamily(t, db)
 	want := map[uuid.UUID]int64{
-		everySepolia: 64, everyBSC: 12, dynamic: 12, everyTron: 25, everySolana: 8, everyXRPL: 1, everyBitcoin: 6,
+		everySepolia: 64, everyBSC: 12, added: 12, everyTron: 25, everySolana: 8, everyXRPL: 1, everyBitcoin: 6,
 	}
 	if got := counts(); !maps.Equal(got, want) {
 		t.Fatalf("new networks confirm at %v, want %v", got, want)
@@ -124,7 +121,7 @@ func TestEveryNetworkStartsAtItsCountAndKeepsAStoredOne(t *testing.T) {
 func TestEveryFamilySchedulesExactlyItsLanes(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
-	dynamic := seedDynamicMetaNetwork(t, db, dynamicProvisionChainID)
+	added := chainids.DeriveBlockchainID("evm-80002")
 	on := func(network uuid.UUID, prefixes ...string) []string {
 		names := make([]string, 0, len(prefixes))
 		for _, prefix := range prefixes {
@@ -138,7 +135,7 @@ func TestEveryFamilySchedulesExactlyItsLanes(t *testing.T) {
 		"deposit-reconciliation-",
 	}
 	want := map[string][]string{
-		"evm": slices.Concat(on(everySepolia, evm...), on(everyBSC, evm...), on(dynamic, evm...), []string{
+		"evm": slices.Concat(on(everySepolia, evm...), on(everyBSC, evm...), on(added, evm...), []string{
 			"canonical-evm-history-backfill",
 			"canonical-evm-withdrawal-broadcast", "canonical-evm-withdrawal-settlement",
 			"canonical-evm-withdrawal-recovery", "canonical-evm-withdrawal-reconciliation",

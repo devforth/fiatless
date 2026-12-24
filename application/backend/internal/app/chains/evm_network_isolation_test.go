@@ -2,7 +2,6 @@ package chains
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -14,40 +13,34 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
-	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/registry"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/wallet"
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 	"gorm.io/gorm"
 )
 
 const (
-	isolatedHealthyChainID int64 = 80002
-	isolatedFailingChainID int64 = 80003
-
-	isolatedHealthyPrefetchDepth = 12
+	isolatedHealthyChainID = addedChainID
+	isolatedFailingChainID = addedChainID + 1
 )
 
-// Two dynamic networks through real Init and Provision: one that cannot compose must not take the other with it.
+// Two added networks through real Init and Provision: one that cannot compose must not take the other with it.
 func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 	t.Run("its node is down at boot", func(t *testing.T) {
 		networks := newIsolatedEVMNetworks(t)
 		networks.failingDown.Store(true)
 		chain := networks.boot(t, nil)
 		networks.requireOnlyTheHealthyOneComposes(t, chain)
-		networks.requireLeftOut(t, chain, "dynamic EVM node identity preflight failed")
+		networks.requireLeftOut(t, chain, "the node at EVM_80003_NODE_URL failed its chain id check")
 		// Admission comes before custody, so the network left out wrote nothing.
 		if bindings := countRows(t, networks.db, "chain_signer_bindings", networks.failing); bindings != 0 {
 			t.Fatalf("the network left out at admission wrote %d signer bindings", bindings)
@@ -55,6 +48,15 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 		if checkpoints := countRows(t, networks.db, "chain_sync_checkpoints", networks.failing); checkpoints != 0 {
 			t.Fatalf("the network left out at admission has %d checkpoints", checkpoints)
 		}
+	})
+
+	t.Run("its node serves another chain", func(t *testing.T) {
+		networks := newIsolatedEVMNetworks(t)
+		t.Setenv("EVM_80003_NODE_URL", evmCompositionNodeFor(t, 137)+"/rpc-path-secret?key=query-secret")
+		chain := networks.boot(t, nil)
+		networks.requireOnlyTheHealthyOneComposes(t, chain)
+		networks.requireLeftOut(t, chain, "EVM RPC chain ID 137 differs from configured 80003; point "+
+			"EVM_80003_NODE_URL at a reachable node of chain 80003")
 	})
 
 	t.Run("its node dies before provisioning", func(t *testing.T) {
@@ -117,16 +119,15 @@ func TestAnEVMNetworkThatCannotComposeIsLeftOutAndTheOtherScans(t *testing.T) {
 // A network's own node client is checked alone: missing it leaves out that network only.
 func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) {
 	t.Parallel()
-	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
+	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg:             evmConfig{Mode: config.ModeTestnet},
-		registry:        registry.NewRegistry(),
-		builtinChainIDs: map[int64]bool{evmSepoliaChainID: true, 97: true},
-		canonicalRPC:    map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, isolatedHealthyChainID: node},
+		cfg:          evmConfig{Mode: config.ModeTestnet},
+		registry:     registry.NewRegistry(),
+		canonicalRPC: map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, isolatedHealthyChainID: node},
 	}
 	sepolia, healthy := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia), uuid.New()
 	for chainID, blockchainID := range map[int64]uuid.UUID{
@@ -134,7 +135,7 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 		isolatedHealthyChainID: healthy,
 	} {
 		if err := chain.registry.RegisterEVMManager(chainID, evm_wallet.NewWalletManager(
-			wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, blockchainID, 60,
+			wallet.NewBIP44KeyGenerator(evmTestMnemonic, ""), nil, blockchainID, 60,
 		)); err != nil {
 			t.Fatal(err)
 		}
@@ -158,55 +159,8 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 	}
 }
 
-// Over the cap no row is admitted, since which to keep would be arbitrary; nothing fails the chain.
-func TestTooManyDynamicNetworksAreLeftOutTogether(t *testing.T) {
-	networks := newIsolatedEVMNetworks(t)
-	chain := &evmChain{cfg: evmConfig{}}
-	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
-		DB: networks.db, Repos: repositories.NewRepositories(networks.db),
-		DynamicEVMProfiles: networks.catalog, DynamicEVMAdmissionTimeout: 5 * time.Second,
-		DynamicEVMMaxNetworks: 1,
-	})
-	if err != nil || enabled {
-		t.Fatalf("Init over the cap: enabled=%v err=%v, want every dynamic network left out", enabled, err)
-	}
-	failures := chain.NetworkFailures()
-	if len(failures) != 2 {
-		t.Fatalf("failures = %v, want both dynamic networks", failures)
-	}
-	for _, failure := range failures {
-		if !strings.Contains(failure.Error(), "exceeds configured maximum 1") {
-			t.Fatalf("failure %v does not say why", failure)
-		}
-	}
-}
-
-// A dynamic row claiming a built-in's chain id is refused without taking the built-in out.
-func TestARefusedDynamicRowNeverRemovesTheNetworkItClaims(t *testing.T) {
-	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeMainnet},
-		deps:     Deps{DynamicEVMProfiles: dynamicTestProfileCatalog(t, runtimeconfig.DynamicEnvironmentMainnet, 137)},
-		registry: registry.NewRegistry(),
-	}
-	ethereum := chainids.GetEthereumBlockchainID(models.EthereumMainnet)
-	if err := chain.registry.RegisterEVMManager(1, evm_wallet.NewWalletManager(
-		wallet.NewBIP44KeyGenerator(dynamicTestMnemonic, ""), nil, ethereum, 60,
-	)); err != nil {
-		t.Fatal(err)
-	}
-	claiming := dynamicTestBlockchain(t, 1, validDynamicMeta(runtimeconfig.DynamicEnvironmentMainnet, 1))
-	if reason := refusedDynamicSpec(t, chain, claiming, 1); !strings.Contains(reason, "reserved") {
-		t.Fatalf("refused for the wrong reason: %v", reason)
-	}
-	if chain.registry.GetEVMManagers()[1] == nil {
-		t.Fatal("a refused dynamic row removed the running built-in network it claimed")
-	}
-}
-
 type isolatedEVMNetworks struct {
 	db               *gorm.DB
-	catalog          *runtimeconfig.DynamicProfileCatalog
 	healthy, failing uuid.UUID
 	healthyHead      *atomic.Int64
 	failingDown      *atomic.Bool
@@ -220,22 +174,12 @@ func newIsolatedEVMNetworks(t *testing.T) *isolatedEVMNetworks {
 	networks.healthyHead.Store(100)
 	failingHead := &atomic.Int64{}
 	failingHead.Store(100)
-	networks.healthy = seedDynamicMetaNetworkOn(t, networks.db, isolatedHealthyChainID,
-		isolatedNodeProfile(isolatedHealthyChainID))
-	networks.failing = seedDynamicMetaNetworkOn(t, networks.db, isolatedFailingChainID,
-		isolatedNodeProfile(isolatedFailingChainID))
-	// The operator's policy for a network left out must not refuse the rest.
-	stageEVMFeePolicy(t, networks.db, networks.healthy)
-	stageEVMFeePolicy(t, networks.db, networks.failing)
-
-	t.Setenv("DYNAMIC_PROVISION_MNEMONIC", dynamicTestMnemonic)
-	t.Setenv(isolatedRPCEnv(isolatedHealthyChainID),
-		evmCompositionNodeAt(t, isolatedHealthyChainID, networks.healthyHead))
+	networks.healthy = addEVMNetwork(t, isolatedHealthyChainID,
+		evmCompositionNodeAt(t, isolatedHealthyChainID, networks.healthyHead), addedFeeLimits)
 	// Carries secrets like a keyed provider URL: no recorded failure may repeat them.
-	t.Setenv(isolatedRPCEnv(isolatedFailingChainID),
+	networks.failing = addEVMNetwork(t, isolatedFailingChainID,
 		switchableEVMNode(t, evmCompositionNodeAt(t, isolatedFailingChainID, failingHead),
-			networks.failingDown)+"/rpc-path-secret?key=query-secret")
-	networks.catalog = isolatedCatalog(t)
+			networks.failingDown)+"/rpc-path-secret?key=query-secret", addedFeeLimits)
 	return networks
 }
 
@@ -244,24 +188,7 @@ func (n *isolatedEVMNetworks) boot(t *testing.T, overrides map[string]string) *e
 	t.Helper()
 	environment := map[string]string{"EVM_OUTBOUND_ENABLED": "true"}
 	maps.Copy(environment, overrides)
-	chain := &evmChain{}
-	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target: chain.Config(), Lookuper: envconfig.MapLookuper(environment),
-	}); err != nil {
-		t.Fatalf("process EVM configuration: %v", err)
-	}
-	enabled, err := chain.Init(Deps{
-		Context: context.Background(), Mode: config.ModeTestnet,
-		DB: n.db, Repos: repositories.NewRepositories(n.db),
-		DynamicEVMProfiles:         n.catalog,
-		DynamicEVMAdmissionTimeout: 5 * time.Second,
-		DynamicEVMMaxNetworks:      8,
-	})
-	if err != nil || !enabled {
-		t.Fatalf("one network's node took the whole EVM chain down at Init: enabled=%v err=%v",
-			enabled, err)
-	}
-	return chain
+	return loadEVMChain(t, n.db, "", environment, config.ModeTestnet)
 }
 
 func (n *isolatedEVMNetworks) requireOnlyTheHealthyOneComposes(t *testing.T, chain *evmChain) {
@@ -317,42 +244,6 @@ func (n *isolatedEVMNetworks) requireLeftOut(t *testing.T, chain *evmChain, reas
 				secret, text)
 		}
 	}
-}
-
-func isolatedNodeProfile(chainID int64) string { return fmt.Sprintf("isolation-node-%d", chainID) }
-
-func isolatedRPCEnv(chainID int64) string { return fmt.Sprintf("ISOLATION_%d_RPC_URL", chainID) }
-
-// One signer for both networks; a node profile each.
-func isolatedCatalog(t *testing.T) *runtimeconfig.DynamicProfileCatalog {
-	t.Helper()
-	signers, err := json.Marshal([]runtimeconfig.DynamicSignerProfileConfig{{
-		ID: "dynamic-provision-signer", Environment: "testnet",
-		MnemonicEnv: "DYNAMIC_PROVISION_MNEMONIC",
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var nodes []runtimeconfig.DynamicNodeProfileConfig
-	for _, chainID := range []int64{isolatedHealthyChainID, isolatedFailingChainID} {
-		profile := runtimeconfig.DynamicNodeProfileConfig{
-			ID: isolatedNodeProfile(chainID), Environment: "testnet", ChainID: chainID,
-			Provider: "approved-rpc", RPCURLEnv: isolatedRPCEnv(chainID), RPS: 50,
-		}
-		if chainID == isolatedHealthyChainID {
-			profile.ScannerPrefetchDepth = isolatedHealthyPrefetchDepth
-		}
-		nodes = append(nodes, profile)
-	}
-	nodeJSON, err := json.Marshal(nodes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := runtimeconfig.ParseDynamicProfileCatalog(string(signers), string(nodeJSON), true)
-	if err != nil {
-		t.Fatalf("parse the dynamic profile catalog: %v", err)
-	}
-	return catalog
 }
 
 // Answers through upstream until the test takes it down.

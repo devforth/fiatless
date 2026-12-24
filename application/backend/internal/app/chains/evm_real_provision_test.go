@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
@@ -149,7 +148,7 @@ func loadEVMChain(
 ) *evmChain {
 	t.Helper()
 	environment := map[string]string{
-		"ETHEREUM_WALLET_MNEMONIC": dynamicTestMnemonic,
+		"ETHEREUM_WALLET_MNEMONIC": evmTestMnemonic,
 		"ETHEREUM_NODE_URL":        nodeURL,
 		"ETHEREUM_RPS":             "50",
 	}
@@ -166,7 +165,6 @@ func loadEVMChain(
 	enabled, err := chain.Init(Deps{
 		Context: context.Background(), Mode: mode,
 		DB: db, Repos: repositories.NewRepositories(db),
-		DynamicEVMAdmissionTimeout: 5 * time.Second,
 	})
 	if err != nil || !enabled {
 		t.Fatalf("initialize the EVM chain: enabled=%v err=%v", enabled, err)
@@ -207,7 +205,7 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 	seedBuiltinBindingNetworks(t, db)
 
 	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), map[string]string{
-		"BSC_WALLET_MNEMONIC": dynamicTestMnemonic,
+		"BSC_WALLET_MNEMONIC": evmTestMnemonic,
 		"BSC_NODE_URL":        evmCompositionNodeFor(t, evmBSCTestnetChainID),
 		"BSC_RPS":             "50",
 	})

@@ -216,7 +216,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 				if err := evmprovisioning.SeedEVMCanonical(
 					context.Background(), db, []evmprovisioning.Network{{
 						BlockchainID: networkID, ChainID: evmEthereumMainnetChainID,
-						NativeDecimals: 18, RequiredConfirmations: 12,
+						RequiredConfirmations: 12,
 					}}, "mainnet-admission-matrix",
 				); err != nil {
 					t.Fatalf("perform the audited mainnet canonical EVM provisioning step: %v", err)
@@ -578,7 +578,7 @@ type signerBindingProvider interface {
 
 const evmEthereumMainnetChainID = 1
 
-// EVM admits its binding in Init, so the identity is derived from the mnemonic addEthereum will use.
+// EVM admits its binding in Init, so the identity is derived from the mnemonic addNetwork will use.
 func seedBuiltinEVMSignerBinding(
 	t *testing.T, db *gorm.DB, networkID uuid.UUID, profile, mainAddress, mainPath string,
 ) {

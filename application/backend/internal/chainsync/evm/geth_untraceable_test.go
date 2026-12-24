@@ -216,7 +216,7 @@ func TestGethTracesAnUntraceableBlockOneTransactionAtATime(t *testing.T) {
 	}
 
 	nodeClient, err := evmclient.NewRestrictedEthereumClient(deadlineProxy(t, fmt.Sprintf("http://127.0.0.1:%d", port),
-		untraceable), 0, true)
+		untraceable), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

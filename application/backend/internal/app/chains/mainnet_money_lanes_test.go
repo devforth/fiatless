@@ -107,7 +107,7 @@ func auditMainnetEVM(t *testing.T, owner *gorm.DB, chainIDs map[uuid.UUID]int64)
 		address, path := deriveBuiltinBindingIdentity(t, networkID, "")
 		seedBuiltinEVMSignerBinding(t, owner, networkID, profiles[chainID], address, path)
 		audited = append(audited, evmprovisioning.Network{
-			BlockchainID: networkID, ChainID: chainID, NativeDecimals: 18, RequiredConfirmations: 12,
+			BlockchainID: networkID, ChainID: chainID, RequiredConfirmations: 12,
 		})
 	}
 	if err := evmprovisioning.SeedEVMCanonical(

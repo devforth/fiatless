@@ -100,8 +100,6 @@ func TestRouteTable(t *testing.T) {
 		{method: "GET", path: "/api/v1/admin/payout-sends", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/payout-sends", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/admin/payouts/" + id + "/release", status: 401, want: public401},
-		{method: "GET", path: "/api/v1/networks/evm/available", status: 401, want: public401},
-		{method: "POST", path: "/api/v1/networks", status: 401, want: public401},
 		{method: "GET", path: "/api/v1/networks/" + id + "/assets/describe?contract=x", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/networks/" + id + "/assets", status: 401, want: public401},
 		{method: "POST", path: "/api/v1/networks/" + id + "/assets/" + id + "/enable", status: 401, want: public401},
@@ -260,13 +258,6 @@ func TestRouteTable(t *testing.T) {
 			want: envelope("unsupported_media_type", "Content-Type must be application/json"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"} {"code":"r35b"}`, status: 400, want: invalid("invalid request body"), echoesID: true},
 		{method: "POST", path: "/api/v1/coins", secret: allScopes, json: true, body: `{"code":"btc","name":"Bitcoin","symbol":"BTC"} garbage`, status: 400, want: invalid("invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/networks", secret: allScopes, body: `{}`, status: 415,
-			want: envelope("unsupported_media_type", "Content-Type must be application/json"), echoesID: true},
-		{method: "POST", path: "/api/v1/networks", secret: allScopes, json: true, body: `{"chain_id":1,"unknown":true}`, status: 400, want: invalid("invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/networks", secret: allScopes, json: true, body: `null`, status: 400, want: invalid("Invalid request body"), echoesID: true},
-		{method: "POST", path: "/api/v1/networks", secret: allScopes, json: true, body: `{}`, status: 500, want: envelope("internal_error", "Dynamic EVM configuration store is unavailable"), echoesID: true},
-		// One path, two keys: a merchant's read key lists the networks and never adds one.
-		{method: "POST", path: "/api/v1/networks", secret: readOnly, body: `{}`, status: 403, want: public403, echoesID: true},
 	}...)
 
 	for _, r := range rows {

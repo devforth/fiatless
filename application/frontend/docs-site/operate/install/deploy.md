@@ -357,8 +357,7 @@ Do one of the following for each named network.
    Retiring switches off the whole family: a built-in family holds both its mainnet and its testnet network. Payouts,
    sweeping, `/networks` and new addresses skip an inactive family. The checkpoint stays, and `ScannerStreamStalled`
    still reads every checkpoint, so silence that alert for the network's `network_id`. A start that runs the family
-   again sets it active again. A network added from the console stays retired until you set `is_active` back to
-   `true`.
+   again sets it active again.
 
 ## A new database {#new-database}
 

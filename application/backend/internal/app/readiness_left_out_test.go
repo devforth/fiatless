@@ -56,7 +56,7 @@ func TestReadinessNamesWhatWasLeftOutAndWhy(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Bitcoin: initialize: invalid bitcoin address type",
-		"EVM (Ethereum/BSC): network eip155:80003:", "RPC reference is unresolved",
+		"EVM (Ethereum/BSC): network eip155:80003:", "EVM RPC chain ID 137 differs from configured 80003",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Fatalf("the chains check %q does not say %q", detail, want)
@@ -109,7 +109,7 @@ func TestReadinessNamesTheNextCompositionAttempt(t *testing.T) {
 		}
 		for _, want := range []string{
 			"next composition attempt at " + next.UTC().Format(time.RFC3339) + " (0 so far)",
-			"Bitcoin: initialize: invalid bitcoin address type", "RPC reference is unresolved",
+			"Bitcoin: initialize: invalid bitcoin address type", "EVM RPC chain ID 137 differs from configured 80003",
 		} {
 			if check.Status != "failed" || !strings.Contains(check.Detail, want) {
 				t.Fatalf("the chains check %s %q does not say %q", check.Status, check.Detail, want)

@@ -29,9 +29,9 @@ One rule differs: on a test network a node URL may be plain `http://` to a publi
 
 ## Add an EVM network {#add-an-evm-network}
 
-A network added from the console (Networks, **Add**, then **Add EVM chain**) works the same on mainnet and testnet,
-and none has run on mainnet yet: add it on its testnet first. What the api needs for it, the dialog's steps and how
-to check it are under [Networks added from the console](../connect/evm-nodes.md#dynamic-networks).
+One setting adds an EVM network, the same on mainnet and testnet, and none has run on mainnet yet: add it on its testnet
+first. The settings and how to check the network are under
+[Any other EVM network](../connect/evm-nodes.md#dynamic-networks).
 
 ## The demo stack {#demo-stack}
 

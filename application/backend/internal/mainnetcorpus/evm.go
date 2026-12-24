@@ -74,7 +74,7 @@ func EVM(t testing.TB, chain string) *client.EthereumClient {
 	}
 	server := httptest.NewServer(&evmServer{t: t, corpus: answers, endpoint: endpoint})
 	t.Cleanup(server.Close)
-	node, err := client.NewRestrictedEthereumClient(server.URL, 1000, true)
+	node, err := client.NewRestrictedEthereumClient(server.URL, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

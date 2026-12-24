@@ -5,7 +5,9 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
+	"github.com/devforth/fiatless/application/backend/internal/builtins"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 )
 
 // Through app.New as the runtime role: a treasury another seed derives halts its own network instead of leaving it
@@ -13,11 +15,15 @@ import (
 // sweep, while the other network keeps all three.
 func TestATreasuryAnotherSeedDerivesHaltsOnlyItsNetwork(t *testing.T) {
 	admin := composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-	fixture := newDynamicEVMFixture(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
+	fixture := addEVMNetworks(t, healthyEVMChainID, misconfiguredEVMChainID)
 	t.Setenv("EVM_OUTBOUND_ENABLED", "true")
-	stageFeePolicies(t, admin, healthyEVMChainID, misconfiguredEVMChainID)
+	setFeeLimits(t, healthyEVMChainID, misconfiguredEVMChainID)
 	halted, healthy := evmNetworkID(misconfiguredEVMChainID), evmNetworkID(healthyEVMChainID)
 	const another = "0x1111111111111111111111111111111111111111"
+	if err := builtins.SeedEVMNetwork(t.Context(), repositories.NewRepositories(admin), "evm-80003", "EVM-80003", "T",
+		"testnet"); err != nil {
+		t.Fatalf("write the network's rows: %v", err)
+	}
 	now := time.Now().UTC()
 	if err := admin.Create(&models.ChainSignerBinding{
 		BlockchainID: halted, SignerProfile: "app-signer", DerivationScheme: "bip44", CoinType: 60,

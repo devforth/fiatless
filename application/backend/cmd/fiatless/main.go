@@ -116,7 +116,7 @@ func main() {
 
 // The operator commands' inputs from packages ops cannot import.
 func operatorDependencies(cfg *config.Config, database *gorm.DB) ops.Dependencies {
-	return ops.Dependencies{TokenReaders: chains.TokenReaders(cfg.Mode), ReanchorNodes: chains.ReanchorNodes(cfg, database)}
+	return ops.Dependencies{TokenReaders: chains.TokenReaders(cfg.Mode), ReanchorNodes: chains.ReanchorNodes(cfg.Mode)}
 }
 
 // Past app.New the log package writes through slog at INFO, so a failed start says ERROR here.

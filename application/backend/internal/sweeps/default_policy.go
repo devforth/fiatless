@@ -4,7 +4,7 @@ import "github.com/devforth/fiatless/application/backend/internal/models"
 
 type defaultAmounts struct{ minimum, retain string }
 
-// By native or not, then chain id and coin: a native of another EVM chain, a console-added one too, has none.
+// By native or not, then chain id and coin: a native of any other EVM chain has none.
 var eip155Defaults = map[bool]map[[2]string]defaultAmounts{
 	true: {
 		// 21,000 gas at 200 gwei is 0.0042 ETH.
