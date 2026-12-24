@@ -143,7 +143,7 @@ func mountHarness(t *testing.T, family networkFamily, describer *fakeDescriber, 
 		describers[networkID] = describer
 	}
 	router := routes.NewRouter()
-	handler := NewHandler(db, describers)
+	handler := NewHandler(testutil.RuntimeRoleDB(t, db), describers)
 	handler.Register(router)
 	return &harness{db: db, networkID: networkID, coin: coin, describer: describer, handler: handler, router: router}
 }
