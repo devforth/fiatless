@@ -655,12 +655,15 @@ func matchStoredEvents(
 			continue
 		}
 		storedTransaction, transaction := &stored[write.transaction], &batch.Transactions[write.transaction]
-		if eventHeaderMatches(&incumbent, storedTransaction, write.incoming) &&
-			effectsMatch(effects[incumbent.ID], write.incoming) {
+		agrees := eventHeaderMatches(&incumbent, storedTransaction, write.incoming) &&
+			effectsMatch(effects[incumbent.ID], write.incoming)
+		replaces := supersedes(batch, &incumbent, storedTransaction, transaction)
+		// A node batch re-anchors an orphan that agrees; a walk names no block row to anchor it at.
+		if agrees && (!replaces || batch.Source == models.ChainEventSourceNode) {
 			write.record, write.effects, write.matched = incumbent, effects[incumbent.ID], true
 			continue
 		}
-		if !supersedes(batch, &incumbent, storedTransaction, transaction) {
+		if !replaces {
 			return newContentConflict(batch, transaction, write.incoming.EventKey,
 				eventDifference(&incumbent, effects[incumbent.ID], storedTransaction, write.incoming))
 		}
@@ -669,15 +672,15 @@ func matchStoredEvents(
 	return nil
 }
 
-// A node batch replaces an orphaned event of the same transaction last seen in another block; its own block's content
-// stands.
+// A node batch replaces an orphaned event of the same transaction, and so does a history walk once the scanner holds the
+// transaction in the block the walk read. RequireSameAnswer holds a block that comes back to what it said.
 func supersedes(
 	batch preparedBatch, incumbent *models.ChainEvent, storedTransaction *models.ChainTransaction,
 	incomingTransaction *Transaction,
 ) bool {
-	return batch.Source == models.ChainEventSourceNode && incumbent.Status == models.ChainEventStatusOrphaned &&
+	return incumbent.Status == models.ChainEventStatusOrphaned &&
 		incumbent.ChainTransactionID != nil && *incumbent.ChainTransactionID == storedTransaction.ID &&
-		incumbent.BlockHash != nil && *incumbent.BlockHash != incomingTransaction.Block.Hash
+		(batch.Source == models.ChainEventSourceNode || sameInclusion(storedTransaction, incomingTransaction))
 }
 
 // A retired event's key: its own key, this suffix and its id.
@@ -914,37 +917,17 @@ func (w *Writer) ensureTransaction(
 		}
 		return incumbent, false, nil
 	}
-	// A fee and an outcome belong to an inclusion: a reverted transaction's new block charges its own, while the block
-	// it was reverted from gave its answer.
+	// A fee and an outcome belong to an inclusion: a reverted transaction's new block charges its own.
 	if reincluded && incumbent.State == models.ChainTransactionStateReverted &&
 		optionalStringEqual(incumbent.SenderAddress, incoming.SenderAddress) &&
 		optionalStringEqual(incumbent.RecipientAddress, incoming.RecipientAddress) {
-		last, err := revertedFrom(tx, incumbent.ID)
-		if err != nil {
+		if err := w.reconcileTransactionInclusion(tx, batch, policy, &incumbent, incoming, true, true, now); err != nil {
 			return models.ChainTransaction{}, false, err
 		}
-		if last != incoming.Block.Hash {
-			if err := w.reconcileTransactionInclusion(tx, batch, policy, &incumbent, incoming, true, true, now); err != nil {
-				return models.ChainTransaction{}, false, err
-			}
-			return incumbent, false, nil
-		}
+		return incumbent, false, nil
 	}
 	return models.ChainTransaction{}, false, newContentConflict(batch, incoming, incoming.Events[0].EventKey,
 		transactionDifference(&incumbent, incoming))
-}
-
-// The hash of the block a reverted transaction was last in: the rewind clears it there, and stamps the events of its
-// blocks, those alone, after any that an earlier rewind left.
-func revertedFrom(tx *gorm.DB, transactionID uuid.UUID) (string, error) {
-	var hash string
-	if err := tx.Raw(`
-		SELECT COALESCE(block_hash, '') FROM chain_events
-		 WHERE chain_transaction_id = ? AND status = 'orphaned' ORDER BY updated_at DESC LIMIT 1`, transactionID).
-		Scan(&hash).Error; err != nil {
-		return "", fmt.Errorf("read the block transaction %s was reverted from: %w", transactionID, err)
-	}
-	return hash, nil
 }
 
 // A missing outcome or fee is absent evidence, compatible with a known value;

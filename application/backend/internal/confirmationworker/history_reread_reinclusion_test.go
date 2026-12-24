@@ -7,6 +7,7 @@ package confirmationworker
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -149,5 +150,57 @@ func TestAHistoryReReadOfATransactionReincludedAtAnotherFeeCommits(t *testing.T)
 		if roots, net := f.assetRoots(t, transactionID, asset); roots != 1 || net != want {
 			t.Errorf("asset %s has %d posting root(s) netting %s, want 1 and %s", asset, roots, net, want)
 		}
+	}
+}
+
+// After a reorg the scanner reads the payment's new block without its token transfer, orphaned with the old one: a walk
+// that finds it there has it credited once, whether or not its amount changed.
+func TestAHistoryWalkRevivesATransferTheNewBlocksReadLacked(t *testing.T) {
+	t.Parallel()
+	for name, amount := range map[string]int64{"the same amount": 5_000_000, "another amount": 7_000_000} {
+		t.Run(name, func(t *testing.T) {
+			const fee = "21000000000000"
+			f := seedEVMCustomersOn(t, "97")
+			decoder, err := chainevm.NewDecoder(chainevm.Asset{ChainAssetID: f.native, Decimals: 18},
+				map[string]chainevm.Asset{f.contract: {ChainAssetID: f.token, Decimals: 6}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			scanned := func(block uuid.UUID, observation chainevm.Observation) {
+				decoded, err := decoder.Decode(observation)
+				if err != nil {
+					t.Fatal(err)
+				}
+				eventTime := time.Now().UTC().Truncate(time.Microsecond)
+				live, err := scan.CanonicalTransaction(decoded, &block, &eventTime)
+				if err != nil {
+					t.Fatal(err)
+				}
+				id := writeAsScanner(t, f.db, f.blockchainID, live, f.addressMode())
+				confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, id,
+					canonical.BlockReference{ID: &block, Position: 100, Hash: observation.BlockHash})
+			}
+			oldID := f.liveBlock(t, fencedOld, "canonical")
+			f.liveCheckpoint(t, oldID, fencedOld)
+			scanned(oldID, f.rereadObservation(fencedOld, fee))
+			f.rewindBlock100(t, oldID, fencedOld)
+			partial := f.rereadObservation(fencedNew, fee)
+			partial.Logs = nil
+			scanned(f.liveBlock(t, fencedNew, "canonical"), partial)
+
+			full := f.rereadObservation(fencedNew, fee)
+			full.Logs = []chainevm.LogObservation{erc20TransferLog(3, f.contract, f.stranger, f.customerA, amount)}
+			for generation := range int64(2) {
+				if err := f.historyWalk(t, generation+1, full); err != nil {
+					t.Fatalf("walk %d over the new block: %v", generation+1, err)
+				}
+				f.settle(t)
+			}
+			for asset, want := range map[uuid.UUID]string{f.token: fmt.Sprint(amount / 1_000_000), f.native: "1"} {
+				if got := f.ledger(t, asset); got != want {
+					t.Errorf("asset %s is credited %s, want %s once", asset, got, want)
+				}
+			}
+		})
 	}
 }
