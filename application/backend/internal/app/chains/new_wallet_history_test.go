@@ -49,9 +49,12 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 				t.Fatalf("create the deposit wallet: %v", err)
 			}
 			var walletID uuid.UUID
-			if err := db.Raw(`SELECT id FROM deposit_wallets WHERE external_id = ? AND address IS NOT NULL`, label).
-				Row().Scan(&walletID); err != nil || walletID == uuid.Nil {
-				t.Fatalf("the created wallet has no address: %s (%v)", walletID, err)
+			// The scanner tracks the wallets row, so the answered address must be that row's, on the same network.
+			if err := db.Raw(`SELECT deposit.id FROM deposit_wallets AS deposit
+				JOIN wallets AS wallet ON wallet.id = deposit.wallet_id AND wallet.address = deposit.address
+				JOIN wallet_meta AS meta ON meta.id = wallet.meta_id AND meta.blockchain_id = deposit.blockchain_id
+				WHERE deposit.external_id = ?`, label).Row().Scan(&walletID); err != nil {
+				t.Fatalf("the created address is not its wallets row's address on the same network: %v", err)
 			}
 			if testCase.name == "tron" {
 				// The fixture's scanner anchors at genesis, a floor no probe can judge at; a real one sits far above.
