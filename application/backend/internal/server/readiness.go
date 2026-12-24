@@ -216,7 +216,7 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 			var refused *pgconn.PgError
 			if errors.As(err, &refused) && refused.Code == "42501" {
 				return logAndFail("schema", capability.name+" may not be read by the role the api connects as: "+
-					"connect as fiatless_runtime (DATABASE_USER), which the migrations grant it to, or restore the "+
+					"connect as fiatless_runtime (DATABASE_DSN), which the migrations grant it to, or restore the "+
 					"database with its grants (https://fiatless.devforth.io/operate/run/backups-and-recovery#restoring-fiatless, step 2)", err)
 			}
 			if errors.As(err, &refused) && strings.HasPrefix(refused.Code, "42") {

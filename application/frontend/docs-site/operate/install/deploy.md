@@ -67,9 +67,9 @@ one image on a host nobody else uses. What a host account of each part's uid rea
 `DATABASE_URL` set means the one image starts no PostgreSQL. Give it each role's connection
 ([Database](../connect/database.md)): `DATABASE_URL`, the console's (`fiatless_admin`);
 `FIATLESS_MIGRATION_DATABASE_URL`, the schema owner's (`fiatless_schema_owner`), which each start migrates with; and
-`DATABASE_DSN`, or `DATABASE_HOST` and the rest, the api's (`fiatless_runtime`). Each is `sslmode=verify-full`. The
-roles must exist first: [bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) shows the exact role and
-grant set. The volume is still required, for the secrets the image generates.
+`DATABASE_DSN`, the api's (`fiatless_runtime`). Each is `sslmode=verify-full`. The roles must exist first:
+[bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) shows the exact role and grant set. The volume is
+still required, for the secrets the image generates.
 
 ### Backups of the embedded database {#backups}
 
@@ -195,8 +195,8 @@ Never deploy the `fixture.env` beside it: its made-up values only let CI render 
   the console; [bootstrap-db-roles.sh](../../../../deploy/bootstrap-db-roles.sh) shows the exact role and grant set.
   Give `fiatless_admin` its two settings, JIT off and a statement limit, as [the roles'
   SQL](../connect/database.md#roles) does. If a private CA signed the database's certificate, put the CA bundle in each
-  secrets directory and name it: `DATABASE_SSLROOTCERT` for the api, `sslrootcert=` in the console's and the migrate
-  job's URLs.
+  secrets directory and name it as `sslrootcert=` in each part's URL.
+- **The api's `DATABASE_DSN`**, `sslmode=verify-full`, its password in a `pgpass` file in the api's secrets directory.
 - **The schema owner's URL** for the migrate job, `sslmode=verify-full`, in a file `database-url` in the migrate secrets
   directory, its password in a `pgpass` file beside it: the job reads it through `FIATLESS_MIGRATION_DATABASE_URL_FILE`,
   since every account on the host reads a command line and `docker inspect` shows the environment. A file it cannot read

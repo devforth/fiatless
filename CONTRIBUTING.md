@@ -69,7 +69,7 @@ either kind the same first line. A logic test that only needs time to pass, or a
 it controls instead (as the lane bursts' `tasks.BurstNow` does) and stays in the ordinary suite.
 
 `make console` runs CI's `admin` job in `application/frontend/admin-app`: `npm ci`, `npm run lint` (Prettier, then
-ESLint), `npm run typecheck`, `npm test` and `npm run bundle`. CI's `console-e2e` job runs its four end-to-end scripts
+ESLint), `npm run typecheck`, `npm test` and `npm run bundle`. CI's `console-e2e` job runs its end-to-end scripts
 (`npm run e2e:database`, `npm run e2e:assistant`) and fails on a skip; the console's
 [README](application/frontend/admin-app/README.md#end-to-end-scripts) says what each needs. `make docs` does the same
 for the docs site.

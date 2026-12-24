@@ -537,34 +537,6 @@
       "default": ""
     },
     {
-      "name": "DATABASE_HOST",
-      "default": "localhost"
-    },
-    {
-      "name": "DATABASE_NAME",
-      "default": "fiatless"
-    },
-    {
-      "name": "DATABASE_PASSWORD",
-      "default": ""
-    },
-    {
-      "name": "DATABASE_PORT",
-      "default": "5432"
-    },
-    {
-      "name": "DATABASE_SSLMODE",
-      "default": "verify-full"
-    },
-    {
-      "name": "DATABASE_SSLROOTCERT",
-      "default": ""
-    },
-    {
-      "name": "DATABASE_USER",
-      "default": "fiatless_runtime"
-    },
-    {
       "name": "ETHEREUM_NODE_URL",
       "default": ""
     },

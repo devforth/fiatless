@@ -2,7 +2,7 @@
 title: "Backups and recovery"
 external: [pg_stat_archiver.failed_count, last_archived_time, pg_read_all_data, GLACIER_STORAGE_CLASS,
   START_MANUAL_MANAGEMENT_SERVER, SLACK_WEBHOOK, GLACIER_EXPIRE_AFTER, FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP,
-  FIATLESS_ENV_FILE, POSTGRES_USER]
+  FIATLESS_ENV_FILE, POSTGRES_USER, DATABASE_USER]
 ---
 
 # Backups and recovery
@@ -56,8 +56,9 @@ a new instance. Check before choosing:
 - point-in-time recovery is on, with the retention B6 needs: some plans keep a
   few days, and some have it off until you enable it;
 - storage encryption is on (B3);
-- a restore comes back as a new instance with a new endpoint, so the api's
-  `DATABASE_HOST` and the migrate job's DSN change with it.
+- a restore comes back as a new instance with a new endpoint, so the host in
+  the api's `DATABASE_DSN`, the console's `DATABASE_URL` and the migrate job's
+  DSN changes with it.
 
 ### Self-hosted WAL archiving
 

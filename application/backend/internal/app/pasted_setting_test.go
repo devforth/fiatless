@@ -47,7 +47,7 @@ func TestATypedSettingIsRefusedByItsNameNeverItsValue(t *testing.T) {
 			}
 		})
 	}
-	if typed < 25 {
+	if typed < 20 {
 		t.Fatalf("the walk found %d typed settings; it no longer reads the chains' configuration", typed)
 	}
 }

@@ -18,7 +18,8 @@ on the volume`. Later starts reuse the files. Where a setting names the secret, 
 |---|---|---|---|
 | `postgres-password` | The password of `postgres`, the superuser of the image's own database | The image runs its own database | `postgres` |
 | `schema-owner-password` | `fiatless_schema_owner`'s password | The image runs its own database | root, which hands it to `fiatless migrate` at each start |
-| `runtime-password` | `fiatless_runtime`'s password | The image runs its own database | `fiatless`, the api's user |
+| `runtime-password` | `fiatless_runtime`'s password | The image runs its own database | root, which writes it into `runtime-dsn` at each start |
+| `runtime-dsn` | The api's `DATABASE_DSN` | The image runs its own database, at each start | `fiatless`, the api's user |
 | `admin-password` | `fiatless_admin`'s password | The image runs its own database | root, which hands it to the console in its `DATABASE_URL` |
 | `webhook-signing-key` | `WEBHOOK_SIGNING_KEY`, from which every webhook endpoint's secret derives | `WEBHOOK_SIGNING_KEY` is unset | `fiatless` |
 | `adminforth-secret` | `ADMINFORTH_SECRET`, which signs the console's sessions | `ADMINFORTH_SECRET` is unset | `fiatless-console`, the console's user |
@@ -107,7 +108,7 @@ docker restart fiatless
 
 | Secret | How | What changes |
 |---|---|---|
-| A database role's password | The image: remove `schema-owner-password`, `runtime-password` or `admin-password` and restart; each start sets the roles' passwords from the files. Your own database: psql's `\password <role>`, then the part's setting, then create its container again. | Nothing else. |
+| A database role's password | The image: remove `schema-owner-password`, `runtime-password` or `admin-password` and restart; each start sets the roles' passwords from the files. Your own database: psql's `\password <role>`, then the part's setting or passfile, then create its container again. | Nothing else. |
 | `postgres-password` | Leave it: the start signs in with it to set the other three, and the database keeps the password it was made with. A start on a volume that lost the file refuses rather than make a new one; put the old file back, or set a new password with the container stopped: `docker run --rm --user 0 -v fiatless-data:/var/lib/fiatless <image> reset-database-password`. A file you wrote yourself stops the start: `password authentication failed for user "postgres"`. | The database superuser's password, and nothing else. |
 | `WEBHOOK_SIGNING_KEY` | Change it (the image: remove `webhook-signing-key`) and restart. Then rotate each endpoint's secret, with **Rotate secret** on the console's Webhooks page or `POST /api/v1/webhook-endpoints/{id}/rotate-secret`, and give each receiver its new one. | Every endpoint's secret derives from it, so every receiver's stops verifying at once. Their deliveries fail and are retried, and one that runs out of attempts can be replayed once the receiver has its new secret. To change one receiver's secret, rotate that endpoint alone. |
 | The console's key | The image: remove `console-api-key` and restart. The production composition: as an API key of yours, below. | The api refuses the old key at once. |

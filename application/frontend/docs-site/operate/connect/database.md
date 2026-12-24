@@ -18,7 +18,7 @@ to a new major are in [PostgreSQL versions](../install/deploy.md#postgresql-vers
 | Requirement | Why | Without it |
 |---|---|---|
 | PostgreSQL {{ facts.postgres_floor }} or later | Fiatless is built and tested on {{ facts.postgres_floor }}: the image runs it, and so does CI | The refusal above. |
-| The [three roles](#roles), by these names | Each part reaches only what it needs: the api cannot change the schema, and the console changes no money record itself, but asks the api | The api refuses any other user (`DATABASE_USER/DSN user must be "fiatless_runtime"`), the console any but `fiatless_admin`, and the schema is built by `fiatless_schema_owner` alone. |
+| The [three roles](#roles), by these names | Each part reaches only what it needs: the api cannot change the schema, and the console changes no money record itself, but asks the api | The api refuses any other user (`DATABASE_DSN's user must be "fiatless_runtime"`), the console any but `fiatless_admin`, and the schema is built by `fiatless_schema_owner` alone. |
 | Reachable only from the hosts of the api, the console and `fiatless migrate` | With a role's password, whoever reaches the database writes what that role writes: the api's writes payout rows | A leaked password works from anywhere. Some managed services, Supabase and Neon among them, accept connections from anywhere until you restrict them to your hosts' addresses or a private network. |
 | TLS with `sslmode=verify-full`, except over a unix socket | The database holds every money record, and the console's password hashes and authenticator secrets | The api and the console refuse to start, and `fiatless migrate` to run: `the database connection must use sslmode=verify-full, or a unix socket` ([TLS](#tls)). |
 | Point-in-time recovery, its WAL archived off the database's host | A payout sent or an address handed out after the last backup is gone from the database, though not from the chain | Fiatless runs; a restore loses what came after your last backup ([Backups and recovery](../run/backups-and-recovery.md#requirements) sets the targets). |
@@ -147,17 +147,19 @@ already open keeps its old settings.
 
 | Part | Settings | Role |
 |---|---|---|
-| The api | `DATABASE_HOST`, `DATABASE_PORT`, `DATABASE_NAME`, `DATABASE_USER`, `DATABASE_PASSWORD`, `DATABASE_SSLMODE` (`verify-full`, the default) and `DATABASE_SSLROOTCERT`; or all of them as one `DATABASE_DSN` | `fiatless_runtime` |
+| The api | `DATABASE_DSN`: `postgres://fiatless_runtime@<host>:5432/fiatless?sslmode=verify-full&passfile=<path>` | `fiatless_runtime` |
 | The console | `DATABASE_URL`: `postgres://fiatless_admin:<password>@<host>:5432/fiatless?sslmode=verify-full` | `fiatless_admin` |
 | `fiatless migrate` | `FIATLESS_MIGRATION_DATABASE_URL`: `postgres://fiatless_schema_owner@<host>:5432/fiatless?sslmode=verify-full&passfile=<path>` | `fiatless_schema_owner` |
 
+A passfile holds the password in one line, `*:*:*:<role>:<password>`, so nothing in it needs URL encoding; only a `:` or
+a `\` in the password is written `\:` or `\\`. The console's URL holds its password itself, URL-encoded.
+
 In the image, `DATABASE_URL` turns its own database off, and the start then refuses to go on without the other two,
-naming what is missing: `DATABASE_URL names your own database: set FIATLESS_MIGRATION_DATABASE_URL too` or `set the
-api's connection too, DATABASE_DSN or DATABASE_HOST and the rest`. It still needs its volume, for the secrets it
-generates. On the production composition each part has its own settings file, and the migrate job reads its URL from
-the file `database-url` in its secrets directory
-([production.env.reference](../../../../deploy/production/production.env.reference) lists every line). Each password,
-and each whole URL, can come from a file instead ([Secrets](secrets.md#where-they-go)).
+naming what is missing: `DATABASE_URL names your own database: set FIATLESS_MIGRATION_DATABASE_URL too`, or `set
+DATABASE_DSN too`. It still needs its volume, for the secrets it generates. On the production composition each part has
+its own settings file, and the migrate job reads its URL from the file `database-url` in its secrets directory
+([production.env.reference](../../../../deploy/production/production.env.reference) lists every line). Each whole URL
+can come from a file instead ([Secrets](secrets.md#where-they-go)).
 
 ### TLS {#tls}
 
@@ -165,15 +167,13 @@ and each whole URL, can come from a file instead ([Secrets](secrets.md#where-the
 connect to. The api, the console and `fiatless migrate` refuse anything weaker, on every network and for every
 fallback host a DSN lists, before they connect; a URL with no `sslmode` is refused too, since its client would try TLS
 without checking the certificate and fall back to none. Only a unix socket takes none, since it never leaves the host
-(`DATABASE_HOST=/path/to/socket/directory` for the api, `host=/path/to/socket/directory` in the console's and the
-migrate job's URLs).
+(`host=/path/to/socket/directory` in the URL).
 
 Without a CA of yours, each part trusts the public CAs its image carries. Many managed services sign with a private CA
 (RDS, Cloud SQL, DigitalOcean, Supabase): give its bundle, a PEM file, which is no secret, where each part can read it,
-and name it, as `DATABASE_SSLROOTCERT` for the api (as `sslrootcert=<path>` inside `DATABASE_DSN` when you use one),
-and as `&sslrootcert=<path>` in the console's and the migrate job's URLs. Without it, the api stops with `a CA the api
-does not trust signed the database's certificate`, and the console with `a CA the console does not trust signed the
-database's certificate`; each names the setting that takes the bundle.
+and name it as `&sslrootcert=<path>` in each part's URL. Without it, the api and the migrate job stop with `a CA
+fiatless does not trust signed the database's certificate`, and the console with `a CA the console does not trust signed
+the database's certificate`; each names the setting that takes the bundle.
 
 ## Verify {#verify}
 
@@ -198,9 +198,9 @@ nc -z -w 5 <database address> 5432    # fails
 ## When it fails {#when-it-fails}
 
 - **At start.** The api stops on a database it cannot use and names the setting to correct, never the driver's text,
-  which can quote a password: the refusals above, `the database refused the password: correct DATABASE_PASSWORD (or
-  its file, or DATABASE_DSN's)`, `DATABASE_HOST is not a name the database's certificate carries`. A cause that may
-  pass, such as a database still starting, it tries 10 times, 2 seconds apart.
+  which can quote a password: the refusals above, `DATABASE_DSN is required`, `the database refused the password:
+  correct it in DATABASE_DSN, or in the passfile it names`, `DATABASE_DSN's host is not a name the database's
+  certificate carries`. A cause that may pass, such as a database still starting, it tries 10 times, 2 seconds apart.
 - **While it runs.** An api that loses its database keeps answering `/livez`, so nothing restarts it in the middle of
   a payout, and answers `/readyz` 503 with its `database` check failed, which a load balancer reads to take it out of
   rotation. Its lanes fail until the database is back. The scrape reads the database too, so it fails whole:

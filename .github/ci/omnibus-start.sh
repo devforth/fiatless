@@ -100,12 +100,13 @@ adminforth-secret fiatless-console 400
 console-api-key fiatless-console 400
 console-api-key.sha256 fiatless 400
 postgres-password postgres 400
-runtime-password fiatless 400
+runtime-dsn fiatless 400
+runtime-password root 400
 schema-owner-password root 400
 webhook-signing-key fiatless 400" ]] || fail "a generated secret is not its one reader's alone:
 $(docker exec "$run-$1" ls -l /var/lib/fiatless/secrets)"
     leaked=$(readable "$1" fiatless-console /proc/1/environ "/proc/$supervisor/environ" "/proc/$api/environ" \
-        "$s/postgres-password" "$s/schema-owner-password" "$s/runtime-password" "$s/admin-password" \
+        "$s/postgres-password" "$s/schema-owner-password" "$s/runtime-dsn" "$s/runtime-password" "$s/admin-password" \
         "$s/webhook-signing-key" "$s/console-api-key.sha256" /var/lib/fiatless/postgres/PG_VERSION)
     [[ -z $leaked ]] || fail "the console's user reads what only the api, PostgreSQL or root may: $leaked"
     leaked=$(docker exec -u fiatless-console "$run-$1" sh -c 'for dir; do ls -- "$dir" >/dev/null 2>&1 &&
@@ -115,10 +116,11 @@ $(docker exec "$run-$1" ls -l /var/lib/fiatless/secrets)"
         "/proc/$console/environ"$'\n'"$s/console-api-key"$'\n'"$s/adminforth-secret" ]] ||
         fail "the console's user cannot read its own environment and secrets"
     leaked=$(readable "$1" fiatless "/proc/$api/environ" "$s/console-api-key" "$s/adminforth-secret" \
-        "$s/postgres-password" "$s/schema-owner-password" "$s/admin-password" /var/lib/fiatless/postgres/PG_VERSION)
+        "$s/postgres-password" "$s/schema-owner-password" "$s/runtime-password" "$s/admin-password" \
+        /var/lib/fiatless/postgres/PG_VERSION)
     [[ -z $leaked ]] || fail "the api's own user reads what only the console, PostgreSQL or root may: $leaked"
-    [[ $(readable "$1" fiatless "$s/runtime-password" "$s/webhook-signing-key" "$s/console-api-key.sha256") == \
-        "$s/runtime-password"$'\n'"$s/webhook-signing-key"$'\n'"$s/console-api-key.sha256" ]] ||
+    [[ $(readable "$1" fiatless "$s/runtime-dsn" "$s/webhook-signing-key" "$s/console-api-key.sha256") == \
+        "$s/runtime-dsn"$'\n'"$s/webhook-signing-key"$'\n'"$s/console-api-key.sha256" ]] ||
         fail "the api's user cannot read its own secrets"
 }
 

@@ -139,7 +139,7 @@ api ([Applying a change](configuration.md#apply-a-change)), then run `fiatless-c
 
 No process starts, on any network, while a setting still holds `production.env.reference`'s `REPLACE-WITH-OPERATOR`
 placeholder; the refusal names each one ([Placeholders](configuration.md#placeholders)). Replace every placeholder this
-checklist uses (`DATABASE_HOST`, `ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`) and
+checklist uses (`DATABASE_DSN`, `ETHEREUM_NODE_URL`, `BSC_NODE_URL`, `TRON_NODE_ADDRESS`, `TRONSCAN_BASE_URL`) and
 empty the rest: `BITCOIN_NODE_URL`, `BITCOIN_HISTORY_INDEX_URL`, `SOLANA_NODE_URL` and `XRPL_NODE_URL`. Node, index and
 explorer URLs are `https://`; plain `http://` is accepted only to a literal loopback or private address. No client
 follows a redirect, so set the URL the server answers at itself.

@@ -66,25 +66,27 @@ psql -d postgres -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/serve
     -c "SELECT pg_reload_conf()" >/dev/null
 mkdir -m 0755 "$work/secrets"
 cp "$work/ca.pem" "$work/secrets/database-ca.pem"
-chmod 0644 "$work/secrets/database-ca.pem"
+printf '*:*:*:*:%s\n' "$password" >"$work/secrets/pgpass"
+chmod 0644 "$work/secrets/database-ca.pem" "$work/secrets/pgpass"
 
 docker cp "$root/application/deploy/bootstrap-db-roles.sh" "$run-pg:/tmp/bootstrap.sh" >/dev/null
 docker exec -e FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true -e FIATLESS_SCHEMA_OWNER_PASSWORD="$password" \
     -e FIATLESS_RUNTIME_PASSWORD="$password" -e FIATLESS_ADMIN_PASSWORD="$password" -e POSTGRES_DB=fiatless \
     -e PGHOST=127.0.0.1 -e PGUSER=bootstrap -e PGPASSWORD="$password" "$run-pg" sh /tmp/bootstrap.sh >/dev/null
 # The migrate job as the composition runs it, its environment and words included, with this run's database in place of
-# the fixture's: its DSN from the database-url file in its own secrets, never on its command line.
+# the fixture's: its DSN from the database-url file in its own secrets, never on its command line, and the password from
+# the passfile beside it, as production.env.reference shows.
 isolation migrate migrate_flags migrate_words
 mapfile -t migrate_env < <(cd "$root/application/deploy/production" &&
     docker compose --env-file fixture.env -f compose.yml config --format json |
     jq -r '.services.migrate.environment // {} | to_entries[] | "--env=\(.key)=\(.value)"')
-mkdir -m 0755 "$work/migrate"
-cp "$work/ca.pem" "$work/migrate/database-ca.pem"
-printf 'postgres://fiatless_schema_owner:%s@localhost:5432/fiatless?sslmode=verify-full&sslrootcert=/run/secrets/fiatless_migrate/database-ca.pem\n' \
-    "$password" > "$work/migrate/database-url"
-chmod 0644 "$work/migrate/database-ca.pem" "$work/migrate/database-url"
+cp -a "$work/secrets" "$work/migrate"
+secrets=/run/secrets/fiatless_migrate
+echo "postgres://fiatless_schema_owner@localhost:5432/fiatless?sslmode=verify-full&passfile=$secrets/pgpass&sslrootcert=$secrets/database-ca.pem" \
+    >"$work/migrate/database-url"
+chmod 0644 "$work/migrate/database-url"
 docker run --rm --network "container:$run-pg" "${migrate_flags[@]}" "${migrate_env[@]}" \
-    -v "$work/migrate:/run/secrets/fiatless_migrate:ro" "$image" "${migrate_words[@]}" >/dev/null
+    -v "$work/migrate:$secrets:ro" "$image" "${migrate_words[@]}" >/dev/null
 
 start() {
     local name=$1 mode=$2 status logs
@@ -121,10 +123,10 @@ start "mainnet with the assistant" mainnet -e ANTHROPIC_API_KEY=offline-start-no
 # from the database's container, which shares its loopback, so nothing runs in the api's own.
 isolation api api_flags api_words
 echo "the api runs with: ${api_flags[*]} <image> ${api_words[*]}"
+secrets=/run/secrets/fiatless_api
 docker run -d --name "$run-api" --network "container:$run-pg" "${api_flags[@]}" \
-    -v "$work/secrets:/run/secrets/fiatless_api:ro" -e MODE=testnet -e DATABASE_HOST=localhost \
-    -e DATABASE_NAME=fiatless -e DATABASE_USER=fiatless_runtime -e DATABASE_PASSWORD="$password" \
-    -e DATABASE_SSLROOTCERT=/run/secrets/fiatless_api/database-ca.pem \
+    -v "$work/secrets:$secrets:ro" -e MODE=testnet \
+    -e "DATABASE_DSN=postgres://fiatless_runtime@localhost:5432/fiatless?sslmode=verify-full&passfile=$secrets/pgpass&sslrootcert=$secrets/database-ca.pem" \
     -e "API_AUTH_KEYS_JSON=[{\"id\":\"offline-start\",\"sha256\":\"$(openssl rand -hex 32)\",\"scopes\":[\"ledger:read\"]}]" \
     -e WEBHOOK_SIGNING_KEY="$(openssl rand 32 | base64 | tr '+/' '-_' | tr -d '=\n')" "$image" "${api_words[@]}" >/dev/null
 status=starting

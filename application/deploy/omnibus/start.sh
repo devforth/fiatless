@@ -134,6 +134,16 @@ claim_volume() {
 
 embedded() { unset_setting DATABASE_URL; }
 
+# The api's whole connection, its role's password in it, in a file only the api reads. Written at every start: the
+# password file is the one to change.
+write_runtime_dsn() {
+    local password
+    password=$(<"$(secret runtime-password hex root)")
+    printf 'host=%s dbname=fiatless user=fiatless_runtime password=%s' "$run" "$password" >"$secrets/runtime-dsn.new"
+    own "$secrets/runtime-dsn.new" fiatless
+    mv "$secrets/runtime-dsn.new" "$secrets/runtime-dsn"
+}
+
 pg_pid=
 start_database() {
     local password version
@@ -143,6 +153,7 @@ start_database() {
         "from a backup of the volume, or set a new password with this container stopped:" \
         "docker run --rm --user 0 -v <volume>:$data <image> reset-database-password"
     password=$(secret postgres-password hex postgres)
+    write_runtime_dsn
     chown postgres:postgres "$run"
     chmod 0711 "$run"
     if [[ ! -s $pgdata/PG_VERSION ]]; then
@@ -176,13 +187,12 @@ start_database() {
     refuse "PostgreSQL did not accept connections within 15 minutes"
 }
 
-# Its roles and database, each run: the role passwords are the volume's. The api reads its own; this script reads the
-# schema owner's and the console's, and passes each on.
+# Its roles and database, each run: the role passwords are the volume's, and this script reads each and passes it on.
 bootstrap_roles() {
     (only PATH="$PATH" PGHOST="$run" PGUSER=postgres PGDATABASE=postgres POSTGRES_DB=fiatless \
         PGPASSWORD="$(<"$(secret postgres-password hex postgres)")" FIATLESS_ALLOW_LOCAL_ROLE_BOOTSTRAP=true \
         FIATLESS_SCHEMA_OWNER_PASSWORD="$(<"$(secret schema-owner-password hex root)")" \
-        FIATLESS_RUNTIME_PASSWORD="$(<"$(secret runtime-password hex fiatless)")" \
+        FIATLESS_RUNTIME_PASSWORD="$(<"$(secret runtime-password hex root)")" \
         FIATLESS_ADMIN_PASSWORD="$(<"$(secret admin-password hex root)")" \
         -- setsid su-exec postgres sh /usr/local/lib/fiatless/bootstrap-db-roles.sh) >/dev/null
 }
@@ -334,8 +344,8 @@ all() {
     else
         unset_setting FIATLESS_MIGRATION_DATABASE_URL && refuse "DATABASE_URL names your own database: set" \
             "FIATLESS_MIGRATION_DATABASE_URL too, fiatless_schema_owner's URL, so this start migrates it"
-        unset_setting DATABASE_DSN && [[ -z ${DATABASE_HOST:-} ]] && refuse "DATABASE_URL names your own database:" \
-            "set the api's connection too, DATABASE_DSN or DATABASE_HOST and the rest, as fiatless_runtime"
+        unset_setting DATABASE_DSN && refuse "DATABASE_URL names your own database: set DATABASE_DSN too, the api's" \
+            "connection as fiatless_runtime"
     fi
     check_stop
     migrate
@@ -355,7 +365,7 @@ all() {
 
 # A command beside a stopped install's database, which runs for it alone. A stop reaches the command first.
 run_command() {
-    if [[ -e $pgdata ]] && embedded && unset_setting DATABASE_DSN && [[ -z ${DATABASE_HOST:-} ]] && mounted; then
+    if [[ -e $pgdata ]] && embedded && unset_setting DATABASE_DSN && mounted; then
         need_root
         claim_volume
         start_database

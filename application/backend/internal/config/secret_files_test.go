@@ -46,15 +46,15 @@ func writeSecretFile(t *testing.T, dir, name, body string) string {
 func TestASecretSettingIsReadFromTheFileItsFileSettingNames(t *testing.T) {
 	dir := t.TempDir()
 	digest := sha256.Sum256([]byte("test-secret"))
+	const dsn = "postgres://fiatless_runtime:hunter2@db.example.internal/fiatless?sslmode=verify-full"
 	keys := `[{"id":"test","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["ledger:read"]}]`
 	// Registered for restore: LoadConfig sets each name and unsets its _FILE twin.
-	for _, name := range []string{"DATABASE_PASSWORD", "API_AUTH_KEYS_JSON", "WEBHOOK_SIGNING_KEY",
-		"ETHEREUM_WALLET_MNEMONIC", "TRON_NODE_ADDRESS", "DATABASE_DSN"} {
+	for _, name := range []string{"DATABASE_DSN", "API_AUTH_KEYS_JSON", "WEBHOOK_SIGNING_KEY",
+		"ETHEREUM_WALLET_MNEMONIC", "TRON_NODE_ADDRESS"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("MODE", string(ModeMainnet))
-	t.Setenv("DATABASE_HOST", "db.example.internal")
-	t.Setenv("DATABASE_PASSWORD_FILE", writeSecretFile(t, dir, "database-password", "pass word\n"))
+	t.Setenv("DATABASE_DSN_FILE", writeSecretFile(t, dir, "database-dsn", dsn+"\n"))
 	t.Setenv("API_AUTH_KEYS_JSON_FILE", writeSecretFile(t, dir, "keys.json", keys+"\r\n"))
 	t.Setenv("WEBHOOK_SIGNING_KEY_FILE", writeSecretFile(t, dir, "webhook", strings.Repeat("A", 43)))
 	// Read later, by the chain's own envconfig pass, so it must land in the environment itself.
@@ -66,16 +66,16 @@ func TestASecretSettingIsReadFromTheFileItsFileSettingNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig with secrets in files: %v", err)
 	}
-	if cfg.Database.Password != "pass word" || cfg.APIAuth.KeysJSON != keys ||
+	if cfg.Database.DSN != dsn || cfg.APIAuth.KeysJSON != keys ||
 		cfg.Webhooks.SigningKey != strings.Repeat("A", 43) {
-		t.Fatalf("settings from files: password %q, keys %q, webhook key %q", cfg.Database.Password,
+		t.Fatalf("settings from files: database %q, keys %q, webhook key %q", cfg.Database.DSN,
 			cfg.APIAuth.KeysJSON, cfg.Webhooks.SigningKey)
 	}
 	if got := os.Getenv("ETHEREUM_WALLET_MNEMONIC"); got != "seed words of the test" {
 		t.Fatalf("ETHEREUM_WALLET_MNEMONIC = %q, want the file's words for every later reader", got)
 	}
-	if _, set := os.LookupEnv("DATABASE_PASSWORD_FILE"); set {
-		t.Fatal("DATABASE_PASSWORD_FILE is still set; a second load would read both spellings")
+	if _, set := os.LookupEnv("DATABASE_DSN_FILE"); set {
+		t.Fatal("DATABASE_DSN_FILE is still set; a second load would read both spellings")
 	}
 	if got := os.Getenv("TRON_NODE_ADDRESS"); got != "" {
 		t.Fatalf("TRON_NODE_ADDRESS = %q from a file, want only secret settings read from files", got)
@@ -104,26 +104,26 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 		name, value, file, want string
 	}{
 		{name: "both set", value: "hunter2", file: writeSecretFile(t, dir, "password", "hunter2"),
-			want: "DATABASE_PASSWORD and DATABASE_PASSWORD_FILE are both set"},
+			want: "WEBHOOK_SIGNING_KEY and WEBHOOK_SIGNING_KEY_FILE are both set"},
 		{name: "missing", file: filepath.Join(dir, "absent"),
-			want: "DATABASE_PASSWORD_FILE names a file fiatless cannot read (no such file or directory)"},
-		{name: "a directory", file: dir, want: "DATABASE_PASSWORD_FILE names a directory: mount the file that holds " +
-			"DATABASE_PASSWORD's value (a regular file of at most 64 KiB) at that path"},
-		{name: "a named pipe", file: fifo, want: "DATABASE_PASSWORD_FILE names a named pipe: mount the file"},
-		{name: "a device", file: os.DevNull, want: "DATABASE_PASSWORD_FILE names a device: mount the file"},
+			want: "WEBHOOK_SIGNING_KEY_FILE names a file fiatless cannot read (no such file or directory)"},
+		{name: "a directory", file: dir, want: "WEBHOOK_SIGNING_KEY_FILE names a directory: mount the file that holds " +
+			"WEBHOOK_SIGNING_KEY's value (a regular file of at most 64 KiB) at that path"},
+		{name: "a named pipe", file: fifo, want: "WEBHOOK_SIGNING_KEY_FILE names a named pipe: mount the file"},
+		{name: "a device", file: os.DevNull, want: "WEBHOOK_SIGNING_KEY_FILE names a device: mount the file"},
 		{name: "larger than 64 KiB", file: writeSecretFile(t, dir, "large", strings.Repeat("A", 64<<10+1)),
-			want: "DATABASE_PASSWORD_FILE names a file larger than 64 KiB: mount the file"},
+			want: "WEBHOOK_SIGNING_KEY_FILE names a file larger than 64 KiB: mount the file"},
 		{name: "unreadable", file: unreadable,
-			want: "DATABASE_PASSWORD_FILE names a file fiatless cannot read (permission denied)"},
+			want: "WEBHOOK_SIGNING_KEY_FILE names a file fiatless cannot read (permission denied)"},
 		{name: "empty", file: writeSecretFile(t, dir, "empty", "\n\n"),
-			want: "DATABASE_PASSWORD_FILE names an empty file"},
+			want: "WEBHOOK_SIGNING_KEY_FILE names an empty file"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.name == "unreadable" && os.Geteuid() == 0 {
 				t.Skip("root reads any file")
 			}
-			t.Setenv("DATABASE_PASSWORD", tc.value)
-			t.Setenv("DATABASE_PASSWORD_FILE", tc.file)
+			t.Setenv("WEBHOOK_SIGNING_KEY", tc.value)
+			t.Setenv("WEBHOOK_SIGNING_KEY_FILE", tc.file)
 			loaded := make(chan error, 1)
 			go func() {
 				_, err := LoadConfig()
@@ -151,9 +151,9 @@ func TestASecretFileThatCannotBeUsedIsNamedWithoutItsPathOrValue(t *testing.T) {
 		}
 	})
 	// Exactly 64 KiB is a file it reads (both registered for restore: the load sets one and unsets the other).
-	t.Setenv("DATABASE_PASSWORD", "")
-	t.Setenv("DATABASE_PASSWORD_FILE", writeSecretFile(t, dir, "largest", strings.Repeat("A", 64<<10)))
-	if _, err := LoadConfig(); err != nil && strings.Contains(err.Error(), "DATABASE_PASSWORD_FILE") {
+	t.Setenv("WEBHOOK_SIGNING_KEY", "")
+	t.Setenv("WEBHOOK_SIGNING_KEY_FILE", writeSecretFile(t, dir, "largest", strings.Repeat("A", 64<<10)))
+	if _, err := LoadConfig(); err != nil && strings.Contains(err.Error(), "WEBHOOK_SIGNING_KEY_FILE") {
 		t.Fatalf("a 64 KiB secret file: %v", err)
 	}
 }

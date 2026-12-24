@@ -68,7 +68,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 	applog.Init(slog.LevelInfo)
 
-	database, err := db.Connect(ctx, cfg.Database.ConnectionString())
+	database, err := db.Connect(ctx, cfg.Database.DSN)
 	if err != nil {
 		return nil, err
 	}

@@ -290,7 +290,7 @@ jobs:
             -w "$GITHUB_WORKSPACE/application/frontend/admin-app" "$CONSOLE_NODE_IMAGE" npm ci --no-audit --no-fund
 
       # .github/ci/console-node/node runs CONSOLE_NODE_IMAGE; each test passes only on a pass event that names it.
-      - name: The console's database-CA, role-seeding, Receive and AI client scripts against a real database
+      - name: The console's role-seeding, Receive, AI client and assistant cap scripts against a real database
         env:
           FIATLESS_CONSOLE_NODE_BIN: ${{ github.workspace }}/.github/ci/console-node
         run: .github/ci/console-e2e.sh

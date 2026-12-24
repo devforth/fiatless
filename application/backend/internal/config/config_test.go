@@ -1,120 +1,23 @@
 package config
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"net"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/sethvargo/go-envconfig"
-	"github.com/testcontainers/testcontainers-go"
-	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
-
-	"github.com/devforth/fiatless/application/backend/internal/db"
-	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// The process's own path: DATABASE_ settings, then gorm's driver, which reads TimeZone from the string itself.
-func TestTheDatabaseSettingsConnectWithAGeneratedPassword(t *testing.T) {
-	testutil.NeedsPostgres(t)
-	// gorm takes the first timezone= anywhere in the string, a password's included.
-	const password = `gen pass'w"rd\#=1\ timezone=Mars&`
-	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, testutil.PostgresImage,
-		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername(runtimeDatabaseRole),
-		tcpostgres.WithPassword(password),
-		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
-	host, err := container.Host(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	port, err := container.MappedPort(ctx, "5432/tcp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	relay, caFile := testutil.PostgresTLSRelay(t, net.JoinHostPort(host, port.Port()))
-	relayHost, relayPort, _ := net.SplitHostPort(relay)
-	cfg := loadConfigFromMap(t, map[string]string{
-		"DATABASE_HOST": relayHost, "DATABASE_PORT": relayPort, "DATABASE_PASSWORD": password,
-		"DATABASE_SSLROOTCERT": caFile,
-	})
-	if err := cfg.Database.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
-	connect, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	handle, err := db.Connect(connect, cfg.Database.ConnectionString())
-	if err != nil {
-		t.Fatalf("connect with the generated password: %v", err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := handle.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
-	var session struct{ User, Zone string }
-	if err := handle.Raw("SELECT current_user AS user, current_setting('TimeZone') AS zone").
-		Scan(&session).Error; err != nil || session.User != runtimeDatabaseRole || session.Zone != "UTC" {
-		t.Fatalf("session %+v (%v), want %s in UTC", session, err, runtimeDatabaseRole)
-	}
-}
-
-func TestDatabaseConfigConnectionStringDefaults(t *testing.T) {
-	cfg := loadConfigFromMap(t, nil)
-
-	want := "TimeZone=UTC host='localhost' user='fiatless_runtime' password='' dbname='fiatless' port='5432' sslmode='verify-full'"
-	if got := cfg.Database.ConnectionString(); got != want {
-		t.Fatalf("ConnectionString() = %q, want %q", got, want)
-	}
-}
-
-// A generated password may hold a space, a quote or a backslash; each must reach Postgres as written.
-func TestADatabasePasswordReachesPostgresAsWritten(t *testing.T) {
-	for _, password := range []string{
-		"", "plainPassw0rd", "with space", `back\slash`, `quote'inside`, `'leading-quote`, "equals=sign",
-		"hash#sign", `trailing\`, "dollar$sign", `\' mixed '\`, " padded ", "tab\tthere",
-	} {
-		cfg := loadConfigFromMap(t, map[string]string{
-			"DATABASE_HOST": "db.example.internal", "DATABASE_PASSWORD": password,
-		})
-		if err := cfg.Database.Validate(); err != nil {
-			t.Fatalf("password %q is refused: %v", password, err)
-		}
-		parsed, err := pgconn.ParseConfig(cfg.Database.ConnectionString())
-		if err != nil {
-			t.Fatalf("password %q: the connection does not parse: %v", password, err)
-		}
-		if parsed.Password != password || parsed.Database != "fiatless" || parsed.User != "fiatless_runtime" ||
-			parsed.Host != "db.example.internal" || parsed.Port != 5432 {
-			t.Fatalf("password %q reaches Postgres as %q, database %q, user %q, host %q, port %d",
-				password, parsed.Password, parsed.Database, parsed.User, parsed.Host, parsed.Port)
-		}
-	}
-}
-
 // pgconn's own text quotes the connection string, password included, so a refusal names the setting instead.
-func TestAnUnparsableDatabaseSettingIsNamedWithoutItsValue(t *testing.T) {
-	for setting, database := range map[string]DatabaseConfig{
-		"DATABASE_DSN": {DSN: "host=db password=hunter2 user"},
-		"DATABASE_PORT": {Host: "db", User: runtimeDatabaseRole, Password: "hunter2", Name: "fiatless",
-			Port: "54x32", SSLMode: "verify-full"},
-		"DATABASE_SSLMODE": {Host: "db", User: runtimeDatabaseRole, Password: "hunter2", Name: "fiatless",
-			Port: "5432", SSLMode: "verify-fll"},
+func TestAnUnparsableDatabaseDSNIsNamedWithoutItsValue(t *testing.T) {
+	for _, dsn := range []string{
+		"host=db password=hunter2 user",
+		"postgres://fiatless_runtime:hunter2@db:54x32/fiatless?sslmode=verify-full",
+		"postgres://fiatless_runtime:hunter2@db/fiatless?sslmode=verify-fll",
 	} {
-		err := database.Validate()
-		if err == nil || !strings.Contains(err.Error(), setting) || strings.Contains(err.Error(), "hunter2") {
-			t.Fatalf("%s: %v, want a refusal naming %s without the password", setting, err, setting)
+		err := (DatabaseConfig{DSN: dsn}).Validate()
+		if err == nil || !strings.Contains(err.Error(), "DATABASE_DSN is not a PostgreSQL connection string") ||
+			strings.Contains(err.Error(), "hunter2") {
+			t.Fatalf("%s: %v, want a refusal naming DATABASE_DSN without the password", dsn, err)
 		}
 	}
 }
@@ -124,8 +27,7 @@ func TestASettingThatStillHoldsTheReferencePlaceholderIsRefused(t *testing.T) {
 	digest := sha256.Sum256([]byte("test-secret"))
 	t.Setenv("API_AUTH_KEYS_JSON", `[{"id":"test","sha256":"`+hex.EncodeToString(digest[:])+`","scopes":["ledger:read"]}]`)
 	t.Setenv("WEBHOOK_SIGNING_KEY", strings.Repeat("A", 43))
-	t.Setenv("DATABASE_DSN", "")
-	t.Setenv("DATABASE_HOST", "db.example.internal")
+	t.Setenv("DATABASE_DSN", "postgres://fiatless_runtime@db.example.internal/fiatless?sslmode=verify-full")
 	for _, mode := range []Mode{ModeTestnet, ModeMainnet} {
 		t.Setenv("MODE", string(mode))
 		t.Setenv("TRONSCAN_BASE_URL", "https://REPLACE-WITH-OPERATOR-TRONSCAN-COMPATIBLE-ENDPOINT")
@@ -168,35 +70,6 @@ func TestAPIAuthConfigValidation(t *testing.T) {
 				t.Fatalf("Validate() error = %v, want containing %q", err, tt.wantErr)
 			}
 		})
-	}
-}
-
-func TestDatabaseConfigConnectionStringUsesDSNOverride(t *testing.T) {
-	cfg := loadConfigFromMap(t, map[string]string{
-		"DATABASE_DSN": "host=db user=custom password=secret dbname=payments port=5433 sslmode=require TimeZone=Europe/Kyiv",
-	})
-
-	want := "host=db user=custom password=secret dbname=payments port=5433 sslmode=require TimeZone=Europe/Kyiv"
-	if got := cfg.Database.ConnectionString(); got != want {
-		t.Fatalf("ConnectionString() = %q, want %q", got, want)
-	}
-}
-
-func TestDatabaseConfigConnectionStringUsesGranularEnv(t *testing.T) {
-	cfg := loadConfigFromMap(t, map[string]string{
-		"DATABASE_HOST":     "db",
-		"DATABASE_USER":     "app",
-		"DATABASE_PASSWORD": "secret",
-		"DATABASE_NAME":     "payments",
-		"DATABASE_PORT":     "5433",
-		"DATABASE_SSLMODE":  "require",
-		"DATABASE_TIMEZONE": "Europe/Kyiv",
-	})
-
-	// No time zone setting: a leftover DATABASE_TIMEZONE is ignored, and every session runs in UTC.
-	want := "TimeZone=UTC host='db' user='app' password='secret' dbname='payments' port='5433' sslmode='require'"
-	if got := cfg.Database.ConnectionString(); got != want {
-		t.Fatalf("ConnectionString() = %q, want %q", got, want)
 	}
 }
 
@@ -255,6 +128,10 @@ func TestDatabaseConfigValidation(t *testing.T) {
 		dsn     string
 		wantErr string
 	}{
+		{
+			name:    "missing",
+			wantErr: "DATABASE_DSN is required",
+		},
 		{
 			name:    "legacy shared role",
 			dsn:     "postgres://fiatless:fiatless@localhost/fiatless?sslmode=verify-full",
@@ -342,17 +219,4 @@ func TestLoadConfigRejectsUnknownMode(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "MODE") {
 		t.Fatalf("LoadConfig() = %v, want MODE error", err)
 	}
-}
-
-func loadConfigFromMap(t *testing.T, env map[string]string) Config {
-	t.Helper()
-
-	var cfg Config
-	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target:   &cfg,
-		Lookuper: envconfig.MapLookuper(env),
-	}); err != nil {
-		t.Fatalf("process config: %v", err)
-	}
-	return cfg
 }

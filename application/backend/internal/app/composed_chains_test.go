@@ -156,7 +156,7 @@ func TestTwoReplicasBootingOnAnEmptyDatabaseBothStart(t *testing.T) {
 		}()
 	}
 	// Watched as the replicas' own role: another role's wait events are hidden.
-	runtimeDB, err := db.Connect(context.Background(), cfg.Database.ConnectionString())
+	runtimeDB, err := db.Connect(context.Background(), cfg.Database.DSN)
 	if err != nil {
 		t.Fatalf("connect as the runtime role: %v", err)
 	}

@@ -32,16 +32,12 @@ export function describeDatabaseRefusal(error: unknown): string {
 }
 
 // AdminForth's discovery exits on a refused connection without naming a setting, so the console connects first.
-export async function checkDatabase(databaseUrl: string): Promise<{ ssl: boolean }> {
+export async function checkDatabase(databaseUrl: string): Promise<void> {
   const connector = new PostgresConnector();
   await connector.setupClient(databaseUrl, {});
-  const pool = connector.client as {
-    query(sql: string): Promise<{ rows: { ssl: boolean }[] }>;
-    end(): Promise<void>;
-  };
+  const pool = connector.client as { query(sql: string): Promise<unknown>; end(): Promise<void> };
   try {
-    const { rows } = await pool.query("SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()");
-    return { ssl: rows[0]?.ssl === true };
+    await pool.query("SELECT 1");
   } catch (error: unknown) {
     throw new Error(describeDatabaseRefusal(error));
   } finally {

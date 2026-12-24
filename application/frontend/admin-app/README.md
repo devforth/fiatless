@@ -56,17 +56,17 @@ CI runs all but `format` ([ci.yml](../../../.github/workflows/ci.yml), job `admi
 
 ## End-to-end scripts
 
-Five scripts outside `npm test`, each against something real:
+These run outside `npm test`, each against something real:
 
 | Script | What it proves | Run by |
 |---|---|---|
-| `src/databaseCa.e2e.ts` | The console trusts a database CA only when `DATABASE_URL` names it | `TestTheConsoleTrustsADatabaseCAOnlyWhenItIsNamed` (Go, `internal/config`) |
 | `src/seedRoles.e2e.ts` | An emptied seeded role stays empty across a restart | `TestAnEmptiedSeededRoleStaysEmptyAcrossAConsoleRestart` (Go, `internal/schemarules`) |
 | `src/receive.e2e.ts` | Receive answers each seeded role over HTTP | `TestTheReceiveDoorAnswersEachSeededRoleOverHTTP` (Go, `internal/schemarules`) |
 | `src/mcp.e2e.ts` | An AI client answers each role as the console does, OAuth sign-in, and each way a connection ends | `TestAnAIClientAnswersEachRoleAsTheConsoleDoes` (Go, `internal/schemarules`) |
+| `src/assistantCap.e2e.ts` | Ten questions sent at once pass the assistant's daily cap one at a time | `TestTheAssistantCapAdmitsOneOfTenQuestionsSentAtOnce` (Go, `internal/schemarules`) |
 | `src/assistant.e2e.ts` | The assistant per role and under prompt injection, against the image | `npm run e2e:assistant` |
 
-`npm run e2e:database` runs the four Go tests ([console-e2e.sh](../../../.github/ci/console-e2e.sh)) and fails when
+`npm run e2e:database` runs the Go tests above ([console-e2e.sh](../../../.github/ci/console-e2e.sh)) and fails when
 one skips. Each skips unless `FIATLESS_CONSOLE_NODE_BIN` names a directory whose `node` is Node 26 with this
 directory's `node_modules` installed; [.github/ci/console-node](../../../.github/ci/console-node/node) is one, running
 `CONSOLE_NODE_IMAGE`, the Node image `ci.yml` pins. They need Docker, or the shared test server

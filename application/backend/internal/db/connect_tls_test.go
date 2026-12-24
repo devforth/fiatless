@@ -81,9 +81,11 @@ func fakeDatabase(t *testing.T, answer func(net.Conn)) string {
 // A TLS failure names what is wrong with the connection, not the type of pgx's join of its attempts.
 func TestAFailedTLSConnectNamesWhatIsWrong(t *testing.T) {
 	certificate, caFile := loopbackCertificate(t)
+	_, otherCA := loopbackCertificate(t)
 	speaksTLS := fakeDatabase(t, func(conn net.Conn) {
 		_, _ = conn.Write([]byte("S"))
-		_ = tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{certificate}}).Handshake()
+		// The first read finishes the handshake and takes the startup message; then the server hangs up.
+		_, _ = tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{certificate}}).Read(make([]byte, 1024))
 	})
 	refusesTLS := fakeDatabase(t, func(conn net.Conn) { _, _ = conn.Write([]byte("N")) })
 	https := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
@@ -92,20 +94,27 @@ func TestAFailedTLSConnectNamesWhatIsWrong(t *testing.T) {
 	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(plain.Close)
 	_, plainPort, _ := net.SplitHostPort(strings.TrimPrefix(plain.URL, "http://"))
-	dsn := func(host, port, mode string) string {
+	dsn := func(host, port, mode, rootCert string) string {
 		return fmt.Sprintf("host=%s port=%s user=fiatless password=zz26pasted dbname=fiatless sslmode=%s "+
-			"sslrootcert=%s", host, port, mode, caFile)
+			"sslrootcert=%s", host, port, mode, rootCert)
 	}
 	t.Cleanup(db.SetConnectAttemptTimeout(time.Second))
-	for _, test := range []struct{ name, dsn, want string }{
-		{"a host name the certificate does not carry", dsn("localhost", speaksTLS, "verify-full"),
-			"DATABASE_HOST is not a name the database's certificate carries"},
-		{"a server that offers no TLS", dsn("127.0.0.1", refusesTLS, "verify-full"),
-			"the server at DATABASE_HOST and DATABASE_PORT offers no TLS"},
-		{"a TLS port that is not PostgreSQL", dsn("127.0.0.1", httpsPort, "verify-full"),
-			"ended PostgreSQL's handshake: correct DATABASE_PORT if it is not PostgreSQL"},
-		{"a port that takes the connection and never answers", dsn("127.0.0.1", plainPort, "disable"),
-			"did not answer PostgreSQL's handshake inside 1s"},
+	for _, test := range []struct {
+		name, dsn, want string
+		final           bool
+	}{
+		{"a certificate an unknown CA signed", dsn("127.0.0.1", speaksTLS, "verify-full", otherCA),
+			"name its CA bundle as sslrootcert= in DATABASE_DSN", true},
+		{"a certificate the CA sslrootcert names signed", dsn("127.0.0.1", speaksTLS, "verify-full", caFile),
+			"ended PostgreSQL's handshake", false},
+		{"a host name the certificate does not carry", dsn("localhost", speaksTLS, "verify-full", caFile),
+			"DATABASE_DSN's host is not a name the database's certificate carries", true},
+		{"a server that offers no TLS", dsn("127.0.0.1", refusesTLS, "verify-full", caFile),
+			"the server at DATABASE_DSN's host and port offers no TLS", false},
+		{"a TLS port that is not PostgreSQL", dsn("127.0.0.1", httpsPort, "verify-full", caFile),
+			"ended PostgreSQL's handshake: correct the port if it is not PostgreSQL", false},
+		{"a port that takes the connection and never answers", dsn("127.0.0.1", plainPort, "disable", caFile),
+			"did not answer PostgreSQL's handshake inside 1s", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -117,9 +126,10 @@ func TestAFailedTLSConnectNamesWhatIsWrong(t *testing.T) {
 				}
 				t.Fatal("the connect succeeded")
 			}
-			reason, _ := db.ConnectFailure(err, "")
-			if !strings.Contains(reason, test.want) || strings.Contains(reason, "zz26") {
-				t.Errorf("the failure reads %q, want %q and nothing of the value (driver: %v)", reason, test.want, err)
+			reason, final := db.ConnectFailure(err, "DATABASE_DSN")
+			if !strings.Contains(reason, test.want) || strings.Contains(reason, "zz26") || final != test.final {
+				t.Errorf("the failure reads %q (final %t), want %q (final %t) and nothing of the value (driver: %v)",
+					reason, final, test.want, test.final, err)
 			}
 		})
 	}
@@ -129,7 +139,7 @@ func TestAFailedTLSConnectNamesWhatIsWrong(t *testing.T) {
 func TestAnUnknownConnectFailureNamesItsFirstAttemptsType(t *testing.T) {
 	reason, final := db.ConnectFailure(fmt.Errorf("ping postgres: %w",
 		errors.Join(fmt.Errorf("127.0.0.1:5432: %w", &net.AddrError{Err: "zz26", Addr: "zz26"}),
-			errors.New("second"))), "")
+			errors.New("second"))), "DATABASE_DSN")
 	if final || !strings.Contains(reason, "(*net.AddrError)") || strings.Contains(reason, "zz26") {
 		t.Fatalf("the failure reads %q (final %t), want the first attempt's type", reason, final)
 	}

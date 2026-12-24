@@ -72,7 +72,7 @@ func main() {
 	defer stop()
 
 	if len(os.Args) > 1 {
-		database, dbErr := db.Connect(ctx, cfg.Database.ConnectionString())
+		database, dbErr := db.Connect(ctx, cfg.Database.DSN)
 		if dbErr != nil {
 			log.Fatalf("Failed to connect to the database: %v", dbErr)
 		}

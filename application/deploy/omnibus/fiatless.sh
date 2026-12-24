@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # fiatless on the image's PATH: the api's binary, as fiatless, given what an install on this volume generated for each
-# setting you left unset: the embedded database's runtime role, WEBHOOK_SIGNING_KEY, and the console's key in
+# setting you left unset: DATABASE_DSN for the embedded database, WEBHOOK_SIGNING_KEY, and the console's key in
 # API_AUTH_KEYS_JSON beside yours. The api starts through it, and so does a command run with docker exec <container>
 # fiatless <command>.
 set -euo pipefail
@@ -14,10 +14,8 @@ unset_setting() {
     [[ -z ${!1:-} && -z ${!file:-} ]]
 }
 
-if [[ -e $data/postgres ]] && unset_setting DATABASE_URL && unset_setting DATABASE_DSN &&
-    [[ -z ${DATABASE_HOST:-} ]]; then
-    export DATABASE_HOST=/run/fiatless DATABASE_PORT=5432 DATABASE_NAME=fiatless DATABASE_USER=fiatless_runtime
-    unset_setting DATABASE_PASSWORD && export DATABASE_PASSWORD_FILE=$secrets/runtime-password
+if [[ -e $data/postgres ]] && unset_setting DATABASE_URL && unset_setting DATABASE_DSN; then
+    export DATABASE_DSN_FILE=$secrets/runtime-dsn
 fi
 
 if [[ -s $secrets/webhook-signing-key ]] && unset_setting WEBHOOK_SIGNING_KEY; then

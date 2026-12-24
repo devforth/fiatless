@@ -47,22 +47,28 @@ func TestAFailedConnectNamesTheSettingButNeverItsValue(t *testing.T) {
 		t.Fatal(err)
 	}
 	const pasted = "zz25pastedkey0123456789abcdef"
-	dsn := func(timeZone, host string, port uint16, database string) string {
+	dsn := func(timeZone, host string, port uint16, password, database string) string {
 		return fmt.Sprintf("TimeZone=%s host='%s' port=%d user='%s' password='%s' dbname='%s' sslmode=disable",
-			timeZone, host, port, parsed.User, parsed.Password, database)
+			timeZone, host, port, parsed.User, password, database)
 	}
 	var logs bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(previous) })
-	for _, test := range []struct{ name, dsn, want string }{
-		{"a host that does not resolve", dsn("UTC", pasted+".invalid", parsed.Port, parsed.Database),
-			"DATABASE_HOST (or DATABASE_DSN's host) does not resolve"},
-		{"a port nothing listens on", dsn("UTC", parsed.Host, 1, parsed.Database),
-			"did not accept a connection (dial tcp"},
-		{"a database the server lacks", dsn("UTC", parsed.Host, parsed.Port, pasted), "correct DATABASE_NAME"},
-		{"a time zone the server refuses", dsn(pasted, parsed.Host, parsed.Port, parsed.Database),
-			"correct DATABASE_DSN's"},
+	for _, test := range []struct {
+		name, dsn, want string
+		final           bool
+	}{
+		{"a host that does not resolve", dsn("UTC", pasted+".invalid", parsed.Port, parsed.Password, parsed.Database),
+			"DATABASE_DSN's host does not resolve", false},
+		{"a port nothing listens on", dsn("UTC", parsed.Host, 1, parsed.Password, parsed.Database),
+			"did not accept a connection (dial tcp", false},
+		{"a wrong password", dsn("UTC", parsed.Host, parsed.Port, pasted, parsed.Database),
+			"the database refused the password: correct it in DATABASE_DSN, or in the passfile it names", true},
+		{"a database the server lacks", dsn("UTC", parsed.Host, parsed.Port, parsed.Password, pasted),
+			"correct DATABASE_DSN's dbname", false},
+		{"a time zone the server refuses", dsn(pasted, parsed.Host, parsed.Port, parsed.Password, parsed.Database),
+			"(SQLSTATE 22023): correct DATABASE_DSN's", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			logs.Reset()
@@ -73,14 +79,41 @@ func TestAFailedConnectNamesTheSettingButNeverItsValue(t *testing.T) {
 				}
 				t.Fatal("the connect succeeded")
 			}
-			reason, _ := db.ConnectFailure(err, "")
-			if strings.Contains(reason, "zz25") || !strings.Contains(reason, test.want) {
-				t.Errorf("the failure reads %q, want %q and nothing of the value (driver: %v)", reason, test.want, err)
+			reason, final := db.ConnectFailure(err, "DATABASE_DSN")
+			if strings.Contains(reason, "zz25") || !strings.Contains(reason, test.want) || final != test.final {
+				t.Errorf("the failure reads %q (final %t), want %q (final %t) and nothing of the value (driver: %v)",
+					reason, final, test.want, test.final, err)
 			}
 			if strings.Contains(logs.String(), "zz25") {
 				t.Errorf("the log shows the pasted value: %s", logs.String())
 			}
 		})
+	}
+}
+
+// Times compared in SQL need one zone: a DSN that names none gets UTC, whatever the server's own default.
+func TestASessionIsInUTCUnlessItsDSNNamesAZone(t *testing.T) {
+	owner := testutil.NewPostgresDB(t)
+	testutil.MustExec(t, owner, `DO $$ BEGIN
+		EXECUTE format('ALTER DATABASE %I SET timezone TO %L', current_database(), 'Asia/Tokyo');
+	END $$`)
+	unzoned := strings.TrimSuffix(testutil.PostgresRoleDSN(t, owner, testutil.PostgresRuntimeRole), " TimeZone=UTC")
+	if strings.Contains(unzoned, "TimeZone") {
+		t.Fatalf("premise: the DSN names a zone: %s", unzoned)
+	}
+	for suffix, want := range map[string]string{"": "UTC", " TimeZone=Europe/Paris": "Europe/Paris"} {
+		handle, err := db.Connect(t.Context(), unzoned+suffix)
+		if err != nil {
+			t.Fatalf("connect with %q: %v", suffix, err)
+		}
+		var zone string
+		err = handle.Raw("SELECT current_setting('TimeZone')").Scan(&zone).Error
+		if sqlDB, closeErr := handle.DB(); closeErr == nil {
+			_ = sqlDB.Close()
+		}
+		if err != nil || zone != want {
+			t.Errorf("a DSN ending in %q runs in %q (%v), want %s", suffix, zone, err, want)
+		}
 	}
 }
 
