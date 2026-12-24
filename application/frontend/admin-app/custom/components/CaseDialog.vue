@@ -111,7 +111,7 @@ const props = withDefaults(
     note?: string;
     confirm: string;
     done: string;
-    /** What the door alone needs beyond the reason (an attestation, a loaded review). */
+    /** What the door alone needs beyond the reason (an attestation, a typed amount). */
     ready?: boolean;
     /** Answers null when the door did it, else the sentence to show; it never throws. */
     send: (reason: string) => Promise<string | null>;

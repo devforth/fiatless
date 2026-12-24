@@ -105,9 +105,6 @@
                     networkTitle(row.chain_name, row.network)
                   }}</span></span
                 >
-                <span role="cell" class="ledger-accepts truncate">{{
-                  acceptsText(row.accepts_all_assets, row.accepts)
-                }}</span>
                 <span v-if="addressVisible" role="cell" class="ledger-d ledger-party">
                   <template v-if="row.address">
                     <span :title="row.address" class="truncate s-num">{{ shortAddress(row.address) }}</span>
@@ -184,13 +181,7 @@ import { formatConsoleUtc } from "../shared/consoleDate";
 import { consoleGet } from "../shared/api";
 import { agoText } from "../shared/homeBalances";
 import { PAGE_SIZE, pageOf } from "../lib/payoutList";
-import {
-  CUSTOMER_STATUS,
-  acceptsText,
-  customerStatus,
-  failureReason,
-  type CustomerStatus,
-} from "../shared/walletListState";
+import { CUSTOMER_STATUS, customerStatus, failureReason, type CustomerStatus } from "../shared/walletListState";
 
 type Row = {
   id: string;
@@ -203,8 +194,6 @@ type Row = {
   history_sync_failure_code?: string | null;
   history_sync_failure_message?: string | null;
   created_at: string;
-  accepts_all_assets: boolean;
-  accepts: string[];
 };
 const core = useCoreStore();
 // The list route and its address key decide what is read; here they only decide what is drawn.
@@ -239,7 +228,6 @@ const sortState = computed(() => sort.value);
 const heads = computed(() => [
   { label: "Customer", field: "customer" },
   { label: "Network", field: "blockchain_id" },
-  { label: "Accepts", field: null },
   ...(addressVisible.value ? [{ label: "Address", field: null }] : []),
   { label: "Status", field: null },
   { label: "Created", field: "created_at", end: true },

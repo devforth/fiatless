@@ -37,9 +37,6 @@
             </p>
             <CopyValue v-if="address" :value="address" what="address" />
           </div>
-          <p v-if="holdings" class="s-muted m-0">
-            Accepts: {{ acceptsText(holdings.all_assets, holdings.accepts, network) }}
-          </p>
         </section>
 
         <section v-if="holdings" aria-labelledby="customer-assets" class="s-list">
@@ -74,12 +71,6 @@
             </div>
           </div>
           <p v-if="!holdings.assets.length" role="status" class="ledger-empty">No assets</p>
-          <ul v-if="holdings.arrivals.length" role="list" class="ledger-empty m-0 list-none text-left">
-            <li v-for="arrival in holdings.arrivals" :key="arrival.chain_asset_id">
-              <RouterLink to="/cases?tab=arrivals" class="s-link">{{ arrival.amount }} {{ arrival.symbol }}</RouterLink
-              >, not accepted, waits for review
-            </li>
-          </ul>
         </section>
         <p v-if="holdingsError" role="alert" class="s-bad m-0">{{ holdingsError }}</p>
 
@@ -269,7 +260,7 @@ import { networkTitle } from "../shared/chainHue";
 import { paymentRow } from "../lib/ledgerQuery";
 import { setPageTitle } from "../lib/pageTitle";
 import { runtimeDocsUrl } from "../shared/runbooks";
-import { CUSTOMER_STATUS, acceptsText, customerDetails, customerStatus, failureLink } from "../shared/walletListState";
+import { CUSTOMER_STATUS, customerDetails, customerStatus, failureLink } from "../shared/walletListState";
 import FlowBars from "../components/FlowBars.vue";
 import { flowChart, sumPoints } from "../lib/flowBars";
 import { addExactDecimals } from "../shared/exactDecimal";
@@ -279,10 +270,7 @@ import { consoleGet } from "../shared/api";
 // Days in UTC; a confirmed payment counts on the day of its block, as Payments filters it (src/api/customerAssets.ts).
 const RANGES = [7, 30, 90] as const;
 type Holdings = {
-  all_assets: boolean;
-  accepts: string[];
   assets: { chain_asset_id: string; symbol: string; pending: string; balance: string }[];
-  arrivals: { chain_asset_id: string; symbol: string; amount: string }[];
   series: {
     days: string[];
     received: { chain_asset_id: string; symbol: string; amounts: string[]; payments: number[] }[];

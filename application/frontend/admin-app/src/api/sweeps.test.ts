@@ -528,7 +528,7 @@ test("a sweep leaves the console with its listed fields and whether it was sent,
 test("no sweep case route or Sweeps tab is left", () => {
   assert.deepEqual(
     CASE_TABS.map((tab) => tab.id),
-    ["outgoing", "treasury", "gaps", "arrivals"],
+    ["outgoing", "treasury", "gaps"],
   );
   for (const file of ["./sweeps.ts"]) {
     assert.doesNotMatch(readFileSync(new URL(file, import.meta.url), "utf8"), /sweeps\/cases/, file);

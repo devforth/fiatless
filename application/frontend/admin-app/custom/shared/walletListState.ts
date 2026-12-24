@@ -41,12 +41,6 @@ export function failureReason(row: DepositLifecycle): string {
   return HISTORY_FAILURE_TEXT[row.history_sync_failure_code ?? ""] || row.history_sync_failure_message || "";
 }
 
-// What a customer address accepts: every asset of its network, one turned on later too, or the listed ones.
-export function acceptsText(all: boolean, symbols: readonly string[] | null | undefined, network = ""): string {
-  if (all) return network ? `All assets on ${network}` : "All assets";
-  return symbols?.length ? symbols.join(", ") : "—";
-}
-
 // Keyed by the AddressType values the API names (fiatless-v1.yaml); walletListState.test.ts holds them to it.
 export const ADDRESS_TYPES: Record<string, string> = {
   bech32: "P2WPKH",

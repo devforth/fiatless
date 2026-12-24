@@ -11,7 +11,7 @@ import { reasonOf } from "../logSafe.js";
 // A case list's ?state: open by default.
 export const CASE_STATES = ["open", "closed", "all"] as const;
 export type CaseState = (typeof CASE_STATES)[number];
-export const caseState = (value: unknown): CaseState | null =>
+const caseState = (value: unknown): CaseState | null =>
   value === undefined ? "open" : (CASE_STATES.find((state) => state === value) ?? null);
 
 // Who closed a case is a person's email: only a role that reads the audit trail sees it.

@@ -13,7 +13,6 @@ import {
   FAILED_PAYOUTS_SQL,
   NETWORKS_BEHIND_SQL,
   NONCE_CASES_SQL,
-  OPEN_ARRIVALS_SQL,
   OPEN_DEPOSIT_GAPS_SQL,
   OPEN_INCIDENTS_COUNT_SQL,
   casesBadge,
@@ -86,16 +85,6 @@ test("the Cases badge counts only the kinds the viewer can act on", async () => 
   assert.equal(await casesBadge()(viewer(["*"]), admin.adminforth), "10");
   const zero = stub(new Map([[OPEN_INCIDENTS_COUNT_SQL, 0]]));
   assert.equal(await casesBadge()(viewer(["custom:treasury_incidents.acknowledge"]), zero.adminforth), "");
-  // Undecided arrivals count for whoever may decide them, and only for them.
-  const decider = stub(new Map([[OPEN_ARRIVALS_SQL, 4]]));
-  assert.equal(await casesBadge()(viewer(["custom:unrequested_arrivals.decide"]), decider.adminforth), "4");
-  assert.deepEqual(
-    decider.asked.map((entry) => entry.sql),
-    [OPEN_ARRIVALS_SQL],
-  );
-  const reader = stub(new Map([[OPEN_ARRIVALS_SQL, 4]]));
-  assert.equal(await casesBadge()(viewer(["chain_transactions:list"]), reader.adminforth), "");
-  assert.deepEqual(reader.asked, []);
 });
 
 test("a kind whose read fails drops out alone and is logged", async () => {
@@ -131,8 +120,6 @@ test("each counted kind's query reads its own table and its waiting statuses", (
   }
   assert.match(OPEN_INCIDENTS_COUNT_SQL, /acknowledged_at IS NULL/);
   assert.match(OPEN_DEPOSIT_GAPS_SQL, /kind = 'deposit_gap'/, "a ledger_above_chain gap has no door");
-  // A row of the Arrivals tab is a payment's arrivals of one asset: two payments at one address are two decisions.
-  assert.match(OPEN_ARRIVALS_SQL, /count\(DISTINCT \(share\.chain_transaction_id, incident\.chain_asset_id\)\)/);
   for (const code of [
     "reason_code = 'nonce_consumed_elsewhere'",
     "attention_reason_code = 'nonce_consumed_elsewhere'",
@@ -252,7 +239,7 @@ test("every table a badge counts tells the header, so the badge never waits for 
     .map(([name, sql]) => [name, sql as string]);
   // The Payouts badge's queue (readShortfalls); its payable moves with balances in the backend.
   statements.push(["QUEUED_SQL", QUEUED_SQL]);
-  assert.ok(statements.length >= 7, String(statements.length));
+  assert.ok(statements.length >= 6, String(statements.length));
   for (const [name, sql] of statements) {
     const tables = [...sql.matchAll(/\bpublic\.([a-z_][a-z0-9_]*)/g)].map((match) => match[1]);
     assert.ok(tables.length > 0, name);

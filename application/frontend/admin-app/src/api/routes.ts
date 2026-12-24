@@ -16,7 +16,6 @@ import { initInternalApi } from "./fiatless.js";
 import { initHoldingsApi } from "./holdings.js";
 import { initNetworksApi } from "./networks.js";
 import { initOverviewApi } from "./overview.js";
-import { initPaymentArrivalsApi } from "./paymentArrivals.js";
 import { initPayoutApprovalApi } from "./payoutApproval.js";
 import { initQuarantineApi } from "./quarantine.js";
 import { initReceiveApi } from "./receive.js";
@@ -46,7 +45,6 @@ export function initConsoleApi(app: express.Application, admin: AdminForth, mode
   initConsoleDoorsApi(app, admin);
   initPayoutApprovalApi(app, admin);
   initDepositGapsApi(app, admin);
-  initPaymentArrivalsApi(app, admin);
   initQuarantineApi(app, admin);
   initReceiveApi(app, admin, mode);
   initHoldingsApi(app, admin);

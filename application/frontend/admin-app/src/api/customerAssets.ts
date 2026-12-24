@@ -5,39 +5,20 @@ import { isUuid } from "./fiatless.js";
 import { refused, route } from "./route.js";
 import { reasonOf } from "../logSafe.js";
 
-// What the address accepts: every asset its network takes deposits in, or the listed ones and any accepted since.
-export const ACCEPTS_SQL = `
-  SELECT deposit.accepts_all_assets AS all_assets,
-         ARRAY(SELECT DISTINCT asked.symbol
-                 FROM public.deposit_wallet_accepted_assets AS accepted
-                 JOIN public.chain_asset_symbols AS asked ON asked.chain_asset_id = accepted.chain_asset_id
-                WHERE accepted.deposit_wallet_id = deposit.id
-                ORDER BY 1) AS symbols
-    FROM public.deposit_wallets AS deposit
-   WHERE deposit.id = $1::uuid
-`;
+export const CUSTOMER_SQL = `SELECT 1 FROM public.deposit_wallets WHERE id = $1::uuid`;
 
-// Each accepted asset now: arriving, and on the address before a sweep moves it.
+// Each coin the network takes deposits in, and any other the address holds: arriving, and there before a sweep moves it.
 export const ASSETS_SQL = `
-  SELECT accepted.chain_asset_id, asked.symbol,
+  SELECT asset.chain_asset_id, coin.symbol,
          trim_scale(COALESCE(balance.pending_amount, 0))::text AS pending,
          trim_scale(COALESCE(balance.confirmed_amount, 0))::text AS balance
     FROM public.deposit_wallets AS deposit
-    JOIN public.deposit_wallet_accepted_assets AS accepted ON accepted.deposit_wallet_id = deposit.id
-    JOIN public.chain_asset_symbols AS asked ON asked.chain_asset_id = accepted.chain_asset_id
+    JOIN public.chain_asset_deployments AS asset ON asset.blockchain_id = deposit.blockchain_id
+    JOIN public.coins AS coin ON coin.id = asset.coin_id
     LEFT JOIN public.wallet_asset_balances AS balance
-      ON balance.wallet_id = deposit.wallet_id AND balance.chain_asset_id = accepted.chain_asset_id
-   WHERE deposit.id = $1::uuid
-   ORDER BY asked.symbol, accepted.chain_asset_id
-`;
-
-// Money in an asset the address does not accept, waiting for the operator's decision.
-export const ARRIVALS_SQL = `
-  SELECT incident.chain_asset_id, asked.symbol, trim_scale(incident.amount)::text AS amount
-    FROM public.unrequested_arrival_incidents AS incident
-    JOIN public.chain_asset_symbols AS asked ON asked.chain_asset_id = incident.chain_asset_id
-   WHERE incident.deposit_wallet_id = $1::uuid AND incident.status = 'open'
-   ORDER BY asked.symbol, incident.chain_asset_id
+      ON balance.wallet_id = deposit.wallet_id AND balance.chain_asset_id = asset.chain_asset_id
+   WHERE deposit.id = $1::uuid AND (asset.deposit_enabled OR balance.chain_asset_id IS NOT NULL)
+   ORDER BY coin.symbol, asset.chain_asset_id
 `;
 
 // Confirmed payments per asset and UTC day of their block from $2 on, the time Payments filters on, so a day's bar
@@ -84,7 +65,7 @@ export function dailySeries(days: string[], rows: Received[]) {
   return { days, received: [...assets.values()].sort((a, b) => a.symbol.localeCompare(b.symbol)) };
 }
 
-/** One customer address's assets now, its arrivals waiting for a decision, and its daily payments. */
+/** One customer address's assets now, and its daily payments. */
 export function initCustomerAssetsApi(app: express.Application, admin: AdminForth) {
   route(app, admin, {
     method: "get",
@@ -100,24 +81,17 @@ export function initCustomerAssetsApi(app: express.Application, admin: AdminFort
     handle: async ({ req, res, value: { id, range } }) => {
       try {
         const client = admin.resource("deposit_wallets").dataConnector.client;
-        const accepts = await client.query(ACCEPTS_SQL, [id]);
-        if (!accepts.rows[0]) {
+        const customer = await client.query(CUSTOMER_SQL, [id]);
+        if (!customer.rows[0]) {
           res.status(404).json({ error: "Customer not found" });
           return;
         }
         const days = rangeDays(range);
-        const [assets, arrivals, received] = await Promise.all([
+        const [assets, received] = await Promise.all([
           client.query(ASSETS_SQL, [id]),
-          sessionCan(req.adminUser, "chain_transactions:list") ? client.query(ARRIVALS_SQL, [id]) : { rows: [] },
           sessionCan(req.adminUser, "payments:list") ? client.query(RECEIVED_SQL, [id, `${days[0]}T00:00:00Z`]) : null,
         ]);
-        res.json({
-          all_assets: accepts.rows[0].all_assets === true,
-          accepts: accepts.rows[0].symbols ?? [],
-          assets: assets.rows,
-          arrivals: arrivals.rows,
-          series: received ? dailySeries(days, received.rows) : null,
-        });
+        res.json({ assets: assets.rows, series: received ? dailySeries(days, received.rows) : null });
       } catch (error) {
         console.error(`customer assets query failed: ${reasonOf(error)}`);
         res.status(503).json({ error: "The customer's assets are unavailable" });

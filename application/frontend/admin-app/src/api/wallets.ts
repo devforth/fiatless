@@ -24,10 +24,7 @@ export const CUSTOMERS_SQL = {
   chains: `SELECT DISTINCT b.id, b.name, b.network FROM public.deposit_wallets d JOIN public.blockchains b ON b.id = d.blockchain_id
     ORDER BY b.name, b.network`,
   rows: `SELECT d.id, d.external_id, CASE WHEN $3::boolean THEN d.address END AS address, d.history_sync_status,
-    d.history_sync_failure_code, d.history_sync_failure_message, d.created_at, d.accepts_all_assets,
-    ARRAY(SELECT DISTINCT asked.symbol FROM public.deposit_wallet_accepted_assets accepted
-      JOIN public.chain_asset_symbols asked ON asked.chain_asset_id = accepted.chain_asset_id
-      WHERE accepted.deposit_wallet_id = d.id ORDER BY 1) AS accepts,
+    d.history_sync_failure_code, d.history_sync_failure_message, d.created_at,
     b.id AS blockchain_id, b.name AS chain_name, b.network, family.name AS family_name, family.logo_url
     ${CUSTOMERS_FROM}`,
 } as const;

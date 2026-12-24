@@ -1880,9 +1880,6 @@ html.dark .ledger-cust,
 html.dark .ledger-cust-addr {
   min-width: 760px;
 }
-html.dark .ledger-cust-addr {
-  min-width: 880px;
-}
 html.dark .ledger-mine {
   min-width: 420px;
 }
@@ -1898,12 +1895,10 @@ html.dark .ledger-tx .ledger-grid {
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 0.9fr) minmax(0, 1fr) 16px;
 }
 html.dark .ledger-cust .ledger-grid {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr) 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr) 16px;
 }
 html.dark .ledger-cust-addr .ledger-grid {
-  grid-template-columns:
-    minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr)
-    16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.8fr) 16px;
 }
 html.dark .ledger-mine .ledger-grid {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) 16px;
@@ -2520,8 +2515,7 @@ html.dark .ledger-flow-fee {
   }
   html.dark .ledger-head,
   html.dark .ledger-when,
-  html.dark .ledger-chev,
-  html.dark .ledger-accepts {
+  html.dark .ledger-chev {
     display: none;
   }
   html.dark .ledger-row.ledger-grid {

@@ -64,117 +64,55 @@ func columnsOf(rows []map[string]any) []string {
 func (f *balanceFixture) tokenCoin(t *testing.T, symbol string) uuid.UUID {
 	t.Helper()
 	coin, token := uuid.New(), uuid.New()
+	contract := "TConsoleCaseReadToken" + symbol + strings.Repeat("0", 12-len(symbol))
 	mustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, ?, ?)`,
 		coin, strings.ToLower(symbol)+"-"+token.String()[:8], symbol+" coin", symbol)
 	mustExec(t, f.db, `
 		INSERT INTO chain_assets (
 			id, blockchain_id, coin_id, asset_key, standard, amount_model, decimals, identity, registered_revision,
 			state, reason_code
-		) SELECT ?, blockchain_id, ?, 'tron:trc20:TConsoleCaseReadToken000000000001', 'tron_trc20', 'atomic_integer', 6,
-		         '{"contract_address": "TConsoleCaseReadToken000000000001"}', registered_revision,
+		) SELECT ?, blockchain_id, ?, 'tron:trc20:' || ?::text, 'tron_trc20', 'atomic_integer', 6,
+		         jsonb_build_object('contract_address', ?::text), registered_revision,
 		         'pending_validation', 'admitted_pending_validation'
-		    FROM chain_assets WHERE id = ?`, token, coin, f.assetID)
+		    FROM chain_assets WHERE id = ?`, token, coin, contract, contract, f.assetID)
 	return token
 }
 
-// Another customer address on the fixture's network, asking for the native asset.
-func (f *paymentFixture) anotherCustomer(t *testing.T, index int, address string) uuid.UUID {
-	t.Helper()
-	id := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
-		SELECT ?, ?, meta_id, ?, ? FROM wallets WHERE id = ?`, id, address, index, fmt.Sprintf("m/44h/0h/0h/0/%d", index),
-		f.walletID)
-	mustExec(t, f.db, `
-		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id,
-			actual_address_type, address, status, requested_by
-		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'console case reads test')`,
-		id, f.blockchainID, id, "customer-"+address[len(address)-4:], address)
-	mustExec(t, f.db, `
-		INSERT INTO deposit_wallet_requested_assets (deposit_wallet_id, blockchain_id, chain_asset_id)
-		SELECT ?, blockchain_id, id FROM chain_assets WHERE id = ?`,
-		id, f.assetID)
-	return id
-}
-
-// Arrivals per payment and asset, closed ones per decision, each with the coin asked for and no address; the decider
-// only when the console's route says the viewer reads the audit trail.
-func TestTheConsoleListsArrivalsPerPaymentAsItsOwnRole(t *testing.T) {
-	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleCaseReadTreasury000000001", "TConsoleCaseReadDeposit0000000001")
-	token := f.tokenCoin(t, "USDC")
-	second := f.anotherCustomer(t, 2, "TConsoleCaseReadDeposit0000000002")
-	third := f.anotherCustomer(t, 3, "TConsoleCaseReadDeposit0000000003")
-	airdrop := f.transfer(t, "TConsoleCaseReadElsewhere00000001", "1", "")
-	test := f.transfer(t, "TConsoleCaseReadElsewhere00000002", "1", "")
-	audit := uuid.New()
-	mustExec(t, f.db, `
-		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-		VALUES (?, 'admin_user', 'ops@example.com', 'unrequested_arrival.payment_dismissed', 'chain_transaction', ?, '{}',
-		        clock_timestamp())`,
-		audit, test.transactionID)
-	incident := func(wallet uuid.UUID, amount, status string) uuid.UUID {
-		id := uuid.New()
-		closed := status != "open"
+// A customer's page lists every coin its network takes deposits in, a zero for one that never came, and any other coin
+// the address holds: money in a token whose deposits were turned off stays in sight.
+func TestACustomersAssetsAreWhatItsNetworkTakesAndWhatTheAddressHolds(t *testing.T) {
+	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleCaseReadTreasury000000005", "TConsoleCaseReadDeposit0000000005")
+	switched := func(symbol string, deposits bool) uuid.UUID {
+		token := f.tokenCoin(t, symbol)
 		mustExec(t, f.db, `
-			INSERT INTO unrequested_arrival_incidents (
-				id, blockchain_id, deposit_wallet_id, chain_asset_id, amount, status, detected_at, closed_at, decided_by,
-				decision_reason, audit_event_id
-			) VALUES (?, ?, ?, ?, ?::numeric, ?, clock_timestamp() - interval '1 hour', CASE WHEN ? THEN clock_timestamp() END,
-			          CASE WHEN ? THEN 'ops@example.com' END, CASE WHEN ? THEN 'Test transfer from the merchant' END,
-			          CASE WHEN ? THEN ?::uuid END)`,
-			id, f.blockchainID, wallet, token, amount, status, closed, closed, closed, closed, audit)
-		return id
+			UPDATE chain_assets SET state = 'active', reason_code = NULL, deposit_enabled = ?, verified_position = 7,
+			       verification = '{"source": "test"}', updated_at = clock_timestamp() WHERE id = ?`, deposits, token)
+		return token
 	}
-	share := func(incident, payment uuid.UUID, amount string) {
-		mustExec(t, f.db, `INSERT INTO unrequested_arrival_payments (incident_id, chain_transaction_id, amount)
-			VALUES (?, ?, ?::numeric)`, incident, payment, amount)
+	pay := func(asset uuid.UUID, txState, finality, address, amount string) {
+		native := f.assetID
+		defer func() { f.assetID = native }()
+		f.assetID = asset
+		f.effect(t, txState, "canonical", finality, "balance_delta", address, amount)
 	}
-	share(incident(f.depositID, "10", "open"), airdrop.transactionID, "10")
-	share(incident(second, "20.000000000000000001", "open"), airdrop.transactionID, "20.000000000000000001")
-	share(incident(third, "5", "dismissed"), test.transactionID, "5")
+	switched("ON", true)
+	switched("OFF", false)
+	held, listed := switched("HELD", false), f.tokenCoin(t, "LISTED")
+	f.tokenCoin(t, "UNUSED")
+	pay(held, "confirmed", "confirmed", f.depositAddress, "5.50")
+	pay(held, "detected", "provisional", f.depositAddress, "1")
+	pay(listed, "confirmed", "confirmed", f.depositAddress, "3")
+	// Another address's money is not this customer's.
+	pay(f.assetID, "confirmed", "confirmed", f.walletAddress, "9")
 
-	read := func(state string, network uuid.UUID, actor bool) []string {
-		rows := caseRead(t, f.db, consoleSQL(t, "api/paymentArrivals.ts", "ARRIVALS_SQL"), state, network, actor)
-		var got []string
-		for _, row := range rows {
-			if columns := columnsOf(rows); !slices.Equal(columns, []string{"addresses", "amount", "asked_for",
-				"blockchain_id", "chain_asset_id", "chain_name", "closed_at", "decided_by", "first_seen", "network",
-				"reason", "status", "symbol", "transaction_id", "tx_hash"}) {
-				t.Fatalf("the arrivals list answers %v", columns)
-			}
-			got = append(got, fmt.Sprintf("%v %v %v %v %v %v %v %v %v %v", row["transaction_id"], row["chain_name"],
-				row["network"], row["symbol"], row["amount"], row["addresses"], row["asked_for"], row["status"],
-				row["decided_by"], row["reason"]))
-		}
-		return got
+	var got []string
+	for _, row := range caseRead(t, f.db, consoleSQL(t, "api/customerAssets.ts", "ASSETS_SQL"), f.depositID) {
+		got = append(got, fmt.Sprintf("%v pending %v balance %v", row["symbol"], row["pending"], row["balance"]))
 	}
-	const network = "Balance view test testnet" // the fixture's chain name and network, as every console read names it
-	open := fmt.Sprintf("%s %s USDC 30.000000000000000001 2 {BVC} open <nil> <nil>", airdrop.transactionID, network)
-	dismissed := func(by string) string {
-		return fmt.Sprintf("%s %s USDC 5 1 {BVC} dismissed %s Test transfer from the merchant", test.transactionID,
-			network, by)
-	}
-	for _, tc := range []struct {
-		state string
-		actor bool
-		want  []string
-	}{
-		{"open", true, []string{open}},
-		{"closed", true, []string{dismissed("ops@example.com")}},
-		{"closed", false, []string{dismissed("<nil>")}},
-		{"all", false, []string{dismissed("<nil>"), open}},
-	} {
-		got := read(tc.state, f.blockchainID, tc.actor)
-		sort.Strings(got)
-		want := slices.Clone(tc.want)
-		sort.Strings(want)
-		if !slices.Equal(got, want) {
-			t.Errorf("%s (decider shown %v) = %v\nwant %v", tc.state, tc.actor, got, want)
-		}
-	}
-	if got := read("all", uuid.New(), true); len(got) != 0 {
-		t.Errorf("another network's arrivals = %v, want none", got)
+	want := []string{"BVC pending 0 balance 0", "HELD pending 1 balance 5.5", "LISTED pending 0 balance 3",
+		"ON pending 0 balance 0"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the customer's assets = %q\nwant %q", got, want)
 	}
 }
 

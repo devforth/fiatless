@@ -182,13 +182,6 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
-    door: "unrequested_arrivals.decide",
-    label: "Decide a payment's unrequested arrivals",
-    description:
-      "Accepts for each customer, or dismisses, what one payment left at customer addresses in an asset they did not request.",
-    risk: "high",
-  },
-  {
     door: "webhooks.read",
     label: "See webhooks",
     description: "Webhook endpoints, their deliveries and which private addresses they may reach.",

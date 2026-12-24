@@ -459,13 +459,11 @@ test("duties stay separated: no seeded role administers identity", async () => {
   for (const role of [operator, merchant]) assert.equal(can(role, doorKey("treasury.receive")), true);
   // Set-aside items are listed under balances.read; only the operator returns one to its lane.
   for (const role of [merchant, observer]) assert.equal(can(role, doorKey("lane_items.return")), false);
-  // Counting, crediting a gap and accepting arrivals credit the ledger, and failing a payout frees its amount: no seeded
-  // role holds them.
+  // Counting and crediting a gap credit the ledger, and failing a payout frees its amount: no seeded role holds them.
   // So are the doors that replaced CLI commands: security_admin's alone.
   for (const door of [
     "treasury.count",
     "deposit_gaps.credit",
-    "unrequested_arrivals.decide",
     "withdrawals.fail_consumed_nonce",
     "withdrawals.fail",
     "payouts.release_repeated",
@@ -829,7 +827,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
 
   assert.equal(
     catalogKeys(catalogInputFromConfig(await liveConfig())).size,
-    109,
+    108,
     "the permission vocabulary changed size without a decision",
   );
 });

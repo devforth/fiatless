@@ -27,9 +27,8 @@ export default {
       delete: false,
     },
     defaultSort: { columnName: "confirmation_calculated_at", direction: "desc" },
-    // PaymentArrivals renders only for a role holding its door, and only while the payment left something undecided.
     pageInjections: {
-      show: { bottom: ["@@/components/BitcoinTransactionFlow.vue", "@@/components/PaymentArrivals.vue"] },
+      show: { bottom: ["@@/components/BitcoinTransactionFlow.vue"] },
     },
     showFieldGroups: [
       {

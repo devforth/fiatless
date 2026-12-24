@@ -30,10 +30,7 @@ test("a customer's received marks sum a week where a day would be narrower than 
       routes: {
         [`GET /deposit-wallets/${CUSTOMER}/assets?days=30`]: {
           body: {
-            all_assets: true,
-            accepts: [],
             assets: [],
-            arrivals: [],
             series: {
               days,
               received: [

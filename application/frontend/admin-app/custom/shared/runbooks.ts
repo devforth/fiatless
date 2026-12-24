@@ -19,7 +19,7 @@ export function runtimeDocsUrl(
 }
 
 export const RUNBOOK_SECTIONS = {
-  // Payouts: outbound_reconciliation_cases and outbound_canonical_reorg_cases rows.
+  // Payouts, a sweep's case among them: outbound_reconciliation_cases and outbound_canonical_reorg_cases rows.
   outbound_reconciliation: "OutboundReconciliationNeedsAnOperator",
   outbound_reorg: "OutboundReorgCasesOpen",
   // Treasury: treasury_incidents.kind.
@@ -35,8 +35,6 @@ export const RUNBOOK_SECTIONS = {
   counted_twice: "LedgerAboveChain",
   spent_outside: "LedgerAboveChain",
   ledger_counts_more: "LedgerAboveChain",
-  // Arrivals. A sweep's case is a withdrawal's: the payout sections above.
-  unrequested_arrival: "UnrequestedArrivalsOpen",
   // A customer address Fiatless will not sweep by itself: deposit_wallets.history_sync_failure_code.
   used_before: "UsedBeforeFiatless",
 } as const;
@@ -51,7 +49,6 @@ export const RUNBOOK_PAGES: Record<(typeof RUNBOOK_SECTIONS)[RunbookCase], strin
   FailedPayoutLanded: "payouts",
   DepositGapsOpen: "deposits",
   LedgerAboveChain: "deposits",
-  UnrequestedArrivalsOpen: "deposits",
   UsedBeforeFiatless: "history",
 };
 

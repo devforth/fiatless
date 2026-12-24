@@ -64,12 +64,7 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   },
   deposits: {
     label: "Deposits",
-    patterns: [
-      "deposit_gap.%",
-      "unrequested_arrival.%",
-      "admin_console.deposit_gaps.%",
-      "admin_console.unrequested_arrivals.%",
-    ],
+    patterns: ["deposit_gap.%", "admin_console.deposit_gaps.%"],
   },
   webhooks: {
     label: "Webhooks",
@@ -262,7 +257,6 @@ const LABELS: Record<string, string> = {
   "deposit_gap.credit": "Credited a deposit gap",
   "deposit_gap.credit_reversed": "Reversed a gap credit",
   "deposit_gap.superseded": "Superseded a gap credit",
-  "admin_console.unrequested_arrivals.decide": "Decided an arrival",
   "admin_console.assistant.ask": "Asked the assistant",
   "admin_console.assistant.read": "Read data through the assistant",
   "admin_console.mcp.read": "Read data through an AI client",
@@ -290,7 +284,6 @@ const LABELS: Record<string, string> = {
 const LABEL_PREFIXES: [string, string][] = [
   ["outbound_reconciliation_case.", "Resolved a payout case"],
   ["chain_asset.enable_", "Enabled an asset"],
-  ["unrequested_arrival.", "Decided an arrival"],
 ];
 
 /** The list's short past-tense action. Unmapped actions never reach prose; the code stays in Details. */
@@ -361,7 +354,6 @@ const KINDS: Record<string, string> = {
   coin: "Coin",
   chain_transaction: "Transaction",
   deposit_gap_incident: "Deposit gap",
-  unrequested_arrival_incident: "Arrival",
   treasury_incident: "Incident",
   outbound_reconciliation_case: "Payout case",
   chain_sync_checkpoint: "Scanner",

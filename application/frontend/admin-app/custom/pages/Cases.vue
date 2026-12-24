@@ -1,7 +1,7 @@
 <template>
   <main class="console-page">
-    <!-- Payout and sweep cases, gaps and arrivals move "cases"; incidents and shortfalls move "balances". -->
-    <LiveUpdates :topics="['cases']" @change="refresh(['outgoing', 'gaps', 'arrivals'])" />
+    <!-- Payout and sweep cases and gaps move "cases"; incidents and shortfalls move "balances". -->
+    <LiveUpdates :topics="['cases']" @change="refresh(['outgoing', 'gaps'])" />
     <LiveUpdates :topics="['balances']" @change="refresh(['treasury'])" />
     <div class="console-stack">
       <p v-if="!tabs.length" class="m-0 s-muted">Ask an administrator for access.</p>
@@ -320,15 +320,6 @@
         :facts="actingFacts"
         @done="refresh([acting.tab])"
       />
-      <PaymentArrivals
-        v-else-if="acting.action.door === 'decide'"
-        v-model:open="dialogOpen"
-        bare
-        :record="{ id: acting.record.transaction_id }"
-        :asset="String(acting.record.chain_asset_id)"
-        :facts="actingFacts"
-        @done="refresh([acting.tab])"
-      />
     </template>
   </main>
 </template>
@@ -343,7 +334,6 @@ import ChainDot from "../components/ChainDot.vue";
 import CreditDepositGap from "../components/CreditDepositGap.vue";
 import FailConsumedPayout from "../components/FailConsumedPayout.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
-import PaymentArrivals from "../components/PaymentArrivals.vue";
 import ResolveCase from "../components/ResolveCase.vue";
 import StatusMark from "../components/StatusMark.vue";
 import { foreignKeyOf } from "../shared/addressDisplay";
@@ -354,7 +344,6 @@ import {
   CASE_HEADS,
   CLOSED_STATUSES,
   OPEN_STATUSES,
-  arrivalRows,
   caseTabsFor,
   gapRows,
   incidentRows,
@@ -392,7 +381,6 @@ const LABELS = {
   fail: "Fail payout",
   ack: "Acknowledge",
   credit: "Credit",
-  decide: "Decide",
   resolve: "Resolve",
 } as const;
 const SHOWS: { id: CaseShow; label: string }[] = [
@@ -693,14 +681,6 @@ const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
         docs: docs.value,
       }),
       more: full(gaps),
-    };
-  },
-  async arrivals(which) {
-    const body = await json(`/unrequested-arrivals?state=${which}${networkParam(which)}`);
-    const arrivals = Array.isArray(body.arrivals) ? body.arrivals : [];
-    return {
-      rows: arrivalRows({ arrivals, viewer: core.adminUser, now: Date.now(), docs: docs.value }),
-      more: full(arrivals),
     };
   },
 };

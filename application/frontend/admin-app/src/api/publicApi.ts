@@ -5,7 +5,6 @@ import express from "express";
 import { BACKEND_TIMEOUT_MS, callFiatless } from "./fiatless.js";
 import type { Rate, RateStatus } from "../../custom/shared/rates.js";
 import type { CountSubmission, TreasuryAsset, TreasuryNetwork } from "../../custom/shared/treasuryCount.js";
-import type { PaymentArrivals } from "../../custom/shared/paymentArrivals.js";
 import type { PayoutFee, WithdrawalSubmission } from "../../custom/shared/withdrawalForm.js";
 import type {
   BindingState,
@@ -53,8 +52,6 @@ export const OPERATIONS = {
   rejectPayout: { method: "POST", path: "/admin/payouts/{id}/reject" },
   failConsumedNoncePayout: { method: "POST", path: "/admin/payouts/{id}/fail-consumed-nonce" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
-  reviewUnrequestedArrivals: { method: "GET", path: "/admin/transactions/{id}/unrequested-arrivals" },
-  resolveUnrequestedArrivals: { method: "POST", path: "/admin/transactions/{id}/unrequested-arrivals", slow: true },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
   startNetworkOver: { method: "POST", path: "/admin/treasury-bindings/{id}/start-over", slow: true },
   listWebhookEndpoints: { method: "GET", path: "/webhook-endpoints" },
@@ -239,21 +236,6 @@ export function payoutWaitOf(body: Json): { status: string; waiting_reason: stri
   return { status: String(body?.status ?? ""), waiting_reason: textOrNull(body?.waiting_reason) };
 }
 
-export function arrivalsReviewOf(body: Json): { arrivals: PaymentArrivals[] } {
-  if (!Array.isArray(body?.arrivals)) throw new Error("the backend sent no review");
-  return {
-    arrivals: body.arrivals.map((row: Json) => ({
-      chain_asset_id: row.asset_id,
-      symbol: row.symbol,
-      incidents: row.incidents,
-      amount: row.amount,
-      review: row.review,
-      shared: row.shared_incidents,
-      shared_amount: row.shared_amount,
-    })),
-  };
-}
-
 const BINDING_STATES: readonly BindingState[] = ["bound", "halted", "restart_pending"];
 const addressOrNull = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
 const leftBehindOf = (rows: Json): LeftBehind[] =>
@@ -424,8 +406,6 @@ export const READERS = {
   rejectPayout: doneOf,
   failConsumedNoncePayout: doneOf,
   creditDepositGap: doneOf,
-  reviewUnrequestedArrivals: arrivalsReviewOf,
-  resolveUnrequestedArrivals: doneOf,
   listTreasuryBindings: treasuryBindingsOf,
   startNetworkOver: reboundOf,
   listWebhookEndpoints: webhookEndpointPageOf,
@@ -633,12 +613,6 @@ export const failConsumedNoncePayout = (withdrawalId: string, body: Body) =>
   call("failConsumedNoncePayout", { id: withdrawalId, body });
 
 export const creditDepositGap = (incidentId: string, body: Body) => call("creditDepositGap", { id: incidentId, body });
-
-export const reviewPaymentArrivals = (transactionId: string) =>
-  call("reviewUnrequestedArrivals", { id: transactionId });
-
-export const resolvePaymentArrivals = (transactionId: string, body: Body) =>
-  call("resolveUnrequestedArrivals", { id: transactionId, body });
 
 export const treasuryBindings = () => call("listTreasuryBindings");
 

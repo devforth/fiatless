@@ -9,7 +9,6 @@ import {
   CASES_PAGE_KEYS,
   CLOSED_STATUSES,
   OPEN_STATUSES,
-  arrivalRows,
   caseTabsFor,
   gapRows,
   incidentRows,
@@ -427,56 +426,6 @@ test("a closed gap: credited, resolved, or superseded (closed, never open)", () 
   assert.deepEqual([superseded.word, superseded.closed, superseded.action], ["Closed", true, null]);
 });
 
-const arrival = {
-  transaction_id: "t-a1",
-  tx_hash: "5hSampLeDevnetSignature",
-  blockchain_id: SOL,
-  chain_name: "Solana",
-  network: "DEVNET",
-  chain_asset_id: "a-usdc",
-  symbol: "USDC",
-  amount: "30",
-  addresses: 3,
-  asked_for: ["SOL"],
-  first_seen: "2026-11-21T05:40:00Z",
-  status: "open",
-  decided_by: null,
-  reason: null,
-  closed_at: null,
-};
-
-test("an undecided arrival: Decide for its key holder, What to do for anyone else; a decided one says who and why", () => {
-  const [open] = arrivalRows({ arrivals: [arrival], viewer: ADMIN, now: NOW });
-  assert.deepEqual(
-    [open.title, open.network, open.word, open.amount, open.action],
-    ["3 addresses", "Solana Devnet", "Undecided", "30 USDC", { door: "decide" }],
-  );
-  assert.deepEqual(facts(open), { Transaction: "5hSamp…ture", Asset: "USDC", "Asked for": "SOL" });
-  assert.equal(open.link, null);
-  const [observed] = arrivalRows({
-    arrivals: [{ ...arrival, addresses: 1, asked_for: [] }],
-    viewer: viewer("chain_transactions:list"),
-    now: NOW,
-  });
-  assert.deepEqual(
-    [observed.title, observed.action, observed.link?.href],
-    ["1 address", null, `${RUNBOOK_BASE}/deposits#unrequestedarrivalsopen`],
-  );
-  assert.equal(facts(observed)["Asked for"], "—");
-  const [dismissed] = arrivalRows({
-    arrivals: [
-      { ...arrival, status: "dismissed", reason: "Test transfer from the merchant", closed_at: "2026-11-14T12:04:00Z" },
-    ],
-    viewer: ADMIN,
-    now: NOW,
-  });
-  assert.deepEqual(
-    [dismissed.word, dismissed.icon, dismissed.closed, dismissed.action],
-    ["Dismissed", "idle", true, null],
-  );
-  assert.deepEqual(facts(dismissed), { Reason: "Test transfer from the merchant", By: "Withheld", Closed: "7 d ago" });
-});
-
 // A sweep's or a gas top-up's case is a withdrawal's: in Payouts, its kind as a tag, its short id as its title, no amount
 // (the payouts read leaves internal moves out) and no payout door.
 test("a sweep's case waits among the payouts' with its kind as a tag and the runbook, never the payout door", () => {
@@ -562,15 +511,11 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
 test("the page opens for the case lists' keys only; each tab for the keys its own reads need", () => {
   assert.deepEqual([...CASES_PAGE_KEYS], [...DOOR_GATED_PAGES["/cases"]]);
   const tabs = (...keys: string[]) => caseTabsFor(viewer(...keys)).map((tab) => tab.id);
-  assert.deepEqual(tabs("*"), ["outgoing", "treasury", "gaps", "arrivals"]);
+  assert.deepEqual(tabs("*"), ["outgoing", "treasury", "gaps"]);
   // A merchant reads balances and payouts, but not one case list: no page, so no tab.
   assert.deepEqual(tabs("custom:balances.read", "withdrawals:list", "payments:list"), []);
   assert.deepEqual(tabs("deposit_gaps:list"), ["gaps"]);
-  assert.deepEqual(tabs("deposit_gaps:list", "custom:balances.read", "chain_transactions:list"), [
-    "treasury",
-    "gaps",
-    "arrivals",
-  ]);
+  assert.deepEqual(tabs("deposit_gaps:list", "custom:balances.read"), ["treasury", "gaps"]);
   assert.deepEqual(tabs("outbound_canonical_reorg_cases:list"), ["outgoing"]);
   assert.deepEqual(tabs("outbound_reconciliation_cases:list"), ["outgoing"]);
 });
@@ -601,9 +546,9 @@ test("a tab counts its open cases; the filters pick what the table shows", () =>
   const read = { outflows: new Map(), addresses: new Map(), networks: new Map(), now: NOW, viewer: ADMIN };
   const rows = [
     ...gapRows({ ...read, gaps: [gap, { ...gap, id: "g9", status: "credited", closed_at: "2026-11-20T12:04:00Z" }] }),
-    ...arrivalRows({ arrivals: [arrival], viewer: ADMIN, now: NOW }),
+    ...incidentRows({ incidents: [incident], networks: new Map(), viewer: ADMIN, now: NOW }),
   ];
-  assert.deepEqual(openCounts(rows), { outgoing: 0, treasury: 0, gaps: 1, arrivals: 1 });
+  assert.deepEqual(openCounts(rows), { outgoing: 0, treasury: 1, gaps: 1 });
   assert.deepEqual(
     shownRows(rows, "gaps", "open", "").map((row) => row.record.id),
     ["g1"],
@@ -618,5 +563,5 @@ test("a tab counts its open cases; the filters pick what the table shows", () =>
   );
   assert.deepEqual(shownRows(rows, "gaps", "all", "nile").length, 2);
   assert.deepEqual(shownRows(rows, "gaps", "all", SOL), []);
-  assert.deepEqual(shownRows(rows, "arrivals", "open", SOL).length, 1);
+  assert.deepEqual(shownRows(rows, "treasury", "open", "").length, 1);
 });

@@ -1,4 +1,4 @@
-import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, sent, settle } from "../standin/mount.js";
+import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, settle } from "../standin/mount.js";
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -200,65 +200,4 @@ test("Credit on a deposit gap's page: only with its key, once the amount is type
     refusalShown(),
     "Nothing was credited: the gap or the ledger changed since it was read, or is still changing. Review it after the next comparison.",
   );
-});
-
-test("Decide on a transaction's page: its review is read only with its key, and a decision posts what the review showed", async () => {
-  const TX = "b5b50000-0000-4000-8000-0000000000c9";
-  const ASSET = "b5b50000-0000-4000-8000-0000000000a9";
-  const path = `/transactions/${TX}/unrequested-arrivals`;
-  const review = {
-    arrivals: [
-      {
-        chain_asset_id: ASSET,
-        symbol: "USDC",
-        incidents: 3,
-        amount: "30",
-        review: "0123456789abcdef",
-        shared: 0,
-        shared_amount: "0",
-      },
-    ],
-  };
-  const without = await mountPage("components/PaymentArrivals.vue", {
-    keys: ["chain_transactions:show"],
-    props: { record: { id: TX } },
-    routes: { [`GET ${path}`]: { body: review } },
-  });
-  assert.deepEqual(
-    [drawn(without, /^Decide/), sent.length],
-    [false, 0],
-    "the review was read or offered without the key",
-  );
-
-  const page = await mountPage("components/PaymentArrivals.vue", {
-    keys: ["chain_transactions:show", "custom:unrequested_arrivals.decide"],
-    props: { record: { id: TX } },
-    routes: {
-      [`GET ${path}`]: { body: review },
-      [`POST ${path}`]: {
-        status: 409,
-        body: { error: { code: "review_changed", message: "a payment now shares an address" } },
-      },
-    },
-  });
-  await button(page, /^Decide/)!.trigger("click");
-  await settle();
-  await button(openDialog(), "Dismiss")!.trigger("click");
-  await openDialog().find('input[type="text"]').setValue("the merchant refunds them itself");
-  await openDialog().find("form").trigger("submit");
-  await settle();
-  assert.deepEqual(posted(), [
-    {
-      route: `POST ${path}`,
-      body: {
-        chain_asset_id: ASSET,
-        decision: "dismiss",
-        incidents: 3,
-        amount: "30",
-        review: "0123456789abcdef",
-        reason: "the merchant refunds them itself",
-      },
-    },
-  ]);
-  assert.equal(refusalShown(), "Nothing was decided: a payment now shares an address");
 });

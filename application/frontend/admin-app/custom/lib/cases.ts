@@ -9,7 +9,6 @@ import { CONSUMED_NONCE_DOOR, offersConsumedNonceExit } from "../shared/consumed
 import { offersDepositGapCredit } from "../shared/depositGapCredit.js";
 import { formatAssetAmount } from "../shared/exactDecimal.js";
 import { agoText } from "../shared/homeBalances.js";
-import { PAYMENT_ARRIVALS_DOOR } from "../shared/paymentArrivals.js";
 import { RUNBOOK_SECTIONS, runbookLink, type RunbookCase } from "../shared/runbooks.js";
 import { ACKNOWLEDGE_KEY, incidentLine, type Incident } from "./treasuryIncidents.js";
 import type { Shortfall } from "../shared/treasuryReceive.js";
@@ -28,7 +27,6 @@ const TAB_READS: Record<CaseTab, readonly string[]> = {
   outgoing: ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list"],
   treasury: ["custom:balances.read"],
   gaps: ["deposit_gaps:list"],
-  arrivals: ["chain_transactions:list"],
 };
 
 export function caseTabsFor(adminUser: unknown) {
@@ -53,12 +51,11 @@ export const CASE_HEADS: Record<CaseTab, readonly [string, string, string, strin
   outgoing: ["Payout", "Status", "Amount", "Opened"],
   treasury: ["Incident", "Status", "Amount", "Detected"],
   gaps: ["Customer", "Kind", "Gap", "Detected"],
-  arrivals: ["Arrival", "Status", "Amount", "Seen"],
 };
 
 export type CaseNetwork = { name: string; chain: string };
 export type CaseShow = "open" | "closed" | "all";
-export type CaseDoor = "fail" | "ack" | "credit" | "decide" | "resolve";
+export type CaseDoor = "fail" | "ack" | "credit" | "resolve";
 export type CaseFact = { k: string; v: string; copy?: string; wide?: boolean; muted?: boolean };
 export type CaseRow = {
   key: string;
@@ -69,7 +66,7 @@ export type CaseRow = {
   chain: string;
   word: string;
   tone: "good" | "warn" | "bad" | "ok";
-  icon: "check" | "warning" | "clock" | "cross" | "failed" | "idle";
+  icon: "check" | "warning" | "clock" | "cross" | "failed";
   amount: string;
   at: string | null;
   closed: boolean;
@@ -96,9 +93,6 @@ const STATES = {
   spent: ["Spent outside Fiatless", "warn", "warning"],
   credited: ["Credited", "good", "check"],
   closed: ["Closed", "ok", "check"],
-  undecided: ["Undecided", "warn", "warning"],
-  accepted: ["Accepted", "good", "check"],
-  dismissed: ["Dismissed", "ok", "idle"],
 } as const satisfies Record<string, readonly [string, CaseRow["tone"], CaseRow["icon"]]>;
 type State = keyof typeof STATES;
 
@@ -486,72 +480,6 @@ export function gapRows(input: {
       );
     }),
   );
-}
-
-/** A row of GET /admin/api/unrequested-arrivals (src/api/paymentArrivals.ts ARRIVALS_SQL). */
-export type ArrivalRow = {
-  transaction_id: string;
-  tx_hash: string | null;
-  blockchain_id: string;
-  chain_name: string | null;
-  network: string | null;
-  chain_asset_id: string;
-  symbol: string | null;
-  amount: string;
-  addresses: number;
-  asked_for: string[] | null;
-  first_seen: string | null;
-  status: string;
-  decided_by: string | null;
-  reason: string | null;
-  closed_at: string | null;
-};
-const DECIDED: Record<string, State> = { accepted: "accepted", dismissed: "dismissed", resolved: "resolved" };
-
-// One payment's arrivals of one asset, decided at once.
-export function arrivalRows(input: { arrivals: ArrivalRow[]; viewer: unknown; now: number; docs?: string }): CaseRow[] {
-  return input.arrivals.map((arrival, index) => {
-    const base = {
-      key: `arrival:${arrival.transaction_id}:${arrival.chain_asset_id}:${arrival.status}:${index}`,
-      tab: "arrivals" as const,
-      record: arrival as unknown as Row,
-      title: `${arrival.addresses} ${arrival.addresses === 1 ? "address" : "addresses"}`,
-      networkId: arrival.blockchain_id,
-      network: networkTitle(arrival.chain_name, arrival.network) || "Unknown network",
-      chain: arrival.chain_name ?? "",
-      amount: money(arrival.amount, arrival.symbol, "none"),
-      at: text(arrival.first_seen),
-    };
-    if (arrival.status !== "open") {
-      return row(
-        {
-          ...base,
-          closed: true,
-          facts: [
-            { k: "Reason", v: text(arrival.reason) ?? "Not recorded", wide: true },
-            withheld("By", arrival.decided_by, true),
-            { k: "Closed", v: ago(arrival.closed_at, input.now) },
-          ],
-        },
-        DECIDED[arrival.status] ?? "closed",
-      );
-    }
-    const decides = can(input.viewer, PAYMENT_ARRIVALS_DOOR);
-    return row(
-      {
-        ...base,
-        closed: false,
-        facts: [
-          copied("Transaction", arrival.tx_hash),
-          { k: "Asset", v: text(arrival.symbol) ?? "Not recorded" },
-          { k: "Asked for", v: arrival.asked_for?.length ? arrival.asked_for.join(", ") : "—" },
-        ],
-        action: decides ? { door: "decide" } : null,
-        link: decides ? null : whatToDo("unrequested_arrival", input.docs),
-      },
-      "undecided",
-    );
-  });
 }
 
 function newestFirst(rows: CaseRow[]): CaseRow[] {

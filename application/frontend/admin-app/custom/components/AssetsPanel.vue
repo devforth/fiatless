@@ -228,11 +228,11 @@ const switchTitle = (asset: NetworkAsset, capability: Capability) =>
 function switchNote(asset: NetworkAsset, capability: Capability): string {
   if (isOn(asset, capability.id)) {
     return capability.id === "deposit"
-      ? `New customer addresses stop taking ${asset.symbol}. One that asked for it or already received it keeps taking it, and what it holds is still swept; a payment of it elsewhere waits in Cases for you.`
+      ? "Tells merchants not to offer this token. Money that still arrives is credited."
       : `New payouts of ${asset.symbol} are refused, and queued ones wait for an operator until payouts are on again or each is failed.`;
   }
   return capability.id === "deposit"
-    ? `Customer addresses take ${asset.symbol} again, and an arrival of it waiting in Cases can be accepted.`
+    ? `Merchants can offer ${asset.symbol} again.`
     : `Merchants can request payouts of ${asset.symbol} again, and queued ones go out.`;
 }
 

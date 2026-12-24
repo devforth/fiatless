@@ -166,7 +166,7 @@ The screen speaks the operator's words; the code and the database keep older nam
 | Networks | `blockchains` | `blockchains` | `networks/*`, `chain-logo/*` | `/networks/*` |
 | Transactions | `wallet_transactions` | `wallet_transactions` | `transactions/*` | `/transactions` |
 | Assets | `coins` | `coins`, `chain_assets` | `coins`, `deployments`, `catalog` | `/coins`, `/assets` |
-| Cases | `/cases` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases`, `deposit_gaps`, `treasury_incidents`, `unrequested_arrival_incidents` | `deposit-gaps/*`, `treasury-incidents/*`, `unrequested-arrivals` | `/admin/deposit-gaps/*`, `/admin/transactions/*` |
+| Cases | `/cases` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases`, `deposit_gaps`, `treasury_incidents` | `deposit-gaps/*`, `treasury-incidents/*` | `/admin/deposit-gaps/*` |
 | Outgoing (a Cases tab) | `/cases?tab=outgoing` | `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases` | — | — |
 | Set-aside item, Return | `custom:lane_items.return` | `lane_item_quarantine` | `set-aside-items/*` | — |
 | Set your password (a sign-in step) | `/set-password` (`src/firstPassword.ts`) | `admin_users.password_change_required`, `first_password_expires_at` | `/admin/adminapi/v1/first-password` | — |

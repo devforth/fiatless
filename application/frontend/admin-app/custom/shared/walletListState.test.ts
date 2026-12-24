@@ -5,7 +5,6 @@ import { parse } from "yaml";
 import {
   ADDRESS_TYPES,
   CUSTOMER_STATUS,
-  acceptsText,
   customerDetails,
   customerStatus,
   failureLink,
@@ -119,11 +118,4 @@ test("every address type the API names has a label, and no label names another",
   assert.deepEqual(Object.keys(ADDRESS_TYPES).sort(), [...types].sort());
   for (const type of types)
     assert.notEqual(Object.fromEntries(customerDetails({ actual_address_type: type }))["Address type"], type);
-});
-
-test("an address accepts every asset of its network, or the listed ones", () => {
-  assert.equal(acceptsText(true, ["TRX", "USDT"], "TRON Nile"), "All assets on TRON Nile");
-  assert.equal(acceptsText(true, []), "All assets");
-  assert.equal(acceptsText(false, ["TRX", "USDT"]), "TRX, USDT");
-  assert.equal(acceptsText(false, null), "—");
 });

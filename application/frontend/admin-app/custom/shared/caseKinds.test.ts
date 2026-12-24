@@ -9,8 +9,7 @@ const viewer = (permissions: string[]) => ({ permissions });
 
 test("a viewer can act only on the kinds whose door it holds; a runbook-only kind is never actionable", () => {
   const ids = (permissions: string[]) => actionableKinds(viewer(permissions)).map((kind) => kind.id);
-  assert.deepEqual(ids(["*"]), ["payout_nonce", "treasury_incident", "deposit_gap", "arrival"]);
-  assert.deepEqual(ids(["custom:unrequested_arrivals.decide"]), ["arrival"]);
+  assert.deepEqual(ids(["*"]), ["payout_nonce", "treasury_incident", "deposit_gap"]);
   assert.deepEqual(ids(["custom:treasury_incidents.acknowledge"]), ["treasury_incident"]);
   assert.deepEqual(ids(["custom:deposit_gaps.credit", "custom:withdrawals.fail_consumed_nonce"]), [
     "payout_nonce",
@@ -18,12 +17,7 @@ test("a viewer can act only on the kinds whose door it holds; a runbook-only kin
   ]);
   // List keys alone are reading, not acting: the observer's grants open no kind.
   assert.deepEqual(
-    ids([
-      "outbound_reconciliation_cases:list",
-      "outbound_canonical_reorg_cases:list",
-      "deposit_gaps:list",
-      "chain_transactions:list",
-    ]),
+    ids(["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"]),
     [],
   );
   assert.deepEqual(ids([]), []);
@@ -42,7 +36,7 @@ test("each kind waits in its own tab, and only the open statuses wait", () => {
   // A sweep's case is a withdrawal's, in Outgoing with its tag: there is no Sweeps tab.
   assert.deepEqual(
     CASE_TABS.map((tab) => tab.label),
-    ["Outgoing", "Treasury", "Deposit gaps", "Arrivals"],
+    ["Outgoing", "Treasury", "Deposit gaps"],
   );
 });
 
@@ -74,7 +68,7 @@ test("a tab named in a link opens it; anything else opens Outgoing", () => {
   assert.equal(caseTabOf("treasury"), "treasury");
   assert.equal(caseTabOf("gaps"), "gaps");
   assert.equal(caseTabOf("outgoing"), "outgoing");
-  // An old link to the Payouts or the Sweeps tab opens Outgoing, where their cases now are.
-  for (const value of [undefined, null, "", "Treasury", "payouts", "outgoing ", 1, "sweeps"])
+  // An old link to the Payouts or the Sweeps tab opens Outgoing, where their cases now are; so does the Arrivals tab's.
+  for (const value of [undefined, null, "", "Treasury", "payouts", "outgoing ", 1, "sweeps", "arrivals"])
     assert.equal(caseTabOf(value), "outgoing", String(value));
 });

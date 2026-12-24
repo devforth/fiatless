@@ -26,7 +26,6 @@ import { toConsumedNonceRequest } from "../../custom/shared/consumedNonce.js";
 import { toDepositGapCreditRequest } from "../../custom/shared/depositGapCredit.js";
 import { toFailPayoutRequest } from "../../custom/shared/failPayout.js";
 import { toApprovalSettingsRequest, toPayoutDecisionRequest } from "../../custom/shared/payoutApproval.js";
-import { toPaymentArrivalsRequest } from "../../custom/shared/paymentArrivals.js";
 import { toStartOverRequest } from "../../custom/shared/treasuryBinding.js";
 
 // The adapter's contract: every field it reads of an answer, and every field it sends, is in the published specs.
@@ -277,18 +276,6 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   ),
   startNetworkOver: toStartOverRequest(
     { network_id: ID, typed_name: "Tron Nile", reason: "the first start used another seed" },
-    AUDIT,
-  ),
-  resolveUnrequestedArrivals: toPaymentArrivalsRequest(
-    {
-      transaction_id: ID,
-      chain_asset_id: ID,
-      decision: "accept",
-      incidents: 1,
-      amount: "3",
-      review: "0123456789abcdef",
-      reason: "asked for",
-    },
     AUDIT,
   ),
   registerWebhookEndpoint: registerEndpointRequest({

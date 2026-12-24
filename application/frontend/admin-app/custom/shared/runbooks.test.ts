@@ -42,7 +42,6 @@ test("the sections the plan names, and the reorg one, are all linked", () => {
     "LedgerAboveChain",
     "TreasuryIncidentsUnacknowledged",
     "DepositGapsOpen",
-    "UnrequestedArrivalsOpen",
     "OutboundReconciliationNeedsAnOperator",
     "OutboundReorgCasesOpen",
     "FailedPayoutLanded",

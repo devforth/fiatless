@@ -55,43 +55,32 @@ test("a waiting payout's reason links its docs section on the docs base the cons
 
 test("a door's refusal that names a docs section links it, and the rest stays words", async () => {
   docsBase(`${OWN}/`);
-  const TX = "b5b50000-0000-4000-8000-0000000000d2";
-  const path = `/transactions/${TX}/unrequested-arrivals`;
+  const GAP = "b5b50000-0000-4000-8000-0000000000d2";
+  const section = "/operate/alerts/deposits#ledgerabovechain";
   const message =
-    "accepting names the 9 arrivals at these 3 addresses, more than the console names in one decision (5); nothing " +
-    `changed: keep the incidents open for the engineers (${DEFAULT}/operate/alerts/deposits#unrequestedarrivalsopen)`;
-  const page = await mountPage("components/PaymentArrivals.vue", {
-    keys: ["chain_transactions:show", "custom:unrequested_arrivals.decide"],
-    props: { record: { id: TX } },
+    "transaction 0xabc spent from the address and names no wallet, so the ledger never debited it; do not credit the " +
+    `gap: see ${DEFAULT}${section}`;
+  const page = await mountPage("components/CreditDepositGap.vue", {
+    keys: ["deposit_gaps:show", "custom:deposit_gaps.credit"],
+    props: { record: { id: GAP, kind: "deposit_gap", status: "open", delta: "0.5", symbol: "ETH" } },
     routes: {
-      [`GET ${path}`]: {
-        body: {
-          arrivals: [
-            {
-              chain_asset_id: "b5b50000-0000-4000-8000-0000000000a9",
-              symbol: "USDC",
-              incidents: 9,
-              amount: "90",
-              review: "0123456789abcdef",
-              shared: 0,
-              shared_amount: "0",
-            },
-          ],
-        },
+      [`POST /deposit-gaps/${GAP}/credit`]: {
+        status: 409,
+        body: { error: { code: "unnamed_spend_at_address", message } },
       },
-      [`POST ${path}`]: { status: 409, body: { error: { code: "arrivals_exceed_console", message } } },
     },
   });
-  await button(page, /^Decide/)!.trigger("click");
+  await button(page, /^Credit/)!.trigger("click");
   await settle();
-  await openDialog().find('input[type="text"]').setValue("the merchant asked for them");
+  const [reason, , typed] = openDialog().findAll('input[type="text"]');
+  await reason.setValue("the decoder missed a multicall");
+  await typed.setValue("0.5");
   await openDialog().find("form").trigger("submit");
   await settle();
-  const link = `${OWN}/operate/alerts/deposits#unrequestedarrivalsopen`;
-  assert.deepEqual(anchors(openDialog(), '[role="alert"]'), [opened(link)]);
+  assert.deepEqual(anchors(openDialog(), '[role="alert"]'), [opened(`${OWN}${section}`)]);
   assert.equal(
     openDialog().find('[role="alert"]').text(),
-    `Nothing was decided: ${message.replace(`${DEFAULT}/operate/alerts/deposits#unrequestedarrivalsopen`, link)}`,
+    `${message.replace(DEFAULT, OWN)} (unnamed_spend_at_address)`,
   );
 });
 

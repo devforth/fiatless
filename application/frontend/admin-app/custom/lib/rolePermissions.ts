@@ -144,11 +144,6 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
         ["Sender", "field:chain_transactions.sender_address"],
         ["Recipient", "field:chain_transactions.recipient_address"],
       ]),
-      one(
-        "Decide unrequested arrivals",
-        "custom:unrequested_arrivals.decide",
-        "Accepts or dismisses coins nobody requested",
-      ),
       many("Assets", view("coins")),
       one("Add an asset", "coins:create", "Creates a new asset"),
       one("Edit price sources", "custom:coins.price_sources", "Changes which market prices an asset"),
