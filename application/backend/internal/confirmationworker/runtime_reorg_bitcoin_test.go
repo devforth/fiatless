@@ -135,10 +135,7 @@ const (
 )
 
 func bitcoinLaneConfig(owner string) bitcoinruntime.Config {
-	return bitcoinruntime.Config{
-		Owner:                 owner,
-		RequiredConfirmations: bitcoinLaneConfirmations, MaxReorgDepth: bitcoinLaneReorgDepth,
-	}
+	return bitcoinruntime.Config{Owner: owner, MaxReorgDepth: bitcoinLaneReorgDepth}
 }
 
 // Past the confirmation depth: one block past would leave it within a permitted rewind.
@@ -319,7 +316,7 @@ func seedBitcoinPayout(t *testing.T) bitcoinPayout {
 		INSERT INTO blockchains (id, chain_id, name, symbol, network)
 		VALUES (?, ?, 'Bitcoin reorg test', 'BTC', 'signet')`, blockchainID, chainID)
 
-	// Must match the runtime's count: Provision refuses a disagreeing policy.
+	// The runtime keeps this stored count.
 	if err := provisioning.Seed(t.Context(), db, []provisioning.Network{{
 		BlockchainID: blockchainID, Namespace: "bip122",
 		Reference:      bitcoinruntime.SignetReference,

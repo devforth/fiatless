@@ -274,9 +274,6 @@ func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
 			identity.Reference, tronruntime.Namespace, tronruntime.NileReference)
 	}
 	requireTask(t, taskNames(chain), "canonical-tron-live-")
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
-	}
 }
 
 // Composition closes each retry's copy and every chain it leaves out: no Tron channel may stay open after Close.

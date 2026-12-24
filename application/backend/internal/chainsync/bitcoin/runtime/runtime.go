@@ -33,6 +33,9 @@ const (
 	Namespace      = "bip122"
 	NativeDecimals = 8
 	Provider       = "bitcoin-core"
+
+	// A new network's count; the stored policy governs after it.
+	RequiredConfirmations = int64(6)
 )
 
 type NodeRPC interface {
@@ -41,9 +44,8 @@ type NodeRPC interface {
 }
 
 type Config struct {
-	Owner                 string
-	RequiredConfirmations int64 `env:"BITCOIN_CANONICAL_CONFIRMATIONS, default=6"`
-	// Below RequiredConfirmations: a confirmed coin may already be spent, which no rewind undoes.
+	Owner string
+	// Below the network's count: a confirmed coin may already be spent, which no rewind undoes.
 	MaxReorgDepth uint64 `env:"BITCOIN_CANONICAL_MAX_REORG_DEPTH, default=5"`
 
 	History historybackfill.Config
@@ -51,9 +53,9 @@ type Config struct {
 
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
-		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
-		ConfirmationsSetting: "BITCOIN_CANONICAL_CONFIRMATIONS", MaxReorgDepthSetting: "BITCOIN_CANONICAL_MAX_REORG_DEPTH",
-		ScannerPollInterval: 30 * time.Second, ScannerDrainTimeout: 120 * time.Second,
+		Owner: c.Owner, RequiredConfirmations: RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
+		MaxReorgDepthSetting: "BITCOIN_CANONICAL_MAX_REORG_DEPTH",
+		ScannerPollInterval:  30 * time.Second, ScannerDrainTimeout: 120 * time.Second,
 		ScannerLeaseDuration: 300 * time.Second, ScannerStaleAfter: 10 * time.Minute,
 		LiveDrainMaxSteps:        10,
 		LivePrefetchDepth:        8,
@@ -127,7 +129,7 @@ func ConfiguredMaxReorgDepth(ctx context.Context) (uint64, error) {
 }
 
 // A reorg as deep as the count takes back a confirmed coin, which may be spent by then; the stored policy governs,
-// and BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's. A raise reaches every transaction still confirming
+// and RequiredConfirmations is only a new network's. A raise reaches every transaction still confirming
 // and one that lands again; one confirmed under a lower count holds no depth back, since the reorg that reaches it halts
 // the scanner until this same depth is set.
 func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) error {
@@ -136,11 +138,11 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 		return fmt.Errorf("read the Bitcoin network's confirmation policy: %w", err)
 	}
 	if policy.ID == uuid.Nil {
-		if config.MaxReorgDepth >= uint64(config.RequiredConfirmations) { //nolint:gosec // G115: New held it to 1..10000
+		if config.MaxReorgDepth >= uint64(RequiredConfirmations) {
 			return fmt.Errorf(
-				"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below BITCOIN_CANONICAL_CONFIRMATIONS %d: lower the "+
-					"depth, or raise the count, and recreate the api with the new environment",
-				config.MaxReorgDepth, config.RequiredConfirmations)
+				"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below the %d confirmations a new Bitcoin network starts "+
+					"with: lower the depth and recreate the api with the new environment",
+				config.MaxReorgDepth, RequiredConfirmations)
 		}
 		return nil
 	}
@@ -148,8 +150,8 @@ func requireCountAboveDepth(db *gorm.DB, blockchainID uuid.UUID, config Config) 
 	if int64(config.MaxReorgDepth) >= stored { //nolint:gosec // G115: New held it to 1..100000
 		return fmt.Errorf(
 			"BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below the %d confirmations the network's confirmation "+
-				"policy requires (BITCOIN_CANONICAL_CONFIRMATIONS seeds only a new network's policy): lower the depth, "+
-				"or raise the count above it on the network's page in the console, Confirmations, Change",
+				"policy requires: lower the depth, or raise the count above it on the network's page in the console, "+
+				"Confirmations, Change",
 			config.MaxReorgDepth, stored)
 	}
 	return nil

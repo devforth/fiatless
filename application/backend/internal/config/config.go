@@ -353,8 +353,5 @@ func (c Config) Validate() error {
 	if err := c.Webhooks.Validate(); err != nil {
 		return fmt.Errorf("validate webhook config: %w", err)
 	}
-	if err := c.Rates.Validate(); err != nil {
-		return fmt.Errorf("validate rates config: %w", err)
-	}
 	return nil
 }

@@ -627,7 +627,7 @@ func stormNetwork(t *testing.T, storm int64) (*pacedNode, func() (time.Duration,
 	}
 
 	db := testutil.NewPostgresDB(t)
-	blockchainID := seedNetwork(t, db)
+	blockchainID := seedNewNetwork(t, db)
 	metaID := uuid.New()
 	testutil.MustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id) VALUES (?, ?)`, metaID, blockchainID)
 	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, derivation_index, derivation_path, meta_id, created_at,
@@ -635,7 +635,7 @@ func stormNetwork(t *testing.T, storm int64) (*pacedNode, func() (time.Duration,
 	bundle, err := tronruntime.New(db, node, tronruntime.Network{BlockchainID: blockchainID,
 		Reference: tronruntime.NileReference, Cheap: &chaintron.CheapReads{Cheap: func() bool { return true },
 			Ranges: node, Logs: node, LogsSetting: "TRON_NODE_HTTP_URL"}},
-		tronruntime.Config{Owner: "tron-cheap-storm-test", RequiredConfirmations: 25, MaxReorgDepth: 64})
+		tronruntime.Config{Owner: "tron-cheap-storm-test", MaxReorgDepth: 64})
 	if err != nil {
 		t.Fatal(err)
 	}

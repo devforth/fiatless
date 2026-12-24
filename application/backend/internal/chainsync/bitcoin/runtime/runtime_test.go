@@ -165,7 +165,15 @@ func (n *fakeNode) ChainInfo(context.Context) (chainbitcoin.ChainInfo, error) {
 	return n.info, nil
 }
 
+// A network that already confirms at 2, so a test needs few blocks.
 func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
+	t.Helper()
+	blockchainID := seedNewNetwork(t, db)
+	testutil.SeedConfirmationPolicy(t, db, blockchainID, 2)
+	return blockchainID
+}
+
+func seedNewNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	rows := []any{
@@ -194,8 +202,7 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 
 func testConfig(owner string) bitcoinruntime.Config {
 	return bitcoinruntime.Config{
-		Owner:                 owner,
-		RequiredConfirmations: 2, MaxReorgDepth: 1,
+		Owner: owner, MaxReorgDepth: 1,
 	}
 }
 
@@ -327,20 +334,20 @@ func setCount(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, version, count 
 		 WHERE blockchain_id = ?`, policyID, version, blockchainID)
 }
 
-// A restart at depth as the runtime role, whose env count is above it: the stored rows decide.
+// A restart at depth as the runtime role: the stored rows decide.
 func restartAt(t *testing.T, db *gorm.DB, node *fakeNode, network bitcoinruntime.Network, depth uint64) error {
 	t.Helper()
 	var err error
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		config := testConfig("bitcoin-depth-test")
-		config.RequiredConfirmations, config.MaxReorgDepth = int64(depth)+1, depth
+		config.MaxReorgDepth = depth
 		_, err = bitcoinruntime.New(runtime, node, network, config)
 	})
 	return err
 }
 
-// A restart that raises both env values keeps the count the first provisioning stored: the env count alone would let
-// the depth reach it, so the stored count decides, and the runtime refuses until the depth is lowered or the count raised.
+// The stored count decides, not a new network's six: the runtime refuses a depth that reaches it until the depth is
+// lowered or the count raised.
 func TestARestartFollowingReorgsAsDeepAsTheStoredCountIsRefused(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedNetwork(t, db)
@@ -356,28 +363,28 @@ func TestARestartFollowingReorgsAsDeepAsTheStoredCountIsRefused(t *testing.T) {
 		t.Fatalf("provision Bitcoin runtime: %v", err)
 	}
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		compose := func(confirmations int64, depth uint64) error {
+		compose := func(depth uint64) error {
 			config := testConfig("bitcoin-depth-test")
-			config.RequiredConfirmations, config.MaxReorgDepth = confirmations, depth
+			config.MaxReorgDepth = depth
 			_, err := bitcoinruntime.New(runtime, node, network, config)
 			return err
 		}
 		for _, depth := range []uint64{4, 2} {
 			want := fmt.Sprintf("BITCOIN_CANONICAL_MAX_REORG_DEPTH %d must be below the 2 confirmations "+
 				"the network's confirmation policy requires", depth)
-			if err := compose(int64(depth)+1, depth); err == nil || !strings.Contains(err.Error(), want) {
+			if err := compose(depth); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("a restart at depth %d over a stored count of 2 = %v, want %q", depth, err, want)
 			}
 		}
-		if err := compose(5, 1); err != nil {
+		if err := compose(1); err != nil {
 			t.Fatalf("the runbook's exit, a depth below the stored count, is refused: %v", err)
 		}
 		// The other exit: the count raised above the depth, as the console's door writes it.
-		setCount(t, db, blockchainID, 2, 5)
-		if err := compose(2, 4); err != nil {
-			t.Fatalf("a depth below the raised count of 5 is refused: %v", err)
+		setCount(t, db, blockchainID, 2, 8)
+		if err := compose(7); err != nil {
+			t.Fatalf("a depth below the raised count of 8 is refused: %v", err)
 		}
-		if err := compose(9, 5); err == nil || !strings.Contains(err.Error(), "5 must be below the 5 confirmations") {
+		if err := compose(8); err == nil || !strings.Contains(err.Error(), "8 must be below the 8 confirmations") {
 			t.Fatalf("a depth equal to the raised count = %v, want the refusal", err)
 		}
 	})
@@ -497,7 +504,7 @@ func TestRuntimeRefusesToComposeWithoutItsDatabase(t *testing.T) {
 
 func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	blockchainID := seedNetwork(t, db)
+	blockchainID := seedNewNetwork(t, db)
 	node := newFakeNode()
 	network := bitcoinruntime.Network{
 		BlockchainID: blockchainID, Reference: bitcoinruntime.SignetReference,
@@ -509,9 +516,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		want   string
 	}{
 		{"no lease owner", func(c *bitcoinruntime.Config) { c.Owner = "" }, "lease owner"},
-		{"no confirmations", func(c *bitcoinruntime.Config) {
-			c.RequiredConfirmations = 0
-		}, "correct BITCOIN_CANONICAL_CONFIRMATIONS and recreate the api"},
 		{"no reorg bound", func(c *bitcoinruntime.Config) {
 			c.MaxReorgDepth = 0
 		}, "correct BITCOIN_CANONICAL_MAX_REORG_DEPTH and recreate the api"},
@@ -520,8 +524,8 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 			c.MaxReorgDepth = 2525839104729384710
 		}, "correct BITCOIN_CANONICAL_MAX_REORG_DEPTH and recreate the api"},
 		{"reorg window reaches confirmed coins", func(c *bitcoinruntime.Config) {
-			c.RequiredConfirmations, c.MaxReorgDepth = 6, 6
-		}, "6 must be below BITCOIN_CANONICAL_CONFIRMATIONS 6: lower the depth, or raise the count, and recreate"},
+			c.MaxReorgDepth = 6
+		}, "6 must be below the 6 confirmations a new Bitcoin network starts with: lower the depth and recreate the api"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("bitcoin-runtime-test")

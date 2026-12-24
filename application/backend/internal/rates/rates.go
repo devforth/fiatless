@@ -4,7 +4,6 @@ package rates
 import (
 	"context"
 	"errors"
-	"fmt"
 	"regexp"
 	"slices"
 	"sort"
@@ -109,26 +108,8 @@ type Policy struct {
 	MaxDeviationBPS int
 }
 
-// A price outlives this many polls of its slowest provider, so one late poll cannot flip a coin stale.
-const freshnessPolls = 3
-
-const maximumMaxAge = 5 * time.Minute
-
-func DefaultPolicy() Policy { return Policy{MaxAge: maximumMaxAge, MaxDeviationBPS: 200} }
-
-// Derived from the polling: freshnessPolls cycles of the slowest provider.
-func MinimumMaxAge() time.Duration { return freshnessPolls * SlowestPollCycle() }
-
-func (p Policy) Validate() error {
-	if minimum := MinimumMaxAge(); p.MaxAge < minimum || p.MaxAge > maximumMaxAge {
-		return fmt.Errorf("rate maximum age must be between %s and %s: %d polls of the slowest provider (%s) fit inside it",
-			minimum, maximumMaxAge, freshnessPolls, SlowestPollCycle())
-	}
-	if p.MaxDeviationBPS < 1 || p.MaxDeviationBPS > 1000 {
-		return errors.New("rate maximum deviation must be between 1 and 1000 basis points")
-	}
-	return nil
-}
+// A price outlives at least three polls of its slowest provider, so one late poll cannot flip a coin stale.
+func DefaultPolicy() Policy { return Policy{MaxAge: 5 * time.Minute, MaxDeviationBPS: 200} }
 
 // GET /rates encodes it; its sources and observations are the operator's (GET /admin/rates/sources).
 type Rate struct {
@@ -182,9 +163,6 @@ func ValidateObservation(o Observation, now time.Time) error {
 // Recomputed at read time, so a stopped collector cannot leave a price "fresh".
 func Aggregate(code string, observations []Observation, now time.Time, policy Policy) Rate {
 	r := Rate{CoinCode: code, Status: "unavailable", Sources: []string{}, Observations: []Observation{}}
-	if policy.Validate() != nil {
-		return r
-	}
 	// A provider has one vote even if a caller accidentally repeats its rows.
 	latest := make(map[string]Observation)
 	for _, o := range observations {
@@ -276,9 +254,6 @@ func freshTimestamped(o Observation, now time.Time, policy Policy) bool {
 // Write path only. A suspended source is judged apart, by EvaluateRecoveries; this never re-enables one.
 func EvaluateSourceStates(observations []Observation, now time.Time, policy Policy) []SourceState {
 	disabled := make([]SourceState, 0)
-	if policy.Validate() != nil {
-		return disabled
-	}
 	byCoin := make(map[string][]Observation)
 	for _, o := range observations {
 		if o.Disabled || !freshTimestamped(o, now, policy) {
@@ -325,9 +300,6 @@ type Recovery struct {
 // rate; otherwise nothing is said, so a poll with too few peers neither returns a source nor resets its wait.
 func EvaluateRecoveries(observations []Observation, now time.Time, policy Policy) []Recovery {
 	judged := make([]Recovery, 0)
-	if policy.Validate() != nil {
-		return judged
-	}
 	byCoin := make(map[string][]Observation)
 	for _, o := range observations {
 		byCoin[o.CoinCode] = append(byCoin[o.CoinCode], o)

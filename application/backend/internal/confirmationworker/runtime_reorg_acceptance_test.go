@@ -38,14 +38,11 @@ import (
 
 // Composes each family runtime through New + Provision; only the node RPC is a fixture.
 
-// Must match what the lane provisions: a runtime disagreeing with the persisted policy is refused.
+// What the lane provisions; the runtime keeps the stored policy.
 const tronRequiredConfirmations = 20
 
 func tronReorgConfig(owner string) tronruntime.Config {
-	return tronruntime.Config{
-		Owner:                 owner,
-		RequiredConfirmations: tronRequiredConfirmations, MaxReorgDepth: 16,
-	}
+	return tronruntime.Config{Owner: owner, MaxReorgDepth: 16}
 }
 
 var reorgAttempts = []struct {
@@ -342,10 +339,7 @@ func decodeHash(t *testing.T, hash string) []byte {
 const solanaRequiredConfirmations = 1
 
 func solanaReorgConfig(owner string) solanaruntime.Config {
-	return solanaruntime.Config{
-		Owner:                 owner,
-		RequiredConfirmations: solanaRequiredConfirmations, MaxReorgDepth: 16,
-	}
+	return solanaruntime.Config{Owner: owner, MaxReorgDepth: 16}
 }
 
 func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {

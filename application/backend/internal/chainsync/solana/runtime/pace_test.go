@@ -26,7 +26,6 @@ import (
 
 	solanago "github.com/gagliardetto/solana-go"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
-	"github.com/sethvargo/go-envconfig"
 )
 
 func paceSetting(name string, fallback float64) float64 {
@@ -230,18 +229,6 @@ func newPacedNode(t *testing.T, getBlockCap, computeBudget int) *pacedNode {
 // SOLANA_RPS's default (app/chains/solana.go). At 6 under the cap of 6 it never caught up: 92 refusals in 415 s.
 const shippedRPS = 5.8
 
-// The confirmation count a new network is seeded with.
-func shippedConfirmations(t *testing.T) int64 {
-	t.Helper()
-	var shipped solanaruntime.Config
-	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target: &shipped, Lookuper: envconfig.MapLookuper(map[string]string{}),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	return shipped.RequiredConfirmations
-}
-
 // Measured: the live task as tasks.Schedule runs it (45 s runs, the next one at the next 1 s tick)
 // against a devnet-paced node, at the shipped client rate and confirmation count. Under a cap of 6
 // getBlock a second the scanner read 3.6-3.8 of devnet's 4.2 slots a second and never caught up from 600 behind, a
@@ -252,7 +239,7 @@ func shippedConfirmations(t *testing.T) int64 {
 // HISTORY_RPS} change the start, the time held at the tip, the rate and a second client's getBlock calls a second.
 func TestTheLiveScannerCatchesUpAndKeepsPaceUnderAProvidersLimits(t *testing.T) {
 	testutil.Budget(t)
-	rps, confirmations := paceSetting("RPS", shippedRPS), shippedConfirmations(t)
+	rps := paceSetting("RPS", shippedRPS)
 	for _, limits := range []struct {
 		name                  string
 		getBlockCap, computes int
@@ -264,7 +251,7 @@ func TestTheLiveScannerCatchesUpAndKeepsPaceUnderAProvidersLimits(t *testing.T) 
 		t.Run(limits.name, func(t *testing.T) {
 			t.Parallel()
 			node := newPacedNode(t, limits.getBlockCap, limits.computes)
-			result := runPace(t, node, rps, confirmations, paceSetting("BEHIND", 600),
+			result := runPace(t, node, rps, paceSetting("BEHIND", 600),
 				time.Duration(paceSetting("HOLD", 45))*time.Second)
 			switch {
 			case result.caughtUp == 0:
@@ -298,17 +285,16 @@ type paceResult struct {
 
 // Runs the live task, behind slots behind the node, until the lag reaches 20 or 400 s pass, then hold longer.
 func runPace(
-	t *testing.T, node *pacedNode, rps float64, confirmations int64, behind float64, hold time.Duration,
+	t *testing.T, node *pacedNode, rps, behind float64, hold time.Duration,
 ) paceResult {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	blockchainID := seedNetwork(t, db)
+	blockchainID := seedNewNetwork(t, db)
 	server := httptest.NewServer(node)
 	t.Cleanup(server.Close)
-	config := testConfig("solana-pace")
-	config.RequiredConfirmations = confirmations
 	bundle, err := solanaruntime.New(db, solanaclient.NewRPC(server.URL, rps),
-		solanaruntime.Network{BlockchainID: blockchainID, Reference: solanaruntime.DevnetReference}, config)
+		solanaruntime.Network{BlockchainID: blockchainID, Reference: solanaruntime.DevnetReference},
+		testConfig("solana-pace"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -127,9 +127,6 @@ func TestADynamicEVMNetworkComposesThroughRealProvision(t *testing.T) {
 		t.Fatalf("the dynamic network published %d capabilities, want 2 (native "+
 			"and ERC-20)", published)
 	}
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the dynamic-only schedule failed its own coverage check: %v", err)
-	}
 }
 
 func seedDynamicMetaNetwork(

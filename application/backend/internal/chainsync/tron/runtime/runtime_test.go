@@ -131,7 +131,15 @@ func transfer(t *testing.T, txSeed, from, to byte, sun int64) *api.TransactionEx
 	}
 }
 
+// A network that already confirms at 2, so a test needs few blocks.
 func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
+	t.Helper()
+	blockchainID := seedNewNetwork(t, db)
+	testutil.SeedConfirmationPolicy(t, db, blockchainID, 2)
+	return blockchainID
+}
+
+func seedNewNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	rows := []any{
@@ -158,8 +166,7 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 
 func testConfig(owner string) tronruntime.Config {
 	return tronruntime.Config{
-		Owner:                 owner,
-		RequiredConfirmations: 2, MaxReorgDepth: 16,
+		Owner: owner, MaxReorgDepth: 16,
 	}
 }
 
@@ -282,7 +289,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		want   string
 	}{
 		{"no lease owner", func(c *tronruntime.Config) { c.Owner = "" }, "lease owner"},
-		{"no confirmations", func(c *tronruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *tronruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
 		{"a rewind deeper than the absence proofs trust", func(c *tronruntime.Config) {
 			c.MaxReorgDepth = chaintron.AbsenceProofDepth + 1

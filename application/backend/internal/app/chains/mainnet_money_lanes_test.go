@@ -122,9 +122,6 @@ func requireMainnetMoneyLanes(
 ) {
 	t.Helper()
 	scheduled := chain.(TaskProvider).Tasks()
-	if err := chain.(TaskSetValidator).ValidateTasks(scheduled); err != nil {
-		t.Fatalf("the mainnet schedule failed its own coverage check: %v", err)
-	}
 	var names []string
 	for _, task := range scheduled {
 		names = append(names, task.Name)

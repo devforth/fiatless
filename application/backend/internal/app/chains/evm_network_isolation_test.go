@@ -123,8 +123,7 @@ func TestCanonicalNetworksLeaveOutOnlyTheNetworkThatCannotCompose(t *testing.T) 
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg: evmConfig{Mode: config.ModeTestnet,
-			EthereumConfirmations: "64", BSCConfirmations: "12", CanonicalConfirmations: "12"},
+		cfg:             evmConfig{Mode: config.ModeTestnet},
 		registry:        registry.NewRegistry(),
 		builtinChainIDs: map[int64]bool{evmSepoliaChainID: true, 97: true},
 		canonicalRPC:    map[int64]*eth_client.EthereumClient{evmSepoliaChainID: node, isolatedHealthyChainID: node},
@@ -280,9 +279,6 @@ func (n *isolatedEVMNetworks) requireOnlyTheHealthyOneComposes(t *testing.T, cha
 		}
 	}
 	scheduled := chain.Tasks()
-	if err := chain.ValidateTasks(scheduled); err != nil {
-		t.Fatalf("the surviving schedule failed its own coverage check: %v", err)
-	}
 	for _, task := range scheduled {
 		if strings.Contains(task.Name, n.failing.String()) {
 			t.Fatalf("task %s was scheduled for the network left out", task.Name)

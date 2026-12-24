@@ -15,10 +15,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
-	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -130,7 +128,7 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	}
 	enterEVMNativeSweepPolicy(t, db, blockchainID)
 
-	worker, planner, _, err := chain.buildSweepLane(
+	worker, _, _, err := chain.buildSweepLane(
 		context.Background(), evmSweepCompositionFeePolicies())
 	if err != nil {
 		t.Fatalf("a fresh testnet deployment could not compose the sweep lane: %v", err)
@@ -144,27 +142,6 @@ func TestEVMSweepLaneStartsOnAFreshDeployment(t *testing.T) {
 	}
 	if keys := chain.sweepAssetKeys[blockchainID](); len(keys) != 1 || keys[0] != "native" {
 		t.Fatalf("the composed lane plans %v, want exactly the entered native policy", keys)
-	}
-
-	chain.sweepWorker, chain.sweepPlanner = worker, planner
-	emitted := chain.sweepTasks()
-	sweepNames := outbound.TaskNames(emitted)
-	if len(emitted) != len(sweepNames) {
-		t.Fatalf("sweep tasks = %d, want %d", len(emitted), len(sweepNames))
-	}
-	provided := append([]tasks.Task{
-		{Name: "canonical-evm-live-" + blockchainID.String()},
-		{Name: "canonical-evm-confirmation-" + blockchainID.String()},
-		{Name: "canonical-evm-watchdog-" + blockchainID.String()},
-		{Name: "canonical-evm-custody-evaluation-" + blockchainID.String()},
-		{Name: "canonical-evm-retention-" + blockchainID.String()},
-		{Name: "canonical-evm-treasury-custody-" + blockchainID.String()},
-		{Name: "deposit-reconciliation-" + blockchainID.String()},
-		{Name: "canonical-evm-history-backfill"},
-	}, emitted...)
-	if err := validateCanonicalEVMTasks(
-		[]uuid.UUID{blockchainID}, false, sweepNames, provided); err != nil {
-		t.Fatalf("the composed sweep schedule is not accepted: %v", err)
 	}
 }
 
@@ -344,9 +321,6 @@ func TestAnEVMChainWhoseEveryFeePolicyIsBrokenStillTakesDeposits(t *testing.T) {
 	requireNoTask(t, names, "withdrawal")
 	for _, networkID := range []uuid.UUID{sepolia, bsc} {
 		requireTask(t, names, "canonical-evm-live-"+networkID.String())
-	}
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the schedule without money lanes failed its own coverage check: %v", err)
 	}
 	skipped := chain.SkippedSweeps()
 	if len(skipped) != 2 {

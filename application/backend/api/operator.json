@@ -461,10 +461,6 @@
       "default": ""
     },
     {
-      "name": "BITCOIN_CANONICAL_CONFIRMATIONS",
-      "default": "6"
-    },
-    {
       "name": "BITCOIN_CANONICAL_MAX_REORG_DEPTH",
       "default": "5"
     },
@@ -521,20 +517,12 @@
       "default": ""
     },
     {
-      "name": "BSC_CANONICAL_CONFIRMATIONS",
-      "default": "12"
-    },
-    {
       "name": "BSC_NODE_URL",
       "default": ""
     },
     {
       "name": "BSC_RPS",
       "default": "10"
-    },
-    {
-      "name": "BSC_SCANNER_PREFETCH_DEPTH",
-      "default": ""
     },
     {
       "name": "BSC_WALLET_MNEMONIC",
@@ -577,10 +565,6 @@
       "default": "fiatless_runtime"
     },
     {
-      "name": "ETHEREUM_CANONICAL_CONFIRMATIONS",
-      "default": "64"
-    },
-    {
       "name": "ETHEREUM_NODE_URL",
       "default": ""
     },
@@ -589,20 +573,12 @@
       "default": "10"
     },
     {
-      "name": "ETHEREUM_SCANNER_PREFETCH_DEPTH",
-      "default": ""
-    },
-    {
       "name": "ETHEREUM_WALLET_MNEMONIC",
       "default": ""
     },
     {
       "name": "ETHEREUM_WALLET_PASSPHRASE",
       "default": ""
-    },
-    {
-      "name": "EVM_CANONICAL_CONFIRMATIONS",
-      "default": "12"
     },
     {
       "name": "EVM_DYNAMIC_ALLOW_PRIVATE_ENDPOINTS",
@@ -635,18 +611,6 @@
     {
       "name": "RATES_ENABLED",
       "default": "false"
-    },
-    {
-      "name": "RATES_MAX_AGE",
-      "default": "5m0s"
-    },
-    {
-      "name": "RATES_MAX_DEVIATION_BPS",
-      "default": "200"
-    },
-    {
-      "name": "SOLANA_CANONICAL_CONFIRMATIONS",
-      "default": "8"
     },
     {
       "name": "SOLANA_CANONICAL_MAX_REORG_DEPTH",
@@ -699,10 +663,6 @@
     {
       "name": "TRON_API_KEY_HEADER",
       "default": "TRON-PRO-API-KEY"
-    },
-    {
-      "name": "TRON_CANONICAL_CONFIRMATIONS",
-      "default": "25"
     },
     {
       "name": "TRON_CANONICAL_MAX_REORG_DEPTH",

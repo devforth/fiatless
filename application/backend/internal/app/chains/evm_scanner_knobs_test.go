@@ -24,41 +24,14 @@ import (
 	evm_wallet "github.com/devforth/fiatless/application/backend/internal/wallets/evm"
 
 	"github.com/google/uuid"
-	"github.com/sethvargo/go-envconfig"
 )
 
 const knobDynamicChainID int64 = 42161
 
-func TestEachEVMNetworkCarriesItsOwnScannerPrefetchDepth(t *testing.T) {
+// Sepolia and BSC testnet at the schedule's prefetch depth, and a dynamic network at its profile's 16.
+func TestEachEVMNetworkCarriesItsOwnScannerSchedule(t *testing.T) {
 	t.Parallel()
-	_, depths := prefetchKnobNetworks(t, "4", "24")
-	requirePrefetchDepths(t, depths, map[int64]int{evmSepoliaChainID: 4, 97: 24, knobDynamicChainID: 16})
-}
-
-// As an int field it failed the configuration read, which leaves out every EVM network.
-func TestAPrefetchDepthThatIsNotANumberLeavesOutOnlyItsNetwork(t *testing.T) {
-	t.Parallel()
-	chain, depths := prefetchKnobNetworks(t, "eight", "24")
-	requirePrefetchDepths(t, depths, map[int64]int{97: 24, knobDynamicChainID: 16})
-	failures := chain.NetworkFailures()
-	if len(failures) != 1 || !strings.Contains(failures[0].Error(), fmt.Sprintf("eip155:%d", evmSepoliaChainID)) ||
-		!strings.Contains(failures[0].Error(), "ETHEREUM_SCANNER_PREFETCH_DEPTH") {
-		t.Fatalf("network failures = %v, want Sepolia left out naming its knob", failures)
-	}
-}
-
-// Sepolia and BSC testnet from the two knobs, plus a dynamic network whose profile sets 16.
-func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmChain, map[int64]int) {
-	t.Helper()
 	chain := &evmChain{}
-	if err := envconfig.ProcessWith(context.Background(), &envconfig.Config{
-		Target: chain.Config(), Lookuper: envconfig.MapLookuper(map[string]string{
-			"ETHEREUM_SCANNER_PREFETCH_DEPTH": ethereumDepth,
-			"BSC_SCANNER_PREFETCH_DEPTH":      bscDepth,
-		}),
-	}); err != nil {
-		t.Fatalf("process EVM configuration: %v", err)
-	}
 	chain.cfg.Mode = config.ModeTestnet
 	node, err := eth_client.NewRestrictedEthereumClient("http://127.0.0.1:1", 1, true)
 	if err != nil {
@@ -101,7 +74,7 @@ func prefetchKnobNetworks(t *testing.T, ethereumDepth, bscDepth string) (*evmCha
 				network.NodeCallBound, want)
 		}
 	}
-	return chain, depths
+	requirePrefetchDepths(t, depths, map[int64]int{evmSepoliaChainID: 0, 97: 0, knobDynamicChainID: 16})
 }
 
 func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
@@ -112,7 +85,7 @@ func TestAMainnetEVMNetworkRequiresTraces(t *testing.T) {
 	}
 	t.Cleanup(node.Close)
 	chain := &evmChain{
-		cfg:      evmConfig{Mode: config.ModeMainnet, BSCConfirmations: "12"},
+		cfg:      evmConfig{Mode: config.ModeMainnet},
 		registry: registry.NewRegistry(), builtinChainIDs: map[int64]bool{56: true},
 		canonicalRPC: map[int64]*eth_client.EthereumClient{56: node},
 	}

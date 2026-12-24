@@ -321,10 +321,6 @@ func (w *SweepWorker) Tasks(config TaskConfig) []tasks.Task {
 	})
 }
 
-func (w *SweepWorker) TaskNames(config TaskConfig) []string {
-	return outbound.TaskNames(w.Tasks(config))
-}
-
 // A sweep's earlier sends are judged at its deposit account's sequence.
 func (w *SweepWorker) Recover(ctx context.Context) error {
 	if w == nil || ctx == nil {

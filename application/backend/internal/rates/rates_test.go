@@ -234,16 +234,27 @@ func TestAPriceStaysFreshUntilItsSlowestProviderPollsAgain(t *testing.T) {
 		seen("bitstamp", "usdcusd", "0.99982", 532*time.Second, 492*time.Second),
 	}
 	// The worst moment: a whole slowest cycle on, before any provider has polled again.
-	later := now.Add(SlowestPollCycle())
+	later := now.Add(slowestPollCycle())
 	if rate := Aggregate("usdc", measured, later, DefaultPolicy()); rate.Status != "fresh" || len(rate.Sources) != 3 {
 		t.Fatalf("a poll cycle on, USDC is %s from %v: a priced coin fell out of the totals", rate.Status, rate.Sources)
 	}
 }
 
+// The longest a provider takes to come round to a coin again: its interval or its paced batch, whichever is longer,
+// plus a tick. Bitfinex's seven coins at one request per five seconds make it the slowest.
+func slowestPollCycle() time.Duration {
+	var slowest time.Duration
+	for _, provider := range supportedProviders {
+		batch := time.Duration(float64(providerBatchLimit(provider)) / RequestsPerSecond(provider) * float64(time.Second))
+		slowest = max(slowest, max(pollInterval, batch)+PollTick)
+	}
+	return slowest
+}
+
 // Every provider refreshed about every 2 minutes against a 2-minute MaxAge.
 func TestTheAgeLimitLeavesThreePollsOfTheSlowestProvider(t *testing.T) {
 	// Bitfinex: seven coins at one request per five seconds is 35 s, plus the tick its task waits.
-	if cycle := SlowestPollCycle(); cycle != 40*time.Second {
+	if cycle := slowestPollCycle(); cycle != 40*time.Second {
 		t.Fatalf("slowest poll cycle = %s, want Bitfinex's 40s", cycle)
 	}
 	for _, provider := range supportedProviders {
@@ -252,15 +263,8 @@ func TestTheAgeLimitLeavesThreePollsOfTheSlowestProvider(t *testing.T) {
 				err, PollTick)
 		}
 	}
-	if MinimumMaxAge() != 3*SlowestPollCycle() || DefaultPolicy().MaxAge != 5*time.Minute {
-		t.Fatalf("minimum %s, default %s", MinimumMaxAge(), DefaultPolicy().MaxAge)
-	}
-	for age, valid := range map[time.Duration]bool{
-		MinimumMaxAge() - time.Second: false, MinimumMaxAge(): true, 5 * time.Minute: true, 5*time.Minute + time.Second: false,
-	} {
-		if err := (Policy{MaxAge: age, MaxDeviationBPS: 200}).Validate(); (err == nil) != valid {
-			t.Fatalf("MaxAge %s: %v, want valid=%v", age, err, valid)
-		}
+	if limit := DefaultPolicy().MaxAge; limit < 3*slowestPollCycle() {
+		t.Fatalf("a price lives %s, under three polls of the slowest provider", limit)
 	}
 }
 

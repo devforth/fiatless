@@ -1,17 +1,11 @@
 package chains
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/chainids"
-	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/sethvargo/go-envconfig"
 )
@@ -180,103 +174,6 @@ func TestMainnetTronIsLeftOutForAPlainHTTPTronscan(t *testing.T) {
 	for _, private := range []string{"key-in-host", "secret-path", "key-secret"} {
 		if strings.Contains(err.Error(), private) {
 			t.Fatalf("the refusal quotes %q: %v", private, err)
-		}
-	}
-}
-
-// A depth is read as written, the same in both modes: a base-0 parser seeds 031 as 25. Outside the runtime's 1..10000
-// it is refused by name here, not by the runtime's unnamed text, and unset it seeds 25.
-func TestTronConfirmationDepthsAreReadAsPlainDecimals(t *testing.T) {
-	t.Parallel()
-	for _, scenario := range []struct {
-		name  string
-		depth string
-		// Empty composes at seeds.
-		refused string
-		seeds   int64
-	}{
-		{"unset", "", "", 25},
-		{"at the floor", "1", "", 1},
-		{"at the ceiling", "10000", "", 10000},
-		{"zero", "0", "TRON_CANONICAL_CONFIRMATIONS is outside 1..10000", 0},
-		{"above the ceiling", "10001", "TRON_CANONICAL_CONFIRMATIONS is outside 1..10000", 0},
-		{"a leading zero", "031", `TRON_CANONICAL_CONFIRMATIONS is not a plain decimal number`, 0},
-		{"hex", "0x19", `TRON_CANONICAL_CONFIRMATIONS is not a plain decimal number`, 0},
-	} {
-		for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
-			t.Run(string(mode)+" "+scenario.name, func(t *testing.T) {
-				db := testutil.NewPostgresDB(t)
-				seedBuiltinBindingNetworks(t, db)
-				reference, network := tronruntime.NileReference, chainids.GetTronBlockchainID(models.TronTestnetNile)
-				if mode == config.ModeMainnet {
-					reference, network = tronruntime.MainnetReference, chainids.GetTronBlockchainID(models.TronMainnet)
-				}
-				var settings map[string]string
-				if scenario.depth != "" {
-					settings = map[string]string{"TRON_CANONICAL_CONFIRMATIONS": scenario.depth}
-				}
-				chain := loadTronChain(t, db, startTronNode(t, reference, false), settings, mode)
-				t.Cleanup(func() { _ = chain.Close() })
-				if mode == config.ModeMainnet {
-					seedSignerBinding(t, db, network, chain)
-				}
-				err := chain.Provision(context.Background())
-				depth, seeded := storedConfirmationDepth(t, db, network)
-				if scenario.refused == "" {
-					if err != nil || depth != scenario.seeds {
-						t.Fatalf("Provision = %v with policy %d (seeded %v), want Tron composed at %d",
-							err, depth, seeded, scenario.seeds)
-					}
-					return
-				}
-				// A refused value is named, never quoted: a digits-only key pasted there would read as one.
-				if err == nil || !strings.Contains(err.Error(), scenario.refused) ||
-					!strings.Contains(err.Error(), "recreate the api with the new environment") ||
-					strings.Contains(err.Error(), "="+scenario.depth) {
-					t.Fatalf("Provision = %v, want a refusal saying %q", err, scenario.refused)
-				}
-				if seeded {
-					t.Fatalf("refused, yet the policy was seeded at %d", depth)
-				}
-			})
-		}
-	}
-}
-
-// A depth changed after seeding seeds nothing and is not compared with the stored policy, in either mode.
-func TestAChangedTronDepthLeavesTheStoredPolicyAlone(t *testing.T) {
-	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
-		db := testutil.NewPostgresDB(t)
-		seedBuiltinBindingNetworks(t, db)
-		reference, network := tronruntime.NileReference, chainids.GetTronBlockchainID(models.TronTestnetNile)
-		if mode == config.ModeMainnet {
-			reference, network = tronruntime.MainnetReference, chainids.GetTronBlockchainID(models.TronMainnet)
-		}
-		node := startTronNode(t, reference, false)
-		start := func(depth string) string {
-			t.Helper()
-			var logs bytes.Buffer
-			previous := slog.Default()
-			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
-			defer slog.SetDefault(previous)
-			chain := loadTronChain(t, db, node, map[string]string{"TRON_CANONICAL_CONFIRMATIONS": depth}, mode)
-			t.Cleanup(func() { _ = chain.Close() })
-			if err := chain.Provision(context.Background()); err != nil {
-				t.Fatalf("%s depth %s: Provision = %v", mode, depth, err)
-			}
-			return logs.String()
-		}
-		if mode == config.ModeMainnet {
-			binder := loadTronChain(t, db, node, nil, mode)
-			t.Cleanup(func() { _ = binder.Close() })
-			seedSignerBinding(t, db, network, binder)
-		}
-		start("25")
-		if logged := start("27"); strings.Contains(logged, "confirmation policy") {
-			t.Fatalf("%s compared a changed depth with the stored policy:\n%s", mode, logged)
-		}
-		if depth, _ := storedConfirmationDepth(t, db, network); depth != 25 {
-			t.Fatalf("%s: the changed depth rewrote the stored policy to %d", mode, depth)
 		}
 	}
 }

@@ -25,7 +25,4 @@ func TestBitcoinProvisionComposesTheHistoryLane(t *testing.T) {
 			"at history_sync_status='pending' and never be consolidated")
 	}
 	requireTask(t, taskNames(chain), "canonical-bitcoin-history-")
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
-	}
 }

@@ -19,13 +19,13 @@ func buildRatesTasks(store *rates.Store, cfg config.RatesConfig, db *gorm.DB, ne
 	if !cfg.Enabled {
 		return nil
 	}
-	return append(providerTasks(store, cfg.Policy(), []rates.Provider{
+	return append(providerTasks(store, rates.DefaultPolicy(), []rates.Provider{
 		rates.NewKrakenProvider(rateHTTPClient(rates.RequestsPerSecond("kraken"))),
 		rates.NewBitfinexProvider(rateHTTPClient(rates.RequestsPerSecond("bitfinex"))),
 		rates.NewBitstampProvider(rateHTTPClient(rates.RequestsPerSecond("bitstamp"))),
 		rates.NewGeminiProvider(rateHTTPClient(rates.RequestsPerSecond("gemini"))),
 		rates.NewBTSEProvider(rateHTTPClient(rates.RequestsPerSecond("btse"))),
-	}), closesTask(store, cfg.Policy(), db, networks))
+	}), closesTask(store, rates.DefaultPolicy(), db, networks))
 }
 
 // A coin's day closes on the last fresh aggregate written before midnight UTC, at most this long before it.
@@ -51,7 +51,7 @@ func usdRateReader(store *rates.Store, cfg config.RatesConfig) confirmationworke
 	if !cfg.Enabled {
 		return nil
 	}
-	return func(ctx context.Context) ([]rates.Rate, error) { return store.List(ctx, nil, cfg.Policy()) }
+	return func(ctx context.Context) ([]rates.Rate, error) { return store.List(ctx, nil, rates.DefaultPolicy()) }
 }
 
 // One task per provider, each asking every tick whether its provider is due: a slow or failing venue holds only itself.

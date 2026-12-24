@@ -40,31 +40,14 @@ import (
 	"gorm.io/gorm"
 )
 
-// A composed chain schedules its reader, and its exact-match check fails without it.
-func requireCustodyReader(t *testing.T, chain interface {
-	TaskProvider
-	TaskSetValidator
-}, name string) tasks.Task {
+func requireCustodyReader(t *testing.T, chain TaskProvider, name string) tasks.Task {
 	t.Helper()
-	scheduled := chain.Tasks()
-	reader, ok := taskNamed(scheduled, name)
+	reader, ok := taskNamed(chain.Tasks(), name)
 	if !ok {
 		t.Fatalf("no %s among %v", name, taskNames(chain))
 	}
 	if !reader.Optional || reader.CycleDelay == nil || reader.Timeout <= 0 || reader.Do == nil {
 		t.Fatalf("%s is not a recurring optional task: %+v", name, reader)
-	}
-	if err := chain.ValidateTasks(scheduled); err != nil {
-		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
-	}
-	without := make([]tasks.Task, 0, len(scheduled))
-	for _, task := range scheduled {
-		if task.Name != name {
-			without = append(without, task)
-		}
-	}
-	if err := chain.ValidateTasks(without); err == nil || !strings.Contains(err.Error(), "task coverage") {
-		t.Fatalf("a schedule without %s = %v, want the coverage count refused", name, err)
 	}
 	return reader
 }

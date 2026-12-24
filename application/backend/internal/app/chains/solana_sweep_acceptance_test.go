@@ -360,15 +360,14 @@ func TestSolanaDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) 
 	t.Parallel()
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)
+	network := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
+	testutil.SeedConfirmationPolicy(t, owner, network, 2)
 	db := runtimeRoleDB(t, owner)
 	node := newSolanaLedgerNode(t)
-	chain, err := provisionSolanaChain(t, db, node.url, map[string]string{
-		"SOLANA_RPS": "1000", "SOLANA_CANONICAL_CONFIRMATIONS": "2",
-	})
+	chain, err := provisionSolanaChain(t, db, node.url, map[string]string{"SOLANA_RPS": "1000"})
 	if err != nil {
 		t.Fatalf("provision testnet Solana: %v", err)
 	}
-	network := chainids.GetSolanaBlockchainID(models.SolanaDevnet)
 	listWhileRunning(t, db, listedToken{name: "Solana USDC", networkID: network, coin: "usdc", decimals: 6,
 		standard: models.AssetStandardSolanaSPL, contract: splListingMint, tokenProgram: solana.TokenProgramID.String()})
 	a := &sweepAcceptance{db: owner, node: node, chain: chain, network: network, store: publicAPIStore(t, db, []Chain{chain})}

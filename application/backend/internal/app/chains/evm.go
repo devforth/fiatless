@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"net/url"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -32,7 +31,6 @@ import (
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/registry"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
@@ -52,23 +50,13 @@ type evmConfig struct {
 	EthereumPassphrase string  `env:"ETHEREUM_WALLET_PASSPHRASE"`
 	EthereumNodeUrl    string  `env:"ETHEREUM_NODE_URL"`
 	EthereumRPS        float64 `env:"ETHEREUM_RPS, default=10"`
-	// Blocks the live scanner reads ahead; unset keeps the schedule's depth. Text, so a value
-	// that is not a number leaves out its own network, not every EVM network.
-	EthereumScannerPrefetchDepth string `env:"ETHEREUM_SCANNER_PREFETCH_DEPTH"`
 
-	BSCMnemonic             string  `env:"BSC_WALLET_MNEMONIC"`
-	BSCPassphrase           string  `env:"BSC_WALLET_PASSPHRASE"`
-	BSCNodeUrl              string  `env:"BSC_NODE_URL"`
-	BSCRPS                  float64 `env:"BSC_RPS, default=10"`
-	BSCScannerPrefetchDepth string  `env:"BSC_SCANNER_PREFETCH_DEPTH"`
+	BSCMnemonic   string  `env:"BSC_WALLET_MNEMONIC"`
+	BSCPassphrase string  `env:"BSC_WALLET_PASSPHRASE"`
+	BSCNodeUrl    string  `env:"BSC_NODE_URL"`
+	BSCRPS        float64 `env:"BSC_RPS, default=10"`
 
 	CanonicalRuntime evmruntime.Config
-	// Each seeds only a new network's confirmation policy, in both modes; the stored count governs after it.
-	// Text: go-envconfig would read 012 as octal and 0x40 as hex (decimalSetting).
-	EthereumConfirmations string `env:"ETHEREUM_CANONICAL_CONFIRMATIONS, default=64"`
-	BSCConfirmations      string `env:"BSC_CANONICAL_CONFIRMATIONS, default=12"`
-	// A console-added network's.
-	CanonicalConfirmations string `env:"EVM_CANONICAL_CONFIRMATIONS, default=12"`
 
 	Outbound evmOutboundConfig
 
@@ -282,54 +270,6 @@ func (c *evmChain) Tasks() []tasks.Task {
 		out = append(out, evmWithdrawalTasks("", c.withdrawalWorker, c.cfg.Outbound.PollInterval)...)
 	}
 	return append(out, c.sweepTasks()...)
-}
-
-func (c *evmChain) ValidateTasks(provided []tasks.Task) error {
-	if c.bundle == nil || !c.bundle.Ready() {
-		return errors.New("canonical EVM runtime is not provisioned")
-	}
-	return validateCanonicalEVMTasks(
-		c.bundle.NetworkIDs(), c.withdrawalWorker != nil, outbound.TaskNames(c.sweepTasks()), provided)
-}
-
-func validateCanonicalEVMTasks(
-	networkIDs []uuid.UUID, outbound bool, sweepTasks []string, provided []tasks.Task,
-) error {
-	expected := make(map[string]struct{}, len(networkIDs)*6+12)
-	for _, networkID := range networkIDs {
-		expected["canonical-evm-live-"+networkID.String()] = struct{}{}
-		expected["canonical-evm-confirmation-"+networkID.String()] = struct{}{}
-		expected["canonical-evm-watchdog-"+networkID.String()] = struct{}{}
-		expected["canonical-evm-custody-evaluation-"+networkID.String()] = struct{}{}
-		expected["canonical-evm-retention-"+networkID.String()] = struct{}{}
-		expected[treasuryreaders.EVMTaskName(networkID)] = struct{}{}
-		expected[depositrecon.TaskName(networkID)] = struct{}{}
-	}
-	expected["canonical-evm-history-backfill"] = struct{}{}
-	if outbound {
-		expected["canonical-evm-withdrawal-broadcast"] = struct{}{}
-		expected["canonical-evm-withdrawal-settlement"] = struct{}{}
-		expected["canonical-evm-withdrawal-recovery"] = struct{}{}
-		expected["canonical-evm-withdrawal-reconciliation"] = struct{}{}
-	}
-	// The lane names its own loops; restating them here is how one goes missing.
-	for _, name := range sweepTasks {
-		expected[name] = struct{}{}
-	}
-	if len(provided) != len(expected) {
-		return fmt.Errorf("canonical EVM task coverage = %d, want %d", len(provided), len(expected))
-	}
-	seen := make(map[string]struct{}, len(provided))
-	for _, task := range provided {
-		if _, ok := expected[task.Name]; !ok {
-			return fmt.Errorf("unexpected canonical EVM task %q", task.Name)
-		}
-		if _, duplicate := seen[task.Name]; duplicate {
-			return fmt.Errorf("duplicate canonical EVM task %q", task.Name)
-		}
-		seen[task.Name] = struct{}{}
-	}
-	return nil
 }
 
 func (c *evmChain) Provision(ctx context.Context) error {
@@ -639,22 +579,14 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 			c.dropNetwork(chainID, errors.New("no raw node client"))
 			continue
 		}
-		prefetchDepth, err := c.scannerPrefetchDepth(chainID)
-		if err != nil {
-			c.dropNetwork(chainID, err)
-			continue
-		}
-		if _, err := c.seedConfirmations(chainID); err != nil {
-			c.dropNetwork(chainID, err)
-			continue
-		}
 		networks = append(networks, evmruntime.Network{
-			BlockchainID:        manager.GetBlockchainID(),
-			ChainID:             chainID,
-			NodeProvider:        c.canonicalProviderName(chainID),
-			Node:                node,
-			State:               node,
-			PrefetchDepth:       prefetchDepth,
+			BlockchainID: manager.GetBlockchainID(),
+			ChainID:      chainID,
+			NodeProvider: c.canonicalProviderName(chainID),
+			Node:         node,
+			State:        node,
+			// Zero keeps the schedule's depth.
+			PrefetchDepth:       c.dynamicRuntime[chainID].prefetchDepth,
 			ScannerPollInterval: scannerPollInterval(chainID),
 			RequireTraces:       true,
 			NodeCallBound:       scannerNodeCallBound(chainID),
@@ -666,14 +598,20 @@ func (c *evmChain) canonicalNetworks() ([]evmruntime.Network, error) {
 	return networks, nil
 }
 
+// The count a new network's first confirmation policy takes, in both modes; the stored policy governs after it.
+const (
+	ethereumConfirmations = 64
+	// BSC's, and every network's that is not built in.
+	evmConfirmations = 12
+)
+
 func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 	managers := c.registry.GetEVMManagers()
 	out := make([]provisioning.Network, 0, len(managers))
 	for chainID, manager := range managers {
-		confirmations, err := c.seedConfirmations(chainID)
-		if err != nil {
-			// canonicalNetworks left it out.
-			continue
+		confirmations := int64(evmConfirmations)
+		if chainID == getEVMChainID(c.ethNetwork()) {
+			confirmations = ethereumConfirmations
 		}
 		decimals := 18
 		if dynamic, ok := c.dynamicRuntime[chainID]; ok {
@@ -687,43 +625,6 @@ func (c *evmChain) canonicalSeedNetworks() []provisioning.Network {
 		})
 	}
 	return out
-}
-
-// The console door's ceiling (routes/blockchains.MaxRequiredConfirmations): past it a count is a typo.
-const maxConfirmationCount = 1000
-
-// The count a network's first policy is seeded at, in both modes: its built-in chain's setting, or a console-added
-// network's.
-func (c *evmChain) seedConfirmations(chainID int64) (int64, error) {
-	setting, written := "EVM_CANONICAL_CONFIRMATIONS", c.cfg.CanonicalConfirmations
-	switch {
-	case c.builtinChainIDs[chainID] && isBSC(chainID):
-		setting, written = "BSC_CANONICAL_CONFIRMATIONS", c.cfg.BSCConfirmations
-	case c.builtinChainIDs[chainID]:
-		setting, written = "ETHEREUM_CANONICAL_CONFIRMATIONS", c.cfg.EthereumConfirmations
-	}
-	depth, err := decimalSetting(setting, written)
-	if err != nil {
-		return 0, err
-	}
-	if depth < 1 || depth > maxConfirmationCount {
-		return 0, fmt.Errorf("%s is outside 1..%d: write the block count a new network's confirmation policy "+
-			"starts at and recreate the api with the new environment", setting, maxConfirmationCount)
-	}
-	return depth, nil
-}
-
-// Base 10 as written: go-envconfig's base-0 parse would seed 012 as 10 and 0x40 as 64.
-var plainDecimal = regexp.MustCompile(`^(0|-?[1-9][0-9]*)$`)
-
-// Past int64 a count reads as the nearest int64, which every caller's range refuses, naming it as written.
-func decimalSetting(setting, written string) (int64, error) {
-	if !plainDecimal.MatchString(written) {
-		return 0, fmt.Errorf("%s is not a plain decimal number: write the block count in decimal digits, "+
-			"with no leading zero, plus sign, prefix or space, and recreate the api with the new environment", setting)
-	}
-	value, _ := strconv.ParseInt(written, 10, 64)
-	return value, nil
 }
 
 // Recorded on scanner leases and checkpoints; keep it stable per network.
@@ -760,29 +661,6 @@ func scannerNodeCallBound(chainID int64) time.Duration {
 
 func isBSC(chainID int64) bool {
 	return chainID == getBSCChainID(models.BSCMainnet) || chainID == getBSCChainID(models.BSCTestnet)
-}
-
-// Dynamic chain IDs never collide with the built-ins (IsReservedBuiltinEVMChainID).
-func (c *evmChain) scannerPrefetchDepth(chainID int64) (int, error) {
-	if dynamic, ok := c.dynamicRuntime[chainID]; ok {
-		return dynamic.prefetchDepth, nil
-	}
-	name, value := "", ""
-	switch chainID {
-	case getEVMChainID(models.EthereumMainnet), getEVMChainID(models.EthereumTestnetSepolia):
-		name, value = "ETHEREUM_SCANNER_PREFETCH_DEPTH", c.cfg.EthereumScannerPrefetchDepth
-	case getBSCChainID(models.BSCMainnet), getBSCChainID(models.BSCTestnet):
-		name, value = "BSC_SCANNER_PREFETCH_DEPTH", c.cfg.BSCScannerPrefetchDepth
-	}
-	if value == "" {
-		return 0, nil
-	}
-	depth, err := strconv.Atoi(value)
-	if err != nil || depth < 0 || depth > runtimeconfig.MaximumLivePrefetchDepth {
-		return 0, fmt.Errorf("%s is not a whole number from 0 to %d: write the scanner's prefetch depth and recreate "+
-			"the api with the new environment", name, runtimeconfig.MaximumLivePrefetchDepth)
-	}
-	return depth, nil
 }
 
 type builtinEVMSpec struct {
@@ -961,7 +839,6 @@ func getBSCChainID(network models.BSCNetwork) int64 {
 var (
 	_ Chain                         = (*evmChain)(nil)
 	_ TaskProvider                  = (*evmChain)(nil)
-	_ TaskSetValidator              = (*evmChain)(nil)
 	_ RuntimeNetworkProvider        = (*evmChain)(nil)
 	_ DepositAddressProvider        = (*evmChain)(nil)
 	_ Provisioner                   = (*evmChain)(nil)

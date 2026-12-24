@@ -116,16 +116,14 @@ A network credits a deposit, and settles a payout, at its confirmation depth. At
 network writes its runtime identity, its native coin (TRX, ETH, BNB), its first list of assets and its confirmation
 policy at its default depth:
 
-| Network | Default | Setting | Why |
-| --- | --- | --- | --- |
-| Tron | 25 | `TRON_CANONICAL_CONFIRMATIONS` | Tron solidifies a block about 19 deep; 25 leaves margin |
-| Ethereum | 64 | `ETHEREUM_CANONICAL_CONFIRMATIONS` | Ethereum finalizes a block about two epochs (64 slots) after it, about 13 minutes |
-| BSC | 12 | `BSC_CANONICAL_CONFIRMATIONS` | fast finality makes a block final once its child is justified, 3 deep; 12, about 5 seconds, leaves margin |
+| Network | Default | Why |
+| --- | --- | --- |
+| Tron | 25 | Tron solidifies a block about 19 deep; 25 leaves margin |
+| Ethereum | 64 | Ethereum finalizes a block about two epochs (64 slots) after it, about 13 minutes |
+| BSC | 12 | fast finality makes a block final once its child is justified, 3 deep; 12, about 5 seconds, leaves margin |
 
-To start a network at another depth, set its setting before its first start, in plain decimal digits from 1 to 1000
-(10000 on Tron). After the first start the stored policy governs; a running network's depth changes on its page, with
-a reason, audited ([Confirmation depths](../run/confirmation-depths.md)). Below a chain's finality (Ethereum 64, BSC 3,
-Tron 19) a reorg can take back a deposit that was already credited.
+A network's depth changes on its page, with a reason, audited ([Confirmation depths](../run/confirmation-depths.md)).
+Below a chain's finality (Ethereum 64, BSC 3, Tron 19) a reorg can take back a deposit that was already credited.
 
 EVM payouts and sweeps spend within each network's fee limits: Ethereum starts at 200,000 gas, 50 gwei and 0.005 ETH a
 payout, BSC at 200,000 gas, 5 gwei and 0.001 BNB. Review them on each network's page (**Fee limits**) and change them
@@ -256,9 +254,9 @@ Fiatless leaves these to you. Decide each before real money arrives.
   what you are prepared to see paid out.
 - **A rate limit.** The API limits no request rate of its own. Decide the limits per key and per address and enforce
   them in front of it, at the TLS terminator or a proxy.
-- **Dust at addresses that did not ask for it.** Every arrival of a listed asset at an address that did not request it
-  opens an `UnrequestedArrivalsOpen` case until a person decides it, with no minimum below which none opens: Tron
-  address-poisoning dust opens one per poisoned address.
+- **Dust at customer addresses.** Every customer address accepts every active token of its network, so each arrival is
+  credited to its customer and announced, however small, Tron address-poisoning dust included. Decide in your own
+  system what the smallest payment you act on is.
 - **Seeds held in the process.** The api holds each network's seed (section 2); no external signer (MPC, an HSM or a
   signing service) is supported yet. Keep the host and its secrets to the people who may move these funds.
 - **Where it runs.** Real money runs the production composition with your own PostgreSQL, or the one image on a host

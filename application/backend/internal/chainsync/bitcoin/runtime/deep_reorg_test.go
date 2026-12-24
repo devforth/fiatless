@@ -35,7 +35,7 @@ type deepReorg struct {
 
 func (r *deepReorg) compose(depth uint64) error {
 	config := testConfig("deep-reorg")
-	config.RequiredConfirmations, config.MaxReorgDepth = 6, depth
+	config.MaxReorgDepth = depth
 	bundle, err := bitcoinruntime.New(r.db, r.node, r.network, config)
 	if err != nil {
 		return err
@@ -149,7 +149,7 @@ func TestTheRunbookBringsBitcoinBackFromAReorgDeeperThanTheDepth(t *testing.T) {
 			t.Parallel()
 			owner := testutil.NewPostgresDB(t)
 			r := &deepReorg{t: t, owner: owner, db: testutil.RuntimeRoleDB(t, owner), node: newFakeNode()}
-			r.network = bitcoinruntime.Network{BlockchainID: seedNetwork(t, owner),
+			r.network = bitcoinruntime.Network{BlockchainID: seedNewNetwork(t, owner),
 				Reference: bitcoinruntime.SignetReference}
 			r.mine(1, 1, 2, nil)
 			r.mustCompose(5, "at the defaults")

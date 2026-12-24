@@ -92,6 +92,18 @@ func CreateConfirmationPolicy(
 	return policy
 }
 
+// SeedConfirmationPolicy makes count the network's first policy, which the start then keeps.
+func SeedConfirmationPolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, count int64) {
+	t.Helper()
+	policyID := uuid.New()
+	CreateConfirmationPolicy(t, db, policyID, blockchainID, 1, &count)
+	if err := db.Omit(clause.Associations).Create(&models.ConfirmationPolicyHead{
+		BlockchainID: blockchainID, PolicyID: policyID, PolicyVersion: 1,
+	}).Error; err != nil {
+		t.Fatalf("point the policy head at %s: %v", policyID, err)
+	}
+}
+
 // NextVersionOfThePolicy moves the head to a next version under the policy's own id, which its key allows, so a read
 // joined by id alone finds two; returns the version.
 func NextVersionOfThePolicy(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, count int64) (version int64) {

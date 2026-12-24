@@ -835,7 +835,10 @@ func TestASweepLeavesTheTreasurysRefusalAsItFoundIt(t *testing.T) {
 func TestTheSweepInstanceRunsItsOwnLoops(t *testing.T) {
 	t.Parallel()
 	worker := &SweepWorker{}
-	names := worker.TaskNames(TaskConfig{})
+	var names []string
+	for _, task := range worker.Tasks(TaskConfig{}) {
+		names = append(names, task.Name)
+	}
 	if want := []string{"canonical-xrpl-sweep-withdrawal-broadcast", "canonical-xrpl-sweep-withdrawal-recovery",
 		"canonical-xrpl-sweep-withdrawal-settlement"}; !slices.Equal(names, want) {
 		t.Fatalf("the sweep instance runs %v, want %v", names, want)

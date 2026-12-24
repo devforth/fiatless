@@ -14,20 +14,11 @@ func TestAddressFoldingIsAPropertyOfTheChain(t *testing.T) {
 	if got := TronProfile.ComparableAddress(tronAddress); got != tronAddress {
 		t.Fatalf("Tron address was folded: %q -> %q", tronAddress, got)
 	}
-	if !TronProfile.ValidAddress(TronProfile.ComparableAddress(tronAddress)) {
-		t.Fatal("a valid Tron address did not survive its own comparison form")
-	}
 	// EVM must still fold: the lane mutex matches a checksummed address against its stored lowercase form.
 	const checksummed = "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
 	folded := EIP155Profile.ComparableAddress(checksummed)
 	if folded != strings.ToLower(checksummed) {
 		t.Fatalf("EVM address was not folded: %q", folded)
-	}
-	if !EIP155Profile.ValidAddress(folded) {
-		t.Fatal("a folded EVM address failed its own shape check")
-	}
-	if EIP155Profile.ValidAddress(checksummed) {
-		t.Fatal("a mixed-case EVM address passed the canonical shape check")
 	}
 
 	// SQL and Go must fold alike, or a bound parameter and its column compare in different forms.
@@ -39,7 +30,7 @@ func TestAddressFoldingIsAPropertyOfTheChain(t *testing.T) {
 	}
 }
 
-// EqualFold on a Tron pair would let a custody gate pass on a mismatch.
+// EqualFold on a base58 pair would let a custody gate pass on another account.
 func TestAddressEqualityIsExactWhereCaseMatters(t *testing.T) {
 	t.Parallel()
 	const lower = "tr7nhqjekqxgtci8q8zy4pl8otszgjlj6t"
@@ -47,6 +38,10 @@ func TestAddressEqualityIsExactWhereCaseMatters(t *testing.T) {
 
 	if TronProfile.SameAddress(lower, mixed) {
 		t.Fatal("Tron address equality folded case")
+	}
+	const solana = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	if SolanaProfile.SameAddress(solana, strings.ToLower(solana)) {
+		t.Fatal("Solana address equality folded case")
 	}
 	if !EIP155Profile.SameAddress(
 		"0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B",

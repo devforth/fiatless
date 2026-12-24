@@ -32,15 +32,16 @@ const (
 
 	provider = "solana-rpc"
 
+	// A new network's count; the stored policy governs after it. Eight, about 3 s: the spend gate admits a payout
+	// while the scanner is fewer behind, and at one it had to sit at the head.
+	RequiredConfirmations = int64(8)
+
 	// The rewind solana_signed_send_is_provably_absent waits out past a blockhash's expiry.
 	MaxReorgDepthCeiling = 32
 )
 
 type Config struct {
 	Owner string
-	// Eight, about 3 s: the spend gate admits a payout while the scanner is fewer behind, and at one it had to sit
-	// at the head. Seeded once, so an installed network keeps its policy until the console's policy door moves it.
-	RequiredConfirmations int64 `env:"SOLANA_CANONICAL_CONFIRMATIONS, default=8"`
 	// Small: at finalized any fork is already an incident that needs a human. At most MaxReorgDepthCeiling.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
 	// "<signature>@<block hash>" entries an operator proved harmless, as the halted-scanner page says.
@@ -54,9 +55,9 @@ type Config struct {
 // 250 steps, not 25: a step is one ~150ms slot, and 25 would never work off an outage.
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
-		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
-		ConfirmationsSetting: "SOLANA_CANONICAL_CONFIRMATIONS", MaxReorgDepthSetting: "SOLANA_CANONICAL_MAX_REORG_DEPTH",
-		ScannerPollInterval: time.Second, ScannerDrainTimeout: 45 * time.Second,
+		Owner: c.Owner, RequiredConfirmations: RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
+		MaxReorgDepthSetting: "SOLANA_CANONICAL_MAX_REORG_DEPTH",
+		ScannerPollInterval:  time.Second, ScannerDrainTimeout: 45 * time.Second,
 		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 3 * time.Minute,
 		LiveDrainMaxSteps: 250,
 		LivePrefetchDepth: 8,

@@ -21,9 +21,8 @@ settings you mean to use on mainnet, only `MODE=testnet`, testnet seeds and test
    ([Rollback](deploy.md#rollback)).
 
 Never reuse a testnet seed on mainnet: testnet seeds sit in more places than a mainnet seed may. Each network's
-testnet starts at the same confirmation depth as its mainnet unless you set it lower
-([Confirmation depths](../run/confirmation-depths.md)): Sepolia at 64 takes about 13 minutes a deposit, so a rehearsal
-may set `ETHEREUM_CANONICAL_CONFIRMATIONS` lower before the network's first start.
+testnet starts at the same confirmation depth as its mainnet: Sepolia at 64 takes about 13 minutes a deposit, so for a
+rehearsal you may lower the depth on the network's page ([Confirmation depths](../run/confirmation-depths.md)).
 
 One rule differs: on a test network a node URL may be plain `http://` to a public host
 ([Transport](../connect/nodes.md#transport)). Use TLS there anyway.

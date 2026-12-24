@@ -120,9 +120,6 @@ func TestChangingTheBitcoinAddressTypeHaltsBitcoin(t *testing.T) {
 	requireTask(t, names, "bitcoin-utxo-ingest-")
 	requireNoTask(t, names, "withdrawal")
 	requireNoTask(t, names, "sweep")
-	if err := changed.ValidateTasks(changed.Tasks()); err != nil {
-		t.Fatalf("the halted schedule failed its own coverage check: %v", err)
-	}
 	if caps := changed.PublicAssetCapabilities(); len(caps) != 1 || caps[0].DepositEnabled ||
 		caps[0].WithdrawalEnabled || caps[0].SweepEnabled {
 		t.Fatalf("the halted deployment advertises %+v", caps)

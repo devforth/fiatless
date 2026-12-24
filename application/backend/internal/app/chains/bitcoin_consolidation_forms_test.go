@@ -16,6 +16,7 @@ import (
 	bitcoinruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	btcaddress "github.com/btcsuite/btcd/address/v2"
@@ -159,6 +160,7 @@ func provisionBitcoinSweepLane(t *testing.T, addressType, prefix string) bitcoin
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
+	testutil.SeedConfirmationPolicy(t, db, chainids.GetBitcoinBlockchainID(models.BitcoinSignet), 2)
 
 	node := &bitcoinSweepNode{}
 	lanes := map[string]string{
@@ -417,10 +419,7 @@ func (n *bitcoinSweepNode) Call(
 }
 
 func bitcoinSweepRuntimeConfig() bitcoinruntime.Config {
-	return bitcoinruntime.Config{
-		Owner:                 "bitcoin-forms-runtime",
-		RequiredConfirmations: 2, MaxReorgDepth: 1,
-	}
+	return bitcoinruntime.Config{Owner: "bitcoin-forms-runtime", MaxReorgDepth: 1}
 }
 
 type bitcoinSweepChainNode struct{}

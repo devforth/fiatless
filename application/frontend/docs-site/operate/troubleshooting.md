@@ -113,8 +113,9 @@ all of them. Not on a Tron plan read cheaply: each replica paces the account's c
 **Will a free public node do?** For a test network, while you try it. Never on mainnet: such nodes are rate-limited,
 often pruned and untraced, and run by someone you have no agreement with ([Nodes](connect/nodes.md#trust-model)).
 
-**How do I change a network's confirmations?** On the network's page in the console, **Confirmations**, **Change**; the
-change applies to new payments ([Confirmation depths](run/confirmation-depths.md)).
+**How do I change a network's confirmations?** On the network's page in the console, **Confirmations**, **Change**. A
+higher count also applies to the payments still confirming, a lower one only to new ones
+([Confirmation depths](run/confirmation-depths.md)).
 
 **How do I rotate a key?** Each secret's rotation is under [Compromise](incidents/compromise.md): an
 [API key](incidents/compromise.md#api-key), the [webhook signing key](incidents/compromise.md#webhook-signing-key), a

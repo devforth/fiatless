@@ -19,8 +19,7 @@
 # WHAT IT CHECKS, AND WHY EACH ONE IS HERE
 #
 #   SN1  the endpoint answers getLatestBlockhash at `finalized`
-#        The scanner reads at finalized and nothing else; SOLANA_CANONICAL_
-#        CONFIRMATIONS=1 is only honest at that commitment. Its head is that
+#        The scanner reads at finalized and nothing else. Its head is that
 #        answer's slot and blockhash, one call that spends nothing of a
 #        provider's getBlock cap.
 #

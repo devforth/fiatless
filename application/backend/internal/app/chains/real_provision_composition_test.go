@@ -120,9 +120,6 @@ func TestSolanaSweepsComposeOnThePayoutLaneThroughRealStartup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("provision testnet Solana with sweeping on: %v", err)
 	}
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
-	}
 	ran := 0
 	for _, task := range chain.Tasks() {
 		if strings.Contains(task.Name, "-sweep-") {
@@ -155,9 +152,6 @@ func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
 			"at history_sync_status='pending' and never be consolidated")
 	}
 	requireTask(t, taskNames(chain), "canonical-solana-history-")
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
-	}
 	if reference := chain.canonicalReference(); !strings.HasPrefix(solanaDevnetGenesis, reference) {
 		t.Fatalf("the fixture node serves genesis %s, which is not the %s cluster this runtime provisions",
 			solanaDevnetGenesis, reference)

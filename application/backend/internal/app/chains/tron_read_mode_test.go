@@ -13,7 +13,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -380,8 +379,8 @@ func TestPayoutAndSweepTasksDrawOnTheCreditReserve(t *testing.T) {
 	wrapped := reflect.ValueOf(reserveCredits([]tasks.Task{{Do: func(context.Context) error { return nil }}})[0].Do).
 		Pointer()
 	lanes := map[string]bool{}
-	for _, name := range append(chain.withdrawalWorker.TaskNames(chain.cfg.Outbound), outbound.TaskNames(chain.sweepTasks())...) {
-		lanes[name] = true
+	for _, task := range append(chain.withdrawalWorker.Tasks(chain.cfg.Outbound), chain.sweepTasks()...) {
+		lanes[task.Name] = true
 	}
 	for _, task := range chain.Tasks() {
 		if reserve := reflect.ValueOf(task.Do).Pointer() == wrapped; reserve != lanes[task.Name] {

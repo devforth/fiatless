@@ -19,7 +19,6 @@ import (
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	historysolana "github.com/devforth/fiatless/application/backend/internal/historybackfill/solana"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
@@ -344,22 +343,6 @@ func (c *solanaChain) Tasks() []tasks.Task {
 		out = append(out, *history)
 	}
 	return out
-}
-
-func (c *solanaChain) ValidateTasks(provided []tasks.Task) error {
-	if c.bundle == nil {
-		return errors.New("canonical Solana runtime is not provisioned")
-	}
-	expected := append(canonicalScannerTasks("solana", c.bundle.NetworkID().String()),
-		treasuryreaders.SolanaTaskName(c.bundle.NetworkID()), depositrecon.TaskName(c.bundle.NetworkID()))
-	if history := c.bundle.HistoryTask(); history != nil {
-		expected = append(expected, history.Name)
-	}
-	if c.withdrawalWorker != nil {
-		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
-	}
-	expected = append(expected, outbound.TaskNames(c.sweepTasks())...)
-	return validateCanonicalTaskCoverage("Solana", provided, expected)
 }
 
 func (c *solanaChain) network() models.SolanaNetwork {

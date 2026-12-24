@@ -14,7 +14,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
@@ -106,17 +105,6 @@ func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
 			t.Fatalf("the loop %q has no positive cycle delay", task.Name)
 		}
 		want[task.Name] = true
-	}
-	names := worker.TaskNames(chain.cfg.Outbound)
-	if len(names) != len(scheduled) {
-		t.Fatalf("TaskNames reports %d loops, Tasks schedules %d",
-			len(names), len(scheduled))
-	}
-	for index, name := range names {
-		if name != scheduled[index].Name {
-			t.Fatalf("TaskNames[%d] is %q, Tasks[%d] is %q",
-				index, name, index, scheduled[index].Name)
-		}
 	}
 
 	// The planner prices with the payout lane's fee: past the planner's 1 XRP ceiling, the lane is refused.
@@ -281,13 +269,10 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	for _, task := range chain.Tasks() {
 		scheduled[task.Name] = true
 	}
-	for _, name := range outbound.TaskNames(chain.sweepTasks()) {
-		if !scheduled[name] {
-			t.Fatalf("the composed lane's loop %q is not scheduled", name)
+	for _, task := range chain.sweepTasks() {
+		if !scheduled[task.Name] {
+			t.Fatalf("the composed lane's loop %q is not scheduled", task.Name)
 		}
-	}
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the provisioned schedule failed its own coverage check: %v", err)
 	}
 	var advertised bool
 	for _, capability := range chain.PublicAssetCapabilities() {

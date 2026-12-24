@@ -21,7 +21,6 @@ import (
 	historyxrpl "github.com/devforth/fiatless/application/backend/internal/historybackfill/xrpl"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
@@ -420,27 +419,6 @@ func (c *xrplChain) DepositAddressSources() (map[uuid.UUID]repositories.DepositA
 			return wallet.GetAddress().String(), nil
 		},
 	}}, nil
-}
-
-func (c *xrplChain) ValidateTasks(provided []tasks.Task) error {
-	if c.bundle == nil {
-		return errors.New("canonical XRPL runtime is not provisioned")
-	}
-	expected := canonicalScannerTasks("xrpl", c.bundle.NetworkID().String())
-	if history := c.bundle.HistoryTask(); history != nil {
-		expected = append(expected, history.Name)
-	}
-	if c.withdrawalWorker != nil {
-		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
-	}
-	if c.reserveObserver != nil {
-		expected = append(expected, xrploutbound.ReserveObserverTaskName)
-	}
-	if c.reads != nil {
-		expected = append(expected, depositrecon.TaskName(c.bundle.NetworkID()))
-	}
-	expected = append(expected, outbound.TaskNames(c.sweepTasks())...)
-	return validateCanonicalTaskCoverage("XRPL", provided, expected)
 }
 
 func (c *xrplChain) network() models.XRPLNetwork {

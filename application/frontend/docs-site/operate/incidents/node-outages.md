@@ -27,9 +27,8 @@ each wait means, and [LaneFailingEveryCycle](../alerts/lanes.md#lanefailingevery
 
 Once the node answers again, each scanner resumes at the block it stopped on and reads every block made since, so the
 deposits in them are credited, and announced to merchants, in order. How long that takes is the blocks made
-meanwhile divided by the rate the scanner reaches within its node's request budget (`*_RPS`, and on EVM
-`*_SCANNER_PREFETCH_DEPTH`): raise the budget within the provider's limit for the catch-up and recreate the api. The
-lag falls while it drains; nothing needs doing.
+meanwhile divided by the rate the scanner reaches within its node's request budget (`*_RPS`): raise the budget within
+the provider's limit for the catch-up and recreate the api. The lag falls while it drains; nothing needs doing.
 
 ## A gap longer than the node keeps {#gap-past-retention}
 

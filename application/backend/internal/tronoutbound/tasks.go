@@ -52,10 +52,6 @@ func (w *Worker) Tasks(config TaskConfig) []tasks.Task {
 	})
 }
 
-func (w *Worker) TaskNames(config TaskConfig) []string {
-	return outbound.TaskNames(w.Tasks(config))
-}
-
 // The sweep instance's owner; it signs for the payout's lifetime and caps a token sweep at the payouts' fee limit.
 const SweepOwner = "fiatless-tron-sweep"
 
@@ -75,8 +71,4 @@ func (w *SweepWorker) Tasks(config TaskConfig) []tasks.Task {
 		PollInterval:     cmp.Or(config.PollInterval, pollInterval),
 		ProcessNext:      w.ProcessNext, Recover: w.RecoverExpired, Settle: w.SettleNext,
 	})
-}
-
-func (w *SweepWorker) TaskNames(config TaskConfig) []string {
-	return outbound.TaskNames(w.Tasks(config))
 }

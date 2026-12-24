@@ -6,9 +6,7 @@ package sweeps
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
-	"sync"
 
 	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
 )
@@ -16,8 +14,7 @@ import (
 var ErrPolicyUnavailable = errors.New("EVM sweep deployment policy unavailable on this replica")
 
 type ProtocolProfile struct {
-	Namespace      string
-	AddressPattern string
+	Namespace string
 	// Must agree with the chain's canonical ingestion address mode.
 	FoldAddressCase bool
 	BurnAddress     string
@@ -27,7 +24,6 @@ type ProtocolProfile struct {
 
 var EIP155Profile = ProtocolProfile{
 	Namespace:        "eip155",
-	AddressPattern:   `^0x[0-9a-f]{40}$`,
 	FoldAddressCase:  true,
 	BurnAddress:      "0x0000000000000000000000000000000000000000",
 	CheckpointStream: "live:evm:canonical:v1",
@@ -35,16 +31,13 @@ var EIP155Profile = ProtocolProfile{
 
 var TronProfile = ProtocolProfile{
 	Namespace:        "tron",
-	AddressPattern:   `^T[1-9A-HJ-NP-Za-km-z]{33}$`,
 	FoldAddressCase:  false,
 	BurnAddress:      "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
 	CheckpointStream: "live:tron:canonical:v1",
 }
 
-// Addresses start at 35 chars, not 32: no overlap with Tron's 34, and '1'-padded constants are refused.
 var SolanaProfile = ProtocolProfile{
 	Namespace:        "solana",
-	AddressPattern:   `^[1-9A-HJ-NP-Za-km-z]{35,44}$`,
 	FoldAddressCase:  false,
 	BurnAddress:      withdrawaldestination.SolanaIncinerator,
 	CheckpointStream: "live:solana:canonical:v1",
@@ -52,7 +45,6 @@ var SolanaProfile = ProtocolProfile{
 
 var XRPLProfile = ProtocolProfile{
 	Namespace:        "xrpl",
-	AddressPattern:   `^r[1-9A-HJ-NP-Za-km-z]{24,34}$`,
 	FoldAddressCase:  false,
 	BurnAddress:      "rrrrrrrrrrrrrrrrrrrrrhoLvTp",
 	CheckpointStream: "live:xrpl:canonical:v1",
@@ -85,13 +77,6 @@ func (profile ProtocolProfile) AddressExpression(column string) string {
 	return column
 }
 
-// Checked, not folded: a checksummed EVM address would lock correctly, then store the unfolded form.
-func (profile ProtocolProfile) CanonicalStoredAddress(address string) bool {
-	return address == profile.ComparableAddress(address) &&
-		profile.ValidAddress(address) &&
-		address != profile.BurnAddress
-}
-
 func (profile ProtocolProfile) SameAddress(left, right string) bool {
 	return profile.ComparableAddress(left) == profile.ComparableAddress(right)
 }
@@ -101,23 +86,4 @@ func (profile ProtocolProfile) ComparableAddress(address string) string {
 		return strings.ToLower(address)
 	}
 	return address
-}
-
-func (profile ProtocolProfile) ValidAddress(address string) bool {
-	return MatchesPOSIX(profile.AddressPattern, address)
-}
-
-var compiledPatterns sync.Map
-
-// Patterns are also bound into SQL as POSIX regexes: use only constructs RE2 and POSIX ERE agree on.
-func MatchesPOSIX(pattern, value string) bool {
-	cached, ok := compiledPatterns.Load(pattern)
-	if !ok {
-		compiled, err := regexp.Compile(pattern)
-		if err != nil {
-			return false
-		}
-		cached, _ = compiledPatterns.LoadOrStore(pattern, compiled)
-	}
-	return cached.(*regexp.Regexp).MatchString(value)
 }

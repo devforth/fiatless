@@ -465,31 +465,6 @@ func (c *bitcoinChain) Tasks() []tasks.Task {
 	return out
 }
 
-func (c *bitcoinChain) ValidateTasks(provided []tasks.Task) error {
-	if c.bundle == nil {
-		return errors.New("canonical Bitcoin runtime is not provisioned")
-	}
-	networkID := c.bundle.NetworkID().String()
-	expected := canonicalScannerTasks("bitcoin", networkID)
-	if c.ingester != nil {
-		expected = append(expected, "bitcoin-utxo-ingest-"+networkID)
-	}
-	if history := c.bundle.HistoryTask(); history != nil {
-		expected = append(expected, history.Name)
-	}
-	if c.ingester != nil && c.esplora != nil {
-		expected = append(expected, depositrecon.TaskName(c.bundle.NetworkID()))
-	}
-	// The lanes name their own loops; restating them here is how one goes missing.
-	if c.withdrawalWorker != nil {
-		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
-	}
-	if c.sweepWorker != nil {
-		expected = append(expected, c.sweepWorker.SweepTaskNames(c.sweepNetwork, c.cfg.Sweep)...)
-	}
-	return validateCanonicalTaskCoverage("Bitcoin", provided, expected)
-}
-
 func (c *bitcoinChain) PublicAssetCapabilities() []repositories.RuntimeAssetCapability {
 	if c.bundle == nil {
 		return nil

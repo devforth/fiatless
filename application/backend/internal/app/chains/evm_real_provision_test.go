@@ -196,9 +196,6 @@ func TestEVMProvisionComposesItsCanonicalRuntime(t *testing.T) {
 		t.Fatal("Provision composed no canonical EVM runtime")
 	}
 	requireTask(t, taskNames(chain), "canonical-evm-history-backfill")
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the composed schedule failed its own coverage check: %v", err)
-	}
 }
 
 const evmBSCTestnetChainID = 97
@@ -261,9 +258,6 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 				"provisioned network no merchant can see is not composed",
 				networkID, chainID, published[networkID])
 		}
-	}
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the two-network schedule failed its own coverage check: %v", err)
 	}
 }
 

@@ -240,16 +240,17 @@ func TestTronDepositsReachTheTreasuryThroughItsComposedSchedule(t *testing.T) {
 	t.Parallel()
 	owner := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, owner)
+	network := chainids.GetTronBlockchainID(models.TronTestnetNile)
+	testutil.SeedConfirmationPolicy(t, owner, network, 2)
 	db := runtimeRoleDB(t, owner)
 	node, address := newTronLedgerNode(t)
 	chain, err := provisionTronChain(t, db, address, map[string]string{
 		"TRON_OUTBOUND_ENABLED": "true", "TRON_RPS": "1000", "TRONSCAN_BASE_URL": emptyTronscan(t),
-		"TRON_CANONICAL_CONFIRMATIONS": "2", "TRON_CANONICAL_MAX_REORG_DEPTH": "4",
+		"TRON_CANONICAL_MAX_REORG_DEPTH": "4",
 	})
 	if err != nil {
 		t.Fatalf("provision testnet Tron: %v", err)
 	}
-	network := chainids.GetTronBlockchainID(models.TronTestnetNile)
 	listWhileRunning(t, db, listedToken{name: "Tron USDT", networkID: network, coin: "usdt", decimals: 6,
 		standard: models.AssetStandardTronTRC20, contract: tronUSDT})
 	a := &sweepAcceptance{db: owner, node: node, chain: chain, network: network, store: publicAPIStore(t, db, []Chain{chain})}

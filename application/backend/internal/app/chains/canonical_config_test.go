@@ -8,9 +8,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/tasks"
 
-	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
 )
 
@@ -76,35 +74,6 @@ func TestCanonicalEVMTasksNeverFallBackBeforeProvision(t *testing.T) {
 	chain := &evmChain{}
 	if tasks := chain.Tasks(); tasks != nil {
 		t.Fatalf("canonical tasks before provisioning = %#v; want nil", tasks)
-	}
-}
-
-func TestValidateCanonicalEVMTasksIncludesOutboundWorkers(t *testing.T) {
-	t.Parallel()
-	networkID := uuid.New()
-	names := []string{
-		"canonical-evm-live-" + networkID.String(),
-		"canonical-evm-confirmation-" + networkID.String(),
-		"canonical-evm-watchdog-" + networkID.String(),
-		"canonical-evm-custody-evaluation-" + networkID.String(),
-		"canonical-evm-retention-" + networkID.String(),
-		"canonical-evm-treasury-custody-" + networkID.String(),
-		"deposit-reconciliation-" + networkID.String(),
-		"canonical-evm-history-backfill",
-		"canonical-evm-withdrawal-broadcast",
-		"canonical-evm-withdrawal-settlement",
-		"canonical-evm-withdrawal-recovery",
-		"canonical-evm-withdrawal-reconciliation",
-	}
-	provided := make([]tasks.Task, 0, len(names))
-	for _, name := range names {
-		provided = append(provided, tasks.Task{Name: name})
-	}
-	if err := validateCanonicalEVMTasks([]uuid.UUID{networkID}, true, nil, provided); err != nil {
-		t.Fatalf("validate canonical EVM tasks: %v", err)
-	}
-	if err := validateCanonicalEVMTasks([]uuid.UUID{networkID}, true, nil, provided[:len(provided)-1]); err == nil {
-		t.Fatal("canonical EVM task validation admitted a missing withdrawal reconciliation worker")
 	}
 }
 

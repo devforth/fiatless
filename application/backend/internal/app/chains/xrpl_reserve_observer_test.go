@@ -72,9 +72,6 @@ func TestADepositOnlyXRPLNetworkKeepsItsTreasuryReadingFresh(t *testing.T) {
 	if chain.withdrawalWorker != nil {
 		t.Fatal("XRPL_OUTBOUND_ENABLED=false composed a payout lane")
 	}
-	if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-		t.Fatalf("the deposit-only schedule failed its own coverage check: %v", err)
-	}
 	observer, ok := taskNamed(chain.Tasks(), xrploutbound.ReserveObserverTaskName)
 	if !ok {
 		t.Fatalf("a deposit-only XRPL network schedules no %s", xrploutbound.ReserveObserverTaskName)
@@ -126,9 +123,6 @@ func TestAnIdleXRPLPayoutLaneReadsTheTreasuryOnce(t *testing.T) {
 	scheduled := chain.Tasks()
 	if _, ok := taskNamed(scheduled, xrploutbound.ReserveObserverTaskName); ok || chain.reserveObserver != nil {
 		t.Fatal("an observer was composed beside the payout lane, which reads the treasury itself")
-	}
-	if err := chain.ValidateTasks(scheduled); err != nil {
-		t.Fatalf("the payout schedule failed its own coverage check: %v", err)
 	}
 	broadcast, ok := taskNamed(scheduled, "canonical-xrpl-withdrawal-broadcast")
 	if !ok {

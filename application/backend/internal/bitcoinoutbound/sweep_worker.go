@@ -69,17 +69,6 @@ func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []task
 	}
 }
 
-func (w *Worker) SweepTaskNames(
-	network SweepNetwork, settings SweepSettings,
-) []string {
-	scheduled := w.SweepTasks(network, settings)
-	names := make([]string, 0, len(scheduled))
-	for _, task := range scheduled {
-		names = append(names, task.Name)
-	}
-	return names
-}
-
 // The scheduled open: nothing while a person has the network's auto sweep off.
 func (w *Worker) OpenSweep(
 	ctx context.Context, network SweepNetwork, settings SweepSettings,

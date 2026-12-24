@@ -525,13 +525,13 @@ func TestNewSweepWorkerRefusesUnsafeConfiguration(t *testing.T) {
 		t.Fatalf("a safe configuration was refused: %v", err)
 	}
 	// Its loops run beside the payout instance's on one network, under names of their own.
-	sweeps, payouts := worker.TaskNames(TaskConfig{}), (&Worker{}).TaskNames(TaskConfig{})
+	sweeps := worker.Tasks(TaskConfig{})
 	if len(sweeps) != 3 {
-		t.Fatalf("the sweep instance runs %v, want its broadcast, recovery and settlement loops", sweeps)
+		t.Fatalf("the sweep instance runs %d loops, want its broadcast, recovery and settlement", len(sweeps))
 	}
-	for _, name := range sweeps {
-		if slices.Contains(payouts, name) || !strings.Contains(name, "tron-sweep") {
-			t.Fatalf("the sweep instance's task %q is not its own beside %v", name, payouts)
+	for _, task := range sweeps {
+		if !strings.Contains(task.Name, "tron-sweep") {
+			t.Fatalf("the sweep instance's task %q is not its own", task.Name)
 		}
 	}
 	if config := (TaskConfig{FeeLimitSun: 7}).SweepWorkerConfig(uuid.New()); config.Owner != SweepOwner ||

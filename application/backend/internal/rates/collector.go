@@ -69,17 +69,6 @@ func providerInterval(provider string) (time.Duration, error) {
 	return pollInterval, nil
 }
 
-// The longest a provider takes to come round to a coin again: its interval or its paced batch, whichever is longer,
-// plus a tick. Bitfinex's seven coins at one request per five seconds make it the slowest.
-func SlowestPollCycle() time.Duration {
-	var slowest time.Duration
-	for _, provider := range supportedProviders {
-		batch := time.Duration(float64(providerBatchLimit(provider)) / RequestsPerSecond(provider) * float64(time.Second))
-		slowest = max(slowest, max(pollInterval, batch)+PollTick)
-	}
-	return slowest
-}
-
 func (s *Store) claim(ctx context.Context, provider string) (pollClaim, bool, error) {
 	interval, err := providerInterval(provider)
 	if err != nil {

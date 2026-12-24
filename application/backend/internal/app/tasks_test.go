@@ -53,15 +53,6 @@ func TestValidatePlannedTasks(t *testing.T) {
 	}
 }
 
-type validatingTaskChain struct {
-	taskTestChain
-	validate func([]tasks.Task) error
-}
-
-func (c validatingTaskChain) ValidateTasks(got []tasks.Task) error {
-	return c.validate(got)
-}
-
 func TestStartTasksPlansBeforeScheduling(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -71,13 +62,6 @@ func TestStartTasksPlansBeforeScheduling(t *testing.T) {
 			name: "empty provider",
 			chains: []chains.Chain{taskTestChain{
 				name: "empty", tasks: func() []tasks.Task { return nil },
-			}},
-		},
-		{
-			name: "validator failure",
-			chains: []chains.Chain{validatingTaskChain{
-				name: "canonical", tasks: func() []tasks.Task { return nil },
-				validate: func([]tasks.Task) error { return context.Canceled },
 			}},
 		},
 		{
@@ -123,7 +107,6 @@ func TestStartTasksAllowsEmptyAPIOnlyPlan(t *testing.T) {
 }
 
 var (
-	_ chains.Chain            = taskTestChain{}
-	_ chains.TaskProvider     = taskTestChain{}
-	_ chains.TaskSetValidator = validatingTaskChain{}
+	_ chains.Chain        = taskTestChain{}
+	_ chains.TaskProvider = taskTestChain{}
 )

@@ -20,11 +20,7 @@ counted apart as without a price ([Rare cases](#late-usd-rate)).
 Collection is off until you set `RATES_ENABLED=true`; with it off no price is fresh, so under the shipped approval mode
 every payout but those of USDT and USDC waits for a person, and Home says so.
 
-| Setting | Default | Meaning |
-|---|---|---|
-| `RATES_ENABLED` | false | Starts the collector. |
-| `RATES_MAX_AGE` | 5m | How old a trade may be and still count, from about 2 minutes (three rounds of the slowest provider) to 5 minutes. |
-| `RATES_MAX_DEVIATION_BPS` | 200 | How far sources may disagree and still make a price, from 1 to 1000 basis points; 200 is 2%. |
+A trade counts for 5 minutes, and sources may disagree by up to 2% and still make a price. Neither is a setting.
 
 Turning it off keeps what was collected; those prices go stale on their own. A provider outage never holds deposits or
 sweeps; under the shipped approval mode, a payout of a coin it leaves without a fresh price waits for a person, unless
@@ -58,7 +54,7 @@ A price is judged when it is read, on the database clock, so a stopped collector
 
 | State | Meaning | Used for approval limits |
 |---|---|---|
-| Fresh | At least two sources traded within `RATES_MAX_AGE` and agree within `RATES_MAX_DEVIATION_BPS` | Yes |
+| Fresh | At least two sources traded within the last 5 minutes and agree within 2% | Yes |
 | Degraded | One recent source only | No; the console still counts it in totals and says it is priced from one source |
 | Disputed | Recent sources that do not agree | No |
 | Stale | Nothing recent enough; the console shows the last price and its age | No |
@@ -70,7 +66,7 @@ make the whole coin disputed.
 
 ## A source that prices a coin wrongly {#suspended-sources}
 
-When a poll stores a price further than `RATES_MAX_DEVIATION_BPS` from the median of at least three fresh peers, the
+When a poll stores a price more than 2% from the median of at least three fresh peers, the
 collector suspends that source for that coin and keeps the evidence: the price, the peers' median, how many there
 were and the distance. A suspended source is still asked and its prices still shown, but it counts toward nothing.
 Two disagreeing sources suspend nothing: with no third there is no telling which is wrong, and the coin is disputed.

@@ -91,9 +91,6 @@ func TestBitcoinComposesItsMoneyLanesInBothModes(t *testing.T) {
 				} else {
 					requireNoTask(t, tasks, "withdrawal")
 				}
-				if err := chain.ValidateTasks(chain.Tasks()); err != nil {
-					t.Fatalf("%s schedule failed its own coverage check: %v", mode, err)
-				}
 				caps := chain.PublicAssetCapabilities()
 				if len(caps) != 1 || !caps[0].DepositEnabled || caps[0].WithdrawalEnabled != payouts ||
 					!caps[0].SweepEnabled {

@@ -88,9 +88,6 @@ func (row observationRow) observation() (Observation, bool) {
 }
 
 func (s *Store) List(ctx context.Context, coinCodes []string, policy Policy) ([]Rate, error) {
-	if err := policy.Validate(); err != nil {
-		return nil, err
-	}
 	for _, code := range coinCodes {
 		if !ValidCoinCode(code) {
 			return nil, ErrUnknownCoin
@@ -161,9 +158,6 @@ func (s *Store) KeepDailyCloses(ctx context.Context, policy Policy) ([]Rate, err
 // The API's list: the coins with an asset on a network this install runs, all of them or those codes name in any case;
 // a code naming none of them is ErrUnknownCoin. No activity flag plays a part: a coin is quoted when it is mapped.
 func (s *Store) Quoted(ctx context.Context, codes []string, policy Policy) ([]Rate, error) {
-	if err := policy.Validate(); err != nil {
-		return nil, err
-	}
 	named := s.db.Where("false")
 	for _, code := range codes {
 		if !ValidCoinCode(code) {

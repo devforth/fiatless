@@ -27,7 +27,7 @@ import (
 func provisionedSolanaNetwork(t *testing.T) (*gorm.DB, uuid.UUID) {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	blockchainID := seedNetwork(t, db)
+	blockchainID := seedNewNetwork(t, db)
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: blockchainID,
 		Namespace:    solanaruntime.Namespace, Reference: solanaruntime.DevnetReference,

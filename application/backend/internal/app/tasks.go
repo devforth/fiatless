@@ -27,11 +27,6 @@ func (a *App) StartTasks() error {
 			continue
 		}
 		provided := provider.Tasks()
-		if validator, ok := chain.(chains.TaskSetValidator); ok {
-			if err := validator.ValidateTasks(provided); err != nil {
-				return fmt.Errorf("validate %s tasks: %w", chain.Name(), err)
-			}
-		}
 		if len(provided) == 0 {
 			return fmt.Errorf("load %s tasks: enabled task provider returned no tasks", chain.Name())
 		}

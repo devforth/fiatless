@@ -270,13 +270,7 @@ func composeChain(ctx context.Context, repos *repositories.Repositories, chain c
 		}
 	}
 	if provider, ok := chain.(chains.TaskProvider); ok {
-		provided := provider.Tasks()
-		if validator, ok := chain.(chains.TaskSetValidator); ok {
-			if err := validator.ValidateTasks(provided); err != nil {
-				return fmt.Errorf("validate tasks: %w", err)
-			}
-		}
-		if len(provided) == 0 {
+		if len(provider.Tasks()) == 0 {
 			return errors.New("composed no tasks")
 		}
 	}
@@ -307,7 +301,7 @@ func (a *App) PublicAPIStore() (*repositories.SQLExternalAPIStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("initialize chain-neutral API store: %w", err)
 	}
-	return store.PriceWith(rates.FreshUSDPrices(a.Config.Rates.Policy())), nil
+	return store.PriceWith(rates.FreshUSDPrices(rates.DefaultPolicy())), nil
 }
 
 func buildWithdrawalExhaustionTask(

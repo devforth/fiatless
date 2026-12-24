@@ -75,10 +75,6 @@ type TaskProvider interface {
 	Tasks() []tasks.Task
 }
 
-type TaskSetValidator interface {
-	ValidateTasks([]tasks.Task) error
-}
-
 type RuntimeNetworkProvider interface {
 	RuntimeBlockchainIDs() []uuid.UUID
 }

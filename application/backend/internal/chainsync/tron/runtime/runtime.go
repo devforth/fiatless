@@ -30,12 +30,13 @@ const (
 	NativeDecimals = 6
 
 	provider = "tron-grpc"
+
+	// A new network's count; the stored policy governs after it. The SR consensus solidifies a block about 19 deep.
+	RequiredConfirmations = int64(25)
 )
 
 type Config struct {
 	Owner string
-	// Tron's SR consensus solidifies a block after roughly 19 confirmations. No env tag: the chain reads it as decimal.
-	RequiredConfirmations int64
 	// A fork deeper than this is an incident, not a reorg.
 	MaxReorgDepth uint64 `env:"TRON_CANONICAL_MAX_REORG_DEPTH, default=64"`
 	// "<transaction id>@<block hash>" entries an operator proved harmless, as the halted-scanner page says.
@@ -46,9 +47,9 @@ type Config struct {
 
 func (c Config) shared() chainruntime.Config {
 	return chainruntime.Config{
-		Owner: c.Owner, RequiredConfirmations: c.RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
-		ConfirmationsSetting: "TRON_CANONICAL_CONFIRMATIONS", MaxReorgDepthSetting: "TRON_CANONICAL_MAX_REORG_DEPTH",
-		ScannerPollInterval: 3 * time.Second, ScannerDrainTimeout: 60 * time.Second,
+		Owner: c.Owner, RequiredConfirmations: RequiredConfirmations, MaxReorgDepth: c.MaxReorgDepth,
+		MaxReorgDepthSetting: "TRON_CANONICAL_MAX_REORG_DEPTH",
+		ScannerPollInterval:  3 * time.Second, ScannerDrainTimeout: 60 * time.Second,
 		ScannerLeaseDuration: 90 * time.Second, ScannerStaleAfter: 5 * time.Minute,
 		// 60 steps must fit the 60 s drain timeout even at 0.6 s per block without the prefetch.
 		LiveDrainMaxSteps:        60,

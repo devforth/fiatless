@@ -62,7 +62,3 @@ func (w *Worker) SettleNext(ctx context.Context) error {
 	}
 	return err
 }
-
-func (w *Worker) TaskNames(config TaskConfig) []string {
-	return outbound.TaskNames(w.Tasks(config))
-}

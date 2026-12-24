@@ -140,7 +140,7 @@ type gapNetwork struct {
 func newGapNetwork(t *testing.T, node *contractPaysNode, customer string, cheap bool) gapNetwork {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
-	network := seedNetwork(t, db)
+	network := seedNewNetwork(t, db)
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: network, Namespace: tronruntime.Namespace, Reference: tronruntime.NileReference,
 		NativeDecimals: tronruntime.NativeDecimals, RequiredConfirmations: 1, ProvisioningReason: "cheap gap test",

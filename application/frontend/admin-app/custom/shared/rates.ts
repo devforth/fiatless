@@ -54,7 +54,7 @@ export type SourcesResponse = {
   collecting: boolean;
 };
 
-// RATES_MAX_AGE is at most 5 minutes (rates.Policy.Validate), so an older answer counts under any setting.
+// rates.DefaultPolicy: how old a source's price may be and still count.
 export const SOURCE_MAX_AGE_MS = 5 * 60_000;
 
 // rates.RecoveryCooldown: how long a suspended source's price stays near its peers before it counts again.

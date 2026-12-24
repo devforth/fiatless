@@ -184,7 +184,15 @@ func signatureHash(seed byte) string {
 	return signature.String()
 }
 
+// A network that already confirms at 1, so a test needs few blocks.
 func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
+	t.Helper()
+	blockchainID := seedNewNetwork(t, db)
+	testutil.SeedConfirmationPolicy(t, db, blockchainID, 1)
+	return blockchainID
+}
+
+func seedNewNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	rows := []any{
@@ -211,8 +219,7 @@ func seedNetwork(t *testing.T, db *gorm.DB) uuid.UUID {
 
 func testConfig(owner string) solanaruntime.Config {
 	return solanaruntime.Config{
-		Owner:                 owner,
-		RequiredConfirmations: 1, MaxReorgDepth: 16,
+		Owner: owner, MaxReorgDepth: 16,
 	}
 }
 
@@ -441,7 +448,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		want   string
 	}{
 		{"no lease owner", func(c *solanaruntime.Config) { c.Owner = "" }, "lease owner"},
-		{"no confirmations", func(c *solanaruntime.Config) { c.RequiredConfirmations = 0 }, "confirmations"},
 		{"no reorg bound", func(c *solanaruntime.Config) { c.MaxReorgDepth = 0 }, "reorg depth"},
 		// The absence proof waits out 32 blocks past the expiry; a deeper rewind could undo a failure.
 		{"a rewind deeper than the absence proof waits out", func(c *solanaruntime.Config) {

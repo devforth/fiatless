@@ -36,10 +36,11 @@ func TestAHaltedNetworkKeepsCreditingTheAddressesItKnows(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	seedBuiltinBindingNetworks(t, db)
 	network := chainids.GetTronBlockchainID(models.TronTestnetNile)
+	testutil.SeedConfirmationPolicy(t, db, network, 2)
 	start := func(passphrase, node string) *tronChain {
 		t.Helper()
 		chain, err := provisionTronChain(t, db, node, map[string]string{
-			"TRON_WALLET_PASSPHRASE": passphrase, "TRON_CANONICAL_CONFIRMATIONS": "2", "TRON_OUTBOUND_ENABLED": "true",
+			"TRON_WALLET_PASSPHRASE": passphrase, "TRON_OUTBOUND_ENABLED": "true",
 		})
 		t.Cleanup(func() { _ = chain.Close() })
 		if err != nil {

@@ -112,11 +112,3 @@ func Tasks(loops Loops) []tasks.Task {
 		Timeout: time.Minute, CycleDelay: &settlement, Do: loops.Settle,
 	})
 }
-
-func TaskNames(scheduled []tasks.Task) []string {
-	names := make([]string, 0, len(scheduled))
-	for _, task := range scheduled {
-		names = append(names, task.Name)
-	}
-	return names
-}

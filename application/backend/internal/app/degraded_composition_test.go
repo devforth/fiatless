@@ -79,16 +79,13 @@ func TestOneMisconfiguredEVMNetworkLeavesOnlyItselfOut(t *testing.T) {
 			reason: "native decimals disagree: metadata=18 canonical_asset=6",
 		},
 		{
-			name: "a built-in network's prefetch depth is not a number",
+			name: "a built-in network's node URL is not an http one",
 			misconfigure: func(t *testing.T, _ *gorm.DB) {
-				head := &atomic.Int64{}
-				head.Store(100)
 				t.Setenv("ETHEREUM_WALLET_MNEMONIC", compositionMnemonic)
-				t.Setenv("ETHEREUM_NODE_URL", evmTestNode(t, sepoliaChainID, head)+"/rpc-path-secret")
-				t.Setenv("ETHEREUM_SCANNER_PREFETCH_DEPTH", "deep")
+				t.Setenv("ETHEREUM_NODE_URL", "ftp://node.invalid/rpc-path-secret")
 			},
 			leftOut: sepoliaChainID, composed: []int64{healthyEVMChainID, misconfiguredEVMChainID},
-			reason: "ETHEREUM_SCANNER_PREFETCH_DEPTH is not a whole number",
+			reason: "ETHEREUM_NODE_URL: create ethereum rpc client",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -276,20 +273,12 @@ func TestTheProcessStillStopsOnItsOwnFailures(t *testing.T) {
 	}
 }
 
-// StartTasks refuses the whole plan over one chain, so a bad task set is caught while it is still that chain's.
-func TestAChainWhoseTaskSetFailsIsLeftOutBeforeScheduling(t *testing.T) {
+// StartTasks refuses the whole plan over one chain, so a chain with no tasks is caught while it is still that chain's.
+func TestAChainWithNoTasksIsLeftOutBeforeScheduling(t *testing.T) {
 	repos := repositories.NewRepositories(testutil.NewPostgresDB(t))
 	valid := taskTestChain{name: "valid", tasks: func() []tasks.Task { return []tasks.Task{validTask("one")} }}
 	if err := composeChain(context.Background(), repos, valid); err != nil {
 		t.Fatalf("a chain with a valid task set was refused: %v", err)
-	}
-	refused := validatingTaskChain{
-		taskTestChain: valid,
-		validate:      func([]tasks.Task) error { return context.Canceled },
-	}
-	if err := composeChain(context.Background(), repos, refused); err == nil ||
-		!strings.Contains(err.Error(), "validate tasks") {
-		t.Fatalf("a task set its chain refuses composed = %v", err)
 	}
 	empty := taskTestChain{name: "empty", tasks: func() []tasks.Task { return nil }}
 	if err := composeChain(context.Background(), repos, empty); err == nil ||

@@ -22,12 +22,13 @@ import (
 )
 
 type Config struct {
-	Owner                 string
+	Owner string
+	// A new network's; the stored policy governs after it.
 	RequiredConfirmations int64
 	// Deeper reorgs halt the scanner with reorg_depth_exceeded.
 	MaxReorgDepth uint64
-	// The family's settings for the two above, named when a bound refuses; empty where code fixes the value.
-	ConfirmationsSetting, MaxReorgDepthSetting string
+	// The family's setting for the depth, named when its bound refuses; empty where code fixes the value.
+	MaxReorgDepthSetting string
 
 	ScannerPollInterval  time.Duration
 	ScannerDrainTimeout  time.Duration
@@ -53,10 +54,6 @@ func (c Config) validate(label string) error {
 	}
 	if len(c.Owner) > 255 {
 		return fmt.Errorf("canonical %s lease owner exceeds 255 characters", label)
-	}
-	if c.RequiredConfirmations <= 0 || c.RequiredConfirmations > 10_000 {
-		return fmt.Errorf("canonical %s confirmations must be between 1 and 10000%s", label,
-			correctSetting(c.ConfirmationsSetting))
 	}
 	if c.MaxReorgDepth == 0 || c.MaxReorgDepth > 100_000 {
 		return fmt.Errorf("canonical %s maximum reorg depth must be between 1 and 100000%s", label,

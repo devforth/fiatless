@@ -32,7 +32,6 @@ import (
 	depositreaders "github.com/devforth/fiatless/application/backend/internal/depositrecon/readers"
 	historytron "github.com/devforth/fiatless/application/backend/internal/historybackfill/tron"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	tronapi "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/services/tronscan"
@@ -71,9 +70,6 @@ type tronConfig struct {
 	TronscanRPS     float64 `env:"TRONSCAN_RPS, default=5"`
 
 	Canonical tronruntime.Config
-	// Seeds only a new network's confirmation policy, in both modes; the stored count governs after it.
-	// Text, read by decimalSetting: go-envconfig would read 031 as octal.
-	CanonicalConfirmations string `env:"TRON_CANONICAL_CONFIRMATIONS, default=25"`
 
 	Outbound tronoutbound.TaskConfig
 
@@ -192,18 +188,7 @@ func (c *tronChain) Provision(ctx context.Context) error {
 	if c.node == nil {
 		return fmt.Errorf("canonical Tron runtime requires an initialized node client")
 	}
-	required, err := decimalSetting("TRON_CANONICAL_CONFIRMATIONS", c.cfg.CanonicalConfirmations)
-	if err != nil {
-		return err
-	}
-	// The shared runtime's own bounds, refused here by name.
-	if required < 1 || required > tronMaxConfirmations {
-		return fmt.Errorf("TRON_CANONICAL_CONFIRMATIONS is outside 1..%d, the depths the canonical Tron runtime "+
-			"accepts: write the block count to require (25 unless set) and recreate the api with the new environment",
-			tronMaxConfirmations)
-	}
 	config := c.cfg.Canonical
-	config.RequiredConfirmations = required
 	if config.Owner == "" {
 		config.Owner = "fiatless-tron"
 	}
@@ -401,24 +386,6 @@ func (c *tronChain) tronscanClient() *tronscan.Client {
 type tronOutboundNode struct {
 	*tronoutbound.NodeRPC
 	*tronoutbound.ReadNode
-}
-
-func (c *tronChain) ValidateTasks(provided []tasks.Task) error {
-	if c.bundle == nil || !c.bundle.Ready() {
-		return errors.New("canonical Tron runtime is not provisioned")
-	}
-	expected := append(canonicalScannerTasks("tron", c.bundle.NetworkID().String()),
-		treasuryreaders.TronTaskName(c.bundle.NetworkID()), depositrecon.TaskName(c.bundle.NetworkID()),
-		c.planTask(c.bundle.NetworkID().String()).Name)
-	if history := c.bundle.HistoryTask(); history != nil {
-		expected = append(expected, history.Name)
-	}
-	// Both lanes name their own loops; restating them here is how one goes missing.
-	if c.withdrawalWorker != nil {
-		expected = append(expected, c.withdrawalWorker.TaskNames(c.cfg.Outbound)...)
-	}
-	expected = append(expected, outbound.TaskNames(c.sweepTasks())...)
-	return validateCanonicalTaskCoverage("Tron", provided, expected)
 }
 
 // Written to an immutable runtime-identity row: a wrong value cannot be corrected in place.
@@ -755,9 +722,6 @@ var (
 	_ CoverageGapReporter           = (*tronChain)(nil)
 	_ TreasuryHaltReporter          = (*tronChain)(nil)
 )
-
-// chainsync/runtime's ceiling for a confirmation count.
-const tronMaxConfirmations = 10_000
 
 // Names the setting, never its value: an address pasted wrong may be a key.
 func tronTransportGate(mode config.Mode, setting, address string, useTLS bool, apiKey string) error {
