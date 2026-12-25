@@ -578,6 +578,11 @@ func TestAnAdoptionWithNoConfirmedBlockToCheckWaits(t *testing.T) {
 		WHERE blockchain_id = ? AND position = ?`, g.blockchainID, proofTip)
 	g.tick(1)
 	g.requireHeld(1, 0)
+	// Nor is there one to keep an answer at, for a count the block below the followed reorg depth does not reach.
+	g.node.nonce = 2
+	g.tick(1)
+	g.requireHeld(2, 0)
+	g.node.nonce = 1
 	rewindPayoutChain(t, g.db, g.blockchainID, proofTip, proofTip)
 	g.tick(1)
 	g.requireSent(1)
@@ -688,6 +693,19 @@ func TestPreparationAdoptsAPendingNonceAboveTheCursorOnlyOnADeepProof(t *testing
 					t.Fatal(err)
 				}
 			}
+			// Withdrawn answers that are not the one adopted on: of another address, at another block, of another count.
+			for _, withdrawn := range []struct {
+				address string
+				at      block
+				account int
+			}{{storeDestination, deep, 5}, {fixture.signerAddress, shallow, 5}, {fixture.signerAddress, deep, 4}} {
+				testutil.MustExec(t, fixture.db, `
+					INSERT INTO evm_nonce_consumption_proofs (blockchain_id, address, nonce, block_id, block_position,
+					    block_hash, account_nonce, provider, observed_by, followed_reorg_depth, retired_at)
+					VALUES (?, ?, 3, ?, ?, ?, ?, 'test', 'test', ?, clock_timestamp())`, fixture.blockchainID,
+					strings.ToLower(withdrawn.address), withdrawn.at.ID, withdrawn.at.Position, withdrawn.at.Hash,
+					withdrawn.account, testReorgDepth)
+			}
 			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
 			lease := claimPreparationWithdrawal(t, fixture, withdrawalID, 2*time.Minute).Lease
@@ -746,37 +764,69 @@ func (n *proofOrphaningNode) EstimateGas(ctx context.Context, call ethereum.Call
 	return n.fakeOutboundNode.EstimateGas(ctx, call)
 }
 
-// The gate's proof can stop holding before the lock reads it; that refusal is back-pressure and spends no attempt.
+// The gate's proof can stop holding before the lock reads it, its block orphaned or its answer withdrawn by another
+// replica's lower reading; that refusal is back-pressure and spends no attempt.
 func TestAProofThatStopsHoldingUnderTheLockSpendsNoAttempt(t *testing.T) {
 	t.Parallel()
-	fixture := seedPreparationFixture(t)
-	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
-	seedNonceCursor(t, fixture, 0)
-	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
-	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-	answering := &fakeOutboundNode{nonce: 1, gasPrice: big.NewInt(1_000_000_000),
-		noncesAt: map[common.Hash]uint64{hashes[proofTip]: 1}}
-	// The gate keeps the answer at the confirmed tip; one more block sinks it, so the next claim adopts it.
-	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: answering}, func(worker *Worker) {
-		cycle(t, worker, 1)
-	})
-	// An honest node shows the nonce taken at every newer block too.
-	extended := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
-	answering.noncesAt[extended[proofTip+1]] = 1
-	node := &proofOrphaningNode{
-		fakeOutboundNode: answering,
-		orphan: func() {
+	for name, tc := range map[string]struct {
+		// Kept at the proof's block too, as a signed payout's own proof is.
+		sibling bool
+		stop    func(t *testing.T, fixture preparationFixture, hashes map[int64]common.Hash)
+	}{
+		"its block orphaned": {stop: func(t *testing.T, fixture preparationFixture, _ map[int64]common.Hash) {
 			testutil.MustExec(t, fixture.db, `UPDATE chain_blocks SET status = 'orphaned'
 				WHERE blockchain_id = ? AND position = ?`, fixture.blockchainID, proofTip)
-		},
+		}},
+		"its answer withdrawn":                           {stop: withdrawAnswers},
+		"its answer withdrawn, kept about another nonce": {sibling: true, stop: withdrawAnswers},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := seedPreparationFixture(t)
+			hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip)
+			seedNonceCursor(t, fixture, 0)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
+			answering := &fakeOutboundNode{nonce: 2, gasPrice: big.NewInt(1_000_000_000),
+				noncesAt: map[common.Hash]uint64{hashes[proofTip]: 2}}
+			if tc.sibling {
+				keepAnswer(t, fixture, hashes, "0", proofTip, 2)
+			} else {
+				// The gate keeps the answer at the confirmed tip.
+				asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: answering}, func(worker *Worker) {
+					cycle(t, worker, 1)
+				})
+			}
+			// One more block sinks it, so the next claim adopts it; an honest node shows the nonce taken there too.
+			extended := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
+			answering.noncesAt[extended[proofTip+1]] = 2
+			node := &proofOrphaningNode{fakeOutboundNode: answering, orphan: func() { tc.stop(t, fixture, extended) }}
+			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+				worker.retryDelay = time.Microsecond
+				cycle(t, worker, 1)
+			})
+			var cursor string
+			if err := fixture.db.Raw(`SELECT next_nonce::text FROM evm_account_nonce_states WHERE blockchain_id = ?`,
+				fixture.blockchainID).Row().Scan(&cursor); err != nil {
+				t.Fatal(err)
+			}
+			if state := payoutState(t, fixture, withdrawalID); node.orphan != nil || len(node.sent) != 0 || cursor != "0" ||
+				state != "queued/0/rpc_estimate_failed/0/0" {
+				t.Fatalf("the payout is %s after sends at %v, the cursor %s; want it requeued with its attempt refunded", state,
+					sentNonces(t, answering), cursor)
+			}
+		})
 	}
-	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
-		worker.retryDelay = time.Microsecond
-		cycle(t, worker, 1)
-	})
-	if state := payoutState(t, fixture, withdrawalID); state != "queued/0/rpc_estimate_failed/0/0" ||
-		len(node.sent) != 0 {
-		t.Fatalf("the payout is %s after %d sends, want it requeued with its attempt refunded", state, len(node.sent))
+}
+
+// Another replica's node answers 0 at the newest block.
+func withdrawAnswers(t *testing.T, fixture preparationFixture, hashes map[int64]common.Hash) {
+	t.Helper()
+	id, hash := blockAt(t, fixture, hashes, proofTip+1)
+	if err := RetireContradictedAnswers(fixture.db, fixture.blockchainID, fixture.signerAddress, AccountNonceAt{
+		BlockID: id, BlockPosition: proofTip + 1, BlockHash: hash,
+	}, "another-replica"); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -364,7 +364,8 @@ func (w *Writer) writePrepared(ctx context.Context, tx *gorm.DB, batch preparedB
 }
 
 // For customer_payments, which reads a pending payment's verdicts by key; the batch holds each payment's row. Under a
-// savepoint: a judgement that fails costs those payments a slower read, never the batch.
+// savepoint, so a judgement that fails never costs the batch: the console judges a payment with no verdict from its
+// effects, and goes on by the older verdict of one that has it until a batch writes that payment again or it confirms.
 func keepPendingOwnSpends(tx *gorm.DB, stored []models.ChainTransaction) error {
 	ids := make([]string, len(stored))
 	for index := range stored {
@@ -375,7 +376,8 @@ func keepPendingOwnSpends(tx *gorm.DB, stored []models.ChainTransaction) error {
 	}
 	for chunk := range slices.Chunk(ids, insertChunk) {
 		if err := tx.Exec(sqlfrag.JudgePendingOwnSpends, "{"+strings.Join(chunk, ",")+"}").Error; err != nil {
-			applog.L().Warn("the pending payments' own-spend verdicts were not kept: the console reads them the slow way",
+			applog.L().Warn("the pending payments' own-spend verdicts were not kept: the console reads a payment with "+
+				"none more slowly, and may list our own transfer as a customer's by an older one until it confirms",
 				"error", err)
 			if err := tx.RollbackTo("keep_pending_own_spends").Error; err != nil {
 				return fmt.Errorf("undo the pending own-spend keep: %w", err)

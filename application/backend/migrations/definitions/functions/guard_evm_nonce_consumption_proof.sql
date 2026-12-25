@@ -1,6 +1,7 @@
 -- Rule: a nonce consumption proof is evidence: written only at a canonical block the chain has confirmed, retired
 --   once, never changed otherwise or deleted.
--- Mechanism: re-check only, on insert, update and delete.
+-- Mechanism: re-check only, on insert, update and delete. It asks no evidence for a retirement: the one writer,
+--   RetireContradictedAnswers in Go, retires a proof only on a lower answer at a newer confirmed block.
 -- Without it: a payout could be replaced on a proof that was later rewritten.
 CREATE OR REPLACE FUNCTION public.guard_evm_nonce_consumption_proof() RETURNS trigger
     LANGUAGE plpgsql
@@ -33,8 +34,9 @@ $$;
 
 COMMENT ON FUNCTION public.guard_evm_nonce_consumption_proof() IS
     'Rule: a nonce consumption proof is evidence: written only at a canonical block the chain has confirmed, retired '
-    'once, never changed otherwise or deleted. Mechanism: re-check only, on insert, update and delete. Without it: a '
-    'payout could be replaced on a proof that was later rewritten.';
+    'once, never changed otherwise or deleted. Mechanism: re-check only, on insert, update and delete. It asks no '
+    'evidence for a retirement: the one writer, RetireContradictedAnswers in Go, retires a proof only on a lower answer '
+    'at a newer confirmed block. Without it: a payout could be replaced on a proof that was later rewritten.';
 
 REVOKE ALL ON FUNCTION public.guard_evm_nonce_consumption_proof() FROM PUBLIC;
 

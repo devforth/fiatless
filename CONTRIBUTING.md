@@ -119,13 +119,13 @@ and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); 
   no longer shipped, its triggers with it; `schema_definitions` records what it applied. A file holds no transaction
   control, a function or view is `CREATE OR REPLACE` and a trigger `CREATE OR REPLACE TRIGGER`, so a changed file
   replaces its trigger in place; a constraint trigger, which PostgreSQL cannot replace, is dropped on the line before
-  its `CREATE` (definitions/README.md, "Triggers"). Do not move a trigger to another function in the release that
-  narrows the old one: until the last file runs, writers meet the narrowed rule without the moved one. The api
-  compares `schema_definitions` with the definitions it ships, name and checksum: one missing or of another text fails
-  `/readyz` and refuses the api's start, naming it, unless the schema's version is newer than the api's (a rollback,
-  whose newer definitions serve it); one it does not ship is named and allowed. Grants and comments on the object
-  belong in its file: before a changed function or view file runs, `fiatless migrate` clears the ones an earlier file
-  gave it, as `CREATE OR REPLACE` would keep them.
+  its `CREATE` (definitions/README.md, "Triggers"). The api compares `schema_definitions` with the definitions it
+  ships, name and checksum: one missing or of another text fails `/readyz` and refuses the api's start, naming it,
+  unless the schema's version is newer than the api's (a rollback, whose newer definitions serve it); one it does not
+  ship is named and allowed. So a trigger may move to another function in the release that narrows the old one: neither
+  file holds the rule until both have run, but the previous release has stopped by then and the new api has not started.
+  Grants and comments on the object belong in its file: before a changed function or view file runs, `fiatless migrate`
+  clears the ones an earlier file gave it, as `CREATE OR REPLACE` would keep them.
 
 Each function, view and trigger opens with a header of three fields, `-- Rule:`, `-- Mechanism:` and
 `-- Without it:`, and its `COMMENT ON` carries the same text into the catalog, so `\df+` shows it. Every function

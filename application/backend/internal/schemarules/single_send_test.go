@@ -1,6 +1,7 @@
 package schemarules
 
 import (
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -98,6 +99,17 @@ func TestASendIsGoneOnlyPastItsWindowAndOffTheChain(t *testing.T) {
 			{"on chain once, and reverted", true, scanned(window.proven, func(t *testing.T, tx *gorm.DB) {
 				f.recordTransaction(t, tx, "reverted", signedAs[protocol].hash)
 			})},
+			// The network sorts last, so its transaction is the first after the send's key.
+			{"on another network's chain alone", true, scanned(window.proven, func(t *testing.T, tx *gorm.DB) {
+				other := &liveFixture{paymentFixture: &paymentFixture{balanceFixture: &balanceFixture{
+					blockchainID: uuid.Max, policyID: uuid.New(), policyVersion: f.policyVersion}}}
+				mustExec(t, tx, `INSERT INTO blockchains (id, chain_id, name, symbol, network)
+					SELECT ?, chain_id, name, symbol, 'mainnet' FROM blockchains WHERE id = ?`, other.blockchainID, f.otherChainID)
+				mustExec(t, tx, `INSERT INTO confirmation_policies
+					SELECT (jsonb_populate_record(one, jsonb_build_object('id', ?::uuid, 'blockchain_id', ?::uuid))).*
+					  FROM confirmation_policies AS one WHERE id = ?`, other.policyID, other.blockchainID, f.policyID)
+				other.recordTransaction(t, tx, "detected", signedAs[protocol].hash)
+			})},
 			{"beside a second send whose window is open", false, scanned(window.proven, func(t *testing.T, tx *gorm.DB) {
 				if err := storeIntent(t, f, tx, withdrawal, protocol, window.later); err != nil {
 					t.Fatalf("store the second %s intent: %v", protocol, err)
@@ -129,6 +141,66 @@ func TestASendIsGoneOnlyPastItsWindowAndOffTheChain(t *testing.T) {
 			check(t, protocol, []given{{"beside a " + scanner + " scanner past its margin", false,
 				func(t *testing.T, tx *gorm.DB) { f.scanPast(t, tx, scanner, window.proven) }}})
 		}
+	}
+}
+
+// The recovery pass asks for every payout in flight. On statistics from before a long history, or on none, each one
+// inside its window reads no transaction of the network, and each one past it at most the first at or after its key.
+func TestAPayoutInFlightIsAskedForWithoutReadingTheNetworksHistory(t *testing.T) {
+	t.Parallel()
+	const inFlight, history = 20, 3000
+	for protocol, window := range signingWindows {
+		t.Run(protocol, func(t *testing.T) {
+			t.Parallel()
+			f := seedLiveFixture(t)
+			testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
+				for i := range inFlight {
+					withdrawal := f.signingWithdrawal(t, "terms-test")
+					// No 0: base58 has none.
+					suffix := strings.ReplaceAll(fmt.Sprintf("%05b", i), "0", "2")
+					if err := storeIntent(t, f, tx, withdrawal, protocol, map[string]any{
+						"tx_hash": signedAs[protocol].hash[len(suffix):] + suffix}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+			f.recordTransaction(t, f.db, "detected", "first")
+			mustExec(t, f.db, `ANALYZE`)
+			// Half of it sorts before the payouts' hashes, half after.
+			testutil.WithTriggersDisabled(t, f.db, "chain_transactions", func(tx *gorm.DB) {
+				mustExec(t, tx, `
+					INSERT INTO chain_transactions
+					SELECT (jsonb_populate_record(one, jsonb_build_object('id', gen_random_uuid(),
+					       'tx_hash', CASE WHEN i % 2 = 0 THEN '0' ELSE 'f' END || lpad(i::text, 63, '0')))).*
+					  FROM chain_transactions AS one, generate_series(1, ?) AS i WHERE one.tx_hash = 'first'`, history)
+			})
+			for _, statistics := range []string{"from before the history", "none"} {
+				if statistics == "none" {
+					mustExec(t, f.db, clearStatistics)
+				}
+				for _, past := range []int64{0, window.proven} {
+					tx := f.db.Begin()
+					f.scanPast(t, tx, protocol, past)
+					before := testutil.RowsRead(t, tx, "chain_transactions")
+					var absent int64
+					if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE status = 'signing'
+						AND signed_sends_are_provably_absent(id, blockchain_id)`).Scan(&absent).Error; err != nil {
+						t.Fatal(err)
+					}
+					read := testutil.RowsRead(t, tx, "chain_transactions") - before
+					tx.Rollback()
+					want, most := int64(0), int64(0)
+					if past > 0 {
+						// A row and its index entry each.
+						want, most = inFlight, 2*inFlight
+					}
+					if absent != want || read > most {
+						t.Errorf("statistics %s, %d past the window's end: %d of %d provably absent reading %d rows "+
+							"of %d, want %d reading %d at most", statistics, past, absent, inFlight, read, history, want, most)
+					}
+				}
+			}
+		})
 	}
 }
 

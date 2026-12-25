@@ -8,13 +8,9 @@ CREATE OR REPLACE FUNCTION public.signed_intent_may_land(intent public.signed_tr
     LANGUAGE sql STABLE
     SET search_path TO 'pg_catalog', 'public'
     AS $$
-    SELECT EXISTS (
-               SELECT 1
-                 FROM public.chain_transactions AS landed
-                WHERE landed.blockchain_id = intent.blockchain_id
-                  AND landed.tx_hash = intent.tx_hash
-                  AND landed.state <> 'reverted'
-           ) OR CASE intent.protocol
+    -- The window first: a payout in flight reads no transaction. Then the first at or after its key: on stale
+    -- statistics a plain probe reads the network's every transaction.
+    SELECT CASE intent.protocol
                WHEN 'tron' THEN NOT public.tron_chain_time_has_passed(intent.blockchain_id, intent.tron_expiration)
                WHEN 'solana' THEN NOT EXISTS (
                    SELECT 1
@@ -41,7 +37,16 @@ CREATE OR REPLACE FUNCTION public.signed_intent_may_land(intent public.signed_tr
                       -- One past the last ledger: the scanner may still rewind that one.
                       AND checkpoint.next_position > intent.xrpl_last_ledger_sequence + 1)
                ELSE TRUE
-           END;
+           END OR EXISTS (
+               SELECT 1
+                 FROM (SELECT nearest.blockchain_id, nearest.tx_hash, nearest.state
+                         FROM public.chain_transactions AS nearest
+                        WHERE (nearest.blockchain_id, nearest.tx_hash) >= (intent.blockchain_id, intent.tx_hash)
+                        ORDER BY nearest.blockchain_id, nearest.tx_hash
+                        LIMIT 1) AS landed
+                WHERE landed.blockchain_id = intent.blockchain_id
+                  AND landed.tx_hash = intent.tx_hash
+                  AND landed.state <> 'reverted');
 $$;
 
 COMMENT ON FUNCTION public.signed_intent_may_land(intent public.signed_transaction_intents) IS

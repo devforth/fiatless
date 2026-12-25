@@ -50,7 +50,7 @@ func newKindsFixture(t *testing.T) *kindsFixture {
 		f.network, chain, string(models.TronTestnetNile))
 	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
 		BlockchainID: f.network, Namespace: "tron", Reference: "0x" + suffix,
-		NativeDecimals: 6, RequiredConfirmations: 1,
+		NativeDecimals: 6, RequiredConfirmations: 2,
 		ProvisioningReason: "kinds test", VerificationSource: "test",
 	}}, "kinds-test"); err != nil {
 		t.Fatalf("provision the network: %v", err)

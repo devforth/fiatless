@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -107,8 +108,10 @@ func TestAWrongKeptAnswerStopsHoldingOnceAProviderAnswersLowerAtANewerBlock(t *t
 				t.Fatalf("the payout is %s, want it held while the confirmed block is the one the wrong answer was "+
 					"read at", state)
 			}
-			if retired := loadRetirements(t, fixture.db, fixture.blockchainID); retired != "" {
-				t.Fatalf("retired %s at the block the kept answer was read at", retired)
+			retired := loadRetirements(t, fixture.db, fixture.blockchainID)
+			if retired != "" || len(healthy.nonceReads) != 0 {
+				t.Fatalf("retired %q reading %d blocks, want none at the block the kept answer was read at", retired,
+					len(healthy.nonceReads))
 			}
 
 			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, proofTip+1)
@@ -132,6 +135,103 @@ func TestAWrongKeptAnswerStopsHoldingOnceAProviderAnswersLowerAtANewerBlock(t *t
 				fixture.signerAddress, tc.pending, proofTip+1, preparationProviderID, proof)
 			if logged := logs.String(); !strings.Contains(logged, retiredLog) || !strings.Contains(logged, named) {
 				t.Fatalf("logged %s; want the retirement named with %s", logged, named)
+			}
+		})
+	}
+}
+
+// A wrong answer the database would not withdraw keeps holding the payouts, and the lane names why.
+func TestAWithdrawalTheDatabaseRefusesIsReported(t *testing.T) {
+	t.Parallel()
+	g := newNonceGate(t, proofTip, 1, &fakeOutboundNode{nonce: 2, canonicalNonce: 3})
+	g.tick(1)
+	g.requireProofs(1, proofAt(proofTip, 3))
+	g.confirm(proofTip + 1)
+	g.node.canonicalNonce = 2
+	testutil.MustExec(t, g.db, `REVOKE UPDATE (retired_at) ON evm_nonce_consumption_proofs FROM fiatless_runtime`)
+	if failed := errors.Join(g.try(1)...); failed == nil ||
+		!strings.Contains(failed.Error(), "retire the EVM nonce answers a newer one contradicts") {
+		t.Fatalf("the tick answered %v, want the withdrawal's own error", failed)
+	}
+	g.requireHeld(2, 1)
+}
+
+// A faulty node showed a signed payout's nonce taken: at the gateway's next nonce the wrong answer holds nothing, but
+// the operator's door fails the payout on it. The payout lane's next reading of the confirmed block withdraws it, at no
+// node call more, so the door fails no payout whose bytes can still land.
+func TestAWrongAnswerAboutASignedNonceIsWithdrawnByThePayoutLanesNextReading(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		pending uint64
+		// The blocks a tick reads the nonce at, and as many statements on the kept answers.
+		reads int
+	}{
+		"the node's count below the gateway's next nonce": {pending: 7, reads: 1},
+		"the count at it":                        {pending: 8, reads: 1},
+		"the count above it, held for the drift": {pending: 9, reads: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			reconciled := seedReconciliationFixture(t)
+			fixture, payout := reconciled.preparationFixture, reconciled.prepared.WithdrawalID
+			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
+			signed := reconciliationTestTransaction(t, reconciled.prepared.SignedTransactionBytes())
+			reconcilePayouts(t, fixture, consumedNonceNode(signed), 1)
+			if proofs := loadPayoutProofs(t, fixture.db, reconciled.prepared); len(proofs) != 1 || proofs[0].AccountNonce != 8 {
+				t.Fatalf("proofs %+v, want the faulty node's 8 kept", proofs)
+			}
+			sinkProofs(t, fixture.db, fixture.blockchainID)
+			createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.0")
+			// One tick with a payout waiting behind the signed one; its statements on the kept answers.
+			tick := func(node *fakeOutboundNode) (statements []string, err error) {
+				t.Helper()
+				asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+					var all *[]string
+					worker.store.db, all = testutil.CaptureSQL(worker.store.db)
+					err = worker.ProcessNext(t.Context())
+					for _, statement := range *all {
+						if strings.Contains(statement, "evm_nonce_consumption_proofs") {
+							statements = append(statements, statement)
+						}
+					}
+				})
+				if len(node.nonceReads) != tc.reads || len(node.sent) != 0 {
+					t.Fatalf("read the nonce at %d blocks and sent %d, want %d and none", len(node.nonceReads), len(node.sent),
+						tc.reads)
+				}
+				node.nonceReads = nil
+				return statements, err
+			}
+
+			// A node that does not hold the block answers 0 there: it withdraws nothing.
+			lacking := evictionNode(signed)
+			lacking.nonce, lacking.canonicalNonce = tc.pending, 0
+			if _, err := tick(lacking); err != nil && !errors.As(err, new(*BelowOwnNoncesError)) {
+				t.Fatal(err)
+			}
+			if retired := loadRetirements(t, fixture.db, fixture.blockchainID); retired != "" {
+				t.Fatalf("an answer of 0 withdrew %s", retired)
+			}
+
+			healthy := evictionNode(signed)
+			healthy.nonce = tc.pending
+			if _, err := tick(healthy); err != nil {
+				t.Fatal(err)
+			}
+			failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db, payout))
+			var refusal *ops.ConsumedPayoutRefusal
+			if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
+				t.Fatalf("the door answered %+v (%v) for a payout whose bytes can still land, want %s", failed, err,
+					ops.ConsumedNonceNotProven)
+			}
+			if retired := loadRetirements(t, fixture.db, fixture.blockchainID); retired != "1/8" {
+				t.Fatalf("withdrew %q, want the faulty node's 1/8", retired)
+			}
+
+			// Nothing is kept now: no statement more.
+			if statements, err := tick(healthy); err != nil || len(statements) != tc.reads ||
+				strings.Contains(strings.Join(statements, ""), "UPDATE") {
+				t.Fatalf("a tick with nothing kept ran (%v):\n%s\nwant %d reads", err, strings.Join(statements, "\n"), tc.reads)
 			}
 		})
 	}

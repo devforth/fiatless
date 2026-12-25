@@ -105,7 +105,8 @@ func (m *Manager[W]) CreateWallet(ctx context.Context, tx *gorm.DB, id uuid.UUID
 
 // The network's pending payments that name address as sender (idx_chain_transactions_pending_sender) or in an effect,
 // each locked while its state is read, so no confirmation commits a verdict the judgement would then overwrite. One
-// another writer holds is skipped, never waited for: that writer's next batch or its confirmation judges it.
+// another session holds is skipped, never waited for: its old verdict stays, so the console may list our own transfer as
+// a customer's until a batch writes the payment again or it confirms. The merchant API never does.
 const pendingPaymentsNaming = `
 	SELECT payment.id
 	  FROM (SELECT payment.id FROM chain_transactions AS payment

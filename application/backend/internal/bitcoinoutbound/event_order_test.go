@@ -9,6 +9,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -43,8 +44,29 @@ func TestABitcoinPayoutSaysConfirmingFromItsInclusionAndConfirmedAtTheDepth(t *t
 		t.Fatalf("in a block short of its depth the payout announced %q, want payout.confirming alone", got)
 	}
 
+	// Its coins were taken as spent at the depth, and a reorg put it back in a newer block, one short of a depth of two:
+	// not settled, nor counted as refused.
 	f.setDepth(t, prepared.TxID, "confirmed")
 	f.ingest(t)
+	policy := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count, created_by,
+		       change_reason, activated_at)
+		SELECT ?, blockchain_id, version + 1, 2, 'event-order-test', 'a depth of two', now()
+		  FROM confirmation_policies WHERE blockchain_id = ?`, policy, f.blockchainID)
+	mustExec(t, f.db, `
+		UPDATE chain_transactions AS landed
+		   SET state = 'confirming', effective_policy_id = policy.id, effective_policy_version = policy.version,
+		       required_confirmation_count = 2, current_confirmation_count = 1, remaining_confirmation_count = 1,
+		       progress_percent = 50, confirmed_at = NULL
+		  FROM confirmation_policies AS policy WHERE policy.id = ? AND landed.tx_hash = ?`, policy, prepared.TxID)
+	f.passAsRuntime(t)
+	if got := f.scalar(t, `SELECT status || ' ' || COALESCE(last_error, '-') FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "confirming -" {
+		t.Fatalf("one block short of its depth the payout is %q, want confirming and no refusal", got)
+	}
+
+	f.setDepth(t, prepared.TxID, "confirmed")
 	f.settleAsRuntime(t)
 	if got := f.scalar(t, events, f.withdrawalID); got != "payout.confirming,payout.confirmed" {
 		t.Fatalf("at the depth the payout announced %s, want confirming and then confirmed", got)

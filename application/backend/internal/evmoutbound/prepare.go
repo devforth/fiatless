@@ -498,8 +498,8 @@ func upsertPreparationNonceState(
 
 // A pending nonce above the cursor is a transaction the gateway did not sign, or a bad answer. Adopting it unproven
 // signs above a nonce nothing may ever fill, so it is adopted only on the gate's answer that equals it (one above it
-// means the chain took it), at a block still canonical and sunk below the followed reorg depth; that answer is kept as
-// the proof. The payout lane and the sweep lane's gas top-ups both adopt on it.
+// means the chain took it), at a block still canonical and sunk below the followed reorg depth, and not withdrawn since
+// the gate read it; that answer is kept as the proof. The payout lane and the sweep lane's gas top-ups both adopt on it.
 func ProveOutOfBandNonceSpent(
 	tx *gorm.DB, blockchainID uuid.UUID, address string, pending uint64, spent *AccountNonceAt, provider, observer string,
 ) error {
@@ -511,9 +511,15 @@ func ProveOutOfBandNonceSpent(
 		SELECT EXISTS (
 			SELECT 1 FROM chain_blocks
 			 WHERE id = ? AND blockchain_id = ? AND position = ? AND block_hash = ? AND status = 'canonical'
-			   AND position <= evm_nonce_proof_position(blockchain_id, ?::bigint))`,
+			   AND position <= evm_nonce_proof_position(blockchain_id, ?::bigint))
+		   AND NOT EXISTS (
+			SELECT 1 FROM evm_nonce_consumption_proofs
+			 WHERE blockchain_id = ? AND address = lower(?) AND block_id = ? AND account_nonce = ?::numeric
+			   AND retired_at IS NOT NULL)`,
 		spent.BlockID, blockchainID, spent.BlockPosition, spent.BlockHash,
-		int64(spent.ReorgDepth)).Scan(&eligible).Error; err != nil { //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
+		int64(spent.ReorgDepth), //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
+		blockchainID, address, spent.BlockID, strconv.FormatUint(pending, 10)).
+		Scan(&eligible).Error; err != nil {
 		return fmt.Errorf("check the EVM nonce proof block: %w", err)
 	}
 	if !eligible {

@@ -496,6 +496,56 @@ func TestAnInternalMoveWaitsForItsFeePostingAndPostsNothing(t *testing.T) {
 	}
 }
 
+// A payout whose transaction is in a block but short of its depth waits: not settled, and not counted as refused. A
+// failed free one posts nothing, so no ledger rule stands behind the lane's own condition.
+func TestAPayoutShortOfItsDepthIsNeitherSettledNorRefused(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fee       string
+		succeeded bool
+		settled   string
+	}{
+		"paid":            {fee: "0.5", succeeded: true, settled: "confirmed"},
+		"failed and free": {fee: "0", settled: "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKindsFixture(t)
+			payout := f.payout(t, f.native, "2")
+			sent := f.send(t, f.store, f.claim(t, false), "1")
+			landed := f.land(t, sent.TxHash, kindsTreasury, tc.fee, tc.succeeded)
+			testutil.MustExec(t, f.db, `
+				UPDATE chain_transactions
+				   SET state = 'confirming', current_confirmation_count = 1, remaining_confirmation_count = 1,
+				       progress_percent = 50, confirmed_at = NULL
+				 WHERE id = ?`, landed)
+			if err := f.settle(); !errors.Is(err, ErrNothingToSettle) {
+				t.Errorf("one block short of its depth: %v, want nothing to settle", err)
+			}
+			if got := f.text(t, `
+				SELECT status || '/' || COALESCE(last_error, '-')
+				    || '/holds=' || (SELECT count(*) FROM withdrawal_reservations
+				                      WHERE withdrawal_id = w.id AND status = 'active')
+				    || '/failures=' || (SELECT count(*) FROM lane_item_quarantine WHERE item_id = w.id)
+				  FROM withdrawals AS w WHERE id = ?`, payout); got != "broadcast/-/holds=2/failures=0" {
+				t.Fatalf("one block short of its depth the payout is %s, want it untouched", got)
+			}
+
+			testutil.MustExec(t, f.db, `
+				UPDATE chain_transactions
+				   SET state = 'confirmed', current_confirmation_count = 2, remaining_confirmation_count = 0,
+				       progress_percent = 100, confirmed_at = now()
+				 WHERE id = ?`, landed)
+			if err := f.settle(); err != nil {
+				t.Fatalf("at its depth: %v", err)
+			}
+			if got := f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, payout); got != tc.settled {
+				t.Fatalf("at its depth the payout is %s, want %s", got, tc.settled)
+			}
+		})
+	}
+}
+
 // A gas top-up's principal and fee post from chain effects too: a free one releases both holds at once.
 func TestAFreeGasTopUpReleasesItsHolds(t *testing.T) {
 	t.Parallel()
