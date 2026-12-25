@@ -150,6 +150,13 @@ func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 		  FROM chain_events AS event
 		 WHERE landing.tx_hash = ? AND event.chain_transaction_id = landing.id`, topUpTx)
 	requireWaiting("its top-up landed again and is not confirmed")
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET state = 'confirming', current_confirmation_count = 1,
+		       remaining_confirmation_count = required_confirmation_count - 1,
+		       progress_percent = 100 / required_confirmation_count
+		 WHERE tx_hash = ?`, topUpTx)
+	requireWaiting("its top-up is one block deep")
 	f.reverse(t, topUpTx)
 	testutil.LandAgain(t, f.db, topUpTx)
 

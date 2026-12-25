@@ -988,6 +988,13 @@ func TestNoCountBooksWhatAReorgGaveBack(t *testing.T) {
 			waits("off chain", "1000", test.offChainGap)
 			writeAsScanner(t, f.db, f.blockchainID, lane.payoutAt(t, 70, test.feeSun, false))
 			waits("landed and not confirmed", test.landed, test.unconfirmedGap)
+			mustExec(t, f.db, `
+				UPDATE chain_transactions
+				   SET state = 'confirming', current_confirmation_count = 1,
+				       remaining_confirmation_count = required_confirmation_count - 1,
+				       progress_percent = 100 / required_confirmation_count
+				 WHERE id = ?`, lane.transactionID)
+			waits("landed and one block deep", test.landed, test.unconfirmedGap)
 			lane.confirmAt(t, 70)
 			mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 1000 WHERE blockchain_id = ?`, f.blockchainID)
 			if test.succeeded {
