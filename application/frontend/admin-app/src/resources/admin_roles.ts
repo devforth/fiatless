@@ -183,8 +183,7 @@ const resource = {
         extra?: any;
       }) => {
         // Both sides: a role holding what you do not is not yours to change, or a delegate strips every stronger role.
-        const view = accountsView(adminforth);
-        const standing = refuseBeyond(view, adminUser, grantsOf(oldRecord), `Editing role "${oldRecord.name}"`);
+        const standing = refuseBeyond(adminUser, grantsOf(oldRecord), `Editing role "${oldRecord.name}"`);
         if (standing) return standing;
         if (updates.permissions !== undefined) {
           const validated = validateGrants(adminforth, updates.permissions, adminUser);
@@ -192,7 +191,7 @@ const resource = {
           updates.permissions = validated.permissions;
 
           const refusal = await refuseIfLastAdministrator(
-            view,
+            accountsView(adminforth),
             { role: { name: oldRecord.name, permissions: updates.permissions } },
             `Saving role "${oldRecord.name}"`,
           );
@@ -230,7 +229,6 @@ const resource = {
           (role) => role.name === record.name,
         );
         const ceiling = refuseBeyond(
-          accountsView(adminforth),
           adminUser,
           [...grantsOf(record), ...(seed?.permissions ?? [])],
           `Deleting role "${record.name}"`,

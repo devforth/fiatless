@@ -879,7 +879,6 @@ const view = (users: { id: string; role?: unknown }[], roles: { name: string; pe
   users: async () => users,
   roles: async () => roles,
   role: async (name: string) => roles.find((role) => role.name === name) ?? null,
-  catalog: () => new Set<string>(),
 });
 
 test("a change that would leave nobody able to edit roles is refused", async () => {
@@ -1201,57 +1200,58 @@ test("an identity door refuses to hand out more than the actor holds", async () 
   }
 });
 
-// An upgrade removes a permission, and the roles stored before it keep its key until their next save.
-test("a stored key outside the catalog grants nothing, so it is above nobody", async () => {
+// A key this console does not know counts too: a later image may know it again, so a removed one leaves by a migration.
+test("a deputy with the whole catalog assigns, edits and deletes each seeded role, and none with an unknown key", async () => {
   const config = await liveConfig();
-  const every = [...catalogKeys(catalogInputFromConfig(config as never))];
-  const deputy = { dbUser: { id: "deputy", role: "deputy" }, permissions: every };
-  const removed = ["outbound_canonical_reorg_cases:list", "outbound_canonical_reorg_cases:show"];
-  const roles = [
-    { name: "deputy", label: "Deputy", permissions: every },
-    { name: "observer", label: "Observer", permissions: ["wallets:list", ...removed] },
-    { name: "security_admin", label: "Security Admin", permissions: [WILDCARD, ...removed] },
-  ];
-  const users = [
-    { id: "boss", email: "boss@example.com", role: "security_admin" },
-    { id: "deputy", email: "deputy@example.com", role: "deputy" },
-  ];
-  // What a person with every catalog key may do to a role and to an account in it.
-  const acts = (role: (typeof roles)[number]) =>
-    [
-      ["admin_users", "create", { record: { email: "new@example.com", role: role.name, password: "Str0ngPassword" } }],
-      ["admin_users", "edit", { oldRecord: { ...users[0], role: role.name }, updates: { email: "b@example.com" } }],
-      ["admin_users", "edit", { oldRecord: { ...users[1], id: "x" }, updates: { role: role.name } }],
-      ["admin_users", "delete", { record: { id: "x", email: "x@example.com", role: role.name } }],
-      ["admin_roles", "edit", { oldRecord: role, updates: { permissions: ["wallets:list"] } }],
-      ["admin_roles", "delete", { record: { ...role, name: `${role.name}_copy` } }],
-    ] as const;
-  const outcomes = async (role: (typeof roles)[number], adminUser: unknown) => {
-    const answers: string[] = [];
-    for (const [resource, action, context] of acts(role)) {
-      // Nobody holds the role that is deleted.
-      const { adminforth } = fakeAdminforth(
-        config,
-        resource === "admin_roles" && action === "delete" ? [] : users,
-        roles,
-      );
-      const hooks = hooksOf(config, resource, action, "beforeSave");
-      const outcome = await runHooks(hooks, { ...structuredClone(context), adminUser, adminforth });
-      answers.push(outcome.ok ? "" : (outcome.error ?? "no error text"));
+  const catalog = catalogInputFromConfig(config as never);
+  const deputy = { dbUser: { id: "deputy", role: "deputy" }, permissions: [...catalogKeys(catalog)] };
+  const seeds = seedRoleGrants(catalog);
+  assert.deepEqual(
+    seeds.map((seed) => seed.name),
+    ["merchant", "observer", "operator", "approver"],
+  );
+  const password = "Str0ngPassword";
+  for (const seed of seeds) {
+    for (const unknown of [[], ["removed_cases:list"]]) {
+      const role = { ...seed, permissions: [...seed.permissions, ...unknown] };
+      const account = { id: "x", email: "x@example.com", role: role.name };
+      for (const [what, resource, action, context] of [
+        [
+          "create an account in",
+          "admin_users",
+          "create",
+          { record: { email: account.email, role: role.name, password } },
+        ],
+        [
+          "move an account into",
+          "admin_users",
+          "edit",
+          { oldRecord: { ...account, role: "deputy" }, updates: { role: role.name } },
+        ],
+        ["reset a password in", "admin_users", "edit", { oldRecord: account, updates: { password } }],
+        ["delete an account in", "admin_users", "delete", { record: account }],
+        ["edit", "admin_roles", "edit", { oldRecord: role, updates: { permissions: seed.permissions.slice(1) } }],
+        ["delete", "admin_roles", "delete", { record: role }],
+      ] as const) {
+        const { adminforth } = fakeAdminforth(
+          config,
+          // Nobody holds a role that is deleted.
+          what === "delete" ? [] : [{ id: "boss", email: "boss@example.com", role: "security_admin" }],
+          [
+            role,
+            { name: "deputy", permissions: deputy.permissions },
+            { name: "security_admin", permissions: [WILDCARD] },
+          ],
+        );
+        const hooks = hooksOf(config, resource, action, "beforeSave");
+        const outcome = await runHooks(hooks, { ...structuredClone(context), adminUser: deputy, adminforth });
+        assert.match(
+          outcome.ok ? "allowed" : (outcome.error ?? "no error text"),
+          unknown.length === 0 ? /^allowed$/ : /needs permissions your own role does not hold: removed_cases:list\.$/,
+          `${what} ${role.name}`,
+        );
+      }
     }
-    return answers;
-  };
-
-  const [, observer, securityAdmin] = roles;
-  assert.deepEqual(await outcomes(observer, deputy), ["", "", "", "", "", ""]);
-  // Full access is outside the catalog too, and stays above everybody without it.
-  for (const answer of await outcomes(securityAdmin, deputy)) {
-    assert.match(answer, /needs permissions your own role does not hold: \*\.$/);
-  }
-  // A key the catalog knows still counts beside one it does not.
-  const helper = { ...deputy, permissions: every.filter((key) => key !== "wallets:list") };
-  for (const answer of await outcomes(observer, helper)) {
-    assert.match(answer, /needs permissions your own role does not hold: wallets:list\.$/);
   }
 });
 

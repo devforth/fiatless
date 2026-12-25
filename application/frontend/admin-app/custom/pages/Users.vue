@@ -472,7 +472,7 @@ const acts = computed<UserAct[]>(() => {
   const others = sessions.value === null ? null : Math.max(0, sessions.value - (self ? 1 : 0));
   return userActs(viewer.value, {
     self,
-    outranked: outranks(viewer.value, roleOf(user), catalogKeys.value),
+    outranked: outranks(viewer.value, roleOf(user)),
     lastAdmin: lastAdministrator(user, users.value, roleOf),
     otherSessions: others,
   });

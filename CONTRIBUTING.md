@@ -109,7 +109,9 @@ and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); 
   migrate` runs it again when it loses a deadlock. The schema only moves forward: a migration has no down, and going
   back means restoring a backup. A string column is `text`, with a `ck_<table>_<column>_length` CHECK where a person
   types it, and a time is `timestamptz`; a CHECK is named `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`,
-  so a refusal says which rule it broke.
+  so a refusal says which rule it broke. A change that removes a permission of the console takes its key out of the saved
+  roles (`admin_roles.permissions`) in its own migration, as version 234 does: while a role holds the key, a person
+  without it may not change or assign that role.
 - **Definitions** hold every function and view, one file each, named for the object in lower case:
   `definitions/functions/<name>.sql` (every overload of the name, then every trigger that runs it) and
   `definitions/views/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose file

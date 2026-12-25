@@ -2,15 +2,7 @@
 
 import { AdminForthFilterOperators } from "adminforth";
 import type { IAdminForth } from "adminforth";
-import {
-  WILDCARD,
-  can,
-  catalogInputFromConfig,
-  catalogKeys,
-  grantsOf,
-  permissionsOf,
-  resourceKey,
-} from "./permissions.js";
+import { WILDCARD, can, grantsOf, permissionsOf, resourceKey } from "./permissions.js";
 
 // Edit needs show too: AdminForth loads the record through the show gate before the edit form renders.
 // Must match the DB trigger assert_console_role_administration, which is the real fence.
@@ -28,16 +20,13 @@ export function amplification(actor: ReadonlySet<string>, target: readonly strin
   return [...new Set(target.filter((key) => !actor.has(key)))].sort();
 }
 
-/** Refuses `what` when `keys` hold anything the actor does not; a key outside the catalog grants nothing, `*` apart. */
+/** Refuses `what` when `keys` hold anything the actor does not. */
 export function refuseBeyond(
-  view: Pick<AccountsView, "catalog">,
   actor: unknown,
   keys: readonly string[],
   what: string,
 ): { ok: false; error: string } | null {
-  const catalog = view.catalog();
-  const granting = keys.filter((key) => key === WILDCARD || catalog.has(key));
-  const beyond = amplification(permissionsOf(actor), granting);
+  const beyond = amplification(permissionsOf(actor), keys);
   if (beyond.length === 0) return null;
   return {
     ok: false,
@@ -65,7 +54,7 @@ export async function refuseIfAmplifying(
   // Read by key: a role missing from a listing is unknown, never allowed.
   const target = await view.role(roleName);
   if (!target) return { ok: false, error: `${what} is refused: no role named "${roleName}" exists.` };
-  return refuseBeyond(view, actor, grantsOf(target), what);
+  return refuseBeyond(actor, grantsOf(target), what);
 }
 
 export interface AccountRow {
@@ -84,8 +73,6 @@ export interface AccountsView {
   /** Every role, uncapped. */
   roles(): Promise<readonly RoleRow[]>;
   role(name: string): Promise<RoleRow | null>;
-  /** Every key the console checks. */
-  catalog(): ReadonlySet<string>;
 }
 
 export function accountsViewOf(adminforth: IAdminForth): AccountsView {
@@ -94,7 +81,6 @@ export function accountsViewOf(adminforth: IAdminForth): AccountsView {
     roles: () => adminforth.resource("admin_roles").list([], undefined, undefined, [], ["name", "permissions"]),
     role: (name) =>
       adminforth.resource("admin_roles").get([{ field: "name", operator: AdminForthFilterOperators.EQ, value: name }]),
-    catalog: () => catalogKeys(catalogInputFromConfig(adminforth.config as never)),
   };
 }
 
