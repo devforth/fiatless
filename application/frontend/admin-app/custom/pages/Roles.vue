@@ -229,23 +229,11 @@
 
     <Teleport to="body">
       <!-- New role, Edit role and Delete role. Every write goes through admin_roles' own routes, hooks and audit. -->
-      <dialog
-        ref="form"
-        class="roles-dialog"
-        aria-labelledby="roles-form-h"
-        @cancel="sending && $event.preventDefault()"
-        @close="kind = null"
-      >
+      <dialog ref="form" class="roles-dialog" aria-labelledby="roles-form-h" @close="formClosed">
         <template v-if="kind">
           <div class="dialog-head">
             <h2 id="roles-form-h" class="dialog-title">{{ TITLES[kind] }}</h2>
-            <button
-              type="button"
-              class="s-icon-btn dialog-icon"
-              aria-label="Close"
-              :disabled="sending"
-              @click="form?.close()"
-            >
+            <button type="button" class="s-icon-btn dialog-icon" aria-label="Close" @click="form?.close()">
               <Icon name="cross" :size="20" />
             </button>
           </div>
@@ -300,13 +288,8 @@
               <span>{{ refusal }}</span>
             </p>
             <div class="dialog-actions">
-              <button type="button" class="s-btn" :disabled="sending" @click="form?.close()">Cancel</button>
-              <button
-                type="submit"
-                class="s-btn"
-                :class="kind === 'delete' ? 'roles-danger' : 's-btn-primary'"
-                :aria-busy="sending ? 'true' : 'false'"
-              >
+              <button type="button" class="s-btn" @click="form?.close()">Cancel</button>
+              <button type="submit" class="s-btn" :class="kind === 'delete' ? 'roles-danger' : 's-btn-primary'">
                 {{ GO[kind] }}
               </button>
             </div>
@@ -568,6 +551,7 @@ const refusal = ref("");
 const sending = ref(false);
 
 async function ask(next: Kind, column: RoleColumn | null = null) {
+  if (sending.value) return;
   const copy = next === "new" && column !== null;
   kind.value = next;
   target.value = next === "new" ? null : column;
@@ -620,10 +604,16 @@ async function send(): Promise<string> {
   return answer?.ok ? "" : String(answer?.error || "The role was not deleted");
 }
 
+// A close event comes after the close: the dialog is not done while a write is out or once it is open again.
+function formClosed() {
+  if (!sending.value && !form.value?.open) kind.value = null;
+}
 async function submit() {
   if (!kind.value || sending.value) return;
   sending.value = true;
   refusal.value = "";
+  // The two-factor dialog is an ordinary element: a modal one would cover it and keep the code from being typed.
+  form.value?.close();
   const done = kind.value;
   const name = done === "new" ? draft.value.name.trim() : (target.value?.name ?? "");
   try {
@@ -632,8 +622,11 @@ async function submit() {
     refusal.value = "Not done. Try again.";
   }
   sending.value = false;
-  if (refusal.value) return;
-  form.value?.close();
+  if (refusal.value) {
+    form.value?.showModal();
+    return;
+  }
+  kind.value = null;
   live.value = done === "new" ? `Role ${name} created.` : done === "edit" ? "Saved." : `Role ${name} deleted.`;
   await reload(unsaved());
 }

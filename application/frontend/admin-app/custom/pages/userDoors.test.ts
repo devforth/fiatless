@@ -4,6 +4,7 @@ import { alerts } from "../standin/adminforth.js";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import { DOMWrapper } from "@vue/test-utils";
 
 const created: AdminForthApiRequest[] = [];
 // The accounts list, the role options Invite offers, and what a create answers.
@@ -59,6 +60,54 @@ test("Invite is drawn only with the create key, and creates the account with the
     ],
   );
   assert.equal(openDialog().find('[role="alert"]').text(), "This email is already used");
+});
+
+const dialogsOpen = () => document.querySelectorAll("dialog[open]").length;
+const form = () => new DOMWrapper(document.querySelector("dialog[open] form")!);
+const typed = (field: string) => (form().find(field).element as HTMLInputElement).value;
+
+// The two-factor dialog that asks for the code lies under any open native dialog, which also keeps it from being typed.
+test("An account or role write goes out with no dialog open, and a refusal opens them again as typed", async () => {
+  HTMLElement.prototype.hidePopover ??= () => {}; // happy-dom has no popovers
+  let refusal: string | null = "Cancelled";
+  const during: [string, number][] = [];
+  const adminForth = (request: AdminForthApiRequest) => {
+    if (!request.path.endsWith("_record")) return users(null)(request);
+    during.push([request.path, dialogsOpen()]);
+    return refusal ? { error: refusal } : { ok: true };
+  };
+  const page = await mountPage("pages/Users.vue", { keys: ["*"], query: { user: "1" }, adminForth });
+  await button(openDialog(), "Edit")!.trigger("click");
+  await settle();
+  assert.equal(dialogsOpen(), 2, "the form over the account");
+  await form().find("#users-email").setValue("chief@example.invalid");
+  await form().trigger("submit");
+  await settle();
+  assert.equal(dialogsOpen(), 2);
+  assert.equal(form().find('[role="alert"]').text(), "Cancelled");
+  assert.equal(typed("#users-email"), "chief@example.invalid");
+  refusal = null;
+  await form().trigger("submit");
+  await settle();
+  assert.equal(dialogsOpen(), 1, "the account again");
+  page.unmount();
+
+  refusal = "Cancelled";
+  const roles = await mountPage("pages/Roles.vue", { keys: ["*"], adminForth });
+  await button(roles, "New role")!.trigger("click");
+  await settle();
+  await form().find("#roles-name").setValue("support_lead");
+  await form().trigger("submit");
+  await settle();
+  assert.equal(form().find('[role="alert"]').text(), "Cancelled");
+  assert.equal(typed("#roles-name"), "support_lead");
+  refusal = null;
+  await form().trigger("submit");
+  await settle();
+  assert.deepEqual(
+    [...during, dialogsOpen()],
+    [["/update_record", 0], ["/update_record", 0], ["/create_record", 0], ["/create_record", 0], 0],
+  );
 });
 
 test("The first-password page sets the account's own password through its route and keeps the route's rule", async () => {

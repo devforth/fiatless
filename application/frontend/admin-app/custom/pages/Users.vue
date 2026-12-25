@@ -100,7 +100,7 @@
 
     <Teleport to="body">
       <!-- The User dialog: a sheet on the right, below the plate. -->
-      <dialog ref="sheet" class="users-sheet" aria-labelledby="users-sheet-h" closedby="any" @close="selected = null">
+      <dialog ref="sheet" class="users-sheet" aria-labelledby="users-sheet-h" closedby="any" @close="sheetClosed">
         <template v-if="selected">
           <div class="sheet-head">
             <h2 id="users-sheet-h" class="sheet-title">User</h2>
@@ -205,23 +205,11 @@
       </dialog>
 
       <!-- Invite, Edit and the three confirmations. -->
-      <dialog
-        ref="form"
-        class="users-dialog"
-        aria-labelledby="users-form-h"
-        @cancel="sending && $event.preventDefault()"
-        @close="kind = null"
-      >
+      <dialog ref="form" class="users-dialog" aria-labelledby="users-form-h" @close="formClosed">
         <template v-if="kind">
           <div class="dialog-head">
             <h2 id="users-form-h" class="dialog-title">{{ TITLES[kind] }}</h2>
-            <button
-              type="button"
-              class="s-icon-btn sheet-icon"
-              aria-label="Close"
-              :disabled="sending"
-              @click="form?.close()"
-            >
+            <button type="button" class="s-icon-btn sheet-icon" aria-label="Close" @click="form?.close()">
               <Icon name="cross" :size="20" />
             </button>
           </div>
@@ -288,13 +276,12 @@
               <span>{{ failure }}</span>
             </p>
             <div class="dialog-actions">
-              <button type="button" class="s-btn" :disabled="sending" @click="form?.close()">Cancel</button>
+              <button type="button" class="s-btn" @click="form?.close()">Cancel</button>
               <button
                 type="submit"
                 class="s-btn"
                 :class="ready ? (kind === 'delete' ? 'users-danger' : 's-btn-primary') : 'users-wait'"
-                :aria-disabled="ready && !sending ? 'false' : 'true'"
-                :aria-busy="sending ? 'true' : 'false'"
+                :aria-disabled="ready ? 'false' : 'true'"
               >
                 {{ GO[kind] }}
               </button>
@@ -449,6 +436,7 @@ const selected = ref<Account | null>(null);
 const sessions = ref<number | null>(null);
 const more = ref(false);
 async function open(user: Account) {
+  if (sending.value) return;
   selected.value = user;
   sessions.value = null;
   more.value = false;
@@ -532,6 +520,7 @@ const ready = computed(
 );
 
 async function ask(next: Kind, user: Account | null = null) {
+  if (sending.value) return;
   kind.value = next;
   target.value = user;
   failure.value = "";
@@ -636,10 +625,20 @@ const DONE: Record<Kind, (email: string) => string> = {
   end: () => "Sessions ended.",
   delete: (email) => `${email} deleted.`,
 };
+// A close event comes after the close: neither dialog is done while a write is out or once it is open again.
+function formClosed() {
+  if (!sending.value && !form.value?.open) kind.value = null;
+}
+function sheetClosed() {
+  if (!sending.value && !sheet.value?.open) selected.value = null;
+}
 async function submit() {
   if (!kind.value || !ready.value || sending.value) return;
   sending.value = true;
   failure.value = "";
+  // The two-factor dialog is an ordinary element: a modal one would cover it and keep the code from being typed.
+  form.value?.close();
+  sheet.value?.close();
   const done = kind.value;
   const email = done === "invite" ? draft.value.email.trim() : (target.value?.email ?? "");
   try {
@@ -648,16 +647,19 @@ async function submit() {
     failure.value = "Not done. Try again.";
   }
   sending.value = false;
-  if (failure.value) return;
-  form.value?.close();
-  live.value = DONE[done](email);
-  if (done === "delete") sheet.value?.close();
-  await reload();
-  // The open User dialog follows the account it shows.
-  if (selected.value) {
-    const fresh = users.value.find((user) => user.id === selected.value?.id);
-    if (fresh) void open(fresh);
+  if (failure.value) {
+    if (selected.value) sheet.value?.showModal();
+    form.value?.showModal();
+    return;
   }
+  kind.value = null;
+  live.value = DONE[done](email);
+  const shownId = done === "delete" ? undefined : selected.value?.id;
+  selected.value = null;
+  await reload();
+  // The User dialog opens again on the account it showed.
+  const fresh = users.value.find((user) => user.id === shownId);
+  if (fresh) void open(fresh);
 }
 
 // /resource/admin_users?user=<id or email>, from the audit log, opens that account.
