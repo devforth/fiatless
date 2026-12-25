@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -23,11 +22,7 @@ type unpinnedRefusal struct {
 }
 
 func TestEveryRefusalAssertionNamesWhatRefused(t *testing.T) {
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate this test's own file")
-	}
-	root := filepath.Join(filepath.Dir(thisFile), "..")
+	root := ".."
 
 	var found []unpinnedRefusal
 	walked := 0
@@ -47,7 +42,7 @@ func TestEveryRefusalAssertionNamesWhatRefused(t *testing.T) {
 			"and this guard is asserting nothing", walked, root)
 	}
 
-	budget := readRefusalBudget(t, filepath.Join(filepath.Dir(thisFile), refusalBudgetFile))
+	budget := readRefusalBudget(t, refusalBudgetFile)
 	var newlyUnpinned []string
 	seen := map[string]bool{}
 	for _, refusal := range found {

@@ -2,7 +2,6 @@ package mainnetcorpus
 
 import (
 	"encoding/json"
-	"os"
 	"sync"
 	"testing"
 )
@@ -21,7 +20,7 @@ func Subject[T any](t testing.TB, key string) T {
 	manifestMu.Lock()
 	defer manifestMu.Unlock()
 	if manifest == nil {
-		raw, err := os.ReadFile(testdataPath(manifestFile))
+		raw, err := testdata.ReadFile("testdata/" + manifestFile)
 		if err != nil {
 			t.Fatalf("read the mainnet corpus manifest: %v", err)
 		}

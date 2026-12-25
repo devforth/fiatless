@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -59,12 +58,7 @@ func declaredColumns(source []byte) []string {
 func TestConsoleResourceColumnsExistInTheSchema(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate this test's own file")
-	}
-	resources := filepath.Join(thisFile, "..", "..", "..", "..",
-		"frontend", "admin-app", "src", "resources")
+	resources := filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "resources")
 	entries, err := os.ReadDir(resources)
 	if err != nil {
 		t.Fatalf("read the console resource directory: %v", err)

@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,11 +15,7 @@ var quotingJoin = regexp.MustCompile("strings\\.Join\\([^\\n]*,\\s*(\"[^\"\\n]*'
 // sqlfrag's rule: only constants and column or alias names are spliced into SQL; values are bound (= ANY(?::text[])).
 func TestNoValueIsQuotedIntoSQLByAJoin(t *testing.T) {
 	t.Parallel()
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve this test file's path")
-	}
-	root := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
+	root := filepath.Join("..", "..")
 	for _, sample := range []string{`"'" + strings.Join(values, "', '") + "'"`, "strings.Join(codes, `','`)"} {
 		if !quotingJoin.MatchString(sample) {
 			t.Fatalf("the pattern misses %s", sample)

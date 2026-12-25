@@ -9,19 +9,16 @@ package mainnetcorpus
 
 import (
 	"compress/gzip"
+	"embed"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
 	"sync"
 )
 
-// Beside this file, so a test in any package finds the same corpus.
-func testdataPath(name string) string {
-	_, file, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(file), "testdata", name)
-}
+// Embedded, so a test in any package reads the same corpus.
+//
+//go:embed testdata
+var testdata embed.FS
 
 var (
 	corporaMu sync.Mutex
@@ -48,7 +45,7 @@ func openCorpus[E any](file string, key func(E) string) (map[string]E, error) {
 }
 
 func readGzipJSON(name string, value any) error {
-	file, err := os.Open(testdataPath(name))
+	file, err := testdata.Open("testdata/" + name)
 	if err != nil {
 		return fmt.Errorf("open the mainnet corpus %s: %w", name, err)
 	}

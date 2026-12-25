@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,12 +16,7 @@ var unboundedBodyRead = regexp.MustCompile(
 // All lanes share one process, so one unbounded body from a bad endpoint can stop every chain.
 func TestEveryProviderResponseBodyIsBounded(t *testing.T) {
 	t.Parallel()
-	// Resolved from this file, not the migrations directory, which testutil.MigrationsDirEnv can move.
-	_, thisFile, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("resolve this test file's path")
-	}
-	root := filepath.Dir(filepath.Dir(filepath.Dir(thisFile)))
+	root := filepath.Join("..", "..")
 	for _, tree := range []string{"internal"} {
 		if info, err := os.Stat(filepath.Join(root, tree)); err != nil || !info.IsDir() {
 			t.Fatalf("%s is not the backend root: %s/%s is missing", root, root, tree)

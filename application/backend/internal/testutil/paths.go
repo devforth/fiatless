@@ -2,14 +2,19 @@ package testutil
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
-	"runtime"
 )
 
+// Read at start, before a test can change directory. A build with -trimpath has no source paths to use instead.
+var startDir, _ = os.Getwd()
+
+// backendDir is the Go module's folder, found upwards from the package under test.
 func backendDir() (string, error) {
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		return "", errors.New("resolve backend path: caller information is unavailable")
+	for dir := startDir; dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir, nil
+		}
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..")), nil
+	return "", errors.New("resolve backend path: no go.mod above " + startDir)
 }
