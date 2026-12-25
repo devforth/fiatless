@@ -668,9 +668,9 @@ waits for an operator.
 ### A matched transfer a deep reorg removes {#matched-transfer-reorged}
 
 A payout settled by `recovery-match-payout` has no signed bytes in this database. If a reorg deeper than the network's
-confirmation count later removes its transfer, the payout stays confirmed, [PayoutOffChain](../alerts/payouts.md#payoutoffchain)
-pages, and nothing sends the transfer again. On the default counts that takes a consensus failure; treat it as an
-incident.
+confirmation count later removes its transfer, the payout stays confirmed, the alert
+[OutboundReconciliationNeedsAnOperator](../alerts/payouts.md#payoutoffchain) pages, and nothing sends the transfer
+again. On the default counts that takes a consensus failure; treat it as an incident.
 
 ### What recovery-accept waits for {#what-recovery-accept-waits-for}
 
