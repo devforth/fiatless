@@ -904,10 +904,6 @@ func (w *Writer) ensureTransaction(
 		First(&incumbent).Error; err != nil {
 		return models.ChainTransaction{}, false, fmt.Errorf("reload chain transaction %q: %w", incoming.TxHash, err)
 	}
-	// A walk that raced this one to the insert stamped it later, and the CHECKs refuse a stamp before created_at.
-	if now.Before(incumbent.CreatedAt) {
-		now = incumbent.CreatedAt
-	}
 	reincluded, err := reinclusion(tx, batch, &incumbent, incoming)
 	if err != nil {
 		return models.ChainTransaction{}, false, err
