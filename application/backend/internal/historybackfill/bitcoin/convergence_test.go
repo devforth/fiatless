@@ -246,6 +246,38 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 	}
 }
 
+// A reorg took the deposit back and the scanner keeps no row of its new block, so the walk records it: the first walk
+// already makes the deposit one coin.
+func TestTheFirstWalkReincludesARevertedDepositInABlockWithoutARow(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID, assetID := seedBitcoinNetwork(t, db)
+	depositWalletID := seedDepositWallet(t, db, networkID)
+	seedLiveCheckpoint(t, db, networkID)
+	enrollDepositWallet(t, db, networkID, depositWalletID)
+
+	writeBitcoinLiveBlock(t, db, networkID, assetID, blockWith(900, deposit(900, 1, 700_000)))
+	for _, rewind := range []string{
+		`UPDATE chain_transactions SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL,
+		        inclusion_block_hash = NULL, required_position = NULL, reverted_at = now() WHERE blockchain_id = ?`,
+		`UPDATE chain_events SET status = 'orphaned' WHERE blockchain_id = ?`,
+		`UPDATE chain_blocks SET status = 'orphaned' WHERE blockchain_id = ?`,
+	} {
+		testutil.MustExec(t, db, rewind, networkID)
+	}
+
+	importBitcoinHistory(t, db, networkID, 910, 1, blockWith(910, deposit(910, 1, 700_000)))
+	confirmBitcoinTransactions(t, db, networkID)
+	drainBitcoinCoinIngester(t, db, networkID)
+	assertBitcoinCoin(t, db, networkID, testHash(1), 0, coinState{rows: 1, amountSat: 700_000, status: "available"})
+	var position int64
+	if err := db.Raw(`SELECT block.position FROM chain_transactions AS deposit
+		JOIN chain_blocks AS block ON block.id = deposit.inclusion_block_id
+		WHERE deposit.blockchain_id = ? AND deposit.tx_hash = ?`, networkID, testHash(1)).Row().
+		Scan(&position); err != nil || position != 910 {
+		t.Fatalf("the deposit is anchored in block %d (%v), want the walk's 910", position, err)
+	}
+}
+
 type coinState struct {
 	rows      int64
 	amountSat int64

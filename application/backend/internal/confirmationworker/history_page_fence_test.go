@@ -70,28 +70,38 @@ func (f evmCustomers) fencedTransaction(
 // Block 100 as the scanner commits it.
 func (f evmCustomers) liveBlock(t *testing.T, hash, status string) uuid.UUID {
 	t.Helper()
+	return f.liveBlockAt(t, 100, hash, "0x"+strings.Repeat("cd", 32), status)
+}
+
+func (f evmCustomers) liveBlockAt(t *testing.T, position int64, hash, parent, status string) uuid.UUID {
+	t.Helper()
 	id := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
-		VALUES (?, ?, 100, ?, ?, now(), ?)`,
-		id, f.blockchainID, hash, "0x"+strings.Repeat("cd", 32), status)
+		VALUES (?, ?, ?, ?, ?, now(), ?)`,
+		id, f.blockchainID, position, hash, parent, status)
 	return id
 }
 
 // The live stream's checkpoint just past block 100: the one stream the fence, the rewind and the confirmations read.
 func (f evmCustomers) liveCheckpoint(t *testing.T, blockID uuid.UUID, hash string) {
 	t.Helper()
+	f.liveCheckpointAt(t, 100, blockID, hash)
+}
+
+func (f evmCustomers) liveCheckpointAt(t *testing.T, position int64, blockID uuid.UUID, hash string) {
+	t.Helper()
 	mustExec(t, f.db, `
 		INSERT INTO chain_sync_checkpoints (
 			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision,
 			version, observed_position, observed_hash, node_heads_observed_at, last_successful_scan_at,
 			scanner_stale, scanner_lag
-		) VALUES (?, ?, ?, 101, ?, ?, 1, 1, 100, ?, now(), now(), false, 0)
+		) VALUES (?, ?, ?, ?, ?, ?, 1, 1, ?, ?, now(), now(), false, 0)
 		ON CONFLICT (blockchain_id, stream) DO UPDATE
-		   SET next_position = 101, last_block_id = EXCLUDED.last_block_id,
-		       last_block_hash = EXCLUDED.last_block_hash, observed_position = 100,
+		   SET next_position = EXCLUDED.next_position, last_block_id = EXCLUDED.last_block_id,
+		       last_block_hash = EXCLUDED.last_block_hash, observed_position = EXCLUDED.observed_position,
 		       observed_hash = EXCLUDED.observed_hash, version = chain_sync_checkpoints.version + 1`,
-		uuid.New(), f.blockchainID, chainevm.Stream, blockID, hash, hash)
+		uuid.New(), f.blockchainID, chainevm.Stream, position+1, blockID, hash, position, hash)
 }
 
 // A token re-walk page through the production page writer, as the runtime role.
@@ -138,7 +148,12 @@ func (f evmCustomers) rewindBlock100(t *testing.T, blockID uuid.UUID, hash strin
 	t.Helper()
 	parent := "0x" + strings.Repeat("cd", 32)
 	seedRewindAncestor(t, f.db, f.blockchainID, 99, parent)
-	f.liveCheckpoint(t, blockID, hash)
+	f.rewindBlockAt(t, 100, blockID, hash, parent)
+}
+
+func (f evmCustomers) rewindBlockAt(t *testing.T, position int64, blockID uuid.UUID, hash, parent string) {
+	t.Helper()
+	f.liveCheckpointAt(t, position, blockID, hash)
 	processor, err := NewProcessor(f.db, "history-fence-rewind")
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +162,7 @@ func (f evmCustomers) rewindBlock100(t *testing.T, blockID uuid.UUID, hash strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := rewindSource{forkedHash: "0x" + strings.Repeat("f0", 32), position: 100, parentHash: parent,
+	source := rewindSource{forkedHash: "0x" + strings.Repeat("f0", 32), position: uint64(position), parentHash: parent,
 		blockTime: time.Now().UTC()}
 	scanner, err := scan.NewScanner(f.db, scan.Envelopes(source), rewindDecoder{}, writer, scan.Config{
 		Stream: chainevm.Stream, BlockchainID: f.blockchainID, AllowlistRevision: 1,
@@ -158,7 +173,7 @@ func (f evmCustomers) rewindBlock100(t *testing.T, blockID uuid.UUID, hash strin
 		t.Fatal(err)
 	}
 	if result, err := scanner.RunOnce(t.Context()); err != nil || result.Outcome != scan.OutcomeRewound {
-		t.Fatalf("the live scanner did not rewind block 100: %+v, %v", result, err)
+		t.Fatalf("the live scanner did not rewind block %d: %+v, %v", position, result, err)
 	}
 }
 

@@ -510,20 +510,7 @@ func TestAHistoryWalkOfABlockTheScannerDoesNotHoldRetiresNothing(t *testing.T) {
 
 			walked := transfer(101, "0x"+strings.Repeat("e8", 32), test.fee, test.value)
 			mustExec(t, f.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE id = ?`, *walked.Block.ID)
-			walked.Block.ID = nil
-			var writeErr error
-			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				writer, err := canonical.NewWriter(runtime, f.addressMode())
-				if err != nil {
-					t.Fatal(err)
-				}
-				_, writeErr = writer.Write(t.Context(), canonical.Batch{
-					BlockchainID: f.blockchainID, AllowlistRevision: 1, Source: models.ChainEventSourceIndexer,
-					Provider: "history:test", Status: models.ChainEventStatusObserved,
-					Finality:     models.ChainFinalityProvisional,
-					Transactions: []canonical.Transaction{walked},
-				})
-			})
+			writeErr := writeAsWalk(t, f.db, f.blockchainID, walked, f.addressMode())
 			var conflict *canonical.ContentConflictError
 			if !errors.As(writeErr, &conflict) || conflict.Field != test.field {
 				t.Fatalf("a history walk %s than the orphaned inclusion: %v, want a conflict over the %s",
@@ -531,6 +518,27 @@ func TestAHistoryWalkOfABlockTheScannerDoesNotHoldRetiresNothing(t *testing.T) {
 			}
 		})
 	}
+}
+
+// One transaction as a history walk writes it, as the runtime role: it names its block, never the scanner's row of it.
+func writeAsWalk(
+	t *testing.T, db *gorm.DB, network uuid.UUID, walked canonical.Transaction, options ...canonical.Option,
+) (writeErr error) {
+	t.Helper()
+	walked.Block.ID = nil
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		writer, err := canonical.NewWriter(runtime, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, writeErr = writer.Write(t.Context(), canonical.Batch{
+			BlockchainID: network, AllowlistRevision: 1, Source: models.ChainEventSourceIndexer,
+			Provider: "history:test", Status: models.ChainEventStatusObserved,
+			Finality:     models.ChainFinalityProvisional,
+			Transactions: []canonical.Transaction{walked},
+		})
+	})
+	return writeErr
 }
 
 // Only a transaction's own re-inclusion retires its orphaned events: another one reusing an event key conflicts.

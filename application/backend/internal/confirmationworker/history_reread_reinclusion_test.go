@@ -297,8 +297,22 @@ func (f evmCustomers) reincluded(t *testing.T, held uuid.UUID) reincluded {
 	return got
 }
 
+// The scanner went on past the new block 100, to blocks 101 and 102, and retention took its row. Returns the tip.
+func (f evmCustomers) pruneBlock100(t *testing.T, newID uuid.UUID) uuid.UUID {
+	t.Helper()
+	f.liveBlockAt(t, 101, fenced101, fencedNew, "canonical")
+	tip := f.liveBlockAt(t, 102, fenced102, fenced101, "canonical")
+	f.liveCheckpointAt(t, 102, tip, fenced102)
+	mustExec(t, f.db, `DELETE FROM chain_blocks WHERE id = ?`, newID)
+	return tip
+}
+
+const fenced101, fenced102 = "0x1010101010101010101010101010101010101010101010101010101010101010",
+	"0x1020202020202020202020202020202020202020202020202020202020202020"
+
 // A reorg took a token payment back and the scanner's read of the new block lacked it: a walk that reads it there has
-// it credited once, as the scanner's own re-inclusion does, with the new block's fee and amount.
+// it credited once, as the scanner's own re-inclusion does, with the new block's fee and amount, also once retention
+// took the block's row and beside a rewind of the blocks above it.
 func TestAHistoryWalkReincludesAPaymentTheNewBlocksReadLacked(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
@@ -313,7 +327,7 @@ func TestAHistoryWalkReincludesAPaymentTheNewBlocksReadLacked(t *testing.T) {
 		tc.want.State, tc.want.Hash, tc.want.Held, tc.want.Live = "confirmed", fencedNew, true, 2
 		tc.want.Events = []string{"transaction.confirmed 1 5", "transaction.reverted 2 5",
 			"transaction.confirmed 3 " + tc.want.Net}
-		for _, by := range []string{"scanner", "walk"} {
+		for _, by := range []string{"scanner", "walk", "walk of a pruned block"} {
 			t.Run(name+" by the "+by, func(t *testing.T) {
 				t.Parallel()
 				f := seedEVMCustomersOn(t, "97")
@@ -323,20 +337,33 @@ func TestAHistoryWalkReincludesAPaymentTheNewBlocksReadLacked(t *testing.T) {
 				newID := f.liveBlock(t, fencedNew, "canonical")
 				f.liveCheckpoint(t, newID, fencedNew)
 				again := f.tokenPayment(fencedNew, tc.fee, tc.atomic)
+				want := tc.want
+				var tip uuid.UUID
+				if by == "walk of a pruned block" {
+					tip, want.Held = f.pruneBlock100(t, newID), false
+				}
 				if by == "scanner" {
 					f.scanned(t, newID, again)
 				} else {
-					// An index still on the old block is refused, and changes nothing.
-					refusedAsNotCanonical(t, f.historyWalk(t, 9, f.tokenPayment(fencedOld, rereadFee, 5_000_000)), fencedOld)
+					// An index still on the old block changes nothing: refused while the scanner holds the height.
+					stale := f.historyWalk(t, 9, f.tokenPayment(fencedOld, rereadFee, 5_000_000))
+					if tip == uuid.Nil {
+						refusedAsNotCanonical(t, stale, fencedOld)
+					} else if stale != nil {
+						t.Fatalf("a walk of the orphaned block below the scanner's rows: %v", stale)
+					}
 					for generation := range int64(2) {
 						if err := f.historyWalk(t, generation+1, again); err != nil {
 							t.Fatalf("walk %d: %v", generation+1, err)
 						}
+						if tip != uuid.Nil && generation == 0 {
+							f.rewindBlockAt(t, 102, tip, fenced102, fenced101)
+						}
 						f.settle(t)
 					}
 				}
-				if got := f.reincluded(t, newID); !reflect.DeepEqual(got, tc.want) {
-					t.Errorf("got  %+v\nwant %+v", got, tc.want)
+				if got := f.reincluded(t, newID); !reflect.DeepEqual(got, want) {
+					t.Errorf("got  %+v\nwant %+v", got, want)
 				}
 			})
 		}
@@ -344,8 +371,14 @@ func TestAHistoryWalkReincludesAPaymentTheNewBlocksReadLacked(t *testing.T) {
 }
 
 // Two customers' walks meet one reverted payment to both at the same time: one re-includes it, the other agrees, and
-// each customer is credited once.
+// each customer is credited once, whether the scanner holds the block's row or retention took it.
 func TestTwoWalksOfOneRevertedPaymentCreditItOnce(t *testing.T) {
+	t.Parallel()
+	t.Run("a held block", func(t *testing.T) { twoWalksCreditOnce(t, false) })
+	t.Run("a pruned block", func(t *testing.T) { twoWalksCreditOnce(t, true) })
+}
+
+func twoWalksCreditOnce(t *testing.T, pruned bool) {
 	t.Parallel()
 	f := seedEVMCustomersOn(t, "97")
 	payment := func(blockHash string) chainevm.Observation {
@@ -358,6 +391,9 @@ func TestTwoWalksOfOneRevertedPaymentCreditItOnce(t *testing.T) {
 	f.rewindBlock100(t, oldID, fencedOld)
 	newID := f.liveBlock(t, fencedNew, "canonical")
 	f.liveCheckpoint(t, newID, fencedNew)
+	if pruned {
+		f.pruneBlock100(t, newID)
+	}
 
 	var transactionID uuid.UUID
 	holder := f.db.Begin()
@@ -397,7 +433,7 @@ func TestTwoWalksOfOneRevertedPaymentCreditItOnce(t *testing.T) {
 	if roots, net := f.assetRoots(t, transactionID, f.token); roots != 2 || net != "7" {
 		t.Errorf("the token has %d posting roots netting %s, want one for each customer and 7", roots, net)
 	}
-	if got := f.reincluded(t, newID); got.State != "confirmed" || !got.Held || got.Live != 3 || len(got.Events) != 3 {
+	if got := f.reincluded(t, newID); got.State != "confirmed" || got.Held == pruned || got.Live != 3 || len(got.Events) != 3 {
 		t.Errorf("the payment is %+v, want confirmed at the new block and announced again once", got)
 	}
 }

@@ -188,6 +188,34 @@ func TestASettledPayoutThatLandsOtherwiseKeepsItsOutcomeBesideAnIncident(t *test
 	}
 }
 
+// The same, read by a history walk before the scanner: the landing's fee event is new, names the block the scanner holds
+// and is charged.
+func TestAWalkThatFirstReadsASettledPayoutsOtherLandingChargesItsFee(t *testing.T) {
+	t.Parallel()
+	f := seedTronNetwork(t)
+	first := settleTronPayout(t, &f, 42, 420_000, true)
+	seedTreasuryWalletOf(t, f.db, f.transactionID, "m/44h/195h/0h/0/0")
+	f.rewind(t, first.Block)
+	again := f.payoutAt(t, 70, 765_000, false)
+	if err := writeAsWalk(t, f.db, f.blockchainID, again); err != nil {
+		t.Fatal(err)
+	}
+	f.confirmAt(t, 70)
+	const want = "confirmed/- off_chain=false confirmed=1 failed=0 incidents=confirmed_payout_failed:2.5"
+	if got := payoutState(t, f.db, f.withdrawalID); got != want {
+		t.Fatalf("the payout is %q, want %q", got, want)
+	}
+	if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != "3.265" {
+		t.Fatalf("the payout charges %s, want 3.265", charged)
+	}
+	var landed, held int
+	if err := f.db.Raw(`SELECT count(*), count(*) FILTER (WHERE block_id = ?) FROM chain_events
+		WHERE chain_transaction_id = ? AND status <> 'orphaned'`, *again.Block.ID, f.transactionID).Row().
+		Scan(&landed, &held); err != nil || landed == 0 || held != landed {
+		t.Fatalf("%d of the landing's %d events name the block the scanner holds (%v)", held, landed, err)
+	}
+}
+
 // Taken back again before it confirmed, the payout stays off chain, and its next landing brings it back.
 func TestALandingReorgedOutBeforeItConfirmsLeavesThePayoutOffChain(t *testing.T) {
 	t.Parallel()
