@@ -248,8 +248,14 @@ You set again:
 
 Read the release's notes first ([Releases](../run/releases.md)).
 
-- **The one image.** Stop the container and keep a copy of the volume
-  ([Backups and recovery](../run/backups-and-recovery.md)). Then run the new image on the same volume with the same line.
+- **The one image.** In this order:
+
+  1. Stop the container: `docker stop fiatless`.
+  2. Copy its volume as [The one image's database](../run/backups-and-recovery.md#the-one-images-database) says, but do
+     not start the container again.
+  3. Remove the container: `docker rm fiatless`. The volume stays.
+  4. Run the new image on the same volume with [the same line](#one-image).
+
 - **The production composition.** Follow the [deploy steps](#deploy-steps) with the release's own `compose.yml` and image
   digest, and in step 5 recreate both parts:
 
