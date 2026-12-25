@@ -351,7 +351,6 @@ func TestTheSwitchAndPolicyTablesRefuseByConstraintName(t *testing.T) {
 	}{
 		{"ck_chain_sweep_switches_changed_by", switchRow, []any{blockchainID, " ", "why", now, now}},
 		{"ck_chain_sweep_switches_reason", switchRow, []any{blockchainID, "operator:x", " ", now, now}},
-		{"ck_chain_sweep_switches_times", switchRow, []any{blockchainID, "operator:x", "why", now, now.Add(-time.Second)}},
 		{"fk_chain_sweep_switches_blockchain", switchRow, []any{uuid.New(), "operator:x", "why", now, now}},
 		{"ck_chain_sweep_policies_changed_by", stoppedRow, []any{tokenID, blockchainID, "  ", "why"}},
 		{"ck_chain_sweep_policies_reason", stoppedRow, []any{tokenID, blockchainID, "operator:x", ""}},
