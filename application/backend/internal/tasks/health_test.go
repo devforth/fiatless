@@ -211,6 +211,81 @@ func TestTaskHealthOpensARowItsOwnConstraintsAccept(t *testing.T) {
 	}
 }
 
+// A heartbeat need not survive a crash. The setting must end with its own commit: whatever the pooled connection
+// writes next, money included, waits for the disk.
+func TestAHeartbeatAloneCommitsWithoutWaitingForTheDisk(t *testing.T) {
+	ownerDB := testutil.NewPostgresDB(t)
+	// A deferred trigger runs at the commit, so it reads the setting that commit uses.
+	if err := ownerDB.Exec(`
+		CREATE TABLE commit_modes (id bigint GENERATED ALWAYS AS IDENTITY, mode text NOT NULL);
+		GRANT INSERT, SELECT ON commit_modes TO fiatless_runtime;
+		CREATE FUNCTION record_commit_mode() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			INSERT INTO public.commit_modes (mode) VALUES (current_setting('synchronous_commit'));
+			RETURN NULL;
+		END $$;
+		CREATE CONSTRAINT TRIGGER record_commit_mode AFTER INSERT OR UPDATE ON task_health
+			DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION record_commit_mode();
+	`).Error; err != nil {
+		t.Fatal(err)
+	}
+	runtimeDB := runtimeHandle(t, ownerDB)
+	pool, err := runtimeDB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.SetMaxOpenConns(1)
+	stillWaits := func(when string) {
+		t.Helper()
+		var mode string
+		if err := runtimeDB.Raw(`SHOW synchronous_commit`).Scan(&mode).Error; err != nil || mode != "on" {
+			t.Errorf("synchronous_commit %s = %q, %v; the connection's next commit must wait for the disk", when, mode, err)
+		}
+	}
+
+	for _, outcome := range []error{nil, errors.New("node refused the request"), ErrContended} {
+		runTask(context.Background(), runtimeDB, recurring("HealthCommitLane", time.Minute, func(context.Context) error {
+			stillWaits("inside the task")
+			return outcome
+		}))
+		stillWaits(fmt.Sprintf("after an outcome of %v", outcome))
+		if err := runtimeDB.Transaction(func(tx *gorm.DB) error {
+			return tx.Exec(`UPDATE task_health SET runner_id = runner_id`).Error
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var modes string
+	if err := ownerDB.Raw(`SELECT string_agg(mode, ' ' ORDER BY id) FROM commit_modes`).Scan(&modes).Error; err != nil {
+		t.Fatal(err)
+	}
+	// Per outcome: the start, the outcome, then an ordinary transaction.
+	if want := "off off on off off on off off on"; modes != want {
+		t.Fatalf("the commits ran with synchronous_commit %q, want %q", modes, want)
+	}
+}
+
+// Every heartbeat changes updated_at, so with an index on it each update writes every index of the table again.
+func TestAHeartbeatChangesNoIndex(t *testing.T) {
+	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
+
+	var updates struct{ All, Hot int64 }
+	// One transaction: its own counters are exact at once, the shared ones only later.
+	if err := runtimeDB.Transaction(func(tx *gorm.DB) error {
+		for _, outcome := range []error{nil, errors.New("node refused the request"), ErrContended} {
+			runTask(context.Background(), tx, recurring("HealthHotLane", time.Minute, func(context.Context) error { return outcome }))
+		}
+		return tx.Raw(`SELECT n_tup_upd AS "all", n_tup_hot_upd AS hot
+			FROM pg_stat_xact_user_tables WHERE relname = 'task_health'`).Scan(&updates).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if updates.All != 5 || updates.Hot != updates.All {
+		t.Fatalf("%d of %d heartbeat updates left the indexes alone, want 5 of 5", updates.Hot, updates.All)
+	}
+}
+
 func TestOneShotTasksAreNotRecorded(t *testing.T) {
 	runtimeDB := runtimeHandle(t, testutil.NewPostgresDB(t))
 

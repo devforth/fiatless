@@ -18,6 +18,10 @@ import (
 
 const maxTaskHealthError = 2000
 
+// A heartbeat need not survive a crash, so its commit does not wait for the disk; true ends the setting with that commit.
+const withoutDiskWait = `
+	RETURNING set_config('synchronous_commit', 'off', true)`
+
 // Attribution only: the row is keyed by task name and shared across replicas.
 var runnerID = defaultRunnerID()
 
@@ -55,8 +59,8 @@ func recordTaskStarted(ctx context.Context, db *gorm.DB, task Task) {
 		       runner_id = EXCLUDED.runner_id,
 		       last_started_at = statement_timestamp(),
 		       run_count = task_health.run_count + 1,
-		       updated_at = statement_timestamp()
-	`, task.Name, cycle, timeout, runnerID).Error
+		       updated_at = statement_timestamp()`+withoutDiskWait,
+		task.Name, cycle, timeout, runnerID).Error
 	if err != nil {
 		applog.L().Warn("task heartbeat not recorded",
 			slog.String("task", task.Name), slog.Any("err", err))
@@ -114,7 +118,7 @@ func recordTaskFinished(ctx context.Context, db *gorm.DB, task Task, taskErr err
 		 WHERE task_name = ?`
 		arguments = []any{truncateTaskError(taskErr), task.Name}
 	}
-	if err := db.WithContext(writeCtx).Exec(statement, arguments...).Error; err != nil {
+	if err := db.WithContext(writeCtx).Exec(statement+withoutDiskWait, arguments...).Error; err != nil {
 		applog.L().Warn("task heartbeat outcome not recorded",
 			slog.String("task", task.Name), slog.Any("err", err))
 	}
