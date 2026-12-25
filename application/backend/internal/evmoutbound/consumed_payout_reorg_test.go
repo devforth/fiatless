@@ -121,7 +121,7 @@ func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
 			t.Fatalf("the door %s = %v, want it refused: the bytes can still land", when, err)
 		}
 		if got, want := reorgedBooks(t, db, withdrawalID),
-			"confirmed/reverted settled=2 reversals=0 frozen=0 off_chain=true"; got != want {
+			"confirmed/reverted settled=2 reversals=0 off_chain=true"; got != want {
 			t.Fatalf("the refused door %s left the payout %s, want %s", when, got, want)
 		}
 	}
@@ -142,7 +142,7 @@ func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
 		t.Fatalf("the door answered %+v, %v; want the payout failed as dead", failed, err)
 	}
 	if got, want := reorgedBooks(t, db, withdrawalID),
-		"failed/reverted settled=2 reversals=2 frozen=0 off_chain=true"; got != want {
+		"failed/reverted settled=2 reversals=2 off_chain=true"; got != want {
 		t.Fatalf("the door left the payout %s, want %s", got, want)
 	}
 	if _, err := failReorgedPayoutAsRuntime(t, db, withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {

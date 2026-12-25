@@ -50,10 +50,7 @@ BEGIN
                'deposit_wallet_id IN (SELECT id FROM public.deposit_wallets WHERE blockchain_id = $1)'),
               ('repeated_payout_releases',
                'chain_transaction_id IN (SELECT id FROM public.chain_transactions WHERE blockchain_id = $1)'
-               ' OR withdrawal_id IN (SELECT id FROM public.withdrawals WHERE blockchain_id = $1)'),
-              ('outbound_canonical_reorg_posting_links',
-               'case_id IN (SELECT id FROM public.outbound_canonical_reorg_cases WHERE blockchain_id = $1)'
-               ' OR posting_id IN (SELECT id FROM public.ledger_postings WHERE blockchain_id = $1)')
+               ' OR withdrawal_id IN (SELECT id FROM public.withdrawals WHERE blockchain_id = $1)')
           ) AS listed (relation, predicate)
          WHERE to_regclass('public.' || listed.relation) IS NOT NULL
          ORDER BY relation

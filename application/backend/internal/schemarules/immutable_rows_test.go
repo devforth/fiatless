@@ -14,20 +14,18 @@ import (
 
 // One function raises every append-only or immutable table's refusal, each trigger passing its own text.
 var immutableTables = map[string]string{
-	"asset_allowlist_revisions":               "asset allowlist revisions are immutable",
-	"audit_events":                            "audit events are append-only",
-	"bitcoin_sweep_intents":                   "Bitcoin sweep intents are immutable",
-	"bitcoin_sweep_transaction_links":         "Bitcoin sweep transaction links are immutable",
-	"bitcoin_transaction_intents":             "Bitcoin transaction intents are immutable",
-	"chain_runtime_identities":                "chain runtime identities are immutable; insert an explicit binding before activation",
-	"confirmation_policies":                   "confirmation policies are immutable; create a new version",
-	"evm_fee_policies":                        "EVM fee policies are immutable; write the next revision",
-	"history_backfill_job_assets":             "history backfill job asset snapshots are immutable",
-	"outbound_canonical_reorg_account_fences": "outbound canonical reorg ownership links are append-only",
-	"outbound_canonical_reorg_posting_links":  "outbound canonical reorg ownership links are append-only",
-	"ledger_postings":                         "ledger postings are append-only",
-	"ledger_chain_transaction_roles":          "ledger transaction visibility links are immutable",
-	"signed_transaction_intents":              "signed transaction identity and bytes are immutable",
+	"asset_allowlist_revisions":       "asset allowlist revisions are immutable",
+	"audit_events":                    "audit events are append-only",
+	"bitcoin_sweep_intents":           "Bitcoin sweep intents are immutable",
+	"bitcoin_sweep_transaction_links": "Bitcoin sweep transaction links are immutable",
+	"bitcoin_transaction_intents":     "Bitcoin transaction intents are immutable",
+	"chain_runtime_identities":        "chain runtime identities are immutable; insert an explicit binding before activation",
+	"confirmation_policies":           "confirmation policies are immutable; create a new version",
+	"evm_fee_policies":                "EVM fee policies are immutable; write the next revision",
+	"history_backfill_job_assets":     "history backfill job asset snapshots are immutable",
+	"ledger_postings":                 "ledger postings are append-only",
+	"ledger_chain_transaction_roles":  "ledger transaction visibility links are immutable",
+	"signed_transaction_intents":      "signed transaction identity and bytes are immutable",
 }
 
 // The arm-coverage floor sees one arm for all of them, so each table's refusal is proved here: an UPDATE and a

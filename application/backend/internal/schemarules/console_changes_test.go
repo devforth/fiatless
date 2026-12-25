@@ -386,15 +386,11 @@ type liveTable struct {
 func liveTables(f *liveFixture) []liveTable {
 	runtime, admin := testutil.PostgresRuntimeRole, testutil.PostgresAdminRole
 	var transactionID, withdrawalID, sweepID, checkpointID, metaID, reservationID uuid.UUID
-	var reconciliationID, reorgCaseID, runID uuid.UUID
+	var reconciliationID, runID uuid.UUID
 	var reservingWithdrawal, reconcilingWithdrawal, reconcilingIntent, adjustmentAuditID uuid.UUID
 	var incidentTransactionID, incidentID uuid.UUID
 	var countPostingID, countAuditID, countConsoleAuditID uuid.UUID
 	var otherDeposit, askedWallet uuid.UUID
-	var reorg struct {
-		withdrawalID, intentID, transactionID, blockID uuid.UUID
-		txHash, blockHash                              string
-	}
 	policy := func(minimum string) liveWrite {
 		return liveWrite{"an operator sets a sweep policy of " + minimum, runtime, func(t *testing.T, tx *gorm.DB) {
 			write(t, tx, 1, `
@@ -966,52 +962,6 @@ func liveTables(f *liveFixture) []liveTable {
 						INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 						VALUES (?, 'admin_user', 'operator-live-test', 'admin_console.live_test', 'blockchain', ?,
 						        clock_timestamp())`, uuid.New(), f.blockchainID.String())
-				}},
-			},
-		},
-		{
-			// Last: the case freezes the ledger account the holds above draw on.
-			table: "outbound_canonical_reorg_cases",
-			setup: func(t *testing.T) {
-				// As on the schema that version ran on: no api may open one now.
-				write(t, f.db, 0, `GRANT INSERT ON outbound_canonical_reorg_cases TO fiatless_runtime`)
-				reorg.withdrawalID = f.signingWithdrawal(t, "reorg-signer-live-test")
-				f.reserve(t, f.db, reorg.withdrawalID, "reorg-signer-live-test")
-				reorg.txHash, reorg.blockHash = tronHash(), tronHash()
-				reorg.intentID = f.signIntent(t, reorg.withdrawalID, "reorg-signer-live-test", reorg.txHash)
-				write(t, f.db, 1, `
-					UPDATE withdrawals
-					   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
-					       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-					       updated_at = clock_timestamp()
-					 WHERE id = ? AND status = 'signing'`, reorg.txHash, reorg.withdrawalID)
-				reorg.transactionID = f.recordTransaction(t, f.db, "reverted", reorg.txHash)
-				reorg.blockID = uuid.New()
-				write(t, f.db, 1, `
-					INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, status, parent_hash, block_time)
-					VALUES (?, ?, 90, ?, 'orphaned', 'fixture-parent', now())`, reorg.blockID, f.blockchainID, reorg.blockHash)
-			},
-			changes: []liveWrite{
-				{"an older version opened a reorg case", runtime, func(t *testing.T, tx *gorm.DB) {
-					reorgCaseID = uuid.New()
-					write(t, tx, 1, `
-						INSERT INTO outbound_canonical_reorg_cases (
-							id, withdrawal_id, blockchain_id, chain_asset_id, chain_transaction_id,
-							signed_transaction_intent_id, generation, tx_hash, former_withdrawal_status,
-							former_transaction_state, former_inclusion_block_id, former_inclusion_position,
-							former_inclusion_block_hash
-						) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 'broadcast', 'detected', ?, 90, ?)`,
-						reorgCaseID, reorg.withdrawalID, f.blockchainID, f.assetID, reorg.transactionID,
-						reorg.intentID, reorg.txHash, reorg.blockID, reorg.blockHash)
-					write(t, tx, 1, `
-						UPDATE ledger_accounts
-						   SET status = 'frozen', status_reason_code = 'outbound_canonical_reorg',
-						       lock_version = lock_version + 1, updated_at = clock_timestamp()
-						 WHERE id = ? AND status = 'active'`, f.accountID)
-					write(t, tx, 1, `
-						INSERT INTO outbound_canonical_reorg_account_fences (
-							case_id, ledger_account_id, blockchain_id, chain_asset_id, purpose
-						) VALUES (?, ?, ?, ?, 'principal')`, reorgCaseID, f.accountID, f.blockchainID, f.assetID)
 				}},
 			},
 		},

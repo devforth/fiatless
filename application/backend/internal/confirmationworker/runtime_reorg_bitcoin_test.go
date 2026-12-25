@@ -178,7 +178,6 @@ type bitcoinLedgerState struct {
 	ReversalRows     int64  `gorm:"column:reversal_rows"`
 	AvailableCoins   int64  `gorm:"column:available_coins"`
 	SpentCoins       int64  `gorm:"column:spent_coins"`
-	FrozenAccounts   int64  `gorm:"column:frozen_accounts"`
 }
 
 func bitcoinLedgerSnapshot(
@@ -200,10 +199,7 @@ func bitcoinLedgerSnapshot(
 		           AND coin.status = 'available') AS available_coins,
 		       (SELECT count(*) FROM bitcoin_utxos coin
 		         WHERE coin.blockchain_id = withdrawal.blockchain_id
-		           AND coin.status = 'spent') AS spent_coins,
-		       (SELECT count(*) FROM ledger_accounts account
-		         WHERE account.blockchain_id = withdrawal.blockchain_id
-		           AND account.status <> 'active') AS frozen_accounts
+		           AND coin.status = 'spent') AS spent_coins
 		  FROM withdrawals withdrawal
 		  JOIN chain_transactions transaction ON transaction.id = ?
 		 WHERE withdrawal.id = ?

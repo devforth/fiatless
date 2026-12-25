@@ -106,16 +106,12 @@ func (m *moveFixture) reincludeAs(
 	m.atomic(t, transactionID)
 }
 
-// No merchant hears of an internal move, no account freezes for it, and it never reads as a withdrawal.
+// No merchant hears of an internal move, and it never reads as a withdrawal.
 func (m *moveFixture) requireQuiet(t *testing.T, withdrawalID, transactionID uuid.UUID) {
 	t.Helper()
 	if told := m.count(t, `SELECT count(*) FROM outbox_events WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?`,
 		withdrawalID.String()); told != 0 {
 		t.Fatalf("%d events announce the internal move, want none", told)
-	}
-	if frozen := m.count(t, `SELECT count(*) FROM ledger_accounts WHERE blockchain_id = ? AND status <> 'active'`,
-		m.blockchainID); frozen != 0 {
-		t.Fatalf("%d accounts are not active after the move's reorg, want none frozen", frozen)
 	}
 	if withdrawal := m.count(t, `
 		SELECT count(*) FROM ledger_chain_transaction_roles WHERE chain_transaction_id = ? AND role = 'withdrawal'`,
@@ -124,8 +120,8 @@ func (m *moveFixture) requireQuiet(t *testing.T, withdrawalID, transactionID uui
 	}
 }
 
-// A confirmed sweep holds no principal and posted only chain effects: its reorg reverses them, freezing nothing and
-// telling no one, and its re-inclusion posts them again.
+// A confirmed sweep holds no principal and posted only chain effects: its reorg reverses them and tells no one,
+// and its re-inclusion posts them again.
 func TestAReorgOfAConfirmedSweepReversesItsEffectsAlone(t *testing.T) {
 	t.Parallel()
 	m := seedMoveNetwork(t, tronTreasury, "tron")

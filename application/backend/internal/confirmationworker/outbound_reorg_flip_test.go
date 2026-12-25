@@ -43,8 +43,8 @@ func payoutState(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	return line
 }
 
-// A payout that settled confirmed, through a reorg: its books stay as they settled, nothing is frozen, and only
-// whether it is off chain changes.
+// A payout that settled confirmed, through a reorg: its books stay as they settled, and only whether
+// it is off chain changes.
 func assertPayoutStands(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, offChain bool) {
 	t.Helper()
 	if got, want := payoutState(t, db, withdrawalID), fmt.Sprintf(
@@ -53,12 +53,11 @@ func assertPayoutStands(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, offCh
 	}
 	var touched int64
 	if err := db.Raw(`
-		SELECT (SELECT count(*) FROM ledger_postings AS reversal
-		          JOIN ledger_postings AS settled ON settled.id = reversal.reverses_posting_id
-		         WHERE settled.withdrawal_id = ?) +
-		       (SELECT count(*) FROM ledger_accounts WHERE status <> 'active')`, withdrawalID).
+		SELECT count(*) FROM ledger_postings AS reversal
+		  JOIN ledger_postings AS settled ON settled.id = reversal.reverses_posting_id
+		 WHERE settled.withdrawal_id = ?`, withdrawalID).
 		Scan(&touched).Error; err != nil || touched != 0 {
-		t.Fatalf("%d of the payout's postings are reversed or accounts frozen (%v), want none", touched, err)
+		t.Fatalf("%d of the payout's postings are reversed (%v), want none", touched, err)
 	}
 }
 

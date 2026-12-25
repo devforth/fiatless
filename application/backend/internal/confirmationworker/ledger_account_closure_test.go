@@ -17,33 +17,25 @@ import (
 	"gorm.io/gorm"
 )
 
-// No status closes an account: the status CHECK refuses one created closed, and the status guard one closed later.
-func TestALedgerAccountCannotBeClosed(t *testing.T) {
+// An account is active for good: the status CHECK refuses one created or set to anything else.
+func TestALedgerAccountIsAlwaysActive(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
-	insert := func(status string) error {
-		return db.Exec(`
+	for _, status := range []string{"closed", "frozen"} {
+		err := db.Exec(`
 			INSERT INTO ledger_accounts (
 				id, blockchain_id, chain_asset_id,
 				status, status_reason_code, metadata
 			) VALUES (?, ?, ?, ?, 'closure-test', '{}'::jsonb)
 		`, uuid.New(), fixture.BlockchainID, fixture.TokenAssetID, status).Error
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) || refused.ConstraintName != "ck_ledger_accounts_status" {
+			t.Fatalf("create a %s ledger account: %v, want the status CHECK", status, err)
+		}
+		assertLedgerAccountStaysActive(t, db, account.ID, status)
 	}
-	var refused *pgconn.PgError
-	if err := insert("closed"); !errors.As(err, &refused) || refused.Code != "23514" ||
-		refused.ConstraintName != "ck_ledger_accounts_status" {
-		t.Fatalf("create a closed ledger account: %v, want the status CHECK", err)
-	}
-	if err := insert("frozen"); err != nil {
-		t.Fatalf("the same account created frozen: %v", err)
-	}
-
-	assertLedgerAccountClosureRejected(t, db, account.ID, "active")
-	transitionLedgerAccount(t, db, account.ID, "active", "frozen")
-	assertLedgerAccountClosureRejected(t, db, account.ID, "frozen")
-	transitionLedgerAccount(t, db, account.ID, "frozen", "active")
 }
 
 func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t *testing.T) {
@@ -93,7 +85,7 @@ func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t
 		t.Fatalf("spend deposit account to zero: %v", err)
 	}
 	assertLedgerAccountBalance(t, db, account.ID, "0")
-	assertLedgerAccountClosureRejected(t, db, account.ID, "active")
+	assertLedgerAccountStaysActive(t, db, account.ID, "closed")
 
 	reverseRepeatedReorgDeposit(t, db, processor, network, transaction.ID, now.Add(time.Microsecond))
 	assertLedgerAccountBalance(t, db, account.ID, "-2")
@@ -135,57 +127,14 @@ func assertLedgerAccountBalance(t *testing.T, db *gorm.DB, accountID any, want s
 	}
 }
 
-func assertLedgerAccountClosureRejected(
-	t *testing.T,
-	db *gorm.DB,
-	accountID any,
-	wantStatus string,
-) {
+func assertLedgerAccountStaysActive(t *testing.T, db *gorm.DB, accountID any, status string) {
 	t.Helper()
 	err := db.Exec(`
 		UPDATE ledger_accounts
-		   SET status = 'closed', lock_version = lock_version + 1,
-		       updated_at = CURRENT_TIMESTAMP
-		 WHERE id = ? AND status = ?
-	`, accountID, wantStatus).Error
+		   SET status = ?, status_reason_code = 'closure-test', updated_at = CURRENT_TIMESTAMP
+		 WHERE id = ?`, status, accountID).Error
 	var refused *pgconn.PgError
-	guarded := errors.As(err, &refused) && refused.Code == "23514" &&
-		(strings.Contains(refused.Message, "invalid ledger account status transition") ||
-			refused.ConstraintName == "ck_ledger_accounts_status")
-	if !guarded {
-		t.Fatalf("close %s ledger account: %v, want the status guard or the status CHECK", wantStatus, err)
-	}
-	var state struct {
-		Status      string `gorm:"column:status"`
-		LockVersion int64  `gorm:"column:lock_version"`
-	}
-	if err := db.Model(&models.LedgerAccount{}).
-		Select("status, lock_version").Where("id = ?", accountID).Scan(&state).Error; err != nil {
-		t.Fatal(err)
-	}
-	if state.Status != wantStatus {
-		t.Fatalf("account status after rejected closure = %s, want %s", state.Status, wantStatus)
-	}
-}
-
-func transitionLedgerAccount(
-	t *testing.T,
-	db *gorm.DB,
-	accountID any,
-	from, to string,
-) {
-	t.Helper()
-	var reason any
-	if to != "active" {
-		reason = "closure-test-" + to
-	}
-	result := db.Exec(`
-		UPDATE ledger_accounts
-		   SET status = ?, status_reason_code = ?, lock_version = lock_version + 1,
-		       updated_at = CURRENT_TIMESTAMP
-		 WHERE id = ? AND status = ?
-	`, to, reason, accountID, from)
-	if result.Error != nil || result.RowsAffected != 1 {
-		t.Fatalf("transition ledger account %s -> %s: rows=%d err=%v", from, to, result.RowsAffected, result.Error)
+	if !errors.As(err, &refused) || refused.ConstraintName != "ck_ledger_accounts_status" {
+		t.Fatalf("set a ledger account %s: %v, want the status CHECK", status, err)
 	}
 }

@@ -36,7 +36,6 @@ export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   node_read_modes: ["sync"],
   wallet_meta: ["sync", "balances"],
   outbound_reconciliation_cases: ["cases", "payouts"],
-  outbound_canonical_reorg_cases: ["cases", "payouts"],
   deposit_gap_incidents: ["cases"],
   audit_events: ["audit"],
   bitcoin_sweep_runs: ["sweeps"],

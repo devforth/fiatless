@@ -19,7 +19,7 @@ import (
 )
 
 // What a reorg must leave of a payout: its status, its linked transaction's state, its settlement postings, the
-// reversals and frozen accounts of its network, and whether outbound.OffChain names it.
+// reversals of its network, and whether outbound.OffChain names it.
 func reorgedBooks(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	t.Helper()
 	var books string
@@ -30,9 +30,6 @@ func reorgedBooks(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 		       || ' reversals=' ||
 		       (SELECT count(*) FROM ledger_postings AS posting
 		         WHERE posting.blockchain_id = withdrawal.blockchain_id AND posting.source_type = 'reversal')
-		       || ' frozen=' ||
-		       (SELECT count(*) FROM ledger_accounts AS account
-		         WHERE account.blockchain_id = withdrawal.blockchain_id AND account.status = 'frozen')
 		       || ' off_chain=' || `+outbound.OffChain("withdrawal")+`
 		  FROM withdrawals AS withdrawal
 		  LEFT JOIN chain_transactions AS landed ON landed.id = withdrawal.chain_transaction_id
@@ -43,7 +40,7 @@ func reorgedBooks(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 }
 
 // A reorg takes the block of a payout its lane linked and has not settled: its holds and its nonce stay, nothing is
-// posted or frozen, and once the same transaction lands again it settles once and the payout behind it is claimed.
+// posted, and once the same transaction lands again it settles once and the payout behind it is claimed.
 func TestAReorgOfALinkedPayoutKeepsItsHoldsUntilItLandsAgain(t *testing.T) {
 	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
@@ -70,7 +67,7 @@ func TestAReorgOfALinkedPayoutKeepsItsHoldsUntilItLandsAgain(t *testing.T) {
 		EVMNonceAllocationStatusBroadcast,
 	)
 	if got, want := reorgedBooks(t, db, withdrawalID),
-		"confirming/reverted settled=0 reversals=0 frozen=0 off_chain=false"; got != want {
+		"confirming/reverted settled=0 reversals=0 off_chain=false"; got != want {
 		t.Fatalf("the reorged payout is %s, want %s", got, want)
 	}
 	if _, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(
@@ -84,7 +81,7 @@ func TestAReorgOfALinkedPayoutKeepsItsHoldsUntilItLandsAgain(t *testing.T) {
 		t.Fatalf("settle the payout that landed again: %+v", settled)
 	}
 	if got, want := reorgedBooks(t, db, withdrawalID),
-		"confirmed/confirmed settled=2 reversals=0 frozen=0 off_chain=false"; got != want {
+		"confirmed/confirmed settled=2 reversals=0 off_chain=false"; got != want {
 		t.Fatalf("the payout that landed again is %s, want %s", got, want)
 	}
 	if _, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(
@@ -125,7 +122,7 @@ func TestAReorgOfASettledPayoutKeepsItsBooks(t *testing.T) {
 			}
 			checkpointID := seedCanonicalReorgCheckpoint(t, fixture)
 			books := func(state string, offChain bool) string {
-				return fmt.Sprintf("%s/%s settled=%d reversals=0 frozen=0 off_chain=%t",
+				return fmt.Sprintf("%s/%s settled=%d reversals=0 off_chain=%t",
 					test.status, state, test.postings, offChain)
 			}
 			for round := range 2 {

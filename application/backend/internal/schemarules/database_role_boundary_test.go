@@ -44,7 +44,6 @@ var databaseRoleAdminReads = append(
 	"audit_events",
 	"chain_sync_checkpoints",
 	"deposit_wallets",
-	"outbound_canonical_reorg_cases",
 	"outbound_reconciliation_cases",
 	"withdrawals",
 	"task_health",

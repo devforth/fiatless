@@ -11,10 +11,7 @@ import (
 
 type LedgerAccountStatus string
 
-const (
-	LedgerAccountStatusActive LedgerAccountStatus = "active"
-	LedgerAccountStatusFrozen LedgerAccountStatus = "frozen"
-)
+const LedgerAccountStatusActive LedgerAccountStatus = "active"
 
 type LedgerPostingDirection string
 

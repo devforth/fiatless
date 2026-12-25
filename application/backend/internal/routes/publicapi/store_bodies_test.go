@@ -242,8 +242,6 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	for _, code := range refunded {
 		want := "network_unavailable"
 		switch code {
-		case "ledger_account_frozen": // no code freezes an account any more
-			continue
 		case models.WithdrawalHeldBackFunds: // a Tron claim that lost a treasury race
 			want = "treasury_underfunded"
 		}

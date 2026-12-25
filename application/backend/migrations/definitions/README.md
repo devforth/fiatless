@@ -128,9 +128,8 @@ it. A function whose header says it runs with JIT or sequential scans off points
 - **Kept totals are kept by about 25 functions on 39 triggers.** A writer cannot skip them, and after every
   database test the suite checks each kept total against the sum of its history (`testutil.CheckCustodyTotals`).
   Replacing the mechanism, rather than tuning its plans, is debt.
-- **Large functions.** `protect_outbound_canonical_reorg_case` (about 190 lines) and
-  `protect_withdrawal_identity_and_lifecycle` (about 130) hold every arm of one lifecycle in one function. The ledger
-  posting guard was split by source and role behind `validate_ledger_posting_reference`; these were not.
+- **A large function.** `protect_withdrawal_identity_and_lifecycle` (about 130 lines) holds every arm of one lifecycle.
+  The ledger posting guard was split by source and role behind `validate_ledger_posting_reference`; this one was not.
 - **Re-check-only rules.** A header whose mechanism is `re-check only` names a rule that two concurrent writers can
   both pass. Each such rule relies on a lock, a unique index or the lane's lease elsewhere, or on the race being
   harmless; a new rule says which in its header.

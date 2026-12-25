@@ -11,7 +11,7 @@
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
-# The NEXT repair starts at version 233.
+# The NEXT repair starts at version 234.
 #
 # A new versioned migration is one .up.sql at that version: a schema only goes forward. It adds its line below and
 # moves the line above, in one commit:
@@ -44,3 +44,4 @@ a2de755aeeb796216e16585a47e8b82ae5b6c8df4586bfce07b5703ff52b4dca  227_the_scanne
 17fd998faf78222d8955256be7f4c0ad91357270ed9166581758029aa29688b9  230_a_row_reaches_its_network_through_the_row_it_names.up.sql
 a4baafd40e5e0e6b7c2c91883b053a867b0fe39e1e083a1ac377951662f5b0f8  231_a_bitcoin_sweep_run_holds_coins_of_its_network_by_key.up.sql
 f3c4ae38e8feb2a82e5fdb1ef7af5745cbb54bc8479078f6f847fa088af9c918  232_a_payments_count_is_its_policys_by_key.up.sql
+384c3599e13949659abf91ae16dd103c2a64148283d398f2af05cb3901d0b6f5  233_a_payout_reorg_leaves_no_table_or_freeze.up.sql

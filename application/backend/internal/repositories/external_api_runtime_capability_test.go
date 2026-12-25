@@ -247,7 +247,6 @@ func commandArtifactCounts(t *testing.T, db *gorm.DB) externalCommandArtifactCou
 		"signed_transaction_intents",
 		"outbound_broadcast_attempts",
 		"outbound_reconciliation_cases",
-		"outbound_canonical_reorg_cases",
 		"audit_events",
 		"history_backfill_jobs",
 		"history_backfill_job_assets",

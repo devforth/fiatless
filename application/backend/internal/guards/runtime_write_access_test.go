@@ -11,9 +11,6 @@ import (
 // Why the api's role writes no kept total, whichever verb.
 const keptTotal = "a kept total; only its triggers write it, as the schema owner"
 
-// An api of an older build that could open one would freeze an account nothing thaws.
-const noReorgCase = "a payout reorg opens no case; an older build's scanner halts on one instead"
-
 // The only tables fiatless_runtime may not write; it is the application's sole identity. Tests run as
 // the schema owner, so a missing GRANT is invisible anywhere but here.
 var runtimeUnwritableTables = map[string]string{
@@ -30,7 +27,6 @@ var runtimeUnwritableTables = map[string]string{
 	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
 	"retired_payout_references":      "a started-over network's payout references; only the start-over function writes them",
 	"withdrawal_refund_codes":        "the codes a refunded attempt may name ship with the schema; the lease fence reads them",
-	"outbound_canonical_reorg_cases": noReorgCase,
 	"chain_address_balances":         keptTotal,
 	"ledger_account_balances":        keptTotal,
 	"treasury_posted_balances":       keptTotal,
@@ -99,7 +95,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
 		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
 		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
-		"outbound_canonical_reorg_cases": noReorgCase,
 		"chain_address_balances":         keptTotal,
 		"ledger_account_balances":        keptTotal,
 		"treasury_posted_balances":       keptTotal,
@@ -201,8 +196,7 @@ func deleteWithheld() map[string]string {
 		"confirmation_policy_heads", "deposit_wallets", "evm_account_nonce_states",
 		"evm_nonce_allocations", "history_backfill_job_assets", "history_backfill_jobs",
 		"ledger_accounts", "ledger_chain_transaction_roles", "ledger_postings", "outbound_broadcast_attempts",
-		"outbound_canonical_reorg_account_fences", "outbound_canonical_reorg_cases",
-		"outbound_canonical_reorg_posting_links", "outbound_reconciliation_cases", "outbox_events",
+		"outbound_reconciliation_cases", "outbox_events",
 		"wallet_meta", "wallets", "withdrawal_reservations", "withdrawals",
 	} {
 		withheld[table] = "no code of the api deletes from it"

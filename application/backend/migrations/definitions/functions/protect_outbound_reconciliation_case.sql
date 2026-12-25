@@ -60,7 +60,7 @@ BEGIN
     exact_no_send_deferral := OLD.status = 'running' AND NEW.status = 'retry' AND
         OLD.attempt_count > 0 AND NEW.attempt_count = OLD.attempt_count - 1 AND
         NEW.last_safe_error_code IN ('canonical_send_deferred', 'canonical_send_not_admitted',
-                                     'ledger_insolvent', 'ledger_account_frozen') AND
+                                     'ledger_insolvent') AND
         NEW.last_error_at IS NOT NULL AND EXISTS (
             SELECT 1
               FROM public.outbound_broadcast_attempts AS attempt

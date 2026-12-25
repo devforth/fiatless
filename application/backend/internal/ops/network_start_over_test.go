@@ -127,7 +127,7 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		VALUES (?, jsonb_build_object(?::text, false))`, pending, asset)
 	exec(`INSERT INTO repeated_payout_releases (withdrawal_id, chain_transaction_id, audit_event_id) VALUES (?, ?, ?)`,
 		payout, transaction, audit)
-	seedReorgPosting(t, db, payout, transaction, posting)
+	seedSignedIntent(t, db, payout, transaction)
 	exec(`
 		INSERT INTO treasury_custody (blockchain_id, chain_asset_id, position, source, treasury_balance)
 		VALUES (?, ?, 7, 'node', 100)`, id, asset)
@@ -174,10 +174,9 @@ func seedDetectedPayment(t *testing.T, db *gorm.DB, network uuid.UUID, hash stri
 	return id
 }
 
-// A reorg case of the payout, with the posting it links. The guards of both tables want a real reorg, so they are off.
-func seedReorgPosting(t *testing.T, db *gorm.DB, payout, transaction, posting uuid.UUID) {
+// The payout's signed bytes. The table's guards want a claimed payout, so they are off.
+func seedSignedIntent(t *testing.T, db *gorm.DB, payout, transaction uuid.UUID) {
 	t.Helper()
-	intent, reorg := uuid.New(), uuid.New()
 	testutil.WithTriggersDisabled(t, db, "signed_transaction_intents", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO signed_transaction_intents (id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation,
@@ -186,23 +185,7 @@ func seedReorgPosting(t *testing.T, db *gorm.DB, payout, transaction, posting uu
 			SELECT ?, payout.id, payout.blockchain_id, payout.chain_asset_id, 1, 1, 'tron', '{}'::jsonb, landed.tx_hash,
 			       landed.tx_hash::bytea, sha256(landed.tx_hash::bytea), 'test-key', 'start-over-test', now(), now()
 			  FROM withdrawals AS payout, chain_transactions AS landed WHERE payout.id = ? AND landed.id = ?`,
-			intent, payout, transaction)
-	})
-	testutil.WithTriggersDisabled(t, db, "outbound_canonical_reorg_cases", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			INSERT INTO outbound_canonical_reorg_cases (id, withdrawal_id, blockchain_id, chain_asset_id,
-				chain_transaction_id, signed_transaction_intent_id, generation, status, tx_hash,
-				former_withdrawal_status, former_transaction_state, former_inclusion_block_id,
-				former_inclusion_position, former_inclusion_block_hash, reappeared_at, resolved_at)
-			SELECT ?, intent.withdrawal_id, intent.blockchain_id, intent.chain_asset_id, landed.id, intent.id, 1,
-			       'resolved', landed.tx_hash, 'failed', 'confirmed', landed.inclusion_block_id,
-			       landed.inclusion_position, landed.inclusion_block_hash, now(), now()
-			  FROM signed_transaction_intents AS intent, chain_transactions AS landed
-			 WHERE intent.id = ? AND landed.id = ?`, reorg, intent, transaction)
-	})
-	testutil.WithTriggersDisabled(t, db, "outbound_canonical_reorg_posting_links", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `INSERT INTO outbound_canonical_reorg_posting_links (case_id, posting_id, role)
-			VALUES (?, ?, 'orphan_reversal')`, reorg, posting)
+			uuid.New(), payout, transaction)
 	})
 }
 
