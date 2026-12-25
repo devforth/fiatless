@@ -976,7 +976,8 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 	if err := tx.First(&transaction, "id = ?", transactionID).Error; err != nil {
 		return fmt.Errorf("load the reverted transaction: %w", err)
 	}
-	// First: a payout is locked before its ledger account, as its doors lock them.
+	// First: a payout is locked before its ledger account, as its doors lock them. Across the transactions of one
+	// rewind it is not: fail-reorged-payout can deadlock with it, and the side rolled back whole is run again.
 	turned, err := turnedSettlement(tx, transactionID)
 	if err != nil {
 		return err
