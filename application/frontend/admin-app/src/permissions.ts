@@ -309,7 +309,7 @@ export const WEBHOOK_READ_KEYS: readonly PermissionKey[] = [
 export const DOOR_GATED_PAGES: Readonly<Record<string, readonly PermissionKey[]>> = {
   "/receive": ["custom:treasury.receive"],
   "/payout-approval": ["custom:payout_limits.configure"],
-  "/cases": ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"],
+  "/cases": ["outbound_reconciliation_cases:list", "deposit_gaps:list"],
   "/webhooks": WEBHOOK_READ_KEYS,
   "/webhooks/deliveries": WEBHOOK_READ_KEYS,
 };

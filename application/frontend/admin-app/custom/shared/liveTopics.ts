@@ -69,12 +69,7 @@ export const TOPIC_KEYS: Readonly<Record<LiveTopic, readonly string[]>> = {
   sync: ["custom:balances.read", "blockchains:list"],
   balances: ["custom:balances.read"],
   sweeps: ["blockchains:show"],
-  cases: [
-    "outbound_reconciliation_cases:list",
-    "outbound_canonical_reorg_cases:list",
-    "withdrawals:list",
-    "deposit_gaps:list",
-  ],
+  cases: ["outbound_reconciliation_cases:list", "withdrawals:list", "deposit_gaps:list"],
   audit: ["audit_events:list"],
   prices: ["custom:reference.read"],
 };

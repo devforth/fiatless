@@ -11,7 +11,7 @@ export const CASE_TABS: readonly { id: CaseTab; label: string }[] = [
 ];
 
 export type CaseKind = {
-  id: "payout_nonce" | "payout_review" | "payout_reorg" | "treasury_incident" | "deposit_gap" | "ledger_above_chain";
+  id: "payout_nonce" | "payout_review" | "treasury_incident" | "deposit_gap" | "ledger_above_chain";
   tab: CaseTab;
   /** The table it lives in, and the statuses that wait for a person (an incident waits until acknowledged). */
   table: string;
@@ -36,8 +36,6 @@ export const CASE_KINDS: readonly CaseKind[] = [
     waiting: ["operator_attention"],
     door: null,
   },
-  // A reorged payout waits for the chain, or for a lane's or an operator's proof that its bytes can land no more.
-  { id: "payout_reorg", tab: "outgoing", table: "outbound_canonical_reorg_cases", waiting: [], door: null },
   {
     id: "treasury_incident",
     tab: "treasury",

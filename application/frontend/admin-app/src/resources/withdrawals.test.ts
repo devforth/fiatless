@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AfterDataSourceResponseFunction, BeforeDataSourceRequestFunction } from "adminforth";
-import reorgs from "./outbound_canonical_reorg_cases.js";
 import reconciliation from "./outbound_reconciliation_cases.js";
 import withdrawals, { EVIDENCE_SQL, MOVE_KIND_SQL, annotateMoveKinds } from "./withdrawals.js";
 
@@ -220,10 +219,8 @@ test("a case of a sweep or a gas top-up carries its kind; a payout's carries non
   );
   assert.deepEqual(asked, [[["w-sweep", "w-top-up", "w-payout"]]], "each withdrawal once, none for a case without one");
   assert.match(MOVE_KIND_SQL, /AND w\.kind <> 'payout'/);
-  for (const resource of [reconciliation, reorgs]) {
-    for (const phase of ["list", "show"] as const)
-      assert.equal(resource.hooks?.[phase]?.afterDatasourceResponse, annotateMoveKinds);
-  }
+  for (const phase of ["list", "show"] as const)
+    assert.equal(reconciliation.hooks?.[phase]?.afterDatasourceResponse, annotateMoveKinds);
 
   const original = console.error;
   console.error = () => {};

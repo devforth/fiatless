@@ -25,8 +25,8 @@ test("every case links a one-word section of an alert page on the docs site, by 
   }
   assert.equal(runbookLink("ledger_above_chain"), `${RUNBOOK_BASE}/deposits#ledgerabovechain`);
   assert.equal(
-    runbookLink("outbound_reorg", "https://docs.example"),
-    "https://docs.example/operate/alerts/payouts#outboundreorgcasesopen",
+    runbookLink("used_before", "https://docs.example"),
+    "https://docs.example/operate/alerts/history#usedbeforefiatless",
   );
 });
 
@@ -36,14 +36,13 @@ test("each cause the outflow read names has a section, the double count with the
   for (const kind of kinds) assert.equal(RUNBOOK_SECTIONS[kind], "LedgerAboveChain", kind);
 });
 
-test("the sections the plan names, and the reorg one, are all linked", () => {
+test("the sections the plan names are all linked", () => {
   const linked = new Set(Object.values(RUNBOOK_SECTIONS));
   for (const heading of [
     "LedgerAboveChain",
     "TreasuryIncidentsUnacknowledged",
     "DepositGapsOpen",
     "OutboundReconciliationNeedsAnOperator",
-    "OutboundReorgCasesOpen",
     "FailedPayoutLanded",
   ]) {
     assert.ok(linked.has(heading as never), heading);

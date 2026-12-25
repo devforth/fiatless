@@ -19,9 +19,8 @@ export function runtimeDocsUrl(
 }
 
 export const RUNBOOK_SECTIONS = {
-  // Payouts, a sweep's case among them: outbound_reconciliation_cases and outbound_canonical_reorg_cases rows.
+  // Payouts, a sweep's case among them: outbound_reconciliation_cases rows.
   outbound_reconciliation: "OutboundReconciliationNeedsAnOperator",
-  outbound_reorg: "OutboundReorgCasesOpen",
   // Treasury: treasury_incidents.kind.
   outside_outflow: "TreasuryIncidentsUnacknowledged",
   reserved_input_spent: "TreasuryIncidentsUnacknowledged",
@@ -45,7 +44,6 @@ export type RunbookCase = keyof typeof RUNBOOK_SECTIONS;
 // The alert page that holds each section (docs-site/operate/alerts/<page>.md).
 export const RUNBOOK_PAGES: Record<(typeof RUNBOOK_SECTIONS)[RunbookCase], string> = {
   OutboundReconciliationNeedsAnOperator: "payouts",
-  OutboundReorgCasesOpen: "payouts",
   TreasuryIncidentsUnacknowledged: "payouts",
   FailedPayoutLanded: "payouts",
   DepositGapsOpen: "deposits",

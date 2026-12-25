@@ -47,14 +47,13 @@ test("a list is named after its list page, and a record leads back to that list"
   assert.equal(heading("/resource/admin_users/edit/1", { name: "resource-edit" }).title, "Edit");
 });
 
-test("the three case resources lead to their tab on Cases, and their old lists are Cases", () => {
-  for (const resource of ["outbound_reconciliation_cases", "outbound_canonical_reorg_cases"]) {
-    assert.deepEqual(
-      heading(`/resource/${resource}`, { name: `/resource/${resource}`, meta: { title: "Cases", tab: "outgoing" } }),
-      { title: "Cases", parent: null },
-    );
-    assert.deepEqual(heading(`/resource/${resource}/show/1`).parent, { label: "Cases", to: "/cases?tab=outgoing" });
-  }
+test("the two case resources lead to their tab on Cases, and the old list is Cases", () => {
+  const list = "/resource/outbound_reconciliation_cases";
+  assert.deepEqual(heading(list, { name: list, meta: { title: "Cases", tab: "outgoing" } }), {
+    title: "Cases",
+    parent: null,
+  });
+  assert.deepEqual(heading(`${list}/show/1`).parent, { label: "Cases", to: "/cases?tab=outgoing" });
   assert.deepEqual(heading("/resource/deposit_gaps/show/1").parent, { label: "Cases", to: "/cases?tab=gaps" });
 });
 

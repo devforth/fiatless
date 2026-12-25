@@ -154,7 +154,6 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
         "Ends a payout another transaction replaced",
       ),
       one("Resolve a case", "custom:cases.resolve", "Closes a payout's case once the chain is checked"),
-      many("Reorgs", view("outbound_canonical_reorg_cases")),
       many("Deposit gaps", view("deposit_gaps")),
       one("Credit a deposit gap", "custom:deposit_gaps.credit", "Credits money found at a customer address"),
     ],

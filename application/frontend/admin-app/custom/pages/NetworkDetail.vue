@@ -1040,7 +1040,7 @@ const parts: Record<string, () => unknown> = {
       );
       canTopUp.value = answer.can_top_up === true;
     }),
-  // A payout's case and a sweep's alike: both are cases of a withdrawal. A reorg case waits for the chain, not a person.
+  // A payout's case and a sweep's alike: both are cases of a withdrawal.
   cases: () =>
     caseCount("outbound_reconciliation_cases").then((count) => {
       openCases.value = count;

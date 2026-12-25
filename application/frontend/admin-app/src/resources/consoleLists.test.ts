@@ -21,7 +21,6 @@ const LIST_RESOURCES = [
   "deposit_wallets",
   "chain_sync_checkpoints",
   "outbound_reconciliation_cases",
-  "outbound_canonical_reorg_cases",
   "audit_events",
   "adminuser",
   "admin_roles",

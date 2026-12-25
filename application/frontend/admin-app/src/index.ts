@@ -17,7 +17,6 @@ import withdrawalsResource from "./resources/withdrawals.js";
 import depositWalletsResource from "./resources/deposit_wallets.js";
 import chainSyncCheckpointsResource from "./resources/chain_sync_checkpoints.js";
 import reconciliationCasesResource from "./resources/outbound_reconciliation_cases.js";
-import reorgCasesResource from "./resources/outbound_canonical_reorg_cases.js";
 import depositGapsResource from "./resources/deposit_gaps.js";
 import auditEventsResource from "./resources/audit_events.js";
 import adminRolesResource, { setPermissionCatalog } from "./resources/admin_roles.js";
@@ -161,12 +160,12 @@ const CONSOLE_PAGES: {
     component: { file: `@@/pages/${component}.vue`, meta: {} },
     meta: { title },
   })),
-  // The old case lists open their Cases tab.
-  ...["outbound_reconciliation_cases", "outbound_canonical_reorg_cases"].map((resource) => ({
-    path: `/resource/${resource}`,
+  // The old case list opens its Cases tab.
+  {
+    path: "/resource/outbound_reconciliation_cases",
     component: { file: "@@/pages/Cases.vue", meta: { tab: "outgoing" } },
     meta: { title: "Cases" },
-  })),
+  },
   {
     path: "/resource/withdrawals/show/:id",
     component: { file: "@@/pages/WithdrawalDetail.vue", meta: {} },
@@ -215,7 +214,6 @@ const consoleResources = withPermissionGates([
   depositWalletsResource,
   chainSyncCheckpointsResource,
   reconciliationCasesResource,
-  reorgCasesResource,
   depositGapsResource,
   auditEventsResource,
   agentSessionsResource,
@@ -290,7 +288,6 @@ const UNLISTED_SECTIONS = {
   wallets: "Blockchain",
   // Listed on the Cases page, not in the menu.
   outbound_reconciliation_cases: "Blockchain",
-  outbound_canonical_reorg_cases: "Blockchain",
   deposit_gaps: "Blockchain",
   agent_sessions: "System",
   agent_turns: "System",

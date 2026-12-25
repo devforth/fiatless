@@ -16,15 +16,11 @@ import type { Shortfall } from "../shared/treasuryReceive.js";
 type Row = Record<string, unknown>;
 
 // permissions.ts DOOR_GATED_PAGES["/cases"] (a test keeps them equal): the custom bundle cannot import from above it.
-export const CASES_PAGE_KEYS = [
-  "outbound_reconciliation_cases:list",
-  "outbound_canonical_reorg_cases:list",
-  "deposit_gaps:list",
-] as const;
+export const CASES_PAGE_KEYS = ["outbound_reconciliation_cases:list", "deposit_gaps:list"] as const;
 
 // The keys each tab's reads need, any one of them.
 const TAB_READS: Record<CaseTab, readonly string[]> = {
-  outgoing: ["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list"],
+  outgoing: ["outbound_reconciliation_cases:list"],
   treasury: ["custom:balances.read"],
   gaps: ["deposit_gaps:list"],
 };
@@ -36,13 +32,11 @@ export function caseTabsFor(adminUser: unknown) {
 
 export const OPEN_STATUSES = {
   outbound_reconciliation_cases: ["pending", "running", "retry", "operator_attention"],
-  outbound_canonical_reorg_cases: ["open", "reappeared"],
   deposit_gaps: ["open"],
 } as const satisfies Record<string, readonly string[]>;
 
 export const CLOSED_STATUSES = {
   outbound_reconciliation_cases: ["resolved", "cancelled"],
-  outbound_canonical_reorg_cases: ["resolved"],
   deposit_gaps: CLOSED_GAP_STATUSES,
 } as const satisfies Record<keyof typeof OPEN_STATUSES, readonly string[]>;
 
@@ -162,43 +156,35 @@ function row(
 // The withdrawal kind a case resource annotates (src/resources/withdrawals.ts annotateMoveKinds); a payout's is none.
 const MOVE_TAGS: Record<string, string> = { sweep: "Sweep", gas_top_up: "Gas top-up" };
 
-// Reconciliation and reorg cases, newest first, each with its payout's reference and amount when payouts are readable.
+// Reconciliation cases, newest first, each with its payout's reference and amount when payouts are readable.
 export function payoutCaseRows(input: {
   reconciliation: Row[];
-  reorg: Row[];
   payouts: ReadonlyMap<string, Row>;
   networks: ReadonlyMap<string, CaseNetwork>;
   viewer: unknown;
   now: number;
   docs?: string;
 }): CaseRow[] {
-  const common = (record: Row, kind: string, at: unknown) => {
+  const rows: CaseRow[] = [];
+  for (const record of input.reconciliation) {
     const payoutId = foreignKeyOf(record, "withdrawal_id") ?? "";
     const payout = input.payouts.get(payoutId);
     const net = networkOf(input.networks, record.blockchain_id);
     const tag = Object.hasOwn(MOVE_TAGS, String(record._move_kind)) ? MOVE_TAGS[String(record._move_kind)] : null;
-    return {
-      payoutId,
+    // A sweep's case names its id under its own kind.
+    const id = copied(`${tag ?? "Payout"} ID`, payoutId);
+    const base = {
+      key: `reconciliation:${String(record.id)}`,
+      tab: "outgoing" as const,
+      record,
       tag,
-      // A sweep's case names its id under its own kind.
-      id: copied(`${tag ?? "Payout"} ID`, payoutId),
-      base: {
-        key: `${kind}:${String(record.id)}`,
-        tab: "outgoing" as const,
-        record,
-        tag,
-        title: tag ? payoutId.slice(0, 8) : (text(payout?.external_id) ?? `Payout ${payoutId.slice(0, 8)}`),
-        networkId: net.id,
-        network: net.name,
-        chain: net.chain,
-        amount: payout ? money(payout.amount, payout._asset_symbol, "out") : "—",
-        at: text(at),
-      },
+      title: tag ? payoutId.slice(0, 8) : (text(payout?.external_id) ?? `Payout ${payoutId.slice(0, 8)}`),
+      networkId: net.id,
+      network: net.name,
+      chain: net.chain,
+      amount: payout ? money(payout.amount, payout._asset_symbol, "out") : "—",
+      at: text(record.created_at),
     };
-  };
-  const rows: CaseRow[] = [];
-  for (const record of input.reconciliation) {
-    const { payoutId, tag, id, base } = common(record, "reconciliation", record.created_at);
     const status = String(record.status);
     if (status === "resolved" || status === "cancelled") {
       const failed = status === "cancelled" && record.resolution_code === "nonce_consumed_elsewhere";
@@ -239,31 +225,6 @@ export function payoutCaseRows(input: {
           link: needs && !fails ? whatToDo("outbound_reconciliation", input.docs) : null,
         },
         needs ? "needs" : "checking",
-      ),
-    );
-  }
-  for (const record of input.reorg) {
-    const { id, base } = common(record, "reorg", record.created_at);
-    if (String(record.status) === "resolved") {
-      rows.push(
-        row({ ...base, closed: true, facts: [{ k: "Closed", v: ago(record.resolved_at, input.now) }, id] }, "resolved"),
-      );
-      continue;
-    }
-    // The chain decides it, so it is checked; the alert's runbook section says when a person steps in.
-    rows.push(
-      row(
-        {
-          ...base,
-          closed: false,
-          facts: [
-            { k: "Reason", v: "Its block left the chain", wide: true },
-            { k: "Last check", v: ago(record.updated_at, input.now) },
-            id,
-          ],
-          link: whatToDo("outbound_reorg", input.docs),
-        },
-        "checking",
       ),
     );
   }

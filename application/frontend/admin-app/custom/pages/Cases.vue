@@ -471,44 +471,27 @@ const full = (...lists: unknown[][]) => lists.some((list) => list.length >= CLOS
 const READERS: Record<CaseTab, (which: "open" | "closed") => Promise<Read>> = {
   async outgoing(which) {
     const statuses = which === "open" ? OPEN_STATUSES : CLOSED_STATUSES;
-    const [reconciliation, reorg] = await Promise.all([
-      can(core.adminUser, "outbound_reconciliation_cases:list")
-        ? resource(
-            "outbound_reconciliation_cases",
-            statuses.outbound_reconciliation_cases,
-            "created_at",
-            networkFilterFor(which),
-          )
-        : [],
-      can(core.adminUser, "outbound_canonical_reorg_cases:list")
-        ? resource(
-            "outbound_canonical_reorg_cases",
-            statuses.outbound_canonical_reorg_cases,
-            "created_at",
-            networkFilterFor(which),
-          )
-        : [],
-    ]);
+    const reconciliation = await resource(
+      "outbound_reconciliation_cases",
+      statuses.outbound_reconciliation_cases,
+      "created_at",
+      networkFilterFor(which),
+    );
     const ids = [
-      ...new Set(
-        [...reconciliation, ...reorg]
-          .map((item) => foreignKeyOf(item, "withdrawal_id"))
-          .filter((id): id is string => !!id),
-      ),
+      ...new Set(reconciliation.map((item) => foreignKeyOf(item, "withdrawal_id")).filter((id): id is string => !!id)),
     ];
     // A payout's reference and amount only name the case: without them it still lists.
     const payouts = await byIds("withdrawals", ids).catch(() => new Map<string, Row>());
     return {
       rows: payoutCaseRows({
         reconciliation,
-        reorg,
         payouts,
         networks: networks.value,
         viewer: core.adminUser,
         now: Date.now(),
         docs: docs.value,
       }),
-      more: full(reconciliation, reorg),
+      more: full(reconciliation),
     };
   },
   async treasury(which) {

@@ -164,9 +164,6 @@ const SEEDED_OBSERVER = [
   "deposit_wallets:list",
   "deposit_wallets:show",
   // No field: key: wallets.address would expose every customer deposit address (see seedRoles.ts).
-  "outbound_canonical_reorg_cases:filter",
-  "outbound_canonical_reorg_cases:list",
-  "outbound_canonical_reorg_cases:show",
   "outbound_reconciliation_cases:filter",
   "outbound_reconciliation_cases:list",
   "outbound_reconciliation_cases:show",
@@ -262,8 +259,8 @@ test("the seeded roles grant exactly what the matrix says", async () => {
   assert.deepEqual(seeds[2].permissions, SEEDED_OPERATOR);
   assert.deepEqual(seeds[3].permissions, SEEDED_APPROVER);
   assert.equal(SEEDED_MERCHANT.length, 21, "a merchant grant was added or removed without a decision");
-  assert.equal(SEEDED_OBSERVER.length, 50, "an observer read was added or removed without a decision");
-  assert.equal(SEEDED_OPERATOR.length, 74, "an operator grant was added or removed without a decision");
+  assert.equal(SEEDED_OBSERVER.length, 47, "an observer read was added or removed without a decision");
+  assert.equal(SEEDED_OPERATOR.length, 71, "an operator grant was added or removed without a decision");
   assert.equal(SEEDED_APPROVER.length, 8, "an approver grant was added or removed without a decision");
 });
 
@@ -332,11 +329,7 @@ test("a door-gated page shows by any one of its route keys and grants no page ke
     { label: "Receive", path: "/receive" },
   ]) as { visible?: (user: unknown) => boolean }[];
   const visible = (keys: string[]) => menu.map((item) => item.visible?.(session(keys)));
-  for (const key of [
-    "outbound_reconciliation_cases:list",
-    "outbound_canonical_reorg_cases:list",
-    "deposit_gaps:list",
-  ]) {
+  for (const key of ["outbound_reconciliation_cases:list", "deposit_gaps:list"]) {
     assert.deepEqual(visible([key]), [true, true, false], key);
   }
   assert.deepEqual(visible(["custom:treasury.receive"]), [true, false, true]);
@@ -388,7 +381,6 @@ test("the permission matrix reads exactly as before the Cases and Receive pages"
       "wallet_transactions",
       "chain_sync_checkpoints",
       "outbound_reconciliation_cases",
-      "outbound_canonical_reorg_cases",
       "deposit_gaps",
     ],
     System: ["admin_users", "admin_roles", "audit_events", "agent_sessions", "agent_turns"],
@@ -795,7 +787,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
 
   assert.equal(
     catalogKeys(catalogInputFromConfig(await liveConfig())).size,
-    108,
+    105,
     "the permission vocabulary changed size without a decision",
   );
 });

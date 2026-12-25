@@ -16,10 +16,7 @@ test("a viewer can act only on the kinds whose door it holds; a runbook-only kin
     "deposit_gap",
   ]);
   // List keys alone are reading, not acting: the observer's grants open no kind.
-  assert.deepEqual(
-    ids(["outbound_reconciliation_cases:list", "outbound_canonical_reorg_cases:list", "deposit_gaps:list"]),
-    [],
-  );
+  assert.deepEqual(ids(["outbound_reconciliation_cases:list", "deposit_gaps:list"]), []);
   assert.deepEqual(ids([]), []);
   for (const kind of CASE_KINDS) {
     if (kind.door === null) assert.ok(!ids(["*"]).includes(kind.id), kind.id);

@@ -4,7 +4,6 @@ import test from "node:test";
 import { DOOR_GATED_PAGES } from "../../src/permissions.js";
 import deposits from "../../src/resources/deposit_gaps.js";
 import reconciliation from "../../src/resources/outbound_reconciliation_cases.js";
-import reorgs from "../../src/resources/outbound_canonical_reorg_cases.js";
 import {
   CASES_PAGE_KEYS,
   CLOSED_STATUSES,
@@ -55,7 +54,6 @@ const payouts = new Map([[PAYOUT, { id: PAYOUT, external_id: "affiliate-204", am
 test("a payout whose nonce another transaction took: Fail payout for its key holder, What to do for anyone else", () => {
   const [held] = payoutCaseRows({
     reconciliation: [nonceCase],
-    reorg: [],
     payouts,
     networks: NETWORKS,
     viewer: ADMIN,
@@ -80,7 +78,6 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
   ]) {
     const [row] = payoutCaseRows({
       reconciliation: [nonceCase],
-      reorg: [],
       payouts,
       networks: NETWORKS,
       viewer: who,
@@ -100,7 +97,6 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
   };
   const [other] = payoutCaseRows({
     reconciliation: [exhausted],
-    reorg: [],
     payouts,
     networks: NETWORKS,
     viewer: ADMIN,
@@ -111,7 +107,6 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
   for (const who of [OBSERVER, viewer("outbound_reconciliation_cases:list", "custom:withdrawals.fail")]) {
     const [row] = payoutCaseRows({
       reconciliation: [exhausted],
-      reorg: [],
       payouts,
       networks: NETWORKS,
       viewer: who,
@@ -121,7 +116,6 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
   }
   const [resolver] = payoutCaseRows({
     reconciliation: [exhausted],
-    reorg: [],
     payouts,
     networks: NETWORKS,
     now: NOW,
@@ -131,7 +125,6 @@ test("a payout whose nonce another transaction took: Fail payout for its key hol
   // A case still checking is automation's: nobody resolves it.
   const [running] = payoutCaseRows({
     reconciliation: [{ ...exhausted, status: "running" }],
-    reorg: [],
     payouts,
     networks: NETWORKS,
     viewer: ADMIN,
@@ -165,7 +158,6 @@ test("a payout case still checking needs nobody; a closed one says how it ended"
         resolved_at: "2026-11-21T11:04:00Z",
       },
     ],
-    reorg: [],
     payouts: new Map(),
     networks: NETWORKS,
     viewer: ADMIN,
@@ -179,32 +171,6 @@ test("a payout case still checking needs nobody; a closed one says how it ended"
   assert.deepEqual([resolved.word, resolved.closed, resolved.action], ["Resolved", true, null]);
   assert.deepEqual(facts(resolved), { Outcome: "Confirmed on chain", Closed: "5 d ago", "Payout ID": "8d2f41…f214" });
   assert.deepEqual([failed.word, failed.icon, failed.closed, failed.action], ["Failed", "failed", true, null]);
-});
-
-test("a reorged payout is checked while the chain decides, and links its own runbook section", () => {
-  const [row] = payoutCaseRows({
-    reconciliation: [],
-    reorg: [
-      {
-        id: "r1",
-        status: "open",
-        blockchain_id: { label: "Bitcoin (SIGNET)", pk: BTC },
-        withdrawal_id: PAYOUT,
-        created_at: "2026-11-21T10:04:00Z",
-        updated_at: "2026-11-21T12:00:00Z",
-      },
-    ],
-    payouts,
-    networks: new Map(),
-    viewer: ADMIN,
-    now: NOW,
-  });
-  assert.deepEqual(
-    [row.word, row.network, row.chain, row.at],
-    ["Checking", "Bitcoin Signet", "Bitcoin", "2026-11-21T10:04:00Z"],
-  );
-  assert.equal(row.action, null);
-  assert.equal(row.link?.href, `${RUNBOOK_BASE}/payouts#outboundreorgcasesopen`);
 });
 
 const shortfall = {
@@ -433,7 +399,6 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
   const sweepCase = { ...nonceCase, id: "c9", withdrawal_id: { label: SWEEP, pk: SWEEP }, _move_kind: "sweep" };
   const [held] = payoutCaseRows({
     reconciliation: [sweepCase],
-    reorg: [],
     payouts,
     networks: NETWORKS,
     viewer: ADMIN,
@@ -449,7 +414,6 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
     viewer: ADMIN,
     now: NOW,
     payouts,
-    reorg: [],
     reconciliation: [
       {
         ...sweepCase,
@@ -469,28 +433,16 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
     "Sweep ID": "5e0c7a…4c5d",
   });
   const [topUp] = payoutCaseRows({
-    reconciliation: [],
+    reconciliation: [{ ...sweepCase, _move_kind: "gas_top_up" }],
     networks: NETWORKS,
     viewer: ADMIN,
     now: NOW,
     payouts,
-    reorg: [
-      {
-        id: "r9",
-        status: "open",
-        blockchain_id: BSC,
-        withdrawal_id: SWEEP,
-        _move_kind: "gas_top_up",
-        created_at: "2026-11-21T12:00:00Z",
-        updated_at: "2026-11-21T12:02:00Z",
-      },
-    ],
   });
   assert.deepEqual([topUp.title, topUp.tag, facts(topUp)["Gas top-up ID"]], ["5e0c7a1b", "Gas top-up", "5e0c7a…4c5d"]);
   // A payout's case carries no tag; an unknown kind is no tag either.
   const [payout] = payoutCaseRows({
     reconciliation: [nonceCase],
-    reorg: [],
     payouts,
     networks: NETWORKS,
     viewer: ADMIN,
@@ -499,7 +451,6 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
   assert.equal(payout.tag, null);
   const [odd] = payoutCaseRows({
     reconciliation: [{ ...nonceCase, _move_kind: "__proto__" }],
-    reorg: [],
     payouts,
     networks: NETWORKS,
     viewer: ADMIN,
@@ -516,7 +467,6 @@ test("the page opens for the case lists' keys only; each tab for the keys its ow
   assert.deepEqual(tabs("custom:balances.read", "withdrawals:list", "payments:list"), []);
   assert.deepEqual(tabs("deposit_gaps:list"), ["gaps"]);
   assert.deepEqual(tabs("deposit_gaps:list", "custom:balances.read"), ["treasury", "gaps"]);
-  assert.deepEqual(tabs("outbound_canonical_reorg_cases:list"), ["outgoing"]);
   assert.deepEqual(tabs("outbound_reconciliation_cases:list"), ["outgoing"]);
 });
 
@@ -529,7 +479,6 @@ test("every status a case list can hold is open or closed, never both", () => {
     ).map((entry) => entry.value);
   for (const [id, resource] of [
     ["outbound_reconciliation_cases", reconciliation],
-    ["outbound_canonical_reorg_cases", reorgs],
     ["deposit_gaps", deposits],
   ] as const) {
     const open: readonly string[] = OPEN_STATUSES[id],
