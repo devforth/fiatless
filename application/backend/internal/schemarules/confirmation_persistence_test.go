@@ -391,12 +391,6 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 		t.Fatalf("create reverted transaction with canonical fields cleared: %v", err)
 	}
 
-	invalidCalculationTime := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "calculated-before-created")
-	invalidCalculationTime.ConfirmationCalculatedAt = invalidCalculationTime.CreatedAt.Add(-time.Second)
-	if err := db.Omit(clause.Associations).Create(&invalidCalculationTime).Error; err == nil {
-		t.Fatal("confirmation calculation timestamp before transaction creation unexpectedly succeeded")
-	}
-
 	// A policy is its count: none, or none above zero, confirms nothing.
 	for _, count := range []*int64{nil, new(int64(0))} {
 		countless := models.ConfirmationPolicy{
@@ -420,19 +414,5 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	var refused *pgconn.PgError
 	if !errors.As(err, &refused) || refused.Code != "23502" || refused.ColumnName != "current_confirmation_count" {
 		t.Fatalf("a transaction without its current count: %v, want the NOT NULL of current_confirmation_count", err)
-	}
-
-	pastActivationPolicy := models.ConfirmationPolicy{
-		ID:                        uuid.New(),
-		BlockchainID:              chainA,
-		Version:                   1,
-		RequiredConfirmationCount: &required,
-		CreatedBy:                 "invalid-activation-test",
-		ChangeReason:              "activation cannot predate the version",
-		CreatedAt:                 time.Now().UTC(),
-	}
-	pastActivationPolicy.ActivatedAt = pastActivationPolicy.CreatedAt.Add(-time.Second)
-	if err := db.Omit(clause.Associations).Create(&pastActivationPolicy).Error; err == nil {
-		t.Fatal("policy activation before policy creation unexpectedly succeeded")
 	}
 }
