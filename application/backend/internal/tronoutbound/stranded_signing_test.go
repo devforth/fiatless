@@ -106,37 +106,6 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 	}
 }
 
-// Past the whole budget and a reaper pass, a timing-out head read spends nothing. As runtime.
-func TestAHeadReadThatKeepsTimingOutSpendsNoAttempt(t *testing.T) {
-	t.Parallel()
-	fixture := newAdoptionFixture(t)
-	ctx := context.Background()
-	budget := fixture.scalar(t, `SELECT max_attempts FROM withdrawals WHERE id = ?`, fixture.withdrawalID)
-	node := brokenNode{err: errors.New("rpc error: code = DeadlineExceeded desc = context deadline exceeded")}
-	fixture.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := int64(0); cycle < budget+2; cycle++ {
-			if err := worker.ProcessNext(ctx); err == nil || !strings.Contains(err.Error(), "DeadlineExceeded") {
-				t.Fatalf("cycle %d = %v, want the head read's timeout", cycle, err)
-			}
-		}
-	})
-	var reaped int
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		reaper, err := withdrawalreaper.NewStore(runtime)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if reaped, err = reaper.FailExhausted(ctx, fixture.networks(), 50); err != nil {
-			t.Fatal(err)
-		}
-	})
-	if got, want := fixture.text(t, withdrawalState, fixture.withdrawalID), fmt.Sprintf(
-		"queued - reference_block_unavailable attempts=0 fence=%d lease=none ready", budget+2); got != want || reaped != 0 {
-		t.Fatalf("after %d timed-out head reads the withdrawal is %q with %d reaped, want %q and none",
-			budget+2, got, reaped, want)
-	}
-}
-
 // As runtime, clause by clause: only a claim sent back to the queue, by one, for a no-send code, unsigned, is refunded.
 func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
 	const (

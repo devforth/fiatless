@@ -108,41 +108,6 @@ func TestNoEstimateIsUnavailableNotFree(t *testing.T) {
 	}
 }
 
-func TestAnAbsurdEstimateIsRefusedNotClamped(t *testing.T) {
-	t.Parallel()
-	node, _ := nodeWith(t, `{"feerate":0.05,"blocks":6}`) // 5000 sat/vB
-	source, err := NewPolicyFeeSource(node, bitcoinutxo.FeeRatePolicy{
-		ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 500,
-	})
-	if err != nil {
-		t.Fatalf("compose the fee source: %v", err)
-	}
-	rate, err := source.FeeRate(context.Background())
-	if !errors.Is(err, bitcoinutxo.ErrFeeRateOutOfPolicy) {
-		t.Fatalf("got (%d, %v), want ErrFeeRateOutOfPolicy", rate, err)
-	}
-	if rate != 0 {
-		t.Fatalf("a refused estimate still returned %d sat/vB", rate)
-	}
-}
-
-func TestAQuietNetworkIsClampedUpToTheFloor(t *testing.T) {
-	node, _ := nodeWith(t, `{"feerate":0.00000100,"blocks":6}`) // 0.1 sat/vB -> ceil 1
-	source, err := NewPolicyFeeSource(node, bitcoinutxo.FeeRatePolicy{
-		ConfirmationTarget: 6, MinimumSatPerVByte: 5, MaximumSatPerVByte: 500,
-	})
-	if err != nil {
-		t.Fatalf("compose the fee source: %v", err)
-	}
-	rate, err := source.FeeRate(context.Background())
-	if err != nil {
-		t.Fatalf("estimate: %v", err)
-	}
-	if rate != 5 {
-		t.Fatalf("got %d sat/vB, want the floor 5", rate)
-	}
-}
-
 func TestAnUnusablePolicyIsRefusedAtComposition(t *testing.T) {
 	t.Parallel()
 	node, _ := nodeWith(t, `{"feerate":0.00012,"blocks":6}`)

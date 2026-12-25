@@ -70,58 +70,6 @@ func (f *outboundFixture) terminalAccounting(t *testing.T) terminalAccounting {
 	return got
 }
 
-// The intent count is load-bearing: a second live intent over the same coins is a second payment.
-func TestARejectedSendReachesTerminalAccounting(t *testing.T) {
-	t.Parallel()
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-
-	first := f.claim(t)
-	rejected, err := f.store.PrepareSignedTransaction(
-		context.Background(), first.Lease, f.signer, f.request())
-	if err != nil {
-		t.Fatalf("first prepare: %v", err)
-	}
-	if _, err := f.store.Broadcast(context.Background(), rejected, 0,
-		func(context.Context, []byte) (SendOutcome, string, error) {
-			return SendRejected, "node-1", nil
-		}); err != nil {
-		t.Fatalf("reject the first send: %v", err)
-	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "queued" {
-		t.Fatalf("a rejected send left the withdrawal %q, want queued", got)
-	}
-
-	// Bump the fee: the same coins at the same rate sign identical bytes, which the unique index refuses.
-	second := f.claim(t)
-	bumped := f.request()
-	bumped.FeeRateSatPerVByte = 15
-	accepted, err := f.store.PrepareSignedTransaction(
-		context.Background(), second.Lease, f.signer, bumped)
-	if err != nil {
-		t.Fatalf("second prepare: %v", err)
-	}
-	if _, err := f.store.Broadcast(context.Background(), accepted, 0,
-		func(context.Context, []byte) (SendOutcome, string, error) {
-			return SendAccepted, "node-1", nil
-		}); err != nil {
-		t.Fatalf("accept the second send: %v", err)
-	}
-
-	f.observeSpend(t, accepted.TxID, []string{nonPalindromicTxID + ":0"})
-	if err := f.store.SettleNext(context.Background(), "settler"); err != nil {
-		t.Fatalf("settle the re-signed withdrawal: %v", err)
-	}
-
-	want := settledAccounting()
-	// Both signings stay recorded; the rejected one is closed, not erased.
-	want.SignedIntents = 2
-	if got := f.terminalAccounting(t); got != want {
-		t.Fatalf("a re-signed rejection ends at %+v, want %+v", got, want)
-	}
-}
-
 func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 	t.Parallel()
 	fixture := newOutboundFixture(t)

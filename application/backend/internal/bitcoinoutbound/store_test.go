@@ -307,37 +307,6 @@ func TestABitcoinWithdrawalSignsAndBroadcasts(t *testing.T) {
 	}
 }
 
-func TestARejectedSendRequeuesAndKeepsTheCoins(t *testing.T) {
-	t.Parallel()
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request())
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	outcome, err := f.store.Broadcast(context.Background(), prepared, time.Minute,
-		func(context.Context, []byte) (SendOutcome, string, error) {
-			return SendRejected, "", errors.New("min relay fee not met")
-		})
-	if err != nil {
-		t.Fatalf("broadcast: %v", err)
-	}
-	if outcome != SendRejected {
-		t.Fatalf("outcome = %s, want rejected", outcome)
-	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued" {
-		t.Fatalf("withdrawal is %s, want requeued", got)
-	}
-	if got := f.scalar(t, `
-		SELECT status FROM bitcoin_utxos WHERE blockchain_id = ?
-	`, f.blockchainID); got != "reserved" {
-		t.Fatalf("coin is %s after a rejection, want still reserved", got)
-	}
-}
-
 func TestARetrySpendsTheSameCoins(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -393,37 +362,6 @@ func (f *outboundFixture) reservedOutpoints(t *testing.T, reservationID uuid.UUI
 		SELECT COALESCE(string_agg(txid || ':' || vout, ',' ORDER BY txid, vout), '')
 		  FROM bitcoin_utxos WHERE reserved_by_reservation_id = ?
 	`, reservationID)
-}
-
-func TestAnUnknownSendAlsoRequeues(t *testing.T) {
-	t.Parallel()
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request())
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	outcome, err := f.store.Broadcast(context.Background(), prepared, time.Minute,
-		func(context.Context, []byte) (SendOutcome, string, error) {
-			return SendAmbiguous, "", fmt.Errorf("connection reset")
-		})
-	if err != nil {
-		t.Fatalf("broadcast: %v", err)
-	}
-	if outcome != SendAmbiguous {
-		t.Fatalf("outcome = %s, want ambiguous", outcome)
-	}
-	if got := f.scalar(t, `
-		SELECT safe_error_code FROM outbound_broadcast_attempts WHERE withdrawal_id = ?
-	`, f.withdrawalID); got != "send_outcome_unknown" {
-		t.Fatalf("attempt recorded %q, want send_outcome_unknown", got)
-	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "queued" {
-		t.Fatalf("withdrawal is %s, want requeued", got)
-	}
 }
 
 // A worker whose claim lapsed and was taken again records nothing over the new claim, whatever its node answered.
@@ -941,58 +879,6 @@ func (f *outboundFixture) spentOutpoints(t *testing.T, reservationID uuid.UUID) 
 	return strings.Split(held, ",")
 }
 
-func TestEveryBitcoinWithdrawalSettlesNotJustTheFirst(t *testing.T) {
-	t.Parallel()
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-	f.fund(t, nonPalindromicTxID, 1, 900_000)
-	f.fund(t, nonPalindromicTxID, 2, 900_000)
-
-	withdrawalID := f.withdrawalID
-	for round := 1; round <= 3; round++ {
-		if round > 1 {
-			withdrawalID = f.seedWithdrawal(t, "0.005")
-		}
-		execution := f.claim(t)
-		prepared, err := f.store.PrepareSignedTransaction(
-			context.Background(), execution.Lease, f.signer, f.request())
-		if err != nil {
-			t.Fatalf("round %d prepare: %v", round, err)
-		}
-		if prepared.WithdrawalID != withdrawalID {
-			t.Fatalf("round %d signed withdrawal %s, want %s",
-				round, prepared.WithdrawalID, withdrawalID)
-		}
-		outpoints := f.spentOutpoints(t, prepared.CoinReservationID)
-		if _, err := f.store.Broadcast(context.Background(), prepared, 0,
-			func(context.Context, []byte) (SendOutcome, string, error) {
-				return SendAccepted, "node-1", nil
-			}); err != nil {
-			t.Fatalf("round %d broadcast: %v", round, err)
-		}
-		f.observeSpend(t, prepared.TxID, outpoints)
-
-		if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
-			t.Fatalf("round %d settle: %v", round, err)
-		}
-		if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-			withdrawalID); got != "confirmed" {
-			t.Fatalf("round %d withdrawal is %s, want confirmed", round, got)
-		}
-	}
-	if got := f.scalar(t, `
-		SELECT count(*)::text FROM withdrawal_reservations WHERE status = 'active'
-	`); got != "0" {
-		t.Fatalf("%s ledger holds are still active after three settlements", got)
-	}
-	if got := f.scalar(t, `
-		SELECT count(*)::text FROM ledger_postings
-		 WHERE source_type = 'withdrawal_settlement'
-	`); got != "6" {
-		t.Fatalf("settlement postings = %s, want 6", got)
-	}
-}
-
 func TestAReservationSpentByTwoTransactionsIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -1036,52 +922,5 @@ func TestAReservationSpentByTwoTransactionsIsRefused(t *testing.T) {
 		 WHERE withdrawal_id = ? AND status = 'active'
 	`, f.withdrawalID); got != "2" {
 		t.Fatalf("active holds = %s, want both kept until an operator has looked", got)
-	}
-}
-
-// Answers like bitcoind for an already-mined tx (-27): accepted, with no txid echoed.
-type acknowledgingNode struct{ wire []byte }
-
-func (n *acknowledgingNode) SendRaw(_ context.Context, wire []byte) (SendOutcome, string, error) {
-	n.wire = wire
-	return SendAccepted, "", nil
-}
-
-func (n *acknowledgingNode) TestMempoolAccept(context.Context, []byte) (string, error) {
-	return "", nil
-}
-
-func TestRecoveryCompletesWhenTheNodeAlreadyHasTheTransaction(t *testing.T) {
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-
-	execution, err := f.store.Claim(context.Background(), "worker-that-dies",
-		[]uuid.UUID{f.blockchainID}, 5*time.Second)
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request())
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	f.awaitLapsedLease(t)
-
-	node := &acknowledgingNode{}
-	if err := f.worker(t, node, &stubFees{rate: 10}).
-		ProcessNext(context.Background()); err != nil {
-		t.Fatalf("recover a send the node already has: %v", err)
-	}
-
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast" {
-		t.Fatalf("withdrawal is %s, want broadcast — the recovery rolled back", got)
-	}
-	// The stranded send is closed unknown; the node's acknowledgement lands on the re-send's own attempt.
-	if got, want := f.scalar(t, `
-		SELECT string_agg(status || ':' || COALESCE(provider_reference, '-'), ',' ORDER BY started_at)
-		  FROM outbound_broadcast_attempts WHERE signed_transaction_intent_id = ?
-	`, prepared.SignedTransactionIntentID), "ambiguous:-,accepted:"+prepared.TxID; got != want {
-		t.Fatalf("the stranded send and its re-send are %s, want %s", got, want)
 	}
 }

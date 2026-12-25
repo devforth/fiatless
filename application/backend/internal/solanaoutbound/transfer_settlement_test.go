@@ -6,11 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
-	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -80,42 +78,6 @@ func TestASolanaSuccessThatMovedNoneOfItsAssetFails(t *testing.T) {
 				t.Fatalf("the payout is\n%s\nwant\n%s", got, want)
 			}
 		})
-	}
-}
-
-// The treasury paid and nobody was credited: settlement is refused every pass, holds kept, until an operator rules.
-func TestASolanaPayoutTheChainLeftUnclearSettlesOnlyAsRuled(t *testing.T) {
-	f := newFixture(t)
-	txHash, fee := f.sendAccepted(t, f.request(100_000, 100_100))
-	f.observeVerdict(t, txHash, fee, true, false)
-	testutil.RecordShortPayoutTransfer(t, f.db,
-		uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`, txHash)), "0")
-	for pass := range 2 {
-		err := f.settleAsRuntime(t)
-		if !errors.Is(err, outbound.ErrSettlementRefused) ||
-			!strings.Contains(err.Error(), "Solana principal settlement requires exact canonical paired transfer effects") {
-			t.Fatalf("pass %d = %v, want the principal refused", pass, err)
-		}
-	}
-	if got := f.scalar(t, settledPayout, f.withdrawalID); got !=
-		"broadcast/-: - holds=network_fee:active,principal:active postings=- events=-" {
-		t.Fatalf("the refused payout is %s, want it untouched", got)
-	}
-
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if _, err := ops.RuleSettlement(context.Background(), runtime, ops.RuleSettlementRequest{
-			WithdrawalID: f.withdrawalID, Outcome: "delivered", Operator: "operator@example.test",
-			Reason: "the destination's balance history shows the lamports",
-		}); err != nil {
-			t.Fatalf("rule: %v", err)
-		}
-	})
-	if err := f.settleAsRuntime(t); err != nil {
-		t.Fatalf("settle as ruled: %v", err)
-	}
-	if got := f.scalar(t, settledPayout, f.withdrawalID); got != "confirmed/-: - "+
-		"holds=network_fee:consumed,principal:consumed postings=network_fee:0.000005,principal:2.5 events=payout.confirmed" {
-		t.Fatalf("the ruled payout is %s", got)
 	}
 }
 

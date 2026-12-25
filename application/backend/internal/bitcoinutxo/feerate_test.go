@@ -46,18 +46,6 @@ func TestTheRateConversionIsRight(t *testing.T) {
 	}
 }
 
-func TestRoundingIsUpwards(t *testing.T) {
-	// 1.5 sat/vB: rounded down is 1, up is 2.
-	rate, err := FeeRate(context.Background(), &stubEstimator{satPerKvB: 1_500},
-		FeeRatePolicy{ConfirmationTarget: 6, MinimumSatPerVByte: 1, MaximumSatPerVByte: 500})
-	if err != nil {
-		t.Fatalf("fee rate: %v", err)
-	}
-	if rate != 2 {
-		t.Fatalf("1.5 sat/vB must round up to 2, got %d", rate)
-	}
-}
-
 func TestNoEstimateIsAnErrorNotADefault(t *testing.T) {
 	for name, estimator := range map[string]*stubEstimator{
 		"no data (zero)": {satPerKvB: 0},

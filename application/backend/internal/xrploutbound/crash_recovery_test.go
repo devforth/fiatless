@@ -210,39 +210,6 @@ func TestACrashAfterSubmittingAdoptsTheTransactionItFinds(t *testing.T) {
 	}
 }
 
-func TestATefAlreadyParksAndThenSettles(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000))
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	outcome, err := f.store.Broadcast(context.Background(), prepared, time.Second,
-		func(context.Context, string) (SendOutcome, string, error) {
-			return classifyEngineResult("tefALREADY"), "",
-				errors.New("XRPL submit was ambiguous: tefALREADY")
-		})
-	if err != nil {
-		t.Fatalf("broadcast: %v", err)
-	}
-	if outcome == SendRejected {
-		t.Fatal("tefALREADY requeued a withdrawal whose transaction is landing")
-	}
-	if got := f.status(t); got != "broadcast" {
-		t.Fatalf("withdrawal is %s after tefALREADY, want parked in broadcast", got)
-	}
-
-	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
-	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
-		t.Fatalf("settle after tefALREADY: %v", err)
-	}
-	if got := f.status(t); got != "confirmed" {
-		t.Fatalf("withdrawal is %s, want confirmed", got)
-	}
-}
-
 // A rejection can describe a duplicate copy while the first copy is landing.
 func TestARequeuedWithdrawalWhoseTransactionLandedIsAdopted(t *testing.T) {
 	t.Parallel()

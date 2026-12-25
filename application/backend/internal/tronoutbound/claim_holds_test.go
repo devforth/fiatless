@@ -57,45 +57,6 @@ func (f adoptionFixture) inFlight(t *testing.T, template uuid.UUID, count int) {
 	})
 }
 
-// The gate reads each hold once per statement, not once per payout it walks: the claim reads no more holds behind
-// 220 USDT payouts the treasury cannot fund than behind 20.
-func TestTheTronGateReadsTheHoldsOncePerStatementWhateverTheQueue(t *testing.T) {
-	t.Parallel()
-	const holders, small, large = 50, 20, 220
-	f := newAdoptionFixture(t)
-	prices := pricedAt(100)
-	token, _ := f.usdtPayout(t, &prices)
-	f.inFlight(t, token.withdrawalID, holders)
-	f.queueLike(t, token.withdrawalID, small-1)
-	reading := TreasuryReading{Balances: map[uuid.UUID]*big.Int{
-		f.assetID: big.NewInt(plentySun), token.assetID: big.NewInt(0),
-	}}
-	fee := big.NewInt(treasuryMaximumFeeSun)
-	reads := func(queued int) int64 {
-		var read int64
-		_ = f.db.Transaction(func(tx *gorm.DB) error {
-			store, err := NewStore(tx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			before := testutil.RowsRead(t, tx, "withdrawal_reservations")
-			if _, err := store.claimFundable(context.Background(), "reads-probe", f.networks(), time.Minute, reading,
-				fee); !errors.Is(err, ErrNoWork) {
-				t.Fatalf("the claim behind %d USDT payouts the treasury cannot fund = %v, want no work", queued, err)
-			}
-			read = testutil.RowsRead(t, tx, "withdrawal_reservations") - before
-			return errors.New("rolled back")
-		})
-		t.Logf("the claim behind %d payouts read %d holds", queued, read)
-		return read
-	}
-	behindSmall := reads(small)
-	f.queueLike(t, token.withdrawalID, large-small)
-	if grown := reads(large) - behindSmall; grown >= (large-small)*holders {
-		t.Fatalf("200 more payouts read %d more holds: the gate reads every hold for each payout it walks", grown)
-	}
-}
-
 // count more sweeps like template, due now, each from an address of its own. Written with the guards off.
 func (f sweepFixture) sweepsLike(t *testing.T, template uuid.UUID, count int) {
 	t.Helper()

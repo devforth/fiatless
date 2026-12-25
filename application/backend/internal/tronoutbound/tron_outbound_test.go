@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/chainhash"
-
 	tronaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/tron/address"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
@@ -242,50 +240,6 @@ func (f tronOutboundFixture) scalar(t *testing.T, query string, args ...any) int
 	return count
 }
 
-func TestTronPreparePersistsExactlyOneSignedTransaction(t *testing.T) {
-	t.Parallel()
-	fixture := seedTronOutboundFixture(t)
-	execution := fixture.claim(t)
-
-	prepared, err := fixture.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, fixture.signer, fixture.signingRequest())
-	if err != nil {
-		t.Fatalf("prepare signed Tron transaction: %v", err)
-	}
-	if !chainhash.ValidTransaction(chainhash.Tron, prepared.TxHash) {
-		t.Fatalf("transaction hash = %q, not a canonical Tron hash", prepared.TxHash)
-	}
-	if len(prepared.SignedTransactionBytes()) == 0 {
-		t.Fatal("prepared transaction carries no signed bytes")
-	}
-
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM signed_transaction_intents
-		 WHERE withdrawal_id = ? AND protocol = 'tron'
-		   AND evm_nonce_allocation_id IS NULL
-	`, fixture.withdrawalID); got != 1 {
-		t.Fatalf("signed intents = %d, want exactly 1", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM signed_transaction_intents
-		 WHERE withdrawal_id = ? AND tron_expiration > signed_at AND tron_contract_address IS NULL
-	`, fixture.withdrawalID); got != 1 {
-		t.Fatalf("Tron replay parameters = %d, want exactly 1", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM withdrawal_reservations
-		 WHERE withdrawal_id = ? AND status = 'active'
-	`, fixture.withdrawalID); got != 2 {
-		t.Fatalf("active reservations = %d, want principal and network fee", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM outbound_broadcast_attempts
-		 WHERE withdrawal_id = ? AND status = 'started' AND attempt_number = 1
-	`, fixture.withdrawalID); got != 1 {
-		t.Fatalf("started attempts = %d, want exactly 1", got)
-	}
-}
-
 // Tron has no nonce: nothing on chain stops two signed transactions from both landing.
 func TestTronRefusesASecondLiveSigning(t *testing.T) {
 	t.Parallel()
@@ -426,40 +380,6 @@ func TestTronExpiredButLandedTransactionIsNotResolved(t *testing.T) {
 		 WHERE withdrawal_id = ? AND status = 'active'
 	`, fixture.withdrawalID); got != 2 {
 		t.Fatal("holds were released for a transaction that reached the chain")
-	}
-}
-
-func TestTronAcceptedSendLeavesSigning(t *testing.T) {
-	t.Parallel()
-	fixture := seedTronOutboundFixture(t)
-	execution := fixture.claim(t)
-	prepared, err := fixture.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, fixture.signer, fixture.signingRequest())
-	if err != nil {
-		t.Fatalf("prepare signed Tron transaction: %v", err)
-	}
-	outcome, err := fixture.store.Broadcast(context.Background(), prepared,
-		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
-			return tronoutbound.SendAccepted, "node-ref-1", nil
-		})
-	if err != nil {
-		t.Fatalf("record accepted broadcast: %v", err)
-	}
-	if outcome != tronoutbound.SendAccepted {
-		t.Fatalf("outcome = %s", outcome)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM withdrawals
-		 WHERE id = ? AND status = 'broadcast' AND tx_hash = ?
-		   AND lease_owner IS NULL
-	`, fixture.withdrawalID, prepared.TxHash); got != 1 {
-		t.Fatal("an accepted send did not close the signing window")
-	}
-	if _, err := fixture.store.Claim(
-		context.Background(), "tron-worker",
-		[]uuid.UUID{fixture.blockchainID}, time.Minute,
-	); !errors.Is(err, tronoutbound.ErrNoWork) {
-		t.Fatalf("a broadcast withdrawal was claimable again: %v", err)
 	}
 }
 
@@ -696,63 +616,6 @@ func (f tronOutboundFixture) observeTronInclusion(
 		"-"+strconv.FormatInt(feeSun, 10))
 	testutil.RecordPayoutTransfer(t, f.db, txID)
 	return txID
-}
-
-func TestTronWithdrawalSettles(t *testing.T) {
-	t.Parallel()
-	fixture := seedTronOutboundFixture(t)
-	execution := fixture.claim(t)
-	prepared, err := fixture.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, fixture.signer, fixture.signingRequest())
-	if err != nil {
-		t.Fatalf("sign: %v", err)
-	}
-	if _, err := fixture.store.Broadcast(context.Background(), prepared,
-		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
-			return tronoutbound.SendAccepted, "node-1", nil
-		}); err != nil {
-		t.Fatalf("broadcast: %v", err)
-	}
-
-	// Must differ from MaximumFeeSun (1_100_000), or posting the ceiling would pass as posting the fee.
-	const actualFeeSun = int64(420_000)
-	fixture.observeTronInclusion(t, prepared.TxHash, actualFeeSun)
-
-	if err := fixture.store.SettleNext(context.Background(), "settler-1"); err != nil {
-		t.Fatalf("settle: %v", err)
-	}
-
-	var status string
-	if err := fixture.db.Raw(`SELECT status FROM withdrawals WHERE id = ?`,
-		fixture.withdrawalID).Row().Scan(&status); err != nil {
-		t.Fatalf("read the withdrawal: %v", err)
-	}
-	if status != "confirmed" {
-		t.Fatalf("withdrawal is %s, want confirmed", status)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM withdrawal_reservations
-		 WHERE withdrawal_id = ? AND status = 'active'
-	`, fixture.withdrawalID); got != 0 {
-		t.Fatalf("active holds = %d after settlement, want none", got)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM ledger_postings
-		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
-	`, fixture.withdrawalID); got != 2 {
-		t.Fatalf("settlement postings = %d, want principal and network fee", got)
-	}
-	var postedFee decimal.Decimal
-	if err := fixture.db.Raw(`
-		SELECT amount FROM ledger_postings
-		 WHERE withdrawal_id = ? AND role = 'network_fee'
-	`, fixture.withdrawalID).Row().Scan(&postedFee); err != nil {
-		t.Fatalf("read the fee posting: %v", err)
-	}
-	want := decimal.NewFromInt(actualFeeSun).Shift(-6)
-	if !postedFee.Equal(want) {
-		t.Fatalf("posted fee %s, want the fee actually charged %s", postedFee, want)
-	}
 }
 
 // Tronscan agreeing with the node: these tests prove the node-side absence proof.

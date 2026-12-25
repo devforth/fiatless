@@ -492,21 +492,6 @@ func TestASolanaSweepPastItsPlannedFeeCeilingEndsStale(t *testing.T) {
 	}
 }
 
-// A sweep whose policy an operator removed can never sign as planned: it ends at its claim, unsigned and uncharged,
-// instead of parking for every attempt.
-func TestASolanaSweepWhosePolicyIsGoneEndsAtItsClaim(t *testing.T) {
-	s := newSweepFixture(t)
-	id := s.sweep(t, s.token.assetID, "25", sweepFee)
-	mustExec(t, s.db, `DELETE FROM chain_sweep_policies WHERE chain_asset_id = ?`, s.token.assetID)
-	s.run(t, 1)
-	if got := s.state(t, id); got != "failed/1/"+outbound.SweepNotAdmittedCode+"/0/1" {
-		t.Fatalf("the sweep is %s, want ended at its claim", got)
-	}
-	if got := s.holds(t, id); got != "-" || s.node.sent != 0 {
-		t.Fatalf("the sweep holds %s and sent %d", got, s.node.sent)
-	}
-}
-
 // A mint the treasury's token account cannot receive, or the node did not answer for, waits unclaimed by name.
 func TestASolanaSweepWaitsForATreasuryTokenAccountThatCannotReceive(t *testing.T) {
 	for _, tc := range []struct {

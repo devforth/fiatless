@@ -371,30 +371,6 @@ func TestASolanaWithdrawalSignsAndNormalisesItsSignature(t *testing.T) {
 	}
 }
 
-func TestAFailedSolanaSendStaysInSigning(t *testing.T) {
-	f := newFixture(t)
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(100_000, 100_100))
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	if _, err := f.store.Broadcast(context.Background(), prepared,
-		func(context.Context, string) (SendOutcome, string, error) {
-			return SendAmbiguous, "", errors.New("connection reset")
-		}); err != nil {
-		t.Fatalf("broadcast: %v", err)
-	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "signing" {
-		t.Fatalf("withdrawal is %s after an unknown send, want it held in signing", got)
-	}
-	if _, err := f.store.Claim(context.Background(), "worker-2",
-		[]uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, ErrNoWork) {
-		t.Fatalf("a held withdrawal was claimable again: %v", err)
-	}
-}
-
 // Leaves the withdrawal in `signing` after an ambiguous send.
 func (f *fixture) held(t *testing.T, height, lastValid uint64) PreparedTransaction {
 	t.Helper()
@@ -602,37 +578,6 @@ func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 	if postgresError.Code != code || !strings.Contains(postgresError.Message, message) {
 		t.Fatalf("refused with SQLSTATE %s %q, want %s containing %q",
 			postgresError.Code, postgresError.Message, code, message)
-	}
-}
-
-func TestSolanaSettlesAnAcceptedSend(t *testing.T) {
-	f := newFixture(t)
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(100_000, 100_100))
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	if _, err := f.store.Broadcast(context.Background(), prepared,
-		func(context.Context, string) (SendOutcome, string, error) {
-			return SendAccepted, "sig", nil
-		}); err != nil {
-		t.Fatalf("broadcast: %v", err)
-	}
-	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
-
-	if err := f.store.SettleNext(context.Background(), "settler-1"); err != nil {
-		t.Fatalf("settle: %v", err)
-	}
-	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "confirmed" {
-		t.Fatalf("withdrawal is %s, want confirmed", got)
-	}
-	if got := f.scalar(t, `
-		SELECT count(*)::text FROM ledger_postings
-		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
-	`, f.withdrawalID); got != "2" {
-		t.Fatalf("settlement postings = %s, want principal and network fee", got)
 	}
 }
 

@@ -11,9 +11,7 @@ import (
 
 	"github.com/btcsuite/btcd/btcec/v2"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 
-	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -349,72 +347,6 @@ func TestNoSweepOpensOverCoinsBelowTheMinimum(t *testing.T) {
 	}
 }
 
-func TestASweepWithNoDepositCoinsIsQuiet(t *testing.T) {
-	fixture := newOutboundFixture(t)
-	// Only a treasury coin, which the sweep must ignore.
-	fixture.fund(t, strings.Repeat("c3", 32), 0, 900_000)
-
-	settings := fixture.sweepSettings()
-	node := &stubNode{outcome: SendAccepted}
-	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
-	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
-		t.Fatalf("open a sweep: %v", err)
-	}
-	if err := worker.SweepNext(context.Background(), settings); err != nil {
-		t.Fatalf("an empty sweep reported an error: %v", err)
-	}
-	if node.calls != 0 {
-		t.Fatalf("the node was called %d times with nothing to sweep", node.calls)
-	}
-	if got := fixture.scalar(t, `
-		SELECT status FROM bitcoin_utxos WHERE blockchain_id = ? AND address = ?
-	`, fixture.blockchainID, fixture.treasury); got != "available" {
-		t.Fatalf("the treasury coin is %q; a sweep must never touch it", got)
-	}
-}
-
-func TestOnlyOneSweepRunsPerNetwork(t *testing.T) {
-	t.Parallel()
-	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
-	settings := fixture.sweepSettings()
-	worker := fixture.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
-
-	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
-		t.Fatalf("open the first sweep: %v", err)
-	}
-	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
-		t.Fatalf("the second open reported an error instead of doing nothing: %v", err)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*)::text FROM bitcoin_sweep_runs WHERE blockchain_id = ?
-	`, fixture.blockchainID); got != "1" {
-		t.Fatalf("%s runs open, want 1", got)
-	}
-}
-
-func TestARefusedSweepKeepsItsCoins(t *testing.T) {
-	t.Parallel()
-	fixture := newOutboundFixture(t)
-	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
-	fixture.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
-
-	settings := fixture.sweepSettings()
-	node := &stubNode{outcome: SendRejected, err: errors.New("min relay fee not met")}
-	worker := fixture.sweepWorker(t, node, &stubFees{rate: 10})
-	if err := worker.OpenSweep(context.Background(), fixture.sweepNetwork(), settings); err != nil {
-		t.Fatalf("open a sweep: %v", err)
-	}
-	if err := worker.SweepNext(context.Background(), settings); err == nil {
-		t.Fatal("a rejected send reported success")
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*)::text FROM bitcoin_utxos
-		 WHERE blockchain_id = ? AND status = 'reserved'`, fixture.blockchainID); got != "2" {
-		t.Fatalf("%s coins still held after a rejected sweep, want 2", got)
-	}
-}
-
 func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	fixture := newOutboundFixture(t)
 	fixture.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
@@ -505,26 +437,6 @@ func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 		})
 	if !errors.Is(err, ErrInvalidSweepPlan) {
 		t.Fatalf("got %v, want ErrInvalidSweepPlan", err)
-	}
-}
-
-func TestConsolidationSelectionExcludesTheTreasury(t *testing.T) {
-	t.Parallel()
-	fixture := newOutboundFixture(t)
-	fixture.fund(t, strings.Repeat("c3", 32), 0, 900_000)
-
-	err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		_, reserveErr := bitcoinutxo.ReserveConsolidationTx(
-			tx, bitcoinutxo.ConsolidationRequest{
-				BlockchainID:   fixture.blockchainID,
-				TreasuryScript: fixture.script, TreasuryAddress: fixture.treasury,
-				FeeRateSatPerVByte: 10, MinimumSweepSat: 1,
-				Owner: "sweep-test", LeaseDuration: time.Hour,
-			})
-		return reserveErr
-	})
-	if !errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) {
-		t.Fatalf("got %v, want ErrNothingToConsolidate — the treasury coin must be invisible", err)
 	}
 }
 

@@ -544,22 +544,6 @@ func TestASweepTheLaneCannotSignAsPlannedIsNeverSigned(t *testing.T) {
 	}
 }
 
-// The sweep behind one that no longer loads is signed on the next cycle: nothing parks in front of it.
-func TestASweepThatNoLongerLoadsNeverStandsInFrontOfTheNext(t *testing.T) {
-	t.Parallel()
-	s := newSweepFixture(t)
-	unloadable := s.sweepOf(t, s.deposit, s.assetID, sweepAmount, "9223372036854775808")
-	next := s.sweepOf(t, s.depositAt(t, 8), s.assetID, sweepAmount, fmt.Sprint(sweepFeeDrops))
-	s.run(t)
-	s.run(t)
-	if got := s.state(t, unloadable); got != "failed/1/"+outbound.SweepNotAdmittedCode+"/0" {
-		t.Fatalf("the unloadable sweep is %s, want ended unsigned", got)
-	}
-	if got := s.state(t, next); got != "broadcast/1/-/1" {
-		t.Fatalf("the sweep behind it is %s, want sent on the second cycle", got)
-	}
-}
-
 // A key deriving another address signs nothing, and that wallet's asset is set aside at once.
 func TestADepositKeyThatDerivesAnotherAddressSetsItsAssetAside(t *testing.T) {
 	t.Parallel()

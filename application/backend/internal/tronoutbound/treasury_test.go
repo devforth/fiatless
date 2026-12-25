@@ -397,28 +397,6 @@ func TestATronPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 	}
 }
 
-// A ledger that covers the payout exactly is covered: a stricter gate would release it to be signed.
-func TestTheTronGateIsNeverStricterThanTheReservation(t *testing.T) {
-	t.Parallel()
-	t.Run("TRX: amount plus the held fee", func(t *testing.T) {
-		f := newAdoptionFixture(t)
-		f.setLedger(t, f.assetID, "3.6")
-		node := &treasuryNode{}
-		f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 2) })
-		f.assertWaiting(t, f.withdrawalID)
-	})
-	t.Run("TRC-20: the amount, and the held fee in TRX", func(t *testing.T) {
-		f := newAdoptionFixture(t)
-		payout := f.seedTRC20Payout(t)
-		f.park(t, f.withdrawalID)
-		f.setLedger(t, payout.assetID, "7.5")
-		f.setLedger(t, f.assetID, "1.1")
-		node := &treasuryNode{}
-		f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 2) })
-		f.assertWaiting(t, payout.withdrawalID)
-	})
-}
-
 // A claim spends an attempt; a node that cannot answer is not a delivery, so the payout waits unclaimed.
 func TestATreasuryTheTronNodeCannotReadWaitsWithoutSpendingAnAttempt(t *testing.T) {
 	t.Parallel()

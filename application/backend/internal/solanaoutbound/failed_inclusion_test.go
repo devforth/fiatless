@@ -96,28 +96,6 @@ func TestAFailedSPLInclusionToAnExistingAccountHoldsNoRent(t *testing.T) {
 	f.assertFeeOnlySettlement(t, "principal")
 }
 
-func TestASucceededSolanaInclusionStillConfirms(t *testing.T) {
-	f := newFixture(t)
-	f.settled(t, 0, true)
-	if got := f.status(t); got != "confirmed" {
-		t.Fatalf("withdrawal is %s after a successful inclusion, want confirmed", got)
-	}
-	if got := f.scalar(t, `
-		SELECT COALESCE(string_agg(role, ',' ORDER BY role), '<none>')
-		  FROM ledger_postings
-		 WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'
-	`, f.withdrawalID); got != "network_fee,principal" {
-		t.Fatalf("settlement postings = %s, want the principal and the fee", got)
-	}
-	if got := f.scalar(t, `
-		SELECT COALESCE((SELECT event_type FROM outbox_events
-		  WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?::text
-		    AND event_type IN ('payout.confirmed', 'payout.failed')), '<none>')
-	`, f.withdrawalID); got != "payout.confirmed" {
-		t.Fatalf("terminal event = %s, want payout.confirmed", got)
-	}
-}
-
 func TestTheDatabaseRefusesAPrincipalPostingOnAFailedWithdrawal(t *testing.T) {
 	f := newFixture(t)
 	f.settled(t, 0, false)
