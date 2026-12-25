@@ -281,6 +281,8 @@ The money goes back to the ledger, and the merchant gets `payout.failed` and pay
 this on Tron once the transaction has expired, and on EVM once another transaction holds its nonce. It refuses the
 others: escalate those to whoever owns the deployment's funds.
 
+On Bitcoin another transaction may have spent the coin meanwhile: [Rare cases](#reorged-coin-spent).
+
 ## OutboundReconciliationNotResolving {#outboundreconciliationnotresolving}
 
 A case has stayed open for an hour. The gateway still works on it, but something keeps it from finishing:
@@ -465,3 +467,16 @@ Someone changed a control that holds money back: the payout approval or its limi
 account or role, an AI client's access, or a confirmation or fee policy. The `action` label says which. Find the change in
 the console's **Audit log** and check that a person you know made it. If nobody did, sign that account out on the
 **Users** page, reset its second factor and put the control back.
+
+## Rare cases {#rare-cases}
+
+### A reorg took a confirmed Bitcoin payout, and another transaction spent its coin {#reorged-coin-spent}
+
+It takes a reorg deeper than the confirmation count, and then a transaction the gateway did not send. The payout can no
+longer land, but it stays `confirmed` and charged beside the other transaction. So the ledger holds less BTC than the
+chain, by the payout's amount and fee, and **Count** of BTC stays closed (`payout_off_chain`). No command ends this, and
+nothing is overspent.
+
+Unless you made that transaction, treat it as [a leaked seed](../incidents/compromise.md#seed). Look up on an explorer
+whether it paid the payout's destination, since the merchant still reads the payout as paid. Then acknowledge the
+`reserved_input_spent` incident.
