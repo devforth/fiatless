@@ -38,6 +38,24 @@ func TestALedgerAccountIsAlwaysActive(t *testing.T) {
 	}
 }
 
+// Postings name their account by id: it is never deleted, and never becomes another asset's.
+func TestALedgerAccountKeepsItsRowAndItsIdentity(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
+	for _, write := range []struct{ statement, code, refusal string }{
+		{`DELETE FROM ledger_accounts WHERE id = ?`, "55000", "ledger accounts cannot be deleted"},
+		{`UPDATE ledger_accounts SET id = gen_random_uuid() WHERE id = ?`, "55000", "ledger account identity is immutable"},
+		{`UPDATE ledger_accounts SET blockchain_id = gen_random_uuid() WHERE id = ?`, "55000", "ledger account identity is immutable"},
+		{`UPDATE ledger_accounts SET chain_asset_id = gen_random_uuid() WHERE id = ?`, "55000", "ledger account identity is immutable"},
+		{`UPDATE ledger_accounts SET created_at = created_at - interval '1 day' WHERE id = ?`, "55000", "ledger account identity is immutable"},
+		{`UPDATE ledger_accounts SET lock_version = lock_version + 1 WHERE id = ?`, "23514", "ledger account lock_version never changes"},
+	} {
+		testutil.RequireRefusal(t, db.Exec(write.statement, account.ID).Error, write.code, write.refusal, write.statement)
+	}
+}
+
 func TestDepositReorgPostingRemainsAppendableAfterZeroBalanceClosureIsRejected(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
