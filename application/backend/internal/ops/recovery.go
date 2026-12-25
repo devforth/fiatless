@@ -500,8 +500,7 @@ var recoveryNetworksSQL = `
 	                           AND block.status = 'canonical'
 	                         WHERE proof.blockchain_id = drift.blockchain_id AND proof.address = drift.address
 	                           AND proof.account_nonce >= drift.pending_nonce
-	                           AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired
-	                                            WHERE retired.proof_id = proof.id))), '') AS drift,
+	                           AND proof.retired_at IS NULL)), '') AS drift,
 	       COALESCE(payouts.unsent, FALSE) AS unsent, payouts.blockchain_id IS NOT NULL AS unsettled
 	  FROM recovery_holds AS hold
 	 CROSS JOIN blockchains AS blockchain
@@ -1289,8 +1288,7 @@ func checkOldEVMNonces(tx *gorm.DB, stated map[uuid.UUID]*uint64) (map[string]st
 		              AND block.position = proof.block_position AND block.block_hash = proof.block_hash
 		              AND block.status = 'canonical'
 		            WHERE proof.blockchain_id = network.id AND proof.address = lower(signer.main_address)
-		              AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired
-		                               WHERE retired.proof_id = proof.id)), 0)) AS passed
+		              AND proof.retired_at IS NULL), 0)) AS passed
 		  FROM chain_signer_bindings AS signer
 		  JOIN blockchains AS network ON network.id = signer.blockchain_id
 		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = network.id AND runtime.namespace = ?

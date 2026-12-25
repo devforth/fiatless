@@ -65,8 +65,7 @@ func (s *Store) consumedPayoutCandidates(
 		          AND block.status = 'canonical'
 		        WHERE proof.blockchain_id = withdrawal.blockchain_id AND proof.address = lower(allocation.address)
 		          AND proof.nonce = allocation.nonce AND proof.followed_reorg_depth > 0
-		          AND NOT EXISTS (
-		              SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
+		          AND proof.retired_at IS NULL
 		   )
 		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()

@@ -21,8 +21,7 @@ CREATE OR REPLACE FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_bl
                   AND proof.followed_reorg_depth > 0
                   AND proof.block_position <= public.evm_nonce_proof_position(
                       proof.blockchain_id, proof.followed_reorg_depth)
-                  AND NOT EXISTS (
-                      SELECT 1 FROM public.evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
+                  AND proof.retired_at IS NULL
            )
        AND NOT EXISTS (
                SELECT 1

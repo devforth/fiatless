@@ -120,9 +120,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"treasury_incidents":     "an incident is evidence; only fiatless_admin acknowledges it",
 		// A count is the evidence behind its adjustment and the pin; the Count only inserts.
 		"treasury_counts": "a count is evidence; the Count inserts it and nothing edits it",
-		"evm_nonce_consumption_proofs": "a nonce consumption proof is evidence; the lanes insert it " +
-			"and nothing edits it",
-		"evm_nonce_proof_retirements":   "a nonce answer's retirement is evidence; the lanes insert it and nothing edits it",
+		"evm_nonce_consumption_proofs": "a nonce consumption proof is evidence; the EVM payout lane marks it retired, " +
+			"by column grant",
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
@@ -174,7 +173,7 @@ func deleteWithheld() map[string]string {
 		"bitcoin_sweep_transaction_links", "bitcoin_transaction_intents",
 		"bitcoin_utxo_ingestion_cursors", "bitcoin_utxo_reservations", "bitcoin_utxos",
 		"deposit_balance_read_failures", "deposit_balance_readings", "deposit_gap_incidents",
-		"evm_nonce_consumption_proofs", "evm_nonce_gap_fills", "evm_nonce_proof_retirements",
+		"evm_nonce_consumption_proofs", "evm_nonce_gap_fills",
 		"market_rate_daily", "market_rate_observations", "market_rate_provider_polls", "market_rate_source_states",
 		"signed_transaction_intents", "task_health",
 		"treasury_counts", "treasury_custody",

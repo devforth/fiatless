@@ -211,6 +211,7 @@ SELECT allocation.nonce, intent.tx_hash, proof.block_position,
     ON proof.blockchain_id = allocation.blockchain_id
    AND proof.address = lower(allocation.address)
    AND proof.nonce = allocation.nonce
+   AND proof.retired_at IS NULL
  WHERE allocation.withdrawal_id = '<withdrawal id>';
 ```
 
@@ -323,14 +324,15 @@ Look for the transaction on an explorer, or with `eth_getTransactionCount` at `l
 What the gateway has recorded about the treasury's nonces, newest first:
 
 ```sql
-SELECT proof.block_position, proof.nonce, proof.account_nonce, proof.provider,
-       retired.block_position AS retired_position, retired.account_nonce AS retired_nonce
-  FROM evm_nonce_consumption_proofs AS proof
-  LEFT JOIN evm_nonce_proof_retirements AS retired ON retired.proof_id = proof.id
- WHERE proof.blockchain_id = '<network id>'
- ORDER BY proof.block_position DESC
+SELECT id, block_position, nonce, account_nonce, provider, retired_at
+  FROM evm_nonce_consumption_proofs
+ WHERE blockchain_id = '<network id>'
+ ORDER BY block_position DESC
  LIMIT 20;
 ```
+
+A row with `retired_at` counts no more: a lower count at a newer block showed it wrong. The log line "a lower EVM nonce
+answer at a newer confirmed block" names that block, the count, the provider and the rows (`proof_ids`).
 
 "the node refused an EVM transaction as nonce too low" in the log means that a transaction from outside took a nonce the
 gateway had just signed at. Nothing was sent. The payout gets a case: [Another transaction took its nonce](#nonce-taken).

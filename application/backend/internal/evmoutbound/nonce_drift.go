@@ -111,7 +111,7 @@ func RecordedNonceProof(
 		   AND block.status = 'canonical'
 		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce >= ?::numeric
 		   AND proof.followed_reorg_depth > 0 AND proof.block_position <= ?
-		   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
+		   AND proof.retired_at IS NULL
 		 ORDER BY proof.account_nonce DESC, proof.block_position
 		 LIMIT 1`, int64(reorgDepth), blockchainID, strings.ToLower(address), strconv.FormatUint(pending, 10), //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		position).Scan(&recorded).Error; err != nil {
@@ -146,7 +146,7 @@ func KeptAnswerPast(db *gorm.DB, blockchainID uuid.UUID, address string, nonce u
 		   AND block.position = proof.block_position AND block.block_hash = proof.block_hash
 		   AND block.status = 'canonical'
 		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce > ?::numeric
-		   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
+		   AND proof.retired_at IS NULL
 		 ORDER BY proof.account_nonce DESC, proof.block_position
 		 LIMIT 1`, blockchainID, strings.ToLower(address), strconv.FormatUint(nonce, 10)).Scan(&kept).Error; err != nil {
 		return nil, fmt.Errorf("read the kept EVM nonce answers: %w", err)
@@ -164,24 +164,22 @@ func KeptAnswerPast(db *gorm.DB, blockchainID uuid.UUID, address string, nonce u
 
 // A checked answer at a confirmed block retires the answers kept above it at older blocks: nonces only grow.
 func RetireContradictedAnswers(
-	db *gorm.DB, blockchainID uuid.UUID, address string, answer AccountNonceAt, provider, observer string,
+	db *gorm.DB, blockchainID uuid.UUID, address string, answer AccountNonceAt, provider string,
 ) error {
-	result := db.Exec(`
-		INSERT INTO evm_nonce_proof_retirements (
-			proof_id, blockchain_id, block_id, block_position, block_hash, account_nonce, provider, retired_by)
-		SELECT proof.id, proof.blockchain_id, newer.id, newer.position, newer.block_hash, ?::numeric, ?, ?
-		  FROM evm_nonce_consumption_proofs AS proof
-		  JOIN chain_blocks AS kept
-		    ON kept.id = proof.block_id AND kept.blockchain_id = proof.blockchain_id
+	var retired []uuid.UUID
+	if err := db.Raw(`
+		UPDATE evm_nonce_consumption_proofs AS proof
+		   SET retired_at = clock_timestamp()
+		  FROM chain_blocks AS kept, chain_blocks AS newer
+		 WHERE kept.id = proof.block_id AND kept.blockchain_id = proof.blockchain_id
 		   AND kept.position = proof.block_position AND kept.block_hash = proof.block_hash
 		   AND kept.status = 'canonical'
-		  JOIN chain_blocks AS newer
-		    ON newer.id = ? AND newer.blockchain_id = proof.blockchain_id AND newer.position = ?
+		   AND newer.id = ? AND newer.blockchain_id = proof.blockchain_id AND newer.position = ?
 		   AND newer.block_hash = ? AND newer.status = 'canonical'
 		   AND newer.position <= evm_confirmed_position(proof.blockchain_id)
-		 WHERE proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce > ?::numeric
+		   AND proof.blockchain_id = ? AND proof.address = ? AND proof.account_nonce > ?::numeric
 		   AND proof.block_position < newer.position
-		   AND NOT EXISTS (SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
+		   AND proof.retired_at IS NULL
 		   -- Each transaction the address sent that landed by the newer block took a nonce: an answer below them is none.
 		   AND ?::numeric >= (
 		       SELECT count(*)
@@ -190,17 +188,15 @@ func RetireContradictedAnswers(
 		           ON block.id = sent.inclusion_block_id AND block.blockchain_id = sent.blockchain_id
 		          AND block.status = 'canonical' AND block.position <= newer.position
 		        WHERE sent.blockchain_id = proof.blockchain_id AND sent.sender_address = proof.address)
-		ON CONFLICT (proof_id) DO NOTHING`,
-		strconv.FormatUint(answer.Nonce, 10), provider, observer, answer.BlockID, answer.BlockPosition,
-		answer.BlockHash, blockchainID, strings.ToLower(address), strconv.FormatUint(answer.Nonce, 10),
-		strconv.FormatUint(answer.Nonce, 10))
-	if result.Error != nil {
-		return fmt.Errorf("retire the EVM nonce answers a newer one contradicts: %w", result.Error)
+		RETURNING proof.id`,
+		answer.BlockID, answer.BlockPosition, answer.BlockHash, blockchainID, strings.ToLower(address),
+		strconv.FormatUint(answer.Nonce, 10), strconv.FormatUint(answer.Nonce, 10)).Scan(&retired).Error; err != nil {
+		return fmt.Errorf("retire the EVM nonce answers a newer one contradicts: %w", err)
 	}
-	if result.RowsAffected > 0 {
+	if len(retired) > 0 {
 		applog.L().Warn("a lower EVM nonce answer at a newer confirmed block retired the answers kept above it",
 			"blockchain_id", blockchainID, "address", strings.ToLower(address), "account_nonce", answer.Nonce,
-			"block_position", answer.BlockPosition, "retired", result.RowsAffected,
+			"block_position", answer.BlockPosition, "retired", len(retired), "provider", provider, "proof_ids", retired,
 			"cause", "nonces only grow, so the provider answered too high at the earlier block, or answers too low now",
 			"next_step", "none if payouts and gas top-ups go out at the next nonce; if a send is then refused as "+
 				"nonce too low, fix or replace the node provider (https://fiatless.devforth.io/operate/alerts/payouts#treasurynoncedrift)")
@@ -423,7 +419,7 @@ func (w *Worker) supersedeKeptAnswers(
 	}
 	return RetireContradictedAnswers(db, state.BlockchainID, state.Treasury, AccountNonceAt{
 		BlockID: *state.BlockID, BlockPosition: *state.BlockPosition, BlockHash: *state.BlockHash, Nonce: account,
-	}, network.Provider, w.owner)
+	}, network.Provider)
 }
 
 // An answer below the gateway's own transactions there is none: a node without the block may answer 0 (ethrex does).

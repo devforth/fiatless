@@ -1716,8 +1716,9 @@ func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *tes
 	}
 }
 
-// A drift's sends count landed only on an answer kept at a block still canonical and not retired: one a reorg orphaned,
-// or a lower answer at a newer confirmed block contradicted, shows no nonce taken, so the old send may still land.
+// A drift's sends, and the nonces an operator states for the old instance, count landed only on an answer kept at a
+// block still canonical and not retired: one a reorg orphaned, or a lower answer at a newer confirmed block
+// contradicted, shows no nonce taken, so the old send may still land.
 func TestOnlyAnAnswerStillCanonicalAndNotRetiredExplainsADrift(t *testing.T) {
 	f := newRecoveryFixtureOn(t, evmRecovery)
 	begun, err := BeginRecovery(context.Background(), f.db, BeginRecoveryRequest{
@@ -1734,6 +1735,13 @@ func TestOnlyAnAnswerStillCanonicalAndNotRetiredExplainsADrift(t *testing.T) {
 		if strings.Contains(blockers, "still pending (recovery test: pending 8, next 7; TreasuryNonceDrift)") != want {
 			t.Fatalf("%s: the accept waits on the drift = %v, want %v:\n%s", state, !want, want, blockers)
 		}
+		seven := uint64(7)
+		_, err := checkOldEVMNonces(f.db, map[uuid.UUID]*uint64{f.network: &seven})
+		if want {
+			requireRecoveryRefusal(t, err, RecoveryOldSendsUnstated)
+		} else if err != nil {
+			t.Fatalf("%s: the accept with nonce 7 used on the old instance: %v", state, err)
+		}
 	}
 	holds(false, "an answer kept at a canonical block")
 	setStatus := func(status string) {
@@ -1743,19 +1751,8 @@ func TestOnlyAnAnswerStillCanonicalAndNotRetiredExplainsADrift(t *testing.T) {
 	setStatus("orphaned")
 	holds(true, "its block orphaned")
 	setStatus("canonical")
-	// A lower answer at a newer block the chain has confirmed (a count of 1) retires it.
-	newer := uuid.New()
-	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
-		VALUES (?, ?, ?, 'recovery-block-newer', 'recovery-parent', now(), 'canonical')`,
-		newer, f.network, answered+1)
-	testutil.MoveCheckpoint(t, f.db, f.network, "live:evm:canonical:v1", answered+1)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO evm_nonce_proof_retirements (
-			proof_id, blockchain_id, block_id, block_position, block_hash, account_nonce, provider, retired_by)
-		SELECT id, blockchain_id, ?, ?, 'recovery-block-newer', 7, 'recovery-test', 'recovery-test'
-		  FROM evm_nonce_consumption_proofs WHERE blockchain_id = ?`, newer, answered+1, f.network)
-	holds(true, "a lower answer at a newer confirmed block retired it")
+	testutil.MustExec(t, f.db, `UPDATE evm_nonce_consumption_proofs SET retired_at = now() WHERE blockchain_id = ?`, f.network)
+	holds(true, "a lower answer retired it")
 }
 
 // Before: recovery-match-payout failed with the reservation guard's raw SQLSTATE 55000 while the payout's scanner was a
