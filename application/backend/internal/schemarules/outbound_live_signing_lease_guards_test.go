@@ -271,6 +271,134 @@ func TestOutboundNonceObservationAndAllocationUseWallClock(t *testing.T) {
 	}
 }
 
+// Every part of the claim counts, and an answer is never NULL: IF NOT NULL would refuse nothing.
+func TestAPayoutsLeaseIsLiveOnlyForTheClaimThatHoldsIt(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	const owner = "lease-holder"
+	claimed := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
+	fence := claimOutboundWithdrawalWithTTL(t, db, claimed.ID, owner, 5*time.Minute)
+	lapsed := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
+	lapsedFence := claimOutboundWithdrawalWithTTL(t, db, lapsed.ID, owner, -time.Second)
+	queued := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
+	for name, claim := range map[string]struct {
+		withdrawal, network uuid.UUID
+		fence               int64
+		owner               string
+		live                bool
+	}{
+		"its claim":       {claimed.ID, fixture.BlockchainID, fence, owner, true},
+		"another fence":   {claimed.ID, fixture.BlockchainID, fence + 1, owner, false},
+		"another worker":  {claimed.ID, fixture.BlockchainID, fence, "another-worker", false},
+		"another network": {claimed.ID, uuid.New(), fence, owner, false},
+		"an ended lease":  {lapsed.ID, fixture.BlockchainID, lapsedFence, owner, false},
+		"a queued payout": {queued.ID, fixture.BlockchainID, 0, owner, false},
+		"no such payout":  {uuid.New(), fixture.BlockchainID, fence, owner, false},
+	} {
+		var live *bool
+		if err := db.Raw(`SELECT public.withdrawal_lease_is_live(?, ?, ?, ?)`,
+			claim.withdrawal, claim.network, claim.fence, claim.owner).Row().Scan(&live); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if live == nil || *live != claim.live {
+			t.Errorf("%s: live = %v, want %t", name, live, claim.live)
+		}
+	}
+}
+
+// The clock is read once the payout's row is held: a lease live when the wait for it began can be over by then.
+func TestALeaseThatEndsWhileItsPayoutIsAwaitedIsNotLive(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	const owner = "waiting-worker"
+	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
+	fence := claimOutboundWithdrawalWithTTL(t, db, withdrawal.ID, owner, 5*time.Second)
+	holder := db.Begin()
+	defer holder.Rollback()
+	testutil.MustExec(t, holder, `SELECT id FROM withdrawals WHERE id = ? FOR UPDATE`, withdrawal.ID)
+
+	type answer struct {
+		live bool
+		err  error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		var got answer
+		got.err = db.Raw(`SELECT public.withdrawal_lease_is_live(?, ?, ?, ?)`,
+			withdrawal.ID, fixture.BlockchainID, fence, owner).Row().Scan(&got.live)
+		answered <- got
+	}()
+	testutil.WaitForLockWait(t, db, "withdrawal_lease_is_live")
+	var live bool
+	if err := db.Raw(`SELECT lease_expires_at > clock_timestamp() FROM withdrawals WHERE id = ?`,
+		withdrawal.ID).Row().Scan(&live); err != nil || !live {
+		t.Fatalf("the lease was over before the wait for the payout began (%v): nothing is shown", err)
+	}
+	testutil.MustExec(t, db, `
+		SELECT pg_sleep(GREATEST(EXTRACT(EPOCH FROM lease_expires_at - clock_timestamp()) + 0.05, 0)::double precision)
+		  FROM withdrawals WHERE id = ?`, withdrawal.ID)
+	if err := holder.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answered; got.err != nil || got.live {
+		t.Fatalf("the lease that ended during the wait is live = %t (%v), want over", got.live, got.err)
+	}
+}
+
+// Go reads 40001 as a lost lease, so each guard of a signing step refuses another worker's row with it, by its own text.
+func TestEachSigningGuardRefusesAnotherWorkersRow(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	const owner, other = "signing-worker", "another-worker"
+	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
+	testutil.CreditOutboundAccount(t, db, account, testutil.MustParseExactAmount("10"))
+	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
+	fence := claimOutboundWithdrawalWithTTL(t, db, withdrawal.ID, owner, 5*time.Minute)
+	insert := func(row any) error { return db.Omit(clause.Associations).Create(row).Error }
+
+	reservation := testutil.NewOutboundReservation(account, withdrawal, models.WithdrawalReservationPurposePrincipal,
+		"1", fence, other)
+	testutil.RequireRefusal(t, insert(&reservation), "40001", "withdrawal reservation was attempted by a stale",
+		"hold money for another worker's claim")
+
+	state := createOutboundLeaseGuardNonceState(t, db, fixture.BlockchainID, "0x"+strings.Repeat("9", 40), "41")
+	allocation := newOutboundLeaseGuardNonceAllocation(state, withdrawal, fence, other)
+	testutil.RequireRefusal(t, insert(&allocation), "40001", "EVM nonce allocation was attempted by a stale",
+		"take a nonce for another worker's claim")
+	allocation = newOutboundLeaseGuardNonceAllocation(state, withdrawal, fence, owner)
+	if err := insert(&allocation); err != nil {
+		t.Fatalf("allocate the claim's nonce: %v", err)
+	}
+
+	intent := newOutboundLeaseGuardSignedIntent(withdrawal, allocation, fence, other, 0x04, '9')
+	testutil.RequireRefusal(t, insert(&intent), "40001", "signed transaction intent was created by a stale",
+		"sign for another worker's claim")
+	intent = newOutboundLeaseGuardSignedIntent(withdrawal, allocation, fence, owner, 0x04, '9')
+	intent.ChainAssetID = fixture.NativeAssetID
+	testutil.RequireRefusal(t, insert(&intent), "23503", "fk_signed_transaction_intents_withdrawal",
+		"sign the payout in another asset")
+	intent.ChainAssetID = withdrawal.ChainAssetID
+	if err := insert(&intent); err != nil {
+		t.Fatalf("sign the claim's payout: %v", err)
+	}
+
+	attempt := OutboundBroadcastAttempt{
+		ID: uuid.New(), SignedTransactionIntentID: intent.ID, WithdrawalID: withdrawal.ID,
+		BlockchainID: fixture.BlockchainID, AttemptNumber: 1, AttemptToken: uuid.New(), WithdrawalFencingToken: fence,
+		Provider: "evm-json-rpc", WorkerID: other, Status: OutboundBroadcastAttemptStatusStarted,
+		SafeContext: datatypes.JSON([]byte(`{}`)), StartedAt: time.Now().UTC(),
+	}
+	testutil.RequireRefusal(t, insert(&attempt), "40001", "broadcast attempt was created by a stale",
+		"send for another worker's claim")
+	attempt.WorkerID = owner
+	if err := insert(&attempt); err != nil {
+		t.Fatalf("open the claim's broadcast attempt: %v", err)
+	}
+}
+
 func claimOutboundWithdrawalWithTTL(
 	t *testing.T,
 	db *gorm.DB,

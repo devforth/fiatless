@@ -9,27 +9,13 @@ CREATE OR REPLACE FUNCTION public.allocate_evm_account_nonce() RETURNS trigger
 DECLARE
     current_nonce NUMERIC;
     current_version BIGINT;
-    current_withdrawal_status text;
-    current_withdrawal_fence BIGINT;
-    current_withdrawal_owner text;
-    current_lease_expires_at TIMESTAMPTZ;
 BEGIN
     IF NEW.status <> 'allocated' THEN
         RAISE EXCEPTION 'new EVM nonce allocation must start allocated'
             USING ERRCODE = '23514';
     END IF;
-    SELECT status, lease_fencing_token, lease_owner, lease_expires_at
-      INTO current_withdrawal_status, current_withdrawal_fence, current_withdrawal_owner,
-           current_lease_expires_at
-      FROM public.withdrawals
-     WHERE id = NEW.withdrawal_id
-       AND blockchain_id = NEW.blockchain_id
-     FOR UPDATE;
-    IF NOT FOUND OR current_withdrawal_status <> 'signing' OR
-       current_withdrawal_fence IS DISTINCT FROM NEW.withdrawal_fencing_token OR
-       current_withdrawal_owner IS DISTINCT FROM NEW.allocated_by OR
-       current_lease_expires_at IS NULL OR
-       current_lease_expires_at <= clock_timestamp() THEN
+    IF NOT public.withdrawal_lease_is_live(NEW.withdrawal_id, NEW.blockchain_id,
+                                           NEW.withdrawal_fencing_token, NEW.allocated_by) THEN
         RAISE EXCEPTION 'EVM nonce allocation was attempted by a stale, expired, or non-signing worker'
             USING ERRCODE = '40001';
     END IF;

@@ -8,13 +8,9 @@ CREATE OR REPLACE FUNCTION public.validate_new_withdrawal_reservation() RETURNS 
     AS $$
 DECLARE
     account_status text;
-    withdrawal_status text;
     withdrawal_kind text;
     withdrawal_asset UUID;
     withdrawal_amount NUMERIC;
-    current_fence BIGINT;
-    current_owner text;
-    current_lease_expires_at TIMESTAMPTZ;
     asset_standard text;
     posted_balance NUMERIC;
     reserved_balance NUMERIC;
@@ -24,19 +20,8 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
-    SELECT status, kind, chain_asset_id, amount, lease_fencing_token, lease_owner,
-           lease_expires_at
-      INTO withdrawal_status, withdrawal_kind, withdrawal_asset, withdrawal_amount, current_fence,
-           current_owner, current_lease_expires_at
-      FROM public.withdrawals
-     WHERE id = NEW.withdrawal_id
-       AND blockchain_id = NEW.blockchain_id
-     FOR UPDATE;
-    IF NOT FOUND OR withdrawal_status <> 'signing' OR
-       current_fence IS DISTINCT FROM NEW.withdrawal_fencing_token OR
-       current_owner IS DISTINCT FROM NEW.reserved_by OR
-       current_lease_expires_at IS NULL OR
-       current_lease_expires_at <= clock_timestamp() THEN
+    IF NOT public.withdrawal_lease_is_live(NEW.withdrawal_id, NEW.blockchain_id,
+                                           NEW.withdrawal_fencing_token, NEW.reserved_by) THEN
         RAISE EXCEPTION 'withdrawal reservation was attempted by a stale, expired, or non-signing worker'
             USING ERRCODE = '40001';
     END IF;
@@ -58,6 +43,10 @@ BEGIN
     );
 
     IF NEW.purpose = 'principal' THEN
+        SELECT kind, chain_asset_id, amount
+          INTO withdrawal_kind, withdrawal_asset, withdrawal_amount
+          FROM public.withdrawals
+         WHERE id = NEW.withdrawal_id;
         -- A sweep's amount leaves a deposit address, not a ledger account: it holds only its fee.
         IF withdrawal_kind = 'sweep' THEN
             RAISE EXCEPTION 'a sweep holds no principal'

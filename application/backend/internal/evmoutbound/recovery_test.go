@@ -252,6 +252,39 @@ func TestAContradictoryPreparedAttemptHoldsNoRecoveryBehindIt(t *testing.T) {
 	}
 }
 
+// Recovery alone compares what an intent signed with the nonce and address allocated to it: the database does not.
+func TestASignatureAtAnotherNonceThanItsAllocationIsNoRecoveryEvidence(t *testing.T) {
+	t.Parallel()
+	signed, err := BuildSignedTransaction(testWallet(t, strings.Repeat("1", 64)), Request{
+		ChainID: big.NewInt(1), Nonce: 7, Destination: testDestination, AmountAtomic: big.NewInt(1), GasLimit: 21_000,
+		LegacyFee: &LegacyFee{GasPrice: big.NewInt(1)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := json.Marshal(signed.ProtocolIdentity())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := signed.SHA256()
+	candidate := recoveryCandidate{IntentIdentity: string(identity), IntentTxHash: signed.TxHash(),
+		IntentBytes: signed.WireBytes(), IntentDigest: digest[:]}
+	from := signed.ProtocolIdentity().From
+	for name, allocated := range map[string]struct {
+		nonce, address string
+		valid          bool
+	}{
+		"its own":         {"7", from, true},
+		"another nonce":   {"8", from, false},
+		"another address": {"7", strings.ToLower(testDestination), false},
+	} {
+		if valid := recoveryCryptographicEvidenceValid(candidate,
+			recoveryAllocation{Nonce: allocated.nonce, Address: allocated.address}); valid != allocated.valid {
+			t.Errorf("%s: valid = %t, want %t", name, valid, allocated.valid)
+		}
+	}
+}
+
 func seedRecoveryPreparedFixture(t *testing.T, leaseDuration time.Duration) recoveryPreparedFixture {
 	t.Helper()
 	return prepareRecoveryFixture(t, seedPreparationFixture(t), leaseDuration)

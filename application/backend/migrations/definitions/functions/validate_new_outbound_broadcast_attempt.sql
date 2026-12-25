@@ -27,17 +27,8 @@ BEGIN
 
     IF NEW.reconciliation_case_id IS NULL AND
        NEW.reconciliation_fencing_token IS NULL THEN
-        SELECT status, lease_fencing_token, lease_owner, lease_expires_at
-          INTO current_status, current_fence, current_owner, current_lease_expires_at
-          FROM public.withdrawals
-         WHERE id = NEW.withdrawal_id
-           AND blockchain_id = NEW.blockchain_id
-         FOR UPDATE;
-        IF NOT FOUND OR current_status <> 'signing' OR
-           current_fence IS DISTINCT FROM NEW.withdrawal_fencing_token OR
-           current_owner IS DISTINCT FROM NEW.worker_id OR
-           current_lease_expires_at IS NULL OR
-           current_lease_expires_at <= clock_timestamp() THEN
+        IF NOT public.withdrawal_lease_is_live(NEW.withdrawal_id, NEW.blockchain_id,
+                                               NEW.withdrawal_fencing_token, NEW.worker_id) THEN
             RAISE EXCEPTION 'broadcast attempt was created by a stale, expired, or non-signing worker'
                 USING ERRCODE = '40001';
         END IF;
