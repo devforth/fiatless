@@ -281,10 +281,6 @@ The money goes back to the ledger, and the merchant gets `payout.failed` and pay
 this on Tron once the transaction has expired, and on EVM once another transaction holds its nonce. It refuses the
 others: escalate those to whoever owns the deployment's funds.
 
-### OutboundReorgCasesOpen {#outboundreorgcasesopen}
-
-An alert of an older version. The console's **Cases** still lists its cases. All are closed, and nothing opens one now.
-
 ## OutboundReconciliationNotResolving {#outboundreconciliationnotresolving}
 
 A case has stayed open for an hour. The gateway still works on it, but something keeps it from finishing:
