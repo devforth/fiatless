@@ -994,7 +994,7 @@ func sameInclusion(incumbent *models.ChainTransaction, incoming *Transaction) bo
 
 // The block to re-include the incumbent in, nil for none. A node batch re-includes it when the reorg handler reverted
 // it, or orphaned its events elsewhere; a walk only a reverted one, in a block the scanner holds canonical, or in one it
-// keeps no row of at that position: the page's fence let that one through, as it does for a payment never seen.
+// keeps no row of: the page's fence let that one through, as it does for a payment never seen.
 func reinclusion(
 	tx *gorm.DB, batch preparedBatch, incumbent *models.ChainTransaction, incoming *Transaction,
 ) (*BlockReference, error) {
@@ -1003,16 +1003,16 @@ func reinclusion(
 		if incumbent.State != models.ChainTransactionStateReverted {
 			return nil, nil
 		}
-		var kept []models.ChainBlock
-		if err := tx.Where("blockchain_id = ? AND position = ? AND (block_hash = ? OR status = ?)", batch.BlockchainID,
-			block.Position, block.Hash, models.ChainBlockStatusCanonical).Find(&kept).Error; err != nil {
+		var stored []models.ChainBlock
+		if err := tx.Where("blockchain_id = ? AND position = ? AND block_hash = ?", batch.BlockchainID, block.Position,
+			block.Hash).Find(&stored).Error; err != nil {
 			return nil, fmt.Errorf("find the scanner's block of transaction %q: %w", incoming.TxHash, err)
 		}
-		for _, row := range kept {
-			if row.Status != models.ChainBlockStatusCanonical || row.BlockHash == nil || *row.BlockHash != block.Hash {
+		if len(stored) > 0 {
+			if stored[0].Status != models.ChainBlockStatusCanonical {
 				return nil, nil
 			}
-			block.ID = &row.ID
+			block.ID = &stored[0].ID
 		}
 		return &block, nil
 	}
