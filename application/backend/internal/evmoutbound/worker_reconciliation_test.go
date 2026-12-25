@@ -118,6 +118,7 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 		name     string
 		node     func(*testing.T, reconciliationFixture) *fakeOutboundNode
 		wantCode string
+		spent    string // the case's attempts after the pass: one the node did not answer costs none
 	}{
 		{
 			name: "provider lookup failure",
@@ -126,14 +127,14 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 					nonce: 7, gasPrice: big.NewInt(1_000_000_000), lookupErr: errors.New("provider timeout"),
 				}
 			},
-			wantCode: reconciliationLookupFailedCode,
+			wantCode: reconciliationLookupFailedCode, spent: "0",
 		},
 		{
 			name: "nonce advanced",
 			node: func(*testing.T, reconciliationFixture) *fakeOutboundNode {
 				return &fakeOutboundNode{nonce: 8, gasPrice: big.NewInt(1_000_000_000)}
 			},
-			wantCode: reconciliationNonceAdvancedCode,
+			wantCode: reconciliationNonceAdvancedCode, spent: "1",
 		},
 		{
 			name: "head unreadable",
@@ -142,14 +143,14 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 					nonce: 7, gasPrice: big.NewInt(1_000_000_000), headerErr: errors.New("header not found"),
 				}
 			},
-			wantCode: reconciliationLookupFailedCode,
+			wantCode: reconciliationLookupFailedCode, spent: "0",
 		},
 		{
 			name: "no head",
 			node: func(*testing.T, reconciliationFixture) *fakeOutboundNode {
 				return &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000), noHeader: true}
 			},
-			wantCode: reconciliationLookupFailedCode,
+			wantCode: reconciliationLookupFailedCode, spent: "0",
 		},
 		{
 			name: "observed bytes mismatch",
@@ -161,7 +162,7 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 					}),
 				}
 			},
-			wantCode: reconciliationObservedMismatchCode,
+			wantCode: reconciliationObservedMismatchCode, spent: "1",
 		},
 	}
 
@@ -176,6 +177,8 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 				t.Fatal("unclassified outcome reached network send")
 			}
 			assertWorkerRetryCode(t, fixture, test.wantCode)
+			requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after the pass",
+				map[string]string{"case.attempt_count": test.spent})
 			if attempts := count(t, fixture.preparationFixture, &testutil.OutboundBroadcastAttempt{},
 				"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 1 {
 				t.Fatalf("broadcast attempts after unclassified outcome = %d, want original only", attempts)
