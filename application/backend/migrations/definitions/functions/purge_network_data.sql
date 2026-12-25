@@ -9,6 +9,13 @@ CREATE OR REPLACE FUNCTION public.purge_network_data(target_network uuid, forget
     SET lock_timeout TO '10s'
     AS $$
 DECLARE
+    -- What makes the network itself: its listing, runtime identity, treasury binding and its history, the policies an
+    -- operator set, and its custody root, whose derivation index never goes back, so no customer address is issued
+    -- twice. The treasury's last readings go with the re-bind, which keeps them on the revision.
+    configuration CONSTANT text[] := ARRAY[
+        'asset_allowlist_revisions', 'chain_assets', 'chain_runtime_identities', 'chain_signer_binding_revisions',
+        'chain_signer_bindings', 'chain_sweep_policies', 'chain_sweep_switches', 'confirmation_policies',
+        'confirmation_policy_heads', 'evm_fee_policies', 'retired_payout_references', 'treasury_custody', 'wallet_meta'];
     pending jsonb := '{}';
     removed jsonb := '{}';
     switched text[] := '{}';
@@ -19,7 +26,38 @@ BEGIN
     IF NOT EXISTS (SELECT 1 FROM public.blockchains WHERE id = target_network) THEN
         RAISE EXCEPTION 'no network %', target_network USING ERRCODE = '55000', CONSTRAINT = 'start_over_no_network';
     END IF;
-    FOR entry IN SELECT * FROM public.network_data_relations() LOOP
+    -- Every table with a network or an asset column but the configuration, and by name the tables with neither: one
+    -- left out stops the start-over by its key. pending_own_spend_verdicts goes with its payments by its key's cascade.
+    FOR entry IN
+        SELECT c.relname::text AS relation,
+               CASE WHEN bool_or(a.attname = 'blockchain_id') THEN 'blockchain_id = $1'
+                    ELSE 'chain_asset_id IN (SELECT id FROM public.chain_assets WHERE blockchain_id = $1)'
+               END AS predicate
+          FROM pg_class AS c
+          JOIN pg_attribute AS a ON a.attrelid = c.oid AND a.attname IN ('blockchain_id', 'chain_asset_id')
+                                AND NOT a.attisdropped
+         WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname <> ALL (configuration)
+         GROUP BY c.relname
+        UNION ALL
+        SELECT listed.relation, listed.predicate
+          FROM (VALUES
+              -- The root's customer addresses; its index 0 is the treasury, which the re-bind points elsewhere.
+              ('wallets', 'derivation_index <> 0'
+               ' AND meta_id IN (SELECT id FROM public.wallet_meta WHERE blockchain_id = $1)'),
+              ('ledger_account_balances',
+               'ledger_account_id IN (SELECT id FROM public.ledger_accounts WHERE blockchain_id = $1)'),
+              ('deposit_balance_read_failures',
+               'deposit_wallet_id IN (SELECT id FROM public.deposit_wallets WHERE blockchain_id = $1)'),
+              ('repeated_payout_releases',
+               'chain_transaction_id IN (SELECT id FROM public.chain_transactions WHERE blockchain_id = $1)'
+               ' OR withdrawal_id IN (SELECT id FROM public.withdrawals WHERE blockchain_id = $1)'),
+              ('outbound_canonical_reorg_posting_links',
+               'case_id IN (SELECT id FROM public.outbound_canonical_reorg_cases WHERE blockchain_id = $1)'
+               ' OR posting_id IN (SELECT id FROM public.ledger_postings WHERE blockchain_id = $1)')
+          ) AS listed (relation, predicate)
+         WHERE to_regclass('public.' || listed.relation) IS NOT NULL
+         ORDER BY relation
+    LOOP
         EXECUTE format('LOCK TABLE public.%I IN SHARE ROW EXCLUSIVE MODE', entry.relation);
         pending := pending || jsonb_build_object(entry.relation, entry.predicate);
     END LOOP;
