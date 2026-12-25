@@ -134,9 +134,11 @@ func (e *EnrollmentEnqueuer) enrollNetwork(
 		}
 		for _, candidate := range candidates {
 			// A savepoint each: one wallet that cannot be enrolled must not undo the others.
+			elsewhere := false
 			enqueueErr := tx.Transaction(func(attempt *gorm.DB) error {
 				// Recheck under the lock; terminal jobs don't count, or a resumed wallet would be skipped forever.
-				if exists, err := liveHistoryJobExists(attempt, candidate.target.WalletID); err != nil || exists {
+				var err error
+				if elsewhere, err = liveHistoryJobExists(attempt, candidate.target.WalletID); err != nil || elsewhere {
 					return err
 				}
 				if err := boundary.enqueue(attempt, candidate.target); err != nil {
@@ -145,7 +147,9 @@ func (e *EnrollmentEnqueuer) enrollNetwork(
 				return resetEnrollmentBudget(attempt, candidate.subject)
 			})
 			if enqueueErr == nil {
-				enrolled++
+				if !elsewhere { // else the replica that enrolled it counts it
+					enrolled++
+				}
 				continue
 			}
 			failed++
