@@ -56,7 +56,7 @@ var (
 		"internal/evmoutbound/sweep.go":                     3,
 		"internal/evmoutbound/treasury.go":                  4,
 		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
-		"internal/outbound/claim.go":                        5,
+		"internal/outbound/claim.go":                        6,
 		"internal/outbound/gas_top_up.go":                   3, // a sweep's own top-up, and the sweep that waits on one
 		"internal/outbound/off_chain.go":                    4, // what a reorg took: each caller names the kinds it means; the rest read payouts
 		"internal/outbound/prepare.go":                      2,

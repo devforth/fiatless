@@ -380,7 +380,7 @@ func IsSameSignedBytes(err error) bool {
 		databaseError.ConstraintName == "uq_signed_transaction_intents_network_bytes"
 }
 
-// Back-pressure: nothing was sent, so the attempt is refunded; the schema admits only its no-send codes.
+// Back-pressure: nothing was sent, so the attempt is refunded.
 func (s *Store) DeferUnsignedClaim(
 	ctx context.Context, lease Lease, retryDelay time.Duration, code string,
 ) error {
@@ -408,8 +408,12 @@ func (s *Store) releaseUnsigned(
 	})
 }
 
-// This claim signed something, which may be out: only its lane's proof frees the row.
+// This claim signed something, which may be out: only its lane's proof frees the row. The payout's lock comes first: a
+// signing of this claim whose commit is still in flight holds it, and is read once it ends.
 func (s *Store) signedUnderFence(tx *gorm.DB, lease Lease) (bool, error) {
+	if err := tx.Exec(`SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE`, lease.WithdrawalID).Error; err != nil {
+		return false, fmt.Errorf("lock the %s withdrawal its claim gives back: %w", s.lane.Name, err)
+	}
 	var intents int64
 	if err := tx.Raw(`
 		SELECT count(*) FROM signed_transaction_intents

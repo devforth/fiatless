@@ -648,7 +648,7 @@ func (s *Store) RetryPreBroadcast(ctx context.Context, lease Lease, delay time.D
 	return s.retryPreBroadcast(ctx, lease, delay, safeErrorCode, 0)
 }
 
-// Back-pressure: requeued with the attempt refunded; the schema admits only its no-send codes.
+// Back-pressure: requeued with the attempt refunded.
 func (s *Store) DeferPreBroadcast(ctx context.Context, lease Lease, delay time.Duration, safeErrorCode string) error {
 	return s.retryPreBroadcast(ctx, lease, delay, safeErrorCode, 1)
 }
