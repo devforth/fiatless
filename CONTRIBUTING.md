@@ -105,23 +105,25 @@ and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); 
 - **Versioned migrations** hold the tables, columns, indexes, constraints, grants and data, one file each,
   `<version>_<name>.up.sql`. Version 208 is the baseline. An applied version never changes, so a change is a new
   migration at the version `CHECKSUMS.txt` names, with its line added there and the NEXT line moved in the same
-  commit; `TestMigrationChecksumsAreFrozen` fails otherwise. The schema only moves forward:
-  a migration has no down, and going back means restoring a backup. A string column is `text`, with a
-  `ck_<table>_<column>_length` CHECK where a person types it, and a time is `timestamptz`; a CHECK is named
-  `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`, so a refusal says which rule it broke.
+  commit; `TestMigrationChecksumsAreFrozen` fails otherwise. A file is exactly one `BEGIN; ... COMMIT;`, so `fiatless
+  migrate` runs it again when it loses a deadlock. The schema only moves forward: a migration has no down, and going
+  back means restoring a backup. A string column is `text`, with a `ck_<table>_<column>_length` CHECK where a person
+  types it, and a time is `timestamptz`; a CHECK is named `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`,
+  so a refusal says which rule it broke.
 - **Definitions** hold every function and view, one file each, named for the object in lower case:
   `definitions/functions/<name>.sql` (every overload of the name, then every trigger that runs it) and
   `definitions/views/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose file
-  changed or whose object or one of its triggers is gone, functions first, each file in one transaction, and drops
-  one no longer shipped, its triggers with it; `schema_definitions` records what it applied. A file holds no
-  transaction control, a function or view is `CREATE OR REPLACE` and a trigger `CREATE OR REPLACE TRIGGER`, so a
-  changed file replaces its trigger in place; a constraint trigger, which PostgreSQL cannot replace, is dropped on
-  the line before its `CREATE` (definitions/README.md, "Triggers"). The api compares `schema_definitions` with the
-  definitions it ships, name and checksum: one missing or of another text fails `/readyz` and refuses the api's
-  start, naming it, unless the schema's version is newer than the api's (a rollback, whose newer definitions serve
-  it); one it does not ship is named and allowed. Grants and comments on the object belong in its file: before a
-  changed function or view file runs, `fiatless migrate` clears the ones an earlier file gave it, as
-  `CREATE OR REPLACE` would keep them.
+  changed or whose object or one of its triggers is gone, functions first, each file in one transaction, and drops one
+  no longer shipped, its triggers with it; `schema_definitions` records what it applied. A file holds no transaction
+  control, a function or view is `CREATE OR REPLACE` and a trigger `CREATE OR REPLACE TRIGGER`, so a changed file
+  replaces its trigger in place; a constraint trigger, which PostgreSQL cannot replace, is dropped on the line before
+  its `CREATE` (definitions/README.md, "Triggers"). Do not move a trigger to another function in the release that
+  narrows the old one: until the last file runs, writers meet the narrowed rule without the moved one. The api
+  compares `schema_definitions` with the definitions it ships, name and checksum: one missing or of another text fails
+  `/readyz` and refuses the api's start, naming it, unless the schema's version is newer than the api's (a rollback,
+  whose newer definitions serve it); one it does not ship is named and allowed. Grants and comments on the object
+  belong in its file: before a changed function or view file runs, `fiatless migrate` clears the ones an earlier file
+  gave it, as `CREATE OR REPLACE` would keep them.
 
 Each function, view and trigger opens with a header of three fields, `-- Rule:`, `-- Mechanism:` and
 `-- Without it:`, and its `COMMENT ON` carries the same text into the catalog, so `\df+` shows it. Every function
