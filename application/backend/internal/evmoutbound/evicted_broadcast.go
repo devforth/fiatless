@@ -179,6 +179,11 @@ func (payout broadcastPayoutCheck) transaction() (*types.Transaction, common.Add
 	return &signed, sender, nil
 }
 
+func (payout broadcastPayoutCheck) notSentAgain(reason string) {
+	applog.L().Warn("a signed EVM withdrawal off the chain is not sent again", "withdrawal_id", payout.WithdrawalID,
+		"tx_hash", payout.TxHash, "reason", reason)
+}
+
 // A payout the node no longer knows, whose nonce is unconsumed at the scanner's block, is sent again byte for byte.
 // One no block takes at its fee, or whose nonce another transaction took, is flagged for an operator instead.
 func (w *Worker) rebroadcastEvictedPayouts(ctx context.Context) error {
@@ -227,6 +232,7 @@ func (w *Worker) recoverBroadcastPayout(ctx context.Context, network Network, pa
 		// The scanner has this block and not our hash: the nonce went to another transaction.
 		if nonce > signed.Nonce() {
 			if payout.NoFlag {
+				payout.notSentAgain("another transaction took its nonce")
 				return nil
 			}
 			return w.store.flagPayout(ctx, payout, w.owner, consumedPayoutCode)
@@ -239,6 +245,7 @@ func (w *Worker) recoverBroadcastPayout(ctx context.Context, network Network, pa
 	cancelRead()
 	if head.BaseFee != nil && signed.GasFeeCap().Cmp(head.BaseFee) < 0 {
 		if payout.NoFlag {
+			payout.notSentAgain("its fee cap is below the network's base fee")
 			return nil
 		}
 		return w.store.flagPayout(ctx, payout, w.owner, underpricedPayoutCode)

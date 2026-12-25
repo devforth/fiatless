@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
@@ -89,6 +90,17 @@ func TestTheDoorFailsAReorgedTronPayoutOnlyOnceItsBytesAreDead(t *testing.T) {
 		 WHERE id = ?`, f.withdrawalID).Error, "55000", "terminal withdrawal is immutable",
 		"fail a confirmed payout whose bytes may still land")
 	assertPayoutStands(t, f.db, f.withdrawalID, true)
+	countWaits := func() (waits bool) {
+		t.Helper()
+		if err := f.db.Raw(`SELECT `+outbound.PayoutOffChain("?", "?"), f.blockchainID, f.assetID).
+			Row().Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+		return waits
+	}
+	if !countWaits() {
+		t.Fatal("a Count may run while the payout's bytes may still land")
+	}
 
 	defer waitForTronExpiration(t, f.db, f.blockchainID, prepared.Expiration)()
 	failed, err := failReorgedAsRuntime(t, f.db, f.withdrawalID)
@@ -98,6 +110,9 @@ func TestTheDoorFailsAReorgedTronPayoutOnlyOnceItsBytesAreDead(t *testing.T) {
 	if got := payoutState(t, f.db, f.withdrawalID); got !=
 		"failed/failed_by_operator off_chain=true confirmed=1 failed=1 incidents=-" {
 		t.Fatalf("after the door the payout is %q", got)
+	}
+	if countWaits() {
+		t.Fatal("a Count still waits for a failed payout whose bytes are dead")
 	}
 	if got := settledByRole(t, f.db, f.withdrawalID); got != "network_fee=0 principal=0" {
 		t.Fatalf("after the door the settlement charges %q, want nothing", got)
@@ -129,6 +144,12 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 				t.Fatalf("the door before the landing confirms = %v, want ErrReorgedPayoutStands", err)
 			}
 			f.confirmAt(t, 70)
+			testutil.RequireRefusal(t, f.db.Exec(`
+				UPDATE withdrawals
+				   SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'by hand',
+				       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+				 WHERE id = ?`, f.withdrawalID).Error, "55000", "terminal withdrawal is immutable",
+				"fail the payout and keep its amount charged")
 
 			failed, err := failReorgedAsRuntime(t, f.db, f.withdrawalID)
 			if err != nil || !failed.Landed {

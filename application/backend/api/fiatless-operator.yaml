@@ -309,8 +309,9 @@ paths:
         (`ledger_above_chain`), a spend at the address names no wallet, so
         the credit would count money the address no longer holds
         (`unnamed_spend_at_address`), the block the gap was read at left the
-        chain (`reading_orphaned`), or a reorg took a confirmed payout of the
-        asset off the chain and it has not landed again (`payout_off_chain`).
+        chain (`reading_orphaned`), or a reorg undid a payout of the asset,
+        which has not landed again or landed as a failure
+        (`payout_off_chain`).
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -3390,7 +3391,7 @@ components:
         not_covered: The scanner has not reached the reading's block.
         reading_orphaned: The block the treasury was read at left the chain.
         payout_landed_after_failure: A payout marked failed landed on chain; a person settles it.
-        payout_off_chain: A reorg took a confirmed payout of the asset off the chain; the treasury holds its money again until it lands.
+        payout_off_chain: A reorg undid a payout of the asset, so the treasury holds money the ledger has paid; it waits until the payout lands again or is failed.
         movement_unconfirmed: A treasury movement at or below the reading still confirms.
         payout_unsettled: A payout at or below the reading is not settled yet.
         sweep_unlinked: A sweep, gas top-up or consolidation landed before its lane linked it.

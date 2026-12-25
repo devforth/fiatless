@@ -40,7 +40,15 @@ BEGIN
                AND waiting.blockchain_id = NEW.blockchain_id
                AND waiting.address = NEW.address
                AND waiting.nonce > NEW.nonce
-               AND waiting.status IN ('broadcast', 'reconciliation_required')) OR
+               -- Not on chain yet, or taken by a reorg with the one below it, and sent again.
+               AND (waiting.status IN ('broadcast', 'reconciliation_required') OR
+                    waiting.status = 'confirmed' AND EXISTS (
+                        SELECT 1
+                          FROM public.withdrawals AS resent
+                          JOIN public.chain_transactions AS reverted ON reverted.id = resent.chain_transaction_id
+                         WHERE resent.id = waiting.withdrawal_id
+                           AND (resent.status = 'confirmed' OR resent.kind <> 'payout')
+                           AND reverted.tx_hash = intent.tx_hash AND reverted.state = 'reverted'))) OR
         EXISTS (
             SELECT 1
               FROM public.evm_nonce_allocations AS ours

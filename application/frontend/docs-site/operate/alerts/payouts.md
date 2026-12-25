@@ -715,13 +715,15 @@ off does not stop a payout already signed.
 
 A reorg took a payout's transaction out of the chain after the payout had settled. Normally there is nothing to do:
 the payout stays `confirmed`, the books and the merchant see no change, other payouts go on, and the alert clears once
-the transaction lands again. Until then **Count** and the credit of a deposit gap refuse that asset with
-`payout_off_chain`, since the treasury holds the payout's money again.
+the transaction lands again. Until a block with it is confirmed, **Count** and the credit of a deposit gap refuse that
+asset with `payout_off_chain`, since the treasury holds the payout's money again; so do a failed payout, whose fee came
+back, and a payout that landed again and failed, until you fail it. Sweeps and gas top-ups a reorg took count here too:
+the deposit address waits for them.
 
 ```sql
-SELECT payout.id, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce
+SELECT payout.id, payout.kind, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce
   FROM chain_transactions AS reverted
-  JOIN withdrawals AS payout ON payout.chain_transaction_id = reverted.id AND payout.kind = 'payout'
+  JOIN withdrawals AS payout ON payout.chain_transaction_id = reverted.id
   JOIN blockchains AS network ON network.id = payout.blockchain_id
   LEFT JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = payout.id
  WHERE reverted.state = 'reverted' AND payout.status IN ('confirmed', 'failed');
@@ -730,11 +732,15 @@ SELECT payout.id, network.name, network.network, payout.status, payout.tx_hash, 
 * **A confirmed payout on an EVM network or Bitcoin.** The gateway sends the same signed bytes again until a block holds
   them. They carry the same nonce, or spend the same coins, so they pay once. If a node refuses them, the api's log says
   why ("the node refused an evicted EVM withdrawal's bytes", "the Bitcoin node refused a payout a reorg took off the
-  chain"): remove the reason, such as a treasury short of the network's coin. On EVM another transaction may have
-  taken the nonce; then see "proven gone" below.
+  chain"): remove the reason, such as a treasury short of the network's coin. On EVM the log can also say "a signed EVM
+  withdrawal off the chain is not sent again": its fee cap is below the base fee, so it goes out once the fee falls, or
+  another transaction took its nonce; then see "proven gone" below. On Bitcoin the version that lands may be another one
+  the payout signed: its amount and fee are then the ones in the ledger, and the payout still shows the first hash.
 * **A failed EVM payout.** It is never sent again, so its nonce is empty and every later payout on the network waits
   behind it. Fill that nonce with `fiatless fill-nonce-gap` ([PayoutNotOnChain](#payoutnotonchain)), with the id of
   the payout that waits. The alert clears once the fill is proven to hold the nonce.
+* **A sweep or gas top-up.** On EVM its bytes are sent again too. Its address is swept again once it lands, or once it is
+  proven that it cannot: it expired, or another transaction holds its nonce.
 * **A confirmed payout on Tron, Solana or XRPL.** Its transaction has expired, so nothing sends it again. At the
   default counts this takes a failure of the network's consensus, or a node that lost its chain: check the node first.
 

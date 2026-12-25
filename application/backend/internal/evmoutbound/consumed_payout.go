@@ -35,7 +35,7 @@ func (s *Store) consumedPayoutCandidates(
 		       UNION ALL
 		       -- Linked or settled, then a reorg took the block.
 		       SELECT linked.* FROM `+outbound.TakenByReorg("blockchain_id IN ?", "linked")+`
-		        WHERE linked.status = 'confirming' OR linked.kind = 'payout' AND linked.status IN ('confirmed', 'failed')
+		        WHERE linked.status IN ('confirming', 'confirmed', 'failed')
 		       ) AS withdrawal
 		  JOIN evm_nonce_allocations AS allocation
 		    ON allocation.withdrawal_id = withdrawal.id

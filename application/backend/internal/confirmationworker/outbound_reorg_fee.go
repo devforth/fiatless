@@ -22,6 +22,8 @@ type settledCharge struct {
 }
 
 var (
+	settledPrincipal = settledCharge{role: models.LedgerPostingRolePrincipal}
+
 	settledFee = settledCharge{models.LedgerPostingRoleNetworkFee, "network_fee", "fee_hold_overrun",
 		` AND effect.kind = 'fee' AND effect.address = landed.sender_address`}
 	// The effects public.withdrawal_rent_charged sums.
@@ -40,18 +42,55 @@ const landedHold = `
 	    ON intent.withdrawal_id = hold.withdrawal_id AND intent.signing_generation = hold.generation
 	 WHERE hold.withdrawal_id = ? AND intent.tx_hash = ? AND hold.purpose = ?`
 
-// The transaction a payout settled on landed again after a reorg. What the payout paid stays as it settled; its fee and
-// rent follow the block that holds them now, since no door can lower the ledger.
+// A settled payout is on chain again after a reorg. By the transaction it settled on: what it paid stands as settled,
+// and its fee and rent follow the block that holds them now, since no door can lower the ledger. By another version it
+// signed: the settlement goes back, and that transaction's own movement of the treasury posts in its place.
 func (p *Processor) followSettledPayout(tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
-	var payouts []uuid.UUID
+	var others []uuid.UUID
 	if err := tx.Raw(`
-		SELECT payout.id FROM withdrawals AS payout
+		SELECT id FROM withdrawals
+		 WHERE id = ANY (ARRAY(SELECT payout.id FROM `+outbound.AnotherVersionLanded("?")+`)) AND status = 'confirmed'
+		   FOR UPDATE`, transaction.ID, transaction.ID).Scan(&others).Error; err != nil {
+		return fmt.Errorf("find the settled payout whose other version landed: %w", err)
+	}
+	for _, payout := range others {
+		// The ownership query reads this row.
+		if err := outbound.LinkWithdrawalLedgerRole(tx, "settled", payout, transaction.ID, transaction.BlockchainID,
+			now); err != nil {
+			return err
+		}
+		for _, charge := range []settledCharge{settledPrincipal, settledFee, settledRent} {
+			if err := p.followCharge(tx, transaction, payout, charge, ledger.ExactAmount{}, now); err != nil {
+				return err
+			}
+		}
+	}
+	var payouts []struct {
+		ID        uuid.UUID
+		Principal *string
+	}
+	if err := tx.Raw(`
+		SELECT payout.id, principal.amount::text AS principal
+		  FROM withdrawals AS payout
+		  LEFT JOIN ledger_postings AS principal
+		    ON principal.withdrawal_id = payout.id AND principal.source_type = 'withdrawal_settlement'
+		   AND principal.role = 'principal' AND payout.status = 'confirmed'
 		 WHERE payout.chain_transaction_id = ? AND payout.kind = 'payout' AND payout.status IN ('confirmed', 'failed')
 		   AND NOT `+paidByAnother+`
-		   FOR UPDATE`, transaction.ID).Scan(&payouts).Error; err != nil {
+		   FOR UPDATE OF payout`, transaction.ID).Scan(&payouts).Error; err != nil {
 		return fmt.Errorf("find the settled payout that landed again: %w", err)
 	}
-	for _, payout := range payouts {
+	for _, landed := range payouts {
+		payout := landed.ID
+		if landed.Principal != nil {
+			principal, err := ledger.ParseExactAmount(*landed.Principal)
+			if err != nil {
+				return fmt.Errorf("read what the payout paid: %w", err)
+			}
+			if err := p.followCharge(tx, transaction, payout, settledPrincipal, principal, now); err != nil {
+				return err
+			}
+		}
 		// An unknown fee keeps the settled one.
 		if transaction.Fee != nil {
 			if err := p.followCharge(tx, transaction, payout, settledFee, *transaction.Fee, now); err != nil {

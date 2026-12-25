@@ -50,7 +50,7 @@ export const NOT_SETTLED: Record<string, Words> = {
   not_covered: { text: "Waiting for the scanner to reach the reading" },
   reading_orphaned: { text: "The reading's block left the chain; waiting for a new reading" },
   payout_landed_after_failure: { text: "A payout marked failed landed on chain", person: true },
-  payout_off_chain: { text: "Waiting for a payout a reorg took off the chain to land again" },
+  payout_off_chain: { text: "Waiting for a payout a reorg undid to land again or be failed" },
   movement_unconfirmed: { text: "Waiting for a treasury movement to confirm" },
   payout_unsettled: { text: "Waiting for a payout to settle" },
   // A Bitcoin consolidation, a sweep or a gas top-up that landed before its lane linked it.

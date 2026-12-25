@@ -36,7 +36,7 @@ var addressInFlight = `(EXISTS (
 	    OR deposit.address IN (
 	       SELECT CASE moved.kind WHEN 'sweep' THEN moved.source_address ELSE moved.destination_address END
 	         FROM ` + outbound.TakenByReorg("blockchain_id = @network", "moved") + `
-	        WHERE moved.kind <> 'payout' AND ` + outbound.MoveMayLandAgain("moved") + `))`
+	        WHERE moved.kind <> 'payout' AND ` + outbound.MayLandAgain("moved") + `))`
 
 // The wallet's newest sweep of the asset failed within the quiet period: each stale or failed attempt leaves a row, so
 // one is re-planned only after it.

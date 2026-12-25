@@ -23,20 +23,21 @@ type offChainPayout struct {
 	Digest       []byte    `gorm:"column:signed_transaction_sha256"`
 }
 
-// Payouts a reorg took off the chain with every version they signed, from the network's few reverted transactions. One
-// reported failed is not among them.
+// Payouts a reorg took off the chain with every version they signed, from the network's few reverted transactions, each
+// step by key alone (OFFSET 0). One reported failed is not among them.
 func (s *Store) offChainPayouts(ctx context.Context, networkIDs []uuid.UUID) ([]offChainPayout, error) {
 	var payouts []offChainPayout
 	if err := s.db.WithContext(ctx).Raw(`
 		SELECT withdrawal.id AS withdrawal_id, signed.tx_hash, signed.signed_transaction_bytes,
 		       signed.signed_transaction_sha256
-		  FROM chain_transactions AS reverted
-		  JOIN signed_transaction_intents AS signed
-		    ON signed.blockchain_id = reverted.blockchain_id AND signed.tx_hash = reverted.tx_hash
-		  JOIN withdrawals AS withdrawal
-		    ON withdrawal.id = signed.withdrawal_id AND withdrawal.tx_hash = signed.tx_hash
-		   AND withdrawal.status IN ('broadcast', 'confirming', 'confirmed')
-		 WHERE reverted.blockchain_id IN ? AND reverted.state = 'reverted'
+		  FROM (SELECT blockchain_id, tx_hash FROM chain_transactions
+		         WHERE blockchain_id IN ? AND state = 'reverted' OFFSET 0) AS reverted
+		 CROSS JOIN LATERAL (
+		       SELECT * FROM signed_transaction_intents
+		        WHERE blockchain_id = reverted.blockchain_id AND tx_hash = reverted.tx_hash OFFSET 0) AS signed
+		 CROSS JOIN LATERAL (
+		       SELECT id, status, tx_hash FROM withdrawals WHERE id = signed.withdrawal_id OFFSET 0) AS withdrawal
+		 WHERE withdrawal.tx_hash = signed.tx_hash AND withdrawal.status IN ('broadcast', 'confirming', 'confirmed')
 		   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
 		   AND NOT EXISTS (
 		       SELECT 1 FROM signed_transaction_intents AS version

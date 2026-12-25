@@ -337,7 +337,7 @@ until it lands the network's payouts queue behind it
 A sweep's or top-up's reconciliation cases are payout cases
 ([OutboundReconciliationNeedsAnOperator](payouts.md#outboundreconciliationneedsanoperator)). One a reorg took out of the
 chain opens no case: the reorg reverses what it posted, on EVM its bytes go out again, and its address is swept again
-once it lands or can land no more.
+once it lands or can land no more. [PayoutOffChain](payouts.md#payoutoffchain) counts it until then.
 
 ## DepositKeyDerivesAnotherAddress {#depositkeyderivesanotheraddress}
 

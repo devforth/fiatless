@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -58,31 +60,35 @@ func TestAPayoutKeepsItsRecordedVersionWhicheverAReorgTakes(t *testing.T) {
 }
 
 // A reorg takes the block of a payout settled by either version: its books stay, its coin stays spent, so no other payout
-// is offered it, and one with its own coin goes out. The other version lands: the payout is on chain again, once settled.
+// is offered it, and one with its own coin goes out. The other version lands, then the first again, then the other: once
+// each confirms, the ledger holds what the chain does, and until then no Count may book what the treasury holds.
 func TestAReorgLeavesAPayoutSettledByEitherVersion(t *testing.T) {
 	t.Parallel()
 	for name, landed := range map[string]int{"the cheaper first": 0, "the dearer second": 1} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newOutboundFixture(t)
+			f.openTreasuryBranch(t)
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			first, second := f.twoVersions(t)
 			versions := []PreparedTransaction{first, second}
 			txID, other := versions[landed].TxID, versions[1-landed].TxID
-			f.observeSpend(t, txID, []string{nonPalindromicTxID + ":0"})
+			settled, onChain := f.landPayoutVersion(t, txID)
+			f.drainConfirmations(t)
+			f.ingest(t)
 			f.settleAsRuntime(t)
-			postings := func() string {
-				return f.scalar(t, `SELECT string_agg(source_type || ' ' || direction || ' ' || trim_scale(amount), ','
-					ORDER BY source_type, direction, amount) FROM ledger_postings`)
+			if got := f.ledgerBalance(t); got != onChain {
+				t.Fatalf("premise: the ledger holds %s, want %s", got, onChain)
 			}
-			books := postings()
-			if err := f.rewind(t, uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`,
-				txID))); err != nil {
+			if err := f.rewind(t, settled); err != nil {
 				t.Fatalf("reverting the settled version failed, which halts the chain: %v", err)
 			}
 			f.ingest(t)
 			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=true account=active"; got != want {
 				t.Fatalf("after the rewind the payout is %q, want %q", got, want)
+			}
+			if got := f.ledgerBalance(t) + "/" + f.countWaits(t); got != onChain+"/true" {
+				t.Fatalf("off chain, the ledger and whether a Count waits are %s, want %s/true", got, onChain)
 			}
 
 			next := f.seedWithdrawal(t, "0.001")
@@ -103,15 +109,40 @@ func TestAReorgLeavesAPayoutSettledByEitherVersion(t *testing.T) {
 				t.Fatalf("a payout with its own coin is %s, want it sent while the first is off chain", got)
 			}
 
-			f.observeSpend(t, other, []string{nonPalindromicTxID + ":0"})
-			if err := f.store.SettleNext(context.Background(), "settler-1"); !errors.Is(err, ErrNothingToSettle) {
-				t.Fatalf("settle the payout once more: %v", err)
-			}
+			replacing, otherOnChain := f.landPayoutVersion(t, other)
 			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=false account=active"; got != want {
 				t.Fatalf("after the other version landed the payout is %q, want %q", got, want)
 			}
-			if got := postings(); got != books {
-				t.Fatalf("the ledger moved from %s to %s", books, got)
+			if got := f.countWaits(t); got != "true" {
+				t.Fatal("a Count may run before the other version confirmed: the ledger still holds the first one's fee")
+			}
+			f.drainConfirmations(t)
+			f.ingest(t)
+			if got := f.ledgerBalance(t) + "/" + f.countWaits(t); got != otherOnChain+"/false" {
+				t.Fatalf("once the other version confirmed: %s, want %s/false", got, otherOnChain)
+			}
+			// A reading below its block: the treasury still held the coin there, and so does the count.
+			if got := f.countedBelow(t, replacing); got != "1" {
+				t.Fatalf("below the other version's block the treasury counts %s, want 1", got)
+			}
+			if err := f.store.SettleNext(context.Background(), "settler-1"); !errors.Is(err, ErrNothingToSettle) {
+				t.Fatalf("settle the payout once more: %v", err)
+			}
+			for _, turn := range []struct {
+				taken, landed uuid.UUID
+				onChain       string
+			}{{replacing, settled, onChain}, {settled, replacing, otherOnChain}} {
+				if err := f.rewind(t, turn.taken); err != nil {
+					t.Fatalf("take the version that stands: %v", err)
+				}
+				if got := f.countWaits(t); got != "true" {
+					t.Fatal("a Count may run while no version is on chain")
+				}
+				f.landAgain(t, turn.landed)
+				f.drainConfirmations(t)
+				if got := f.ledgerBalance(t) + "/" + f.countWaits(t); got != turn.onChain+"/false" {
+					t.Fatalf("once a version landed again: %s, want %s/false", got, turn.onChain)
+				}
 			}
 			if got := f.scalar(t, `SELECT status FROM bitcoin_utxos WHERE txid = ? AND vout = 0`,
 				nonPalindromicTxID); got != "spent" {
@@ -119,6 +150,102 @@ func TestAReorgLeavesAPayoutSettledByEitherVersion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The payout was settled on a transaction it did not sign. A reorg takes that one and the payout's own version lands:
+// what it moved is debited once, and the paying transaction's landing again once.
+func TestAPayoutsOwnVersionIsCountedAfterAReorgTookTheOneThatPaidIt(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.openTreasuryBranch(t)
+	f.broadcastSigned(t, nonPalindromicTxID)
+	own := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`, f.withdrawalID)
+	spend := f.paidBy(t, paidElsewhere,
+		[]consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury, sats: 900_000}}, 398_000)
+	if _, err := f.settleSpent(t, true); err != nil {
+		t.Fatalf("settle the payout on the spend that paid it: %v", err)
+	}
+	balances := []string{f.ledgerBalance(t)}
+	take := func(transaction uuid.UUID) {
+		t.Helper()
+		if err := f.rewind(t, transaction); err != nil {
+			t.Fatalf("take the block back: %v", err)
+		}
+		balances = append(balances, f.ledgerBalance(t))
+	}
+	take(spend)
+	landed, onChain := f.landPayoutVersion(t, own)
+	f.drainConfirmations(t)
+	balances = append(balances, f.ledgerBalance(t))
+	take(landed)
+	f.landAgain(t, spend)
+	f.drainConfirmations(t)
+	balances = append(balances, f.ledgerBalance(t))
+	if got, want := strings.Join(balances, ", "), "0.99498, 1, "+onChain+", 1, 0.99498"; got != want {
+		t.Fatalf("the ledger read %s, want %s", got, want)
+	}
+}
+
+// Another of the payout's versions confirms while the one it settled on stands: that one is still paid, so its debits stay.
+func TestAStandingSettlementKeepsItsDebitsWhenAnotherVersionLands(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.openTreasuryBranch(t)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	first, second := f.twoVersions(t)
+	_, onChain := f.landPayoutVersion(t, first.TxID)
+	f.drainConfirmations(t)
+	f.ingest(t)
+	f.settleAsRuntime(t)
+	f.landPayoutVersion(t, second.TxID)
+	f.drainConfirmations(t)
+	if got := f.ledgerBalance(t); got != onChain {
+		t.Fatalf("the ledger holds %s, want the settled version's %s", got, onChain)
+	}
+}
+
+// One of the payout's versions in a block, as the scanner stores it, and the treasury's balance once it confirms.
+func (f *outboundFixture) landPayoutVersion(t *testing.T, txID string) (transaction uuid.UUID, treasury string) {
+	t.Helper()
+	var version struct {
+		Destination             string
+		RecipientSat, ChangeSat int64
+		FeeSat                  int64
+	}
+	if err := f.db.Raw(`SELECT payout.destination_address AS destination, version.recipient_sat, version.change_sat,
+		version.fee_sat FROM bitcoin_transaction_intents AS version JOIN withdrawals AS payout
+		ON payout.id = version.withdrawal_id WHERE version.txid = ?`, txID).Scan(&version).Error; err != nil {
+		t.Fatal(err)
+	}
+	transaction = f.landSpend(t, txID,
+		[]consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury, sats: 900_000}},
+		[]treasuryOutput{{address: version.Destination, sats: version.RecipientSat},
+			{address: f.treasury, sats: version.ChangeSat}})
+	mustExec(t, f.db, `UPDATE chain_transactions SET fee = ?::numeric, raw_fee = ? WHERE id = ?`,
+		btcText(version.FeeSat), strconv.FormatInt(version.FeeSat, 10), transaction)
+	return transaction, f.scalar(t, `SELECT trim_scale(1 - ?::numeric)::text`, btcText(version.RecipientSat+version.FeeSat))
+}
+
+// Whether a Count of the treasury's coin waits for a payout a reorg undid.
+func (f *outboundFixture) countWaits(t *testing.T) string {
+	t.Helper()
+	return f.scalar(t, `SELECT `+outbound.PayoutOffChain("?", "?")+`::text`, f.blockchainID, f.assetID)
+}
+
+// What the ledger counts at the treasury just below the transaction's block.
+func (f *outboundFixture) countedBelow(t *testing.T, transaction uuid.UUID) string {
+	t.Helper()
+	var position int64
+	if err := f.db.Raw(`SELECT inclusion_position - 1 FROM chain_transactions WHERE id = ?`, transaction).
+		Row().Scan(&position); err != nil {
+		t.Fatal(err)
+	}
+	evaluation, err := treasurycustody.Evaluate(f.db, confirmationworker.PostingPaths(), f.blockchainID, f.assetID,
+		position, "")
+	if err != nil || evaluation.Reason != "" {
+		t.Fatalf("evaluate the treasury below the block: %+v, %v", evaluation, err)
+	}
+	return evaluation.TreasuryCounted.String()
 }
 
 // A reorg took the payout's block and another transaction took its coin: each door that ends the payout on that proof

@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -45,7 +46,7 @@ func (n *moneyNetwork) settledPayout(t *testing.T, status, hash string, transact
 }
 
 // PayoutOffChain watches this gauge: a confirmed payout a reorg took, and a failed EVM one whose nonce stays empty below
-// the next payout, until something is on chain in its place.
+// the next payout, until something is on chain in its place; and a sweep, whose address waits.
 func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	series := `fiatless_payouts_off_chain{network="` + n.code() + `",network_id="` + n.blockchainID.String() + `"}`
@@ -56,7 +57,6 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	}
 	settle("confirmed", "confirmed", 1)
 	settle("failed", "confirmed", 2)
-	settle("failed", "reverted", 0) // Its family signs again under no nonce: nothing waits for it.
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
 
 	taken := settle("confirmed", "reverted", 3)
@@ -64,17 +64,7 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	settle("failed", "reverted", 4)
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 2, 0)
 
-	// Another version of the first payout lands.
-	var payout uuid.UUID
-	if err := db.Raw(`SELECT id FROM withdrawals WHERE tx_hash = ?`, taken).Row().Scan(&payout); err != nil {
-		t.Fatal(err)
-	}
-	version := n.hash()
-	n.signedIntent(t, payout, version)
-	n.transaction(t, version, "confirming", true, 0)
-	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
-
-	// Another transaction is proven to hold the failed one's nonce.
+	// Other transactions are proven to hold both nonces: a person still has the confirmed one to fail.
 	head := n.checkpoint(t, 0, 0, false)
 	testutil.WithTriggersDisabled(t, db, "chain_sync_checkpoints", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `UPDATE chain_sync_checkpoints SET stream = 'live:evm:canonical:v1', next_position = ?
@@ -84,10 +74,31 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO evm_nonce_consumption_proofs (blockchain_id, address, nonce, block_id, block_position, block_hash,
 			                                          account_nonce, provider, observed_by, followed_reorg_depth)
-			SELECT blockchain_id, ?, 4, id, position, block_hash, 5, 'money-test', 'money-test', 1
-			  FROM chain_blocks WHERE id = ?`, moneyTreasury, head.blockID)
+			SELECT blockchain_id, ?, nonce, id, position, block_hash, 5, 'money-test', 'money-test', 1
+			  FROM chain_blocks, unnest(ARRAY[3, 4]) AS nonce WHERE id = ?`, moneyTreasury, head.blockID)
 	})
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
+
+	// Another version of the first payout lands.
+	var payout uuid.UUID
+	if err := db.Raw(`SELECT id FROM withdrawals WHERE tx_hash = ?`, taken).Row().Scan(&payout); err != nil {
+		t.Fatal(err)
+	}
+	version := n.hash()
+	n.signedIntent(t, payout, version)
+	n.transaction(t, version, "confirming", true, 0)
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
+
+	// A settled sweep a reorg took counts too: its address waits for it.
+	sweep := n.endedSweep(t, n.depositWallet(t), n.assetID, "confirmed", time.Hour)
+	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
+	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET chain_transaction_id = (SELECT id FROM chain_transactions
+			WHERE tx_hash = ?) WHERE id = ?`, taken, sweep)
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET chain_transaction_id = NULL, status = 'broadcast',
+			completed_at = NULL WHERE id = ?`, payout)
+	})
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
 }
 
 // The scrape reads the gauge from the reverted transactions, whatever the statistics say: from before the settled

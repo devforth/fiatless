@@ -19,7 +19,7 @@ func ToppedUp(withdrawal string) string {
 	     SELECT 1 FROM withdrawals AS top_up
 	      WHERE top_up.id = ` + withdrawal + `.after_withdrawal_id
 	        AND (top_up.status = 'failed' AND top_up.failure_code = '` + GasAlreadyThereCode + `'
-	             OR top_up.status = 'confirmed' AND NOT ` + MoveMayLandAgain("top_up") + `)))`
+	             OR top_up.status = 'confirmed' AND NOT ` + MayLandAgain("top_up") + `)))`
 }
 
 // The deposit key a gas top-up's destination must derive from, by the sweep that waits on the top-up, and that sweep's

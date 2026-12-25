@@ -973,6 +973,8 @@ func liveTables(f *liveFixture) []liveTable {
 			// Last: the case freezes the ledger account the holds above draw on.
 			table: "outbound_canonical_reorg_cases",
 			setup: func(t *testing.T) {
+				// As on the schema that version ran on: no api may open one now.
+				write(t, f.db, 0, `GRANT INSERT ON outbound_canonical_reorg_cases TO fiatless_runtime`)
 				reorg.withdrawalID = f.signingWithdrawal(t, "reorg-signer-live-test")
 				f.reserve(t, f.db, reorg.withdrawalID, "reorg-signer-live-test")
 				reorg.txHash, reorg.blockHash = tronHash(), tronHash()
@@ -990,7 +992,7 @@ func liveTables(f *liveFixture) []liveTable {
 					VALUES (?, ?, 90, ?, 'orphaned', 'fixture-parent', now())`, reorg.blockID, f.blockchainID, reorg.blockHash)
 			},
 			changes: []liveWrite{
-				{"the confirmation worker opens a reorg case", runtime, func(t *testing.T, tx *gorm.DB) {
+				{"an older version opened a reorg case", runtime, func(t *testing.T, tx *gorm.DB) {
 					reorgCaseID = uuid.New()
 					write(t, tx, 1, `
 						INSERT INTO outbound_canonical_reorg_cases (

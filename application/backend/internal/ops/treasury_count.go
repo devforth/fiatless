@@ -26,8 +26,8 @@ const (
 	CountNegativeGap    = "negative_gap"
 )
 
-const payoutOffChainMessage = "a reorg took a confirmed payout of the asset out of the chain, so the treasury holds " +
-	"its money again until it lands"
+const payoutOffChainMessage = "a reorg undid a payout of the asset, so the treasury holds money the ledger has paid: " +
+	"wait until the payout lands again, or fail it"
 
 type CountRefusal struct {
 	Code string

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -66,6 +67,61 @@ func TestAReorgedBitcoinPayoutIsSentAgainByteForByte(t *testing.T) {
 				t.Fatal("the payout went out again beside its other version on chain")
 			}
 		})
+	}
+}
+
+// Every cycle looks for them from the reverted transactions. On statistics from before the settled payouts, or on none,
+// the read started from every payout's versions.
+func TestTheBitcoinResendReadLeavesTheSettledPayoutsAlone(t *testing.T) {
+	t.Parallel()
+	const settled = 3000
+	f := newOutboundFixture(t)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	sent := f.acceptedSend(t)
+	f.observeSpend(t, sent.TxID, []string{nonPalindromicTxID + ":0"})
+	f.settleAsRuntime(t)
+	mustExec(t, f.db, `ANALYZE`)
+	testutil.SettledCopies(t, f.db, f.withdrawalID, settled)
+	if err := f.rewind(t, uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`,
+		sent.TxID))); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{"withdrawals", "signed_transaction_intents", "chain_transactions"}
+	for _, statistics := range []string{"from before the payouts", "none"} {
+		if statistics == "none" {
+			mustExec(t, f.db, `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
+				WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`)
+		}
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			store, err := NewStore(tx)
+			if err != nil {
+				return err
+			}
+			before := testutil.RowsRead(t, tx, tables...)
+			payouts, err := store.offChainPayouts(t.Context(), []uuid.UUID{f.blockchainID})
+			if err != nil {
+				return err
+			}
+			read := testutil.RowsRead(t, tx, tables...) - before
+			if len(payouts) != 1 || payouts[0].WithdrawalID != f.withdrawalID || read > 40 {
+				t.Errorf("statistics %s: %d payouts from %d rows, want the reorged one beside %d settled", statistics,
+					len(payouts), read, settled)
+			}
+			// Read twice for every transaction that confirms.
+			before = testutil.RowsRead(t, tx, tables...)
+			var others int64
+			if err := tx.Raw(`SELECT count(*) FROM ` + outbound.AnotherVersionLanded("md5('copy-t7')::uuid")).
+				Row().Scan(&others); err != nil {
+				return err
+			}
+			if read := testutil.RowsRead(t, tx, tables...) - before; others != 0 || read > 40 {
+				t.Errorf("statistics %s: %d other versions of a settled payout from %d rows, want none beside %d settled",
+					statistics, others, read, settled)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("statistics %s: %v", statistics, err)
+		}
 	}
 }
 

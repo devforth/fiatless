@@ -76,10 +76,15 @@ func RequestNonceGapFill(ctx context.Context, db *gorm.DB, request NonceGapFillR
 			  FROM withdrawals AS withdrawal
 			  JOIN evm_nonce_allocations AS allocation
 			    ON allocation.withdrawal_id = withdrawal.id AND allocation.blockchain_id = withdrawal.blockchain_id
-			   AND allocation.status IN ('broadcast', 'reconciliation_required')
 			  JOIN signed_transaction_intents AS intent
 			    ON intent.evm_nonce_allocation_id = allocation.id AND intent.withdrawal_id = withdrawal.id
 			 WHERE withdrawal.id = ?
+			   -- Not on chain yet, or taken by a reorg with the one below it, and sent again.
+			   AND (allocation.status IN ('broadcast', 'reconciliation_required') OR allocation.status = 'confirmed'
+			        AND (withdrawal.status = 'confirmed' OR withdrawal.kind <> 'payout') AND EXISTS (
+			            SELECT 1 FROM chain_transactions AS reverted
+			             WHERE reverted.id = withdrawal.chain_transaction_id AND reverted.tx_hash = intent.tx_hash
+			               AND reverted.state = 'reverted'))
 			   FOR UPDATE OF withdrawal`, nonce, request.WithdrawalID).Scan(&waiting).Error; err != nil {
 			return fmt.Errorf("read the payout waiting above the nonce: %w", err)
 		}

@@ -22,6 +22,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
@@ -697,12 +698,16 @@ func ownedEffectsQuery(events string) string {
 		      FROM (SELECT DISTINCT event.chain_transaction_id FROM event) AS moved
 		     CROSS JOIN LATERAL (%[2]s) AS leg
 		), paid AS MATERIALIZED (
-		    -- Transactions a payout was settled on and did not sign (settle-spent-payout).
-		    SELECT moved.chain_transaction_id
+		    -- Transactions that pay a payout with no settlement posting of theirs: one it was settled on and did not sign
+		    -- (settle-spent-payout), or another version it signed, at the treasury, its settled one taken by a reorg.
+		    SELECT moved.chain_transaction_id, payout.treasury
 		      FROM (SELECT DISTINCT event.chain_transaction_id FROM event) AS moved
 		     CROSS JOIN LATERAL (
-		            SELECT 1 FROM withdrawals AS payout
+		            SELECT NULL AS treasury FROM withdrawals AS payout
 		             WHERE payout.chain_transaction_id = moved.chain_transaction_id AND %[3]s
+		            UNION ALL
+		            SELECT signer.main_address FROM %[4]s
+		              JOIN chain_signer_bindings AS signer ON signer.blockchain_id = payout.blockchain_id
 		            LIMIT 1) AS payout
 		)
 		SELECT effect.id AS effect_id,
@@ -761,8 +766,8 @@ func ownedEffectsQuery(events string) string {
 		WHERE effect.wallet_id IS NULL
 		  AND btrim(effect.address) IN (leg.source, leg.destination)
 		UNION ALL
-		-- What settle-spent-payout or the treasury branch posted of one: a reorg reverses it, and the branch passes over
-		-- a transaction linked to a payout when it lands again.
+		-- What another version moved at the treasury, and what settle-spent-payout or the treasury branch posted of a
+		-- paying one: a reorg reverses it, and the branch passes over a transaction linked to a payout when it lands again.
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
@@ -771,8 +776,10 @@ func ownedEffectsQuery(events string) string {
 		FROM effect
 		JOIN paid ON paid.chain_transaction_id = effect.chain_transaction_id
 		WHERE effect.wallet_id IS NULL
-		  AND EXISTS (SELECT 1 FROM ledger_postings AS posted WHERE posted.chain_effect_id = effect.id)
-	`, events, sqlfrag.InternalMoveLeg("moved.chain_transaction_id"), paidByAnother)
+		  AND (effect.address = paid.treasury
+		       OR EXISTS (SELECT 1 FROM ledger_postings AS posted WHERE posted.chain_effect_id = effect.id))
+	`, events, sqlfrag.InternalMoveLeg("moved.chain_transaction_id"), paidByAnother,
+		outbound.AnotherVersionLanded("moved.chain_transaction_id"))
 }
 
 // Alias payout was settled on a transaction it did not sign: the ledger has that transaction's treasury movements and

@@ -48,7 +48,7 @@ var (
 
 		// By kind: an instance's claim (ClaimedKinds), the treasury's gates, the links, the planner and their reads.
 		"internal/confirmationworker/outbound_link.go":      2,
-		"internal/confirmationworker/outbound_reorg_fee.go": 1, // the payout its transaction settled
+		"internal/confirmationworker/outbound_reorg_fee.go": 2, // the payout its transaction settled, or whose other version it is
 		"internal/confirmationworker/processor.go":          1, // what paid a payout we did not sign
 		"internal/confirmationworker/treasury.go":           1,
 		"internal/evmoutbound/nonce_drift.go":               1,
@@ -58,7 +58,7 @@ var (
 		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
 		"internal/outbound/claim.go":                        5,
 		"internal/outbound/gas_top_up.go":                   3, // a sweep's own top-up, and the sweep that waits on one
-		"internal/outbound/off_chain.go":                    1, // what a reorg took: each caller names the kinds it means
+		"internal/outbound/off_chain.go":                    4, // what a reorg took: each caller names the kinds it means; the rest read payouts
 		"internal/outbound/prepare.go":                      2,
 		"internal/outbound/recovered.go":                    2,
 		"internal/outbound/settlement.go":                   9, // and the inclusion link: every kind its lane signed

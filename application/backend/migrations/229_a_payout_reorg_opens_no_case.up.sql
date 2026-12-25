@@ -25,6 +25,9 @@ BEGIN
 END;
 $refuse$;
 
+-- An api of the build before halts its scanner on such a reorg instead: nothing here would close the case it opened.
+REVOKE INSERT ON public.outbound_canonical_reorg_cases FROM fiatless_runtime;
+
 -- A confirmed payout whose transaction landed again as a failure is named, for a person to decide.
 ALTER TABLE public.treasury_incidents
     DROP CONSTRAINT ck_treasury_incidents_kind,

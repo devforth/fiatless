@@ -56,19 +56,16 @@ const withdrawalsOverTheFeeLimitSQL = `
 	        WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
 	 GROUP BY payout.blockchain_id, payout.kind`
 
-// Confirmed payouts a reorg took that have not landed again, and failed EVM ones, never sent again: their nonce stays
-// empty, and every later payout waits on it, until something proven takes it. From each network's reverted transactions.
+// What a reorg took and has not landed again: confirmed payouts, and any other settled move that still may. A failed EVM
+// payout is never sent again, so every later payout waits on its empty nonce; a sweep's address waits for the sweep. From
+// each network's reverted transactions.
 var payoutsOffChainSQL = `
-	SELECT payout.blockchain_id::text, count(*)
+	SELECT moved.blockchain_id::text, count(*)
 	  FROM blockchains AS network
-	 CROSS JOIN LATERAL ` + outbound.TakenByReorg("blockchain_id = network.id", "payout") + `
-	 WHERE payout.kind = 'payout' AND ` + outbound.OffChain("payout") + `
-	   AND (payout.status = 'confirmed' OR EXISTS (
-	       SELECT 1 FROM evm_nonce_allocations AS allocation
-	        WHERE allocation.withdrawal_id = payout.id AND allocation.status = 'confirmed'
-	          AND NOT evm_payout_nonce_consumed_elsewhere(
-	              payout.blockchain_id, allocation.address, allocation.nonce, payout.tx_hash)))
-	 GROUP BY payout.blockchain_id`
+	 CROSS JOIN LATERAL ` + outbound.TakenByReorg("blockchain_id = network.id", "moved") + `
+	 WHERE moved.kind = 'payout' AND moved.status = 'confirmed' AND ` + outbound.OffChain("moved") + `
+	    OR ` + outbound.MayLandAgain("moved") + `
+	 GROUP BY moved.blockchain_id`
 
 type metricsSample struct {
 	name   string
@@ -181,8 +178,8 @@ var metricsStateQueries = []stateCountQuery{
 	},
 	{
 		metric: "fiatless_payouts_off_chain",
-		help: "Payouts a chain reorganisation took out of the chain, by network: confirmed ones that have not landed " +
-			"again, and failed EVM ones whose nonce is still empty.",
+		help: "Payouts, sweeps and gas top-ups a chain reorganisation took out of the chain after they settled, by " +
+			"network: confirmed payouts that have not landed again, and any other that still may.",
 		label: "network_id",
 		sql:   payoutsOffChainSQL,
 	},

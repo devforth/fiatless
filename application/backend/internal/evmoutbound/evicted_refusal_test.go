@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 )
 
@@ -160,5 +161,30 @@ func TestAnEvictedPayoutGoesOutWhileAnotherNetworksNodeIsDown(t *testing.T) {
 	if failed != ticks || len(downNode.sent) != ticks || len(upNode.sent) != ticks {
 		t.Fatalf("%d of %d ticks failed, %d sends on the down network and %d on the other; want every tick "+
 			"failed and each payout sent every tick", failed, ticks, len(downNode.sent), len(upNode.sent))
+	}
+}
+
+// A reorged settled payout is never flagged, so when its bytes cannot go out the log alone says why.
+func TestAReorgedPayoutThatIsNotSentAgainSaysWhy(t *testing.T) {
+	for reason, set := range map[string]func(*fakeOutboundNode, *types.Transaction){
+		"another transaction took its nonce": func(node *fakeOutboundNode, signed *types.Transaction) {
+			node.canonicalNonce = signed.Nonce() + 1
+		},
+		"its fee cap is below the network's base fee": func(node *fakeOutboundNode, signed *types.Transaction) {
+			node.header.BaseFee = new(big.Int).Add(signed.GasFeeCap(), big.NewInt(1))
+		},
+	} {
+		t.Run(reason, func(t *testing.T) {
+			fixture, prepared, signed, _ := settledPayoutReorgedOut(t, true)
+			rpc := evictionNode(signed)
+			rpc.header = underCap(signed)
+			set(rpc, signed)
+			logs := captureLaneLog(t)
+			reconcilePayouts(t, fixture, rpc, 1)
+			if len(rpc.sent) != 0 || !strings.Contains(logs.String(), prepared.WithdrawalID.String()) ||
+				!strings.Contains(logs.String(), reason) {
+				t.Fatalf("%d sends and the log %q, want none and the payout with its reason", len(rpc.sent), logs.String())
+			}
+		})
 	}
 }

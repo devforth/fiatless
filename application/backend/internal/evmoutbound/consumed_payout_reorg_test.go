@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
@@ -155,6 +156,41 @@ func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
 	}
 }
 
+// A sweep a reorg took holds its address while its bytes may land: until another transaction is proven to hold its nonce.
+func TestAReorgedEVMSweepFreesItsAddressOnItsNonceProof(t *testing.T) {
+	t.Parallel()
+	fixture, prepared, signed, _ := settledPayoutReorgedOut(t, true)
+	wallet := testutil.SeedDepositWallet(t, fixture.db, fixture.blockchainID, "reorged-sweep")
+	// The fixture's payout, recast while the lane reads it.
+	recast := func(set string) {
+		testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `UPDATE withdrawals SET `+set+` FROM deposit_wallets AS wallet
+				WHERE wallet.id = ? AND withdrawals.id = ?`, wallet, prepared.WithdrawalID)
+		})
+	}
+	recast(`kind = 'sweep', source_wallet_id = wallet.id, source_address = wallet.address, max_fee_atomic = 21000,
+		external_id = NULL, new_destination = NULL`)
+	defer recast(`kind = 'payout', source_wallet_id = NULL, source_address = NULL, max_fee_atomic = NULL,
+		external_id = 'reorged-sweep', new_destination = false`)
+	mayLand := func() (may bool) {
+		t.Helper()
+		if err := fixture.db.Raw(`SELECT `+outbound.MayLandAgain("moved")+` FROM withdrawals AS moved WHERE moved.id = ?`,
+			prepared.WithdrawalID).Row().Scan(&may); err != nil {
+			t.Fatal(err)
+		}
+		return may
+	}
+	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
+	reconcilePayouts(t, fixture, consumedNonceNode(signed), 1)
+	if !mayLand() {
+		t.Fatal("the address is free on a proof a followed reorg can still take")
+	}
+	sinkProofs(t, fixture.db, fixture.blockchainID)
+	if mayLand() {
+		t.Fatal("the address waits for a sweep whose nonce another transaction holds")
+	}
+}
+
 // A payout the chain failed is never sent again, so a reorg of its block leaves its nonce empty below the next payout.
 // The door fills that nonce, and the lane signs the fill only while the failed payout's bytes are still off chain.
 func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
@@ -208,6 +244,42 @@ func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
 		}
 		if atGap != 1 {
 			t.Fatalf("sent %v, want one fill at the failed payout's nonce", sentNonces(t, node))
+		}
+	})
+
+	// One reorg took both: the confirmed payout above is sent again every tick and waits on the empty nonce.
+	t.Run("filled below a confirmed payout the same reorg took", func(t *testing.T) {
+		t.Parallel()
+		fixture, signed, landing, next := seed(t, false)
+		_, err := requestGapFill(t, fixture.db, landing.broadcast.prepared.WithdrawalID, signed.Nonce())
+		requireGapFillRefusal(t, err, ops.GapFillPayoutNotWaiting)
+		transactionID := uuid.New()
+		testutil.WithTriggersDisabled(t, fixture.db, "chain_transactions", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `
+				INSERT INTO chain_transactions
+				SELECT (jsonb_populate_record(one, jsonb_build_object('id', ?::text, 'tx_hash', next.tx_hash))).*
+				  FROM chain_transactions AS one, withdrawals AS next WHERE one.id = ? AND next.id = ?`,
+				transactionID, landing.transaction.ID, next)
+		})
+		// Settled as its lane leaves it, but for its postings and events: put back before the fixture checks those.
+		settled := func(set string) {
+			testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `UPDATE withdrawals SET `+set+` WHERE id = ?`, next)
+			})
+		}
+		settled(`status = 'confirmed', completed_at = clock_timestamp(), updated_at = clock_timestamp(),
+			chain_transaction_id = '` + transactionID.String() + `'`)
+		defer settled(`status = 'broadcast', completed_at = NULL, chain_transaction_id = NULL`)
+		testutil.WithTriggersDisabled(t, fixture.db, "evm_nonce_allocations", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `UPDATE evm_nonce_allocations SET status = 'confirmed' WHERE withdrawal_id = ?`, next)
+		})
+		requested, err := requestGapFill(t, fixture.db, next, signed.Nonce())
+		if err != nil {
+			t.Fatalf("the door refused a confirmed payout that waits off chain on the empty nonce: %v", err)
+		}
+		reconcilePayouts(t, fixture, atNonce(signed), 1)
+		if fill := loadGapFill(t, fixture.db, requested.ID); fill.Status != "signed" {
+			t.Fatalf("the fill is %+v, want signed", fill)
 		}
 	})
 

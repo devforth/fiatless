@@ -7,8 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -292,10 +295,34 @@ func TestASettledPayoutIsFailedOnlyByAPersonAndOnlyWhereItDidNotPay(t *testing.T
 		return exec(`UPDATE withdrawals SET status = 'failed', failure_code = ?, failure_message = 'by hand',
 			completed_at = clock_timestamp(), updated_at = clock_timestamp()`+also+` WHERE id = ?`, code, payoutID)
 	}
-	byHand := func(payoutID uuid.UUID) func(tx *gorm.DB) error { return failAs(ops.OperatorFailedCode, payoutID, "") }
+	// As the door does it: what the payout paid is back in the ledger first.
+	byHand := func(f tronReorgFixture, also string) func(tx *gorm.DB) error {
+		return func(tx *gorm.DB) error {
+			processor, err := NewProcessor(tx, "by-hand")
+			if err != nil {
+				return err
+			}
+			var landed models.ChainTransaction
+			if err := tx.First(&landed, "id = ?", f.transactionID).Error; err != nil {
+				return err
+			}
+			charges := []settledCharge{settledPrincipal}
+			if landed.State == models.ChainTransactionStateReverted {
+				charges = append(charges, settledFee)
+			}
+			for _, charge := range charges {
+				if err := processor.followCharge(tx, &landed, f.withdrawalID, charge, ledger.ExactAmount{},
+					time.Now()); err != nil {
+					return err
+				}
+			}
+			return failAs(ops.OperatorFailedCode, f.withdrawalID, also)(tx)
+		}
+	}
 	flipped, same := pendingLanding(t, false), pendingLanding(t, true)
-	standing, failed := seedTronNetwork(t), seedTronNetwork(t)
+	standing, taken, failed := seedTronNetwork(t), seedTronNetwork(t), seedTronNetwork(t)
 	settleTronPayout(t, &standing, 42, 420_000, true)
+	taken.rewind(t, settleTronPayout(t, &taken, 42, 420_000, true).Block)
 	first := settleTronPayout(t, &failed, 42, 420_000, false)
 	failed.reincludeAt(t, first.Block, 70, 420_000, true)
 
@@ -304,13 +331,14 @@ func TestASettledPayoutIsFailedOnlyByAPersonAndOnlyWhereItDidNotPay(t *testing.T
 		f     tronReorgFixture
 		steps []func(tx *gorm.DB) error
 	}{
-		{"while its transaction stands as it settled", standing, []func(tx *gorm.DB) error{byHand(standing.withdrawalID)}},
-		{"before its transaction confirms again", flipped, []func(tx *gorm.DB) error{byHand(flipped.withdrawalID)}},
+		{"while its transaction stands as it settled", standing, []func(tx *gorm.DB) error{byHand(standing, "")}},
+		{"while a reorg has its transaction and nothing proves it dead", taken, []func(tx *gorm.DB) error{byHand(taken, "")}},
+		{"before its transaction confirms again", flipped, []func(tx *gorm.DB) error{byHand(flipped, "")}},
 		{"where its transaction confirmed with the same outcome", same, []func(tx *gorm.DB) error{
-			exec(confirmInPlace, same.transactionID), byHand(same.withdrawalID)}},
+			exec(confirmInPlace, same.transactionID), byHand(same, "")}},
 		{"with its hash changed too", flipped, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, flipped.transactionID),
-			failAs(ops.OperatorFailedCode, flipped.withdrawalID, ", tx_hash = tx_hash || '0'")}},
+			byHand(flipped, ", tx_hash = tx_hash || '0'")}},
 		{"as failed by the chain", flipped, []func(tx *gorm.DB) error{
 			exec(confirmInPlace, flipped.transactionID),
 			failAs("protocol_execution_failed", flipped.withdrawalID, "")}},
@@ -329,7 +357,7 @@ func TestASettledPayoutIsFailedOnlyByAPersonAndOnlyWhereItDidNotPay(t *testing.T
 	}
 	t.Run("once its transaction confirmed again as failed", func(t *testing.T) {
 		if err := tryAsRuntime(t, flipped.db, exec(confirmInPlace, flipped.transactionID),
-			byHand(flipped.withdrawalID)); err != nil {
+			byHand(flipped, "")); err != nil {
 			t.Fatalf("a person could not fail a payout whose transaction failed on landing again: %v", err)
 		}
 	})

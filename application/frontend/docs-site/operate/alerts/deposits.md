@@ -66,8 +66,8 @@ at its block, moved since the comparison, as when a history walk recorded the
 deposit, or is about to: the wallet's history is being walked, or a movement at
 or below the block is still confirming; review the gap after the next
 comparison), `gap_not_open`, `ledger_above_chain`, `reading_orphaned` (wait for
-a new reading) and `payout_off_chain` (a reorg took a confirmed payout of the asset
-off the chain: wait until it lands again,
+a new reading) and `payout_off_chain` (a reorg undid a payout of the asset: wait
+until it lands again, or fail it,
 [PayoutOffChain](payouts.md#payoutoffchain)).
 
 It also refuses with `unnamed_spend_at_address` when a confirmed spend at the

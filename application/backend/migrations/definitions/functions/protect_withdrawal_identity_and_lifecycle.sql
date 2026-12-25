@@ -55,7 +55,21 @@ BEGIN
                               AND allocation.status = 'confirmed'
                               AND public.evm_payout_nonce_consumed_elsewhere(
                                   OLD.blockchain_id, allocation.address, allocation.nonce, OLD.tx_hash))
-                   END);
+                   END
+               -- What it charged is back in the ledger first, but for the fee of a landing that failed.
+               AND NOT EXISTS (
+                   WITH RECURSIVE charge AS (
+                       SELECT settled.id, settled.direction
+                         FROM public.ledger_postings AS settled
+                        WHERE settled.withdrawal_id = OLD.id AND settled.source_type = 'withdrawal_settlement'
+                          AND (settled.role <> 'network_fee' OR settled_on.state = 'reverted')
+                       UNION ALL
+                       SELECT reversal.id, reversal.direction
+                         FROM charge JOIN public.ledger_postings AS reversal ON reversal.reverses_posting_id = charge.id
+                   )
+                   SELECT 1 FROM charge
+                    WHERE charge.direction = 'debit' AND NOT EXISTS (
+                        SELECT 1 FROM public.ledger_postings AS later WHERE later.reverses_posting_id = charge.id)));
     END IF;
 
     IF OLD.status IN ('confirmed', 'failed') AND NEW IS DISTINCT FROM OLD AND
