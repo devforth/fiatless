@@ -7,48 +7,20 @@ CREATE OR REPLACE FUNCTION public.validate_new_bitcoin_sweep_intent() RETURNS tr
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
     AS $$
-DECLARE
-    run_reservation UUID;
-    run_blockchain UUID;
-    reserved_sat BIGINT;
-    reserved_inputs INTEGER;
-    reservation_status TEXT;
 BEGIN
-    SELECT reservation_id, blockchain_id
-      INTO run_reservation, run_blockchain
-      FROM public.bitcoin_sweep_runs
-     WHERE id = NEW.run_id;
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'bitcoin sweep intent names run % which does not exist', NEW.run_id
-            USING ERRCODE = '23503';
-    END IF;
-    IF run_reservation IS DISTINCT FROM NEW.reservation_id THEN
-        RAISE EXCEPTION 'bitcoin sweep intent reserves % but its run holds %',
-            NEW.reservation_id, run_reservation
-            USING ERRCODE = '23514';
-    END IF;
-    IF run_blockchain IS DISTINCT FROM NEW.blockchain_id THEN
-        RAISE EXCEPTION 'bitcoin sweep intent and its run disagree about the network'
-            USING ERRCODE = '23514';
-    END IF;
-
-    SELECT reserved_amount_sat, input_count, status
-      INTO reserved_sat, reserved_inputs, reservation_status
-      FROM public.bitcoin_utxo_reservations
-     WHERE id = NEW.reservation_id;
-    IF reservation_status IS DISTINCT FROM 'active' THEN
-        RAISE EXCEPTION 'bitcoin sweep intent signs over a % reservation', reservation_status
-            USING ERRCODE = '23514';
-    END IF;
-    -- The transaction must spend the reservation ENTIRELY. A consolidation that
-    -- quietly left some reserved coins unspent would hold them out of the
-    -- selectable set forever while claiming to have swept them.
-    IF NEW.input_total_sat IS DISTINCT FROM reserved_sat OR
-       NEW.input_count IS DISTINCT FROM reserved_inputs THEN
-        RAISE EXCEPTION
-            'bitcoin sweep intent spends % sat over % inputs but reservation % holds % sat over % inputs',
-            NEW.input_total_sat, NEW.input_count, NEW.reservation_id,
-            reserved_sat, reserved_inputs
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.bitcoin_sweep_runs AS run
+          JOIN public.bitcoin_utxo_reservations AS reservation ON reservation.id = run.reservation_id
+         WHERE run.id = NEW.run_id
+           AND run.reservation_id = NEW.reservation_id
+           AND run.blockchain_id = NEW.blockchain_id
+           AND reservation.status = 'active'
+           AND reservation.purpose = 'consolidation'
+           AND reservation.input_count = NEW.input_count
+           AND reservation.reserved_amount_sat = NEW.input_total_sat
+    ) THEN
+        RAISE EXCEPTION 'a Bitcoin sweep spends exactly the coins its run''s consolidation reservation holds'
             USING ERRCODE = '23514';
     END IF;
     RETURN NEW;

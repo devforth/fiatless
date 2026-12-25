@@ -5,33 +5,16 @@ CREATE OR REPLACE FUNCTION public.validate_bitcoin_utxo_reservation_network() RE
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
     AS $$
-DECLARE
-    reservation_network UUID;
-    reservation_status TEXT;
 BEGIN
-    IF NEW.reserved_by_reservation_id IS NULL THEN
-        RETURN NEW;
-    END IF;
-    SELECT reservation.blockchain_id, reservation.status
-      INTO reservation_network, reservation_status
-      FROM public.bitcoin_utxo_reservations AS reservation
-     WHERE reservation.id = NEW.reserved_by_reservation_id
-     FOR SHARE;
-    IF NOT FOUND THEN
-        RAISE EXCEPTION 'bitcoin UTXO references a reservation that does not exist'
-            USING ERRCODE = '23503';
-    END IF;
-    -- A coin reserved by another network's reservation would be selected by a
-    -- signer holding the wrong chain's keys.
-    IF reservation_network IS DISTINCT FROM NEW.blockchain_id THEN
-        RAISE EXCEPTION 'bitcoin UTXO and its reservation are on different networks'
-            USING ERRCODE = '23514';
-    END IF;
-    -- Pointing at a terminal reservation would make the coin permanently
-    -- unavailable: nothing releases a reservation that is already terminal.
-    IF reservation_status <> 'active' THEN
-        RAISE EXCEPTION 'bitcoin UTXO cannot be reserved by a % reservation',
-            reservation_status
+    IF NOT EXISTS (
+        SELECT 1
+          FROM public.bitcoin_utxo_reservations AS reservation
+         WHERE reservation.id = NEW.reserved_by_reservation_id
+           AND reservation.blockchain_id = NEW.blockchain_id
+           AND reservation.status = 'active'
+           FOR SHARE
+    ) THEN
+        RAISE EXCEPTION 'a Bitcoin coin needs an active reservation of its network, not a consumed or released reservation'
             USING ERRCODE = '23514';
     END IF;
     RETURN NEW;
@@ -46,10 +29,12 @@ COMMENT ON FUNCTION public.validate_bitcoin_utxo_reservation_network() IS
 REVOKE ALL ON FUNCTION public.validate_bitcoin_utxo_reservation_network() FROM PUBLIC;
 
 -- Rule: a Bitcoin coin is reserved only by an existing, active reservation of its own network.
--- Mechanism: row lock: BEFORE INSERT or UPDATE row trigger running validate_bitcoin_utxo_reservation_network.
+-- Mechanism: row lock: BEFORE INSERT or UPDATE row trigger, when ((new.reserved_by_reservation_id IS NOT NULL)),
+--   running validate_bitcoin_utxo_reservation_network: a block's thousands of new coins do not run it.
 -- Without it: a signer could select a coin of another network, or one a finished reservation holds forever.
-CREATE OR REPLACE TRIGGER bitcoin_utxos_validate_reservation_network BEFORE INSERT OR UPDATE ON public.bitcoin_utxos FOR EACH ROW EXECUTE FUNCTION public.validate_bitcoin_utxo_reservation_network();
+CREATE OR REPLACE TRIGGER bitcoin_utxos_validate_reservation_network BEFORE INSERT OR UPDATE ON public.bitcoin_utxos FOR EACH ROW WHEN ((new.reserved_by_reservation_id IS NOT NULL)) EXECUTE FUNCTION public.validate_bitcoin_utxo_reservation_network();
 COMMENT ON TRIGGER bitcoin_utxos_validate_reservation_network ON public.bitcoin_utxos IS
     'Rule: a Bitcoin coin is reserved only by an existing, active reservation of its own network. Mechanism: row '
-    'lock: BEFORE INSERT or UPDATE row trigger running validate_bitcoin_utxo_reservation_network. Without it: a '
+    'lock: BEFORE INSERT or UPDATE row trigger, when ((new.reserved_by_reservation_id IS NOT NULL)), running '
+    'validate_bitcoin_utxo_reservation_network: a block''s thousands of new coins do not run it. Without it: a '
     'signer could select a coin of another network, or one a finished reservation holds forever.';

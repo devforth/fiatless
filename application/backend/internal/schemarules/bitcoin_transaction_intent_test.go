@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -26,6 +27,11 @@ type bitcoinIntent struct {
 }
 
 func (f bitcoinUTXOFixture) signIntent(t *testing.T, intent bitcoinIntent) error {
+	t.Helper()
+	return f.bindIntent(f.storeSigned(t, intent), intent)
+}
+
+func (f bitcoinUTXOFixture) storeSigned(t *testing.T, intent bitcoinIntent) uuid.UUID {
 	t.Helper()
 	var assetID uuid.UUID
 	if err := f.db.Raw(`
@@ -52,7 +58,10 @@ func (f bitcoinUTXOFixture) signIntent(t *testing.T, intent bitcoinIntent) error
 		intent.owner).Error; err != nil {
 		t.Fatalf("seed the signed transaction intent: %v", err)
 	}
+	return intentID
+}
 
+func (f bitcoinUTXOFixture) bindIntent(intentID uuid.UUID, intent bitcoinIntent) error {
 	var changeScript any
 	if intent.changeSat > 0 {
 		changeScript = []byte{0x00, 0x14, 0x33}
@@ -131,6 +140,66 @@ func TestABitcoinIntentMustSpendExactlyItsReservation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Each case breaks one binding alone: what the row says of itself still balances.
+func TestABitcoinIntentBindsItsOwnSignedBytesAndLiveCoins(t *testing.T) {
+	t.Parallel()
+	tamper := func(table, query string) func(*testing.T, bitcoinSigningFixture, *bitcoinIntent) {
+		return func(t *testing.T, f bitcoinSigningFixture, _ *bitcoinIntent) {
+			testutil.WithTriggersDisabled(t, f.db, table, func(tx *gorm.DB) { testutil.MustExec(t, tx, query) })
+		}
+	}
+	for name, breakOne := range map[string]func(*testing.T, bitcoinSigningFixture, *bitcoinIntent){
+		"control": func(*testing.T, bitcoinSigningFixture, *bitcoinIntent) {},
+		"a hold that ended": func(t *testing.T, f bitcoinSigningFixture, _ *bitcoinIntent) {
+			f.consumeReservation(t, f.reservationID, strings.Repeat("b1", 32))
+		},
+		"another payout's hold": func(t *testing.T, f bitcoinSigningFixture, intent *bitcoinIntent) {
+			other, coin := f.seedWithdrawal(t), strings.Repeat("cc", 32)
+			if err := f.insertUTXO(coin, 0, 900_000); err != nil {
+				t.Fatalf("insert a coin: %v", err)
+			}
+			intent.reservationID = f.reserveCoins(t, "withdrawal", &other, map[string]int64{coin: 900_000})
+		},
+		"another network's hold": func(t *testing.T, f bitcoinSigningFixture, _ *bitcoinIntent) {
+			network := f.seedOtherNetwork(t)
+			testutil.WithTriggersDisabled(t, f.db, "bitcoin_utxo_reservations", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `UPDATE bitcoin_utxo_reservations SET blockchain_id = ?`, network)
+			})
+		},
+		"another hash than its bytes": func(_ *testing.T, _ bitcoinSigningFixture, intent *bitcoinIntent) {
+			intent.txid = strings.Repeat("b2", 32)
+		},
+		"another protocol": tamper("signed_transaction_intents",
+			`UPDATE signed_transaction_intents SET protocol = 'tron', tron_expiration = now()`),
+		"a token": tamper("chain_assets", `UPDATE chain_assets SET standard = 'evm_erc20'`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := seedBitcoinSigningFixture(t)
+			intent := f.intent(1, "b1")
+			signed := f.storeSigned(t, intent)
+			breakOne(t, f, &intent)
+			err := f.bindIntent(signed, intent)
+			if name == "control" {
+				if err != nil {
+					t.Fatalf("sign over its own hold: %v", err)
+				}
+				return
+			}
+			testutil.RequireRefusal(t, err, "23514", "its reservation holds", "sign over "+name)
+		})
+	}
+}
+
+// The coins went back to the treasury while the signer waited: signed over them, the payout would spend what another holds.
+func TestASignerThatWaitedForAReleaseIsRefused(t *testing.T) {
+	t.Parallel()
+	f := seedBitcoinSigningFixture(t)
+	intent := f.intent(1, "b1")
+	signed := f.storeSigned(t, intent)
+	testutil.RequireRefusal(t, f.whileReleasing(t, f.reservationID, "INSERT INTO bitcoin_transaction_intents",
+		func() error { return f.bindIntent(signed, intent) }), "23514", "its reservation holds", "sign over a released hold")
 }
 
 // On a UTXO chain the fee is inputs minus outputs: any unrecorded surplus goes to the miner.
@@ -274,6 +343,32 @@ func (f bitcoinUTXOFixture) consumeReservation(
 	}); err != nil {
 		t.Fatalf("consume reservation %s: %v", reservationID, err)
 	}
+}
+
+// Answers what act, which must wait for the reservation's row, says once the release has committed.
+func (f bitcoinUTXOFixture) whileReleasing(t *testing.T, reservationID uuid.UUID, waits string, act func() error) error {
+	t.Helper()
+	release := f.db.Begin()
+	defer release.Rollback()
+	if _, err := bitcoinutxo.ReleaseTx(release, reservationID, "test", "test"); err != nil {
+		t.Fatalf("release the reservation: %v", err)
+	}
+	answer := make(chan error, 1)
+	go func() { answer <- act() }()
+	testutil.WaitForLockWait(t, f.db, waits)
+	if err := release.Commit().Error; err != nil {
+		t.Fatalf("commit the release: %v", err)
+	}
+	return <-answer
+}
+
+func (f bitcoinUTXOFixture) seedOtherNetwork(t *testing.T) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO blockchains (id, chain_id, name, symbol, network)
+		SELECT ?, chain_id, 'Another network', symbol, 'another' FROM blockchains WHERE id = ?`, id, f.blockchainID)
+	return id
 }
 
 func (f bitcoinUTXOFixture) scalarCount(t *testing.T, query string, args ...any) int64 {

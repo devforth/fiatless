@@ -135,6 +135,41 @@ func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
 	}
 }
 
+func TestACoinCannotPointAtAnotherNetworksReservation(t *testing.T) {
+	t.Parallel()
+	f, reservation, free := seedHeldAndFreeCoin(t)
+	network := f.seedOtherNetwork(t)
+	testutil.WithTriggersDisabled(t, f.db, "bitcoin_utxo_reservations", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE bitcoin_utxo_reservations SET blockchain_id = ?`, network)
+	})
+	_, err := f.reserveAffected(free, 0, reservation)
+	testutil.RequireRefusal(t, err, "23514", "reservation of its network", "hold a coin for another network's reservation")
+}
+
+// The deferred check of the release cannot see this coin: held by an ended reservation, it could never be spent again.
+func TestACoinThatWaitedForAReleaseIsNotHeldByIt(t *testing.T) {
+	t.Parallel()
+	f, reservation, free := seedHeldAndFreeCoin(t)
+	err := f.whileReleasing(t, reservation, "UPDATE bitcoin_utxos", func() error {
+		_, err := f.reserveAffected(free, 0, reservation)
+		return err
+	})
+	testutil.RequireRefusal(t, err, "23514", "released reservation", "hold a coin for a released reservation")
+}
+
+// A live reservation holding one coin, and the txid of another coin that is free.
+func seedHeldAndFreeCoin(t *testing.T) (bitcoinUTXOFixture, uuid.UUID, string) {
+	t.Helper()
+	f := seedBitcoinUTXOFixture(t)
+	held, free := strings.Repeat("d1", 32), strings.Repeat("d2", 32)
+	for _, txid := range []string{held, free} {
+		if err := f.insertUTXO(txid, 0, 11_000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return f, f.reserveCoins(t, "consolidation", nil, map[string]int64{held: 11_000}), free
+}
+
 func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
@@ -245,29 +280,29 @@ func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
 	if err := fixture.insertUTXO(txid, 0, 40_000); err != nil {
 		t.Fatal(err)
 	}
-	err := fixture.db.Transaction(func(tx *gorm.DB) error {
-		reservation := uuid.New()
-		if err := tx.Exec(`
-			INSERT INTO bitcoin_utxo_reservations (
-				id, blockchain_id, purpose, status, lease_owner,
-				lease_acquired_at, lease_expires_at, reserved_amount_sat,
-				input_count, created_by
-			) VALUES (?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
-				clock_timestamp() + interval '1 minute', 999999, 1, 'test')`,
-			reservation, fixture.blockchainID).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`
-			UPDATE bitcoin_utxos
-			   SET status = 'reserved', reserved_by_reservation_id = ?,
-			       updated_at = clock_timestamp()
-			 WHERE txid = ? AND vout = 0`, reservation, txid).Error
-	})
-	if err == nil {
-		t.Fatal("a reservation claiming more satoshis than it holds was accepted")
-	}
-	if !strings.Contains(err.Error(), "sat but holds") {
-		t.Fatalf("refused for an unrelated reason: %v", err)
+	for name, claims := range map[string]struct{ sats, coins int64 }{
+		"more satoshis than it holds": {999_999, 1},
+		"more coins than it holds":    {40_000, 2},
+	} {
+		err := fixture.db.Transaction(func(tx *gorm.DB) error {
+			reservation := uuid.New()
+			if err := tx.Exec(`
+				INSERT INTO bitcoin_utxo_reservations (
+					id, blockchain_id, purpose, status, lease_owner,
+					lease_acquired_at, lease_expires_at, reserved_amount_sat,
+					input_count, created_by
+				) VALUES (?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
+					clock_timestamp() + interval '1 minute', ?, ?, 'test')`,
+				reservation, fixture.blockchainID, claims.sats, claims.coins).Error; err != nil {
+				return err
+			}
+			return tx.Exec(`
+				UPDATE bitcoin_utxos
+				   SET status = 'reserved', reserved_by_reservation_id = ?,
+				       updated_at = clock_timestamp()
+				 WHERE txid = ? AND vout = 0`, reservation, txid).Error
+		})
+		testutil.RequireRefusal(t, err, "23514", "sat but holds", "a reservation claiming "+name)
 	}
 }
 

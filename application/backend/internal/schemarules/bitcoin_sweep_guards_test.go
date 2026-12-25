@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 func (f bitcoinUTXOFixture) sweepRun(
@@ -137,6 +139,42 @@ func TestAConsolidationCannotInventInputValue(t *testing.T) {
 	assertRefusedBecause(t, err, "reservation", "spends")
 }
 
+// Each case breaks one binding alone: what the row says of itself still balances.
+func TestAConsolidationSignsOnlyItsRunsLiveHold(t *testing.T) {
+	t.Parallel()
+	for name, breakOne := range map[string]func(*testing.T, *consolidationFixture, *sweepIntent){
+		"a hold that ended": func(t *testing.T, f *consolidationFixture, _ *sweepIntent) {
+			f.consumeReservation(t, f.reservationID, strings.Repeat("c3", 32))
+		},
+		"another hold than its run's": func(t *testing.T, f *consolidationFixture, intent *sweepIntent) {
+			coins := map[string]int64{strings.Repeat("d4", 32): 400_000, strings.Repeat("e5", 32): 600_000}
+			for txid, sats := range coins {
+				if err := f.insertUTXO(txid, 0, sats); err != nil {
+					t.Fatalf("mint a coin: %v", err)
+				}
+			}
+			intent.reservationID = f.reserveCoins(t, "consolidation", nil, coins)
+		},
+		"another network than its run's": func(t *testing.T, f *consolidationFixture, _ *sweepIntent) {
+			f.blockchainID = f.seedOtherNetwork(t)
+		},
+		"fewer coins of the same value": func(_ *testing.T, _ *consolidationFixture, intent *sweepIntent) {
+			intent.inputCount = 1
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := seedConsolidation(t)
+			intent := sweepIntent{
+				runID: f.runID, reservationID: f.reservationID, txid: strings.Repeat("c3", 32),
+				inputCount: f.inputCount, inputTotalSat: f.totalSat, treasurySat: 995_000, feeSat: 5_000, vsize: 400,
+			}
+			breakOne(t, &f, &intent)
+			_, err := f.signSweep(t, intent)
+			testutil.RequireRefusal(t, err, "23514", "consolidation reservation holds", "sign over "+name)
+		})
+	}
+}
+
 // The miner takes whatever the outputs do not account for.
 func TestAConsolidationBalancesToTheSatoshi(t *testing.T) {
 	t.Parallel()
@@ -176,7 +214,102 @@ func TestAConsolidationMeetsTheRelayFloor(t *testing.T) {
 	assertRefusedBecause(t, err, "ck_bitcoin_sweep_intents_relay_floor")
 }
 
-func TestASweepRunCannotClaimAWithdrawalsCoins(t *testing.T) {
+type sweepSend struct {
+	runID, intentID, blockchainID uuid.UUID
+	fence                         int64
+	worker, status                string
+}
+
+func (s sweepSend) open(db *gorm.DB) error {
+	return db.Exec(`
+		INSERT INTO bitcoin_sweep_broadcast_attempts (
+			id, run_id, sweep_intent_id, blockchain_id, attempt_token, run_fencing_token, provider, worker_id, status
+		) VALUES (gen_random_uuid(), ?, ?, ?, gen_random_uuid(), ?, 'node', ?, ?)`,
+		s.runID, s.intentID, s.blockchainID, s.fence, s.worker, s.status).Error
+}
+
+// A signed consolidation and the send its run's live claim may open.
+func seedSignedConsolidation(t *testing.T) (consolidationFixture, sweepSend) {
+	t.Helper()
+	f := seedConsolidation(t)
+	intentID, err := f.signSweep(t, sweepIntent{
+		runID: f.runID, reservationID: f.reservationID, txid: strings.Repeat("c3", 32),
+		inputCount: f.inputCount, inputTotalSat: f.totalSat, treasurySat: 995_000, feeSat: 5_000, vsize: 400,
+	})
+	if err != nil {
+		t.Fatalf("sign the consolidation: %v", err)
+	}
+	return f, sweepSend{
+		runID: f.runID, intentID: intentID, blockchainID: f.blockchainID, fence: 1, worker: "sweep-test", status: "started",
+	}
+}
+
+func (f consolidationFixture) endRun(t *testing.T) {
+	t.Helper()
+	testutil.MustExec(t, f.db, `
+		UPDATE bitcoin_sweep_runs SET status = 'failed', failure_code = 'test', lease_owner = NULL,
+		       lease_acquired_at = NULL, lease_expires_at = NULL WHERE id = ?`, f.runID)
+}
+
+// Each case breaks one condition alone.
+func TestASweepSendOpensOnlyUnderItsRunsLiveClaim(t *testing.T) {
+	t.Parallel()
+	const stale = "stale or non-signing worker"
+	for name, refused := range map[string]struct {
+		breakOne       func(*testing.T, consolidationFixture, *sweepSend)
+		code, fragment string
+	}{
+		"control":        {breakOne: func(*testing.T, consolidationFixture, *sweepSend) {}},
+		"another claim":  {func(_ *testing.T, _ consolidationFixture, s *sweepSend) { s.fence = 2 }, "40001", stale},
+		"another worker": {func(_ *testing.T, _ consolidationFixture, s *sweepSend) { s.worker = "another" }, "40001", stale},
+		"another network": {func(t *testing.T, f consolidationFixture, s *sweepSend) {
+			s.blockchainID = f.seedOtherNetwork(t)
+		}, "40001", stale},
+		"a run that ended": {func(t *testing.T, f consolidationFixture, _ *sweepSend) { f.endRun(t) }, "40001", stale},
+		"another run's bytes": {func(t *testing.T, f consolidationFixture, s *sweepSend) {
+			f.endRun(t)
+			next, err := f.sweepRun(t, nil, "signing")
+			if err != nil {
+				t.Fatalf("open the next run: %v", err)
+			}
+			s.runID = next
+		}, "23514", "an intent of its run"},
+		"an answer already": {func(_ *testing.T, _ consolidationFixture, s *sweepSend) { s.status = "rejected" },
+			"23514", "must start open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, send := seedSignedConsolidation(t)
+			refused.breakOne(t, f, &send)
+			err := send.open(f.db)
+			if name == "control" {
+				if err != nil {
+					t.Fatalf("open the live claim's send: %v", err)
+				}
+				return
+			}
+			testutil.RequireRefusal(t, err, refused.code, refused.fragment, "send under "+name)
+		})
+	}
+}
+
+// The next claim raised the fence while the old worker waited for the run: its send must see that.
+func TestASweepSendThatWaitedForTheNextClaimIsRefused(t *testing.T) {
+	t.Parallel()
+	f, send := seedSignedConsolidation(t)
+	claim := f.db.Begin()
+	defer claim.Rollback()
+	testutil.MustExec(t, claim, `
+		UPDATE bitcoin_sweep_runs SET lease_fencing_token = 2, attempt_count = 2, lease_owner = 'next' WHERE id = ?`, f.runID)
+	answer := make(chan error, 1)
+	go func() { answer <- send.open(f.db) }()
+	testutil.WaitForLockWait(t, f.db, "INSERT INTO bitcoin_sweep_broadcast_attempts")
+	if err := claim.Commit().Error; err != nil {
+		t.Fatalf("commit the next claim: %v", err)
+	}
+	testutil.RequireRefusal(t, <-answer, "40001", "stale or non-signing worker", "send after the next claim")
+}
+
+func TestASweepCannotSignOverAWithdrawalsCoins(t *testing.T) {
 	t.Parallel()
 	fixture := seedBitcoinUTXOFixture(t)
 	txid := strings.Repeat("d4", 32)
@@ -187,8 +320,28 @@ func TestASweepRunCannotClaimAWithdrawalsCoins(t *testing.T) {
 	reservation := fixture.reserveCoins(
 		t, "withdrawal", &withdrawal, map[string]int64{txid: 500_000})
 
-	_, err := fixture.sweepRun(t, &reservation, "signing")
-	assertRefusedBecause(t, err, "not a consolidation")
+	runID, err := fixture.sweepRun(t, &reservation, "signing")
+	if err != nil {
+		t.Fatalf("open a run over the payout's hold: %v", err)
+	}
+	_, err = fixture.signSweep(t, sweepIntent{
+		runID: runID, reservationID: reservation, txid: strings.Repeat("c3", 32),
+		inputCount: 1, inputTotalSat: 500_000, treasurySat: 495_000, feeSat: 5_000, vsize: 200,
+	})
+	testutil.RequireRefusal(t, err, "23514", "consolidation reservation holds", "sweep a payout's coins")
+}
+
+func TestASweepRunNamesAReservationOfItsNetwork(t *testing.T) {
+	t.Parallel()
+	f, reservation, _ := seedHeldAndFreeCoin(t)
+	network := f.seedOtherNetwork(t)
+	testutil.WithTriggersDisabled(t, f.db, "bitcoin_utxo_reservations", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE bitcoin_utxo_reservations SET blockchain_id = ?`, network)
+	})
+	for name, named := range map[string]uuid.UUID{"another network's": reservation, "no": uuid.New()} {
+		_, err := f.sweepRun(t, &named, "signing")
+		testutil.RequireRefusal(t, err, "23503", "fk_bitcoin_sweep_runs_reservation", "open a run over "+name+" reservation")
+	}
 }
 
 // signing is exempt: a run is claimed with no coins and selects them a statement later.
