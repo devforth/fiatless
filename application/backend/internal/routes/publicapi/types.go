@@ -280,10 +280,6 @@ func toTransactionResponse(record repositories.ExternalTransactionRecord) transa
 }
 
 func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalResponse {
-	effectiveStatus := record.EffectiveStatus
-	if effectiveStatus == "" {
-		effectiveStatus = string(record.Status)
-	}
 	response := withdrawalResponse{
 		ID:        record.ID,
 		NetworkID: record.NetworkID,
@@ -297,7 +293,7 @@ func toWithdrawalResponse(record repositories.WithdrawalRecord) withdrawalRespon
 		},
 		FeePolicy:     record.ShownFeePolicy(),
 		ExternalID:    record.ExternalID,
-		Status:        effectiveStatus,
+		Status:        string(record.Status),
 		WaitingReason: record.WaitingReason,
 		TxHash:        record.TxHash,
 		Failure:       withdrawalFailure(record),

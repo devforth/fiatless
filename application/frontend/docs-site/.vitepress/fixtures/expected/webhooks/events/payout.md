@@ -14,17 +14,13 @@ Every `payout.*` event: the fields its `data` can carry, then each event with an
 |---|---|---|
 | `withdrawal_id` | uuid | What changed. |
 | `network_id` | uuid |  |
-| `status` | enum | The payout status after this event. One of `queued`, `signing`, `broadcast`, `confirming`, `confirmed`, `failed`, `reorged`. |
+| `status` | enum | The payout status after this event. One of `queued`, `signing`, `broadcast`, `confirming`, `confirmed`, `failed`. |
 | `transaction_id` | uuid | Optional. Omitted until linked. |
 | `tx_hash` | string | Optional. Omitted until sent. |
 | `failure_code` | string | Optional. Omitted unless failed. |
 | `amounts` | object[] | The payout's asset and positive amount. |
 | `amounts[].asset_id` | uuid |  |
 | `amounts[].amount` | string | Decimal string in asset units. |
-| `last_settled_status` | string | Optional. The status before the reorg; only in reorg events. |
-| `generation` | integer | Optional. Only in reorg events. |
-| `former_inclusion_block_hash` | string | Optional. Only in payout.reorg_detected. |
-| `inclusion_block_hash` | string | Optional. Only in the events that close a reorg. |
 
 ## payout.queued {#payout.queued}
 
@@ -198,126 +194,6 @@ Every attempt was spent and nothing was sent. Sent instead of payout.failed.
     "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
     "status": "failed",
     "failure_code": "attempts_exhausted",
-    "amounts": [
-      {
-        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-        "amount": "0.01"
-      }
-    ]
-  }
-}
-```
-
-## payout.reorg_detected {#payout.reorg_detected}
-
-A reorg removed the payout's settled transaction; its outcome is being re-established.
-
-<p class="fl-caption">Example · from the catalog</p>
-
-```json
-{
-  "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c15",
-  "type": "payout.reorg_detected",
-  "occurred_at": "2026-09-24T10:20:00Z",
-  "data": {
-    "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "status": "reorged",
-    "last_settled_status": "confirmed",
-    "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e",
-    "generation": 1,
-    "former_inclusion_block_hash": "0x1f3a5c7e9b0d2f4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a",
-    "amounts": [
-      {
-        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-        "amount": "0.01"
-      }
-    ]
-  }
-}
-```
-
-## payout.reconfirmed {#payout.reconfirmed}
-
-After a reorg, the payout's transaction confirmed again.
-
-<p class="fl-caption">Example · from the catalog</p>
-
-```json
-{
-  "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c16",
-  "type": "payout.reconfirmed",
-  "occurred_at": "2026-09-24T10:30:00Z",
-  "data": {
-    "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "status": "confirmed",
-    "last_settled_status": "confirmed",
-    "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e",
-    "generation": 1,
-    "inclusion_block_hash": "0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a",
-    "amounts": [
-      {
-        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-        "amount": "0.01"
-      }
-    ]
-  }
-}
-```
-
-## payout.refailed {#payout.refailed}
-
-After a reorg, the payout's failure stands.
-
-<p class="fl-caption">Example · from the catalog</p>
-
-```json
-{
-  "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c17",
-  "type": "payout.refailed",
-  "occurred_at": "2026-09-24T10:30:00Z",
-  "data": {
-    "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "status": "failed",
-    "last_settled_status": "failed",
-    "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e",
-    "generation": 1,
-    "inclusion_block_hash": "0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a",
-    "amounts": [
-      {
-        "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",
-        "amount": "0.01"
-      }
-    ]
-  }
-}
-```
-
-## payout.reorg_resolved {#payout.reorg_resolved}
-
-After a reorg, a payout that had not settled is on chain again; status says where it stands.
-
-<p class="fl-caption">Example · from the catalog</p>
-
-```json
-{
-  "id": "5d0c2a8e-6f41-4b7a-9c35-1e2f3a4b5c19",
-  "type": "payout.reorg_resolved",
-  "occurred_at": "2026-09-24T10:30:00Z",
-  "data": {
-    "withdrawal_id": "c17401b0-2256-438c-b9fd-4b860c9216a7",
-    "network_id": "7845483d-e3b5-4754-bcec-cc6c2019ad89",
-    "status": "confirming",
-    "last_settled_status": "confirming",
-    "transaction_id": "3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d",
-    "tx_hash": "0x7d2e4f6a8b0c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a0b2c4d6e8f0a1b3c5d7e",
-    "generation": 1,
-    "inclusion_block_hash": "0x2e4a6c8e0b1d3f5a7c9e0b2d4f6a8c0e1b3d5f7a9c0e2b4d6f8a0c1e3b5d7f9a",
     "amounts": [
       {
         "asset_id": "311d52dc-f56b-40b3-b77d-b68fab806e29",

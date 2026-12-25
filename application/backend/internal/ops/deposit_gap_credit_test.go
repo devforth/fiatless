@@ -206,6 +206,64 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 	}
 }
 
+// A payout of the gap's asset, settled and then taken off the chain by a reorg; it returns its transaction.
+func (f *gapFixture) payoutOffChain(t *testing.T) uuid.UUID {
+	t.Helper()
+	names := map[string]any{"network": f.network, "asset": f.native, "payout": uuid.New(), "transaction": uuid.New(),
+		"hash": "0x" + strings.Repeat("e1", 32)}
+	testutil.MustExec(t, f.db, `
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), @network, @asset)
+		ON CONFLICT (chain_asset_id) DO NOTHING`, names)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version,
+		       required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
+		       reverted_at, confirmation_calculated_at, scanner_stale)
+		SELECT @transaction, @network, @hash, 'reverted', policy_id, 1, 1, 0, 1, 0, now(), now(), false
+		  FROM confirmation_policy_heads WHERE blockchain_id = @network`, names)
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type, destination_address,
+			       fee_policy, status, next_attempt_at, chain_transaction_id, tx_hash, broadcast_at, completed_at,
+			       requested_by, external_id)
+			VALUES (@payout, @network, @asset, 1, 'address', '0x00000000000000000000000000000000000000be', 'normal',
+			        'confirmed', NULL, @transaction, @hash, now(), now(), 'gap test', 'payout-off-chain')`, names)
+	})
+	testutil.WithTriggersDisabled(t, f.db, "ledger_postings", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+			       source_type, withdrawal_id, created_by, effective_at)
+			SELECT gen_random_uuid(), id, @network, @asset, 'debit', 1, 'principal', 'withdrawal_settlement', @payout,
+			       'gap test', now()
+			  FROM ledger_accounts WHERE chain_asset_id = @asset`, names)
+	})
+	return names["transaction"].(uuid.UUID)
+}
+
+// While a payout of the asset is off the chain the treasury holds its money again, so no gap is credited beside it.
+func TestAGapIsCreditedOnlyOnceThePayoutOffChainLands(t *testing.T) {
+	f := seedDepositGap(t)
+	transaction := f.payoutOffChain(t)
+	var refusal *DepositGapRefusal
+	if _, credited, err := f.credit(t, f.request(t, f.incident, "3", "")); credited || !errors.As(err, &refusal) ||
+		refusal.Code != DepositGapPayoutOffChain {
+		t.Fatalf("credit beside a payout off the chain = %v, %v, want the %s refusal", credited, err, DepositGapPayoutOffChain)
+	}
+	if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE source_type = 'operator_adjustment'`); got != 0 {
+		t.Fatalf("a refused credit wrote %d postings", got)
+	}
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_transactions AS transaction
+		   SET state = 'confirmed', reverted_at = NULL, confirmed_at = now(), inclusion_block_id = block.id,
+		       inclusion_position = block.position, inclusion_block_hash = block.block_hash, required_position = block.position,
+		       current_confirmation_count = 1, remaining_confirmation_count = 0, progress_percent = 100,
+		       confirmation_calculated_at = now(), updated_at = now()
+		  FROM chain_blocks AS block
+		 WHERE transaction.id = ? AND block.blockchain_id = transaction.blockchain_id AND block.position = 5`, transaction)
+	if _, credited, err := f.credit(t, f.request(t, f.incident, "3", "")); err != nil || !credited {
+		t.Fatalf("credit once the payout landed again = %v, %v", credited, err)
+	}
+}
+
 // A credit without a transaction hash says so: tx_hash is null, never absent.
 func TestADepositGapCreditNeedsNoTransactionHash(t *testing.T) {
 	f := seedDepositGap(t)
@@ -262,13 +320,6 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 				f.network)
 			return f.request(t, f.incident, "3", "")
 		}, DepositGapOrphaned, false},
-		"a reorg froze the account": {func(t *testing.T, f *gapFixture) CreditDepositGapRequest {
-			testutil.MustExec(t, f.db, `
-				INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
-				VALUES (?, ?, ?, 'frozen', 'reorg_case')`,
-				uuid.New(), f.network, f.native)
-			return f.request(t, f.incident, "3", "")
-		}, DepositGapAccountFrozen, false},
 		"another door's audit row": {func(t *testing.T, f *gapFixture) CreditDepositGapRequest {
 			request := f.request(t, f.incident, "3", "")
 			request.ConsoleAuditEventID = f.consoleAudit(t, consoleRow{

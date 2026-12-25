@@ -38,7 +38,6 @@ var (
 		"internal/builtins/chains.go":                   6,
 		"internal/chainhash/chainhash.go":               5,
 		"internal/confirmationworker/outbound_link.go":  1,
-		"internal/confirmationworker/outbound_reorg.go": 1,
 		"internal/confirmationworker/treasury.go":       3,
 		"internal/depositrecon/recon.go":                3,
 		"internal/historybackfill/enrollment.go":        1,

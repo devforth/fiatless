@@ -71,7 +71,8 @@ type reorgedPayout struct {
 	Withdrawal string `gorm:"column:withdrawal_status"`
 	Allocation string `gorm:"column:allocation_status"`
 	Holds      int64  `gorm:"column:holds"`
-	ReorgCase  string `gorm:"column:reorg_case"`
+	Books      string `gorm:"-"`
+	Nonces     int64  `gorm:"column:nonces"`
 }
 
 func loadReorgedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) reorgedPayout {
@@ -81,12 +82,12 @@ func loadReorgedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) reorge
 		SELECT w.status AS withdrawal_status, a.status AS allocation_status,
 		       (SELECT count(*) FROM withdrawal_reservations r
 		         WHERE r.withdrawal_id = w.id AND r.status = 'active') AS holds,
-		       COALESCE((SELECT string_agg(c.status, ',') FROM outbound_canonical_reorg_cases c
-		                  WHERE c.withdrawal_id = w.id), 'none') AS reorg_case
+		       (SELECT count(*) FROM evm_nonce_allocations n WHERE n.blockchain_id = w.blockchain_id) AS nonces
 		  FROM withdrawals w JOIN evm_nonce_allocations a ON a.withdrawal_id = w.id WHERE w.id = ?`,
 		withdrawalID).Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
+	state.Books = reorgedBooks(t, db, withdrawalID)
 	return state
 }
 
@@ -133,7 +134,7 @@ func TestAReorgedOutConfirmingPayoutIsSentAgainByteForByte(t *testing.T) {
 					}
 				}
 				if state := loadReorgedPayout(t, fixture.db, prepared.WithdrawalID); state.Withdrawal != want ||
-					state.Allocation != "broadcast" || state.Holds != 2 || state.ReorgCase != "open" {
+					state.Allocation != "broadcast" || state.Holds != 2 || state.Nonces != 1 {
 					t.Fatalf("the resend moved the payout: %+v", state)
 				}
 				flags := loadPayoutFlags(t, fixture.db, prepared.WithdrawalID)

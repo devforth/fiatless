@@ -904,44 +904,52 @@ func TestTheCountEndpointAnswersAsTheSpecSays(t *testing.T) {
 	requireTheSpec(t, "/admin/treasury/counts", "post", "404", response.Body.Bytes())
 }
 
-// A reorg case freezes the ledger account: the evaluation names it, and a freeze that lands while a Count
-// runs stops the credit under the account's own lock.
-func TestAFrozenAccountBlocksTheCount(t *testing.T) {
+// While a confirmed payout is off chain the treasury holds its money again: the evaluation names it and no Count books
+// it as new, even where the reorg came while the Count ran. Once it lands again the Count works.
+func TestAPayoutOffChainBlocksTheCountUntilItLands(t *testing.T) {
 	t.Parallel()
-	t.Run("frozen before", func(t *testing.T) {
+	t.Run("off chain before", func(t *testing.T) {
 		lane := seedSettledTronWithdrawal(t)
 		f := treasuryOnLane(t, lane)
 		projectCanonicalOrphan(t, f.db, lane.transactionID, "reorg-projector")
 		f.readTreasury(t, f.assetID, 60, "1100")
 		f.evaluate(t)
-		if got := f.evaluation(t, f.assetID); got.Reason == nil || *got.Reason != treasurycustody.ReasonAccountFrozen {
-			t.Fatalf("evaluation = %+v, want the frozen account named", got)
+		if got := f.evaluation(t, f.assetID); got.Reason == nil || *got.Reason != treasurycustody.ReasonPayoutOffChain {
+			t.Fatalf("evaluation = %+v, want the payout off chain named", got)
 		}
-		_, err := f.countTreasury(t, f.assetID, 60, "100")
-		requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonAccountFrozen)
+		_, err := f.countTreasury(t, f.assetID, 60, "102.92")
+		requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonPayoutOffChain)
+
+		reinclude(t, laneOrphan{db: f.db, withdrawalID: lane.withdrawalID, transactionID: lane.transactionID}, false)
+		f.evaluate(t)
+		if got := f.evaluation(t, f.assetID); got.Reason != nil {
+			t.Fatalf("evaluation = %+v, want none once the payout landed again", got)
+		}
+		if _, err := f.countTreasury(t, f.assetID, 60, "102.92"); err != nil {
+			t.Fatalf("the Count once the payout landed again: %v", err)
+		}
 	})
-	t.Run("frozen during", func(t *testing.T) {
+	t.Run("off chain during", func(t *testing.T) {
 		lane := seedSettledTronWithdrawal(t)
 		f := treasuryOnLane(t, lane)
 		f.readTreasury(t, f.assetID, 60, "1100")
 		paths := PostingPaths()
 		owned := paths.Owned
-		frozen := false
+		taken := false
 		paths.Owned = func(scope string) string {
-			if !frozen {
-				frozen = true
+			if !taken {
+				taken = true
 				projectCanonicalOrphan(t, f.db, lane.transactionID, "reorg-projector")
 			}
 			return owned(scope)
 		}
-		// The orphaned payout's settlement is reversed, so the ledger's treasury is its funding alone.
-		_, err := ops.CountTreasury(t.Context(), f.db, f.countRequest(t, f.assetID, 60, "100"), paths)
-		if !frozen {
-			t.Fatal("the count never read the owned arms, so nothing froze during it")
+		_, err := ops.CountTreasury(t.Context(), f.db, f.countRequest(t, f.assetID, 60, "102.92"), paths)
+		if !taken {
+			t.Fatal("the count never read the owned arms, so no reorg came during it")
 		}
-		requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonAccountFrozen)
+		requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonPayoutOffChain)
 		if got := f.adjustments(t, f.assetID); len(got) != 0 {
-			t.Fatalf("adjustments = %q, want none into a frozen account", got)
+			t.Fatalf("adjustments = %q, want none while the payout is off chain", got)
 		}
 	})
 }

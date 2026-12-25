@@ -29,6 +29,7 @@ export const RUNBOOK_SECTIONS = {
   transfer_shortfall: "TreasuryIncidentsUnacknowledged",
   rent_hold_overrun: "TreasuryIncidentsUnacknowledged",
   failed_payout_landed: "FailedPayoutLanded",
+  confirmed_payout_failed: "TreasuryIncidentsUnacknowledged",
   // Deposit gaps: deposit_gaps.kind, and a ledger_above_chain gap's outflow kind (src/api/depositGaps.ts).
   deposit_gap: "DepositGapsOpen",
   ledger_above_chain: "LedgerAboveChain",

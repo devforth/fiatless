@@ -334,8 +334,10 @@ own address. On EVM a gas top-up takes the treasury's next nonce, so
 until it lands the network's payouts queue behind it
 ([WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue)): a node that keeps refusing its bytes logs
 "the node refused an evicted EVM withdrawal's bytes" with its code and reason.
-A sweep's or top-up's reconciliation and reorg cases are payout cases
-([OutboundReconciliationNeedsAnOperator](payouts.md#outboundreconciliationneedsanoperator), [OutboundReorgCasesOpen](payouts.md#outboundreorgcasesopen)).
+A sweep's or top-up's reconciliation cases are payout cases
+([OutboundReconciliationNeedsAnOperator](payouts.md#outboundreconciliationneedsanoperator)). One a reorg took out of the
+chain opens no case: the reorg reverses what it posted, on EVM its bytes go out again, and its address is swept again
+once it lands or can land no more.
 
 ## DepositKeyDerivesAnotherAddress {#depositkeyderivesanotheraddress}
 

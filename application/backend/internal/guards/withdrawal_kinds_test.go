@@ -38,66 +38,67 @@ var (
 	// Statements per production Go file: a SQL literal, or a gorm read or write of models.Withdrawal.
 	withdrawalsStatements = map[string]int{
 		// Bitcoin's: the planner plans no Bitcoin sweep, as its consolidation is a run.
-		"internal/bitcoinoutbound/attention.go":  2,
-		"internal/bitcoinoutbound/broadcast.go":  2,
-		"internal/bitcoinoutbound/gate.go":       4,
-		"internal/bitcoinoutbound/settlement.go": 1,
-		"internal/bitcoinoutbound/store.go":      1,
-		"internal/ops/spent_payout.go":           3,
+		"internal/bitcoinoutbound/attention.go":        2,
+		"internal/bitcoinoutbound/broadcast.go":        2,
+		"internal/bitcoinoutbound/gate.go":             4,
+		"internal/bitcoinoutbound/resend_off_chain.go": 1,
+		"internal/bitcoinoutbound/settlement.go":       1,
+		"internal/bitcoinoutbound/store.go":            1,
+		"internal/ops/spent_payout.go":                 3,
 
 		// By kind: an instance's claim (ClaimedKinds), the treasury's gates, the links, the planner and their reads.
-		"internal/confirmationworker/outbound_link.go":  2,
-		"internal/confirmationworker/outbound_reorg.go": 3, // the event's payload: a payout's, its caller decides
-		"internal/confirmationworker/treasury.go":       1,
-		"internal/evmoutbound/nonce_drift.go":           1,
-		"internal/evmoutbound/store.go":                 8,
-		"internal/evmoutbound/sweep.go":                 3,
-		"internal/evmoutbound/treasury.go":              4,
-		"internal/ops/sweep_reads.go":                   2, // the sweep list and the last sweep: internal moves alone
-		"internal/outbound/claim.go":                    5,
-		"internal/outbound/gas_top_up.go":               3, // a sweep's own top-up, and the sweep that waits on one
-		"internal/outbound/prepare.go":                  2,
-		"internal/outbound/recovered.go":                2,
-		"internal/outbound/settlement.go":               9, // and the inclusion link: every kind its lane signed
-		"internal/solanaoutbound/treasury.go":           5,
-		"internal/sqlfrag/sqlfrag.go":                   3, // any kind is ours; the gauge's sweeps
-		"internal/sweeps/enrol.go":                      2,
-		"internal/sweeps/planner.go":                    3,
-		"internal/tronoutbound/treasury.go":             4,
-		"internal/treasurycustody/overview.go":          1, // the holds the treasury pays, by payer (treasuryPaysHold)
-		"internal/xrploutbound/sweep_lane.go":           1, // a due sweep of the instance's own kinds
+		"internal/confirmationworker/outbound_link.go":      2,
+		"internal/confirmationworker/outbound_reorg_fee.go": 1, // the payout its transaction settled
+		"internal/confirmationworker/processor.go":          1, // what paid a payout we did not sign
+		"internal/confirmationworker/treasury.go":           1,
+		"internal/evmoutbound/nonce_drift.go":               1,
+		"internal/evmoutbound/store.go":                     8,
+		"internal/evmoutbound/sweep.go":                     3,
+		"internal/evmoutbound/treasury.go":                  4,
+		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
+		"internal/outbound/claim.go":                        5,
+		"internal/outbound/gas_top_up.go":                   3, // a sweep's own top-up, and the sweep that waits on one
+		"internal/outbound/off_chain.go":                    1, // what a reorg took: each caller names the kinds it means
+		"internal/outbound/prepare.go":                      2,
+		"internal/outbound/recovered.go":                    2,
+		"internal/outbound/settlement.go":                   9, // and the inclusion link: every kind its lane signed
+		"internal/solanaoutbound/treasury.go":               5,
+		"internal/sqlfrag/sqlfrag.go":                       3, // any kind is ours; the gauge's sweeps
+		"internal/sweeps/enrol.go":                          2,
+		"internal/sweeps/planner.go":                        3,
+		"internal/tronoutbound/treasury.go":                 4,
+		"internal/treasurycustody/overview.go":              1, // the holds the treasury pays, by payer (treasuryPaysHold)
+		"internal/xrploutbound/sweep_lane.go":               1, // a due sweep of the instance's own kinds
 
 		// Every kind its lane signs, by its lease, intent or case: recovery, reconciliation, adoption, settlement.
-		"internal/confirmationworker/outbound_reorg_outcome.go": 1,
-		"internal/evmoutbound/broadcast.go":                     2,
-		"internal/evmoutbound/consumed_payout.go":               1,
-		"internal/evmoutbound/evicted_broadcast.go":             2,
-		"internal/evmoutbound/landed_adoption.go":               1,
-		"internal/evmoutbound/prepare.go":                       3,
-		"internal/evmoutbound/reconciliation.go":                2,
-		"internal/evmoutbound/reconciliation_observed.go":       1,
-		"internal/evmoutbound/reconciliation_rebroadcast.go":    1,
-		"internal/evmoutbound/recovery.go":                      1,
-		"internal/evmoutbound/settlement.go":                    3,
-		"internal/evmoutbound/unsigned_recovery.go":             2,
-		"internal/outbound/broadcast.go":                        2,
-		"internal/outbound/recovery.go":                         2,
-		"internal/outbound/reorg_case.go":                       1, // announced again only once announced
-		"internal/outbound/stranded_claim.go":                   2,
-		"internal/solanaoutbound/worker.go":                     2,
-		"internal/tronoutbound/broadcast.go":                    2,
-		"internal/withdrawalreaper/reaper.go":                   1,
-		"internal/xrploutbound/reserve.go":                      6,
-		"internal/xrploutbound/worker.go":                       3,
+		"internal/evmoutbound/broadcast.go":                  2,
+		"internal/evmoutbound/consumed_payout.go":            1,
+		"internal/evmoutbound/evicted_broadcast.go":          2,
+		"internal/evmoutbound/landed_adoption.go":            1,
+		"internal/evmoutbound/prepare.go":                    3,
+		"internal/evmoutbound/reconciliation.go":             2,
+		"internal/evmoutbound/reconciliation_observed.go":    1,
+		"internal/evmoutbound/reconciliation_rebroadcast.go": 1,
+		"internal/evmoutbound/recovery.go":                   1,
+		"internal/evmoutbound/settlement.go":                 3,
+		"internal/evmoutbound/unsigned_recovery.go":          2,
+		"internal/outbound/broadcast.go":                     2,
+		"internal/outbound/recovery.go":                      2,
+		"internal/outbound/stranded_claim.go":                2,
+		"internal/solanaoutbound/worker.go":                  2,
+		"internal/tronoutbound/broadcast.go":                 2,
+		"internal/withdrawalreaper/reaper.go":                1,
+		"internal/xrploutbound/reserve.go":                   6,
+		"internal/xrploutbound/worker.go":                    3,
 
 		// An operator's door on the row it names.
-		"internal/ops/consumed_payout.go": 2,
-		"internal/ops/fail_payout.go":     2,
-		"internal/ops/payout_approval.go": 3, // a payout that waits for approval: the lock names kind = 'payout'
-		"internal/ops/nonce_gap_fill.go":  1,
-		"internal/ops/reorg_case.go":      1,
-		"internal/ops/repeated_payout.go": 1,
-		"internal/ops/settle_payout.go":   1,
+		"internal/ops/consumed_payout.go":     3,
+		"internal/ops/fail_reorged_payout.go": 2,
+		"internal/ops/fail_payout.go":         2,
+		"internal/ops/payout_approval.go":     3, // a payout that waits for approval: the lock names kind = 'payout'
+		"internal/ops/nonce_gap_fill.go":      2,
+		"internal/ops/repeated_payout.go":     1,
+		"internal/ops/settle_payout.go":       1,
 		// Payouts off waits for every send of the asset being signed but a sweep: a gas top-up re-reads it too.
 		"internal/ops/assets.go": 1,
 		// What starting a halted network over removes, payouts and sweeps apart (kindTotals).
@@ -112,7 +113,7 @@ var (
 
 		// A merchant's (payoutReaders; an external_id names a payout alone, ck_withdrawals_kind_shape) and totals
 		// (kindTotals); the custody check reads payouts and internal moves apart, and settlement postings, a payout's alone.
-		"internal/repositories/external_api.go":    5,
+		"internal/repositories/external_api.go":    4,
 		"internal/repositories/payout_approval.go": 1,
 		"internal/server/metrics.go":               2,
 		"internal/server/metrics_approval.go":      3,
@@ -124,6 +125,7 @@ var (
 		"internal/testutil/forged_top_up.go":    2, // the top-up and sweep a stolen api password writes
 		"internal/testutil/outbound.go":         5,
 		"internal/testutil/payout_transfer.go":  1,
+		"internal/testutil/statistics.go":       2, // copies of a settled payout
 		"internal/testutil/webhook_order.go":    2,
 		"internal/testutil/withdrawal_kinds.go": 2, // every kind, as the schema's tests write them
 	}
@@ -153,12 +155,10 @@ var (
 
 	// Outbox rows written from production Go, per file: the aggregate, and what keeps an internal move's out.
 	outboxWriters = map[string]int{
-		"internal/confirmationworker/outbound_reorg.go": 2, // payout.reorg_*: the caller returns first
-		"internal/confirmationworker/processor.go":      1, // transaction.*: a payment's alone, by its credits
-		"internal/depositrecon/recon.go":                1, // wallet.deposit_credited and wallet.deposit_credit_reversed
-		"internal/outbound/reorg_case.go":               1, // payout.* again only once announced, never a move's
-		"internal/repositories/webhook_deliveries.go":   1, // an endpoint's test event
-		"internal/testutil/webhook_fixture.go":          1, // test support: an event over a random aggregate
+		"internal/confirmationworker/processor.go":    1, // transaction.*: a payment's alone, by its credits
+		"internal/depositrecon/recon.go":              1, // wallet.deposit_credited and wallet.deposit_credit_reversed
+		"internal/repositories/webhook_deliveries.go": 1, // an endpoint's test event
+		"internal/testutil/webhook_fixture.go":        1, // test support: an event over a random aggregate
 	}
 
 	// The console's statements per source file, an AdminForth resource over the table counted as one.
@@ -339,7 +339,7 @@ func TestEveryWithdrawalsStatementDecidesItsKind(t *testing.T) {
 		}
 	}
 	// Anti-vacuity: a scan that lost its way would find nothing and pass.
-	if len(statements) < 50 || len(outbox) < 5 {
+	if len(statements) < 50 || len(outbox) < 4 {
 		t.Fatalf("found withdrawals statements in %d files and outbox writers in %d: the scan lost its way",
 			len(statements), len(outbox))
 	}

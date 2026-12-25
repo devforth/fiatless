@@ -41,8 +41,7 @@ test("a failed payout reads its cause in words, never its code", () => {
 });
 
 test("a payout on Home's Latest reads its status in words, never the stored one", () => {
-  // Only the API answers reorged: the payouts table, which Home reads, cannot hold it.
-  const statuses = (merchant.PayoutStatus.enum as string[]).filter((status) => status !== "reorged");
+  const statuses = merchant.PayoutStatus.enum as string[];
   assert.ok(statuses.length >= 7, `read ${statuses.length} payout statuses`);
   for (const state of statuses) {
     const [row] = latestRows(

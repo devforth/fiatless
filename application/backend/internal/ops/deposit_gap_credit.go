@@ -18,11 +18,11 @@ import (
 
 // Why a deposit gap was not credited.
 const (
-	DepositGapNotOpen       = "gap_not_open"
-	DepositGapChanged       = "gap_changed"
-	DepositGapAlarm         = "ledger_above_chain"
-	DepositGapOrphaned      = "reading_orphaned"
-	DepositGapAccountFrozen = "account_frozen"
+	DepositGapNotOpen        = "gap_not_open"
+	DepositGapChanged        = "gap_changed"
+	DepositGapAlarm          = "ledger_above_chain"
+	DepositGapOrphaned       = "reading_orphaned"
+	DepositGapPayoutOffChain = "payout_off_chain"
 	// A spend at the address names no wallet.
 	DepositGapUncountedSpend = "unnamed_spend_at_address"
 )
@@ -234,8 +234,8 @@ func CreditDepositGap(
 			return err
 		}
 		posting, err := creditAdjustment(tx, gap.NetworkID, gap.ChainAssetID, delta, auditID, person, reason)
-		if frozen, ok := errors.AsType[*CountRefusal](err); ok {
-			return &DepositGapRefusal{Code: DepositGapAccountFrozen, Message: frozen.Message}
+		if refused, ok := errors.AsType[*CountRefusal](err); ok {
+			return &DepositGapRefusal{Code: DepositGapPayoutOffChain, Message: refused.Message}
 		}
 		if err != nil {
 			return err

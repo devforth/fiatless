@@ -12,9 +12,9 @@ These are the only data tools. Other skills name tools such as `aggregate`, `cre
 # What you can read
 
 - `payments`: money customers sent to their deposit addresses: time, customer, amount, asset, network, status.
-- `withdrawals` (Payouts): payouts from the treasury. Report `_display_status`, not `status`: an open reorg case overrides the status with `reconciliation_required` or `operator_attention`.
+- `withdrawals` (Payouts): payouts from the treasury. Report `status`.
 - `deposit_wallets` (Customers): one customer id per deposit address.
-- `outbound_reconciliation_cases`, `outbound_canonical_reorg_cases` and `deposit_gaps`: the cases behind stuck or reorged payouts, and customer addresses whose balance on chain differs from what the ledger counts.
+- `outbound_reconciliation_cases` and `deposit_gaps`: the cases behind stuck payouts, and customer addresses whose balance on chain differs from what the ledger counts.
 - `chain_sync_checkpoints`: each network's scanner.
 - `blockchains` (Networks), `coins` (Assets), `confirmation_policy_heads`, `wallet_transactions` (Transactions), `chain_transactions`, `audit_events` (Audit log).
 
@@ -49,7 +49,7 @@ Every movement on this deployment's addresses, the treasury's included: search b
 Each coin, the networks that carry it, whether its deposits, payouts and sweeps are on, and its price. Add token lists a token where the page offers it; More holds New asset. A coin's page, /admin/resource/coins/show/ followed by the coin's id and opened from an asset row on a network's page, lists its price sources (the market each rate provider is asked for its price) with Edit price sources; the next price poll asks the new ones, and nothing else on the coin changes.
 
 ## Cases (/admin/cases)
-Everything waiting for a person, in three tabs. Outgoing: whatever leaves an address of ours, reorged payouts and reconciliation cases, with Fail payout for a payout whose nonce another transaction took and Resolve for another reconciliation case that waits for a person (It is on chain, or It will not land; it moves no money); a sweep's or a gas top-up's case waits here too, tagged Sweep or Gas top-up. Treasury: shortfalls with Top up, and money spent outside Fiatless with Acknowledge, which asks Was this a payout?: No sends the payouts that transfer paid exactly, Yes or Not sure keeps them waiting. Deposit gaps: Credit. A case with no button says what to do and links its runbook.
+Everything waiting for a person, in three tabs. Outgoing: reconciliation cases of whatever leaves an address of ours, with Fail payout for a payout whose nonce another transaction took and Resolve for another reconciliation case that waits for a person (It is on chain, or It will not land; it moves no money); a sweep's or a gas top-up's case waits here too, tagged Sweep or Gas top-up. Treasury: shortfalls with Top up, and money spent outside Fiatless with Acknowledge, which asks Was this a payout?: No sends the payouts that transfer paid exactly, Yes or Not sure keeps them waiting. Deposit gaps: Credit. A case with no button says what to do and links its runbook.
 
 ## Audit log (/admin/resource/audit_events)
 Who did what and when: every console change, door and assistant question, by people and by the automation. Filter by who, action group and time; Export saves it.
@@ -129,7 +129,6 @@ Statuses: `needs_approval` (held by the install's payout approval, its reason in
 
 A queued payout that waits says why in `last_error`:
 - `treasury_funds_insufficient`, `treasury_reserve_insufficient` (the XRPL account reserve), `treasury_rent_exempt_minimum_insufficient` (the Solana rent-exempt minimum): it goes out once the treasury holds enough.
-- `ledger_account_frozen`: a reorg froze the account; it continues once the reorg is resolved.
 - `network_fee_above_limit`, `fee_below_node_floor`: the network fee at today's price is above what this deployment may pay; it goes out once the fee falls or the limit is raised.
 - `treasury_nonce_drift`: the node reports an EVM treasury transaction pending that this gateway did not send; it goes out once that one is mined or dropped.
 - `rpc_estimate_failed`, `destination_token_account_unknown`, `send_outcome_unknown`, `node_not_ready`, `validated_ledger_unchanged`: the node did not answer, priced the payout past the fee ceiling, or will take it only later; it goes out once the node does.
@@ -165,7 +164,7 @@ A failed payout names its cause in `failure_code`:
 
 Reconciliation: `pending` (open), `running` (checking), `retry`, `operator_attention` (needs a person; no lane clears it), `resolved`, `cancelled`.
 
-Reorgs: a block holding a payout left the chain. `open` (watching), `reappeared` (back on chain), `operator_attention`, `resolved`.
+Reorgs open no case. When a reorg takes a payout's block back, the payout keeps its status, other payouts go on, and its transaction reads `reverted` until it lands again. On EVM and Bitcoin the gateway sends the same signed bytes again; a `failed` payout is never sent again. A payout still off the chain after 15 minutes raises the alert PayoutOffChain, whose runbook names the operator's step. `outbound_canonical_reorg_cases` holds only closed cases of an older version.
 
 Deposit gaps (`deposit_gaps`): `kind` is `deposit_gap` (the chain holds more than the ledger counts; an administrator can credit it) or `ledger_above_chain` (the ledger counts more: money spent outside Fiatless, never credited). `status` is `open` (waits for a person), `credited`, `resolved` or `superseded` (closed: a later chain movement accounted for it).
 
@@ -173,7 +172,7 @@ Deposit gaps (`deposit_gaps`): `kind` is `deposit_gap` (the chain holds more tha
 
 `assistant_home_overview` returns Home's figures. Per asset and network:
 - `on_chain` (On chain): what the treasury and the deposit addresses hold on chain at the last reading. `on_chain_partial` true means a deposit address's history is still being read, so it may be off. `staked` is apart and not in `on_chain`.
-- `ledger`: `confirmed` is what the ledger counts, `held` is reserved for payouts in progress, `available` is what new payouts may take; it reads 0 while the network's scanner is unhealthy or a reorg froze the account.
+- `ledger`: `confirmed` is what the ledger counts, `held` is reserved for payouts in progress, `available` is what new payouts may take; it reads 0 while the network's scanner is unhealthy.
 - What a new payout can take now shows only on New payout (Available, with Max), after the network fee it keeps aside. Money that reached the treasury outside Fiatless, such as a faucet or an operator top-up, is not in the ledger until someone counts it.
 - `transfer_refusal`: why the asset's payouts are refused since `transfer_refused_since`; Home and the network's page say so. `token_refuses_the_treasury`: the token refuses the treasury's own transfer, as under its issuer's freeze of the treasury or a pause of the token, so its sweeps wait and its payouts fail; settle it with the issuer, and it lifts by itself once the token accepts the treasury's own transfer again. `node_refuses_the_transfer`: the network's node refused the asset's last payout in a dry run, so its payouts fail before signing; the server log names the node's answer, and it lifts by itself once a payout's dry run passes. Null means nothing refuses the asset.
 - `gap_state`: `none` (the ledger counts all the treasury holds), `countable` (the treasury holds `gap` more than the ledger counts; an administrator can count it on the network's page), `negative` (the ledger counts more than the chain holds: an alarm for a person, never counted), `not_read` (no reading yet), `not_settled` (`gap_reason` says what it waits for and `gap_reason_code` names it; a reason Home does not know reads "Not settled (unrecognised reason)" with a null code).

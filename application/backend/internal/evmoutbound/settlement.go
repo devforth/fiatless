@@ -114,8 +114,6 @@ func settleCanonicalWithdrawal(
 		return result, nil
 	case models.ChainTransactionStateConfirmed:
 		// Continue below.
-	case models.ChainTransactionStateReverted:
-		return result, ErrCanonicalSettlementConflict
 	default:
 		return result, ErrCanonicalSettlementConflict
 	}
@@ -256,17 +254,11 @@ func lockNextCanonicalWithdrawal(
 		  JOIN chain_signer_bindings AS signer
 		    ON signer.blockchain_id = withdrawal.blockchain_id
 		 WHERE (
-		       withdrawal.status = 'broadcast' OR
-		       (withdrawal.status = 'confirming' AND transaction.state IN ('confirmed', 'reverted'))
+		       (withdrawal.status = 'broadcast' AND transaction.state <> 'reverted') OR
+		       (withdrawal.status = 'confirming' AND transaction.state = 'confirmed')
 		 )
 		   AND withdrawal.tx_hash IS NOT NULL
 		   AND (withdrawal.chain_transaction_id IS NULL OR withdrawal.chain_transaction_id = transaction.id)
-		   AND NOT EXISTS (
-		       SELECT 1
-		         FROM outbound_canonical_reorg_cases reorg_case
-		        WHERE reorg_case.withdrawal_id = withdrawal.id
-		          AND reorg_case.status <> 'resolved'
-		   )
 		   AND (chain.code IN ('ethereum', 'bsc') OR chain.code ~ '^evm-[1-9][0-9]*$')
 		   AND withdrawal.blockchain_id IN ?
 		   AND `+outbound.NotQuarantined+`
@@ -274,7 +266,7 @@ func lockNextCanonicalWithdrawal(
 		   AND NOT (withdrawal.kind <> 'payout' AND withdrawal.chain_transaction_id IS NOT DISTINCT FROM transaction.id
 		            AND COALESCE(transaction.fee, 0) > 0 AND NOT `+outbound.FeePosted+`)
 		 ORDER BY `+outbound.RefusedLast+`,
-		          CASE transaction.state WHEN 'confirmed' THEN 0 WHEN 'reverted' THEN 1 ELSE 2 END,
+		          CASE transaction.state WHEN 'confirmed' THEN 0 ELSE 1 END,
 		          withdrawal.created_at, withdrawal.id
 		 LIMIT 1
 		 FOR UPDATE OF withdrawal, transaction SKIP LOCKED

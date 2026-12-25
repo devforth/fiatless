@@ -103,6 +103,11 @@ func appendExactPostingReversals(
 	return tx.Omit(clause.Associations).CreateInBatches(&reversals, postingChunk).Error
 }
 
+func lockPostingChainLeaf(tx *gorm.DB, root models.LedgerPosting) (models.LedgerPosting, error) {
+	leaves, err := lockPostingChainLeaves(tx, []models.LedgerPosting{root})
+	return leaves[root.ID], err
+}
+
 // Each posting's reversal chain locked to its leaf, one statement per depth; keyed by the posting's id. A chain grows
 // two links each time a reorg takes its effect back and it confirms again, so only a cycle is refused, never a length.
 func lockPostingChainLeaves(
@@ -120,7 +125,7 @@ func lockPostingChainLeaves(
 			var children []models.LedgerPosting
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 				Where("reverses_posting_id IN ?", chunk).Order("id").Find(&children).Error; err != nil {
-				return nil, fmt.Errorf("load outbound settlement reversal chain: %w", err)
+				return nil, fmt.Errorf("load the posting reversal chain: %w", err)
 			}
 			for _, child := range children {
 				if walked[child.ID] {

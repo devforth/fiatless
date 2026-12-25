@@ -106,29 +106,6 @@ func (m *moveFixture) reincludeAs(
 	m.atomic(t, transactionID)
 }
 
-type moveCase struct {
-	Status string `gorm:"column:status"`
-	Former string `gorm:"column:former_withdrawal_status"`
-	Fences int64  `gorm:"column:fences"`
-}
-
-func (m *moveFixture) reorgCase(t *testing.T, withdrawalID uuid.UUID) moveCase {
-	t.Helper()
-	var cases []moveCase
-	if err := m.db.Raw(`
-		SELECT reorg.status, reorg.former_withdrawal_status,
-		       (SELECT count(*) FROM outbound_canonical_reorg_account_fences AS fence WHERE fence.case_id = reorg.id)
-		           AS fences
-		  FROM outbound_canonical_reorg_cases AS reorg WHERE reorg.withdrawal_id = ?`, withdrawalID).
-		Scan(&cases).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) != 1 {
-		t.Fatalf("the move has %d reorg cases, want one", len(cases))
-	}
-	return cases[0]
-}
-
 // No merchant hears of an internal move, no account freezes for it, and it never reads as a withdrawal.
 func (m *moveFixture) requireQuiet(t *testing.T, withdrawalID, transactionID uuid.UUID) {
 	t.Helper()
@@ -147,9 +124,9 @@ func (m *moveFixture) requireQuiet(t *testing.T, withdrawalID, transactionID uui
 	}
 }
 
-// A confirmed sweep holds no principal and posted only chain effects: its reorg reverses them and opens a case alone,
-// freezing nothing and telling no one; its re-inclusion posts them again and resolves the case.
-func TestAReorgOfAConfirmedSweepOpensACaseAndFreezesNothing(t *testing.T) {
+// A confirmed sweep holds no principal and posted only chain effects: its reorg reverses them, freezing nothing and
+// telling no one, and its re-inclusion posts them again.
+func TestAReorgOfAConfirmedSweepReversesItsEffectsAlone(t *testing.T) {
 	t.Parallel()
 	m := seedMoveNetwork(t, tronTreasury, "tron")
 	ours, treasury := m.network.ours, m.network.treasury
@@ -168,11 +145,8 @@ func TestAReorgOfAConfirmedSweepOpensACaseAndFreezesNothing(t *testing.T) {
 
 	m.revert(t, landed, 40)
 	requireAmount(t, "the native balance after the reorg", m.balance(t, m.assetID), "10")
-	if got := m.reorgCase(t, sweep); got != (moveCase{Status: "open", Former: "confirmed"}) {
-		t.Fatalf("the sweep's reorg case = %+v, want open over its confirmed status with no fence", got)
-	}
 	if status, _ := m.status(t, sweep); status != "confirmed" {
-		t.Fatalf("the reorged sweep is %s, want it left confirmed while its case is open", status)
+		t.Fatalf("the reorged sweep is %s, want it left confirmed", status)
 	}
 	m.requireQuiet(t, sweep, landed)
 
@@ -180,26 +154,23 @@ func TestAReorgOfAConfirmedSweepOpensACaseAndFreezesNothing(t *testing.T) {
 	m.atomic(t, landed)
 	m.confirm(t)
 	requireAmount(t, "the native balance after the re-inclusion", m.balance(t, m.assetID), "9.99")
-	if got := m.reorgCase(t, sweep); got != (moveCase{Status: "resolved", Former: "confirmed"}) {
-		t.Fatalf("the sweep's reorg case = %+v, want resolved with no fence", got)
-	}
 	if status, _ := m.status(t, sweep); status != "confirmed" {
 		t.Fatalf("the re-included sweep is %s, want confirmed", status)
 	}
 	m.requireQuiet(t, sweep, landed)
 }
 
-// A re-inclusion can take the other outcome in either direction. An internal move takes it as its status
-// alone: no principal or rent to charge or take back, no hold to touch, no event; its effects post what the chain did.
-func TestAnInternalMoveTakesItsReinclusionsOtherOutcome(t *testing.T) {
+// A re-inclusion can take the other outcome in either direction: an internal move keeps the status it settled with, and
+// its effects post what the chain did, which is what the sweep planner reads.
+func TestAnInternalMovesEffectsFollowItsReinclusionsOtherOutcome(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name            string
 		first, again    bool
 		balance, status string
 	}{
-		{"a confirmed sweep fails on its re-inclusion", true, false, "9.98", "failed"},
-		{"a failed sweep succeeds on its re-inclusion", false, true, "9.99", "confirmed"},
+		{"a confirmed sweep fails on its re-inclusion", true, false, "9.98", "confirmed"},
+		{"a failed sweep succeeds on its re-inclusion", false, true, "9.99", "failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
@@ -236,13 +207,6 @@ func TestAnInternalMoveTakesItsReinclusionsOtherOutcome(t *testing.T) {
 			requireAmount(t, "the native balance", m.balance(t, m.assetID), test.balance)
 			if status, _ := m.status(t, sweep); status != test.status {
 				t.Fatalf("the sweep is %s after its re-inclusion, want %s", status, test.status)
-			}
-			former := "confirmed"
-			if !test.first {
-				former = "failed"
-			}
-			if got := m.reorgCase(t, sweep); got != (moveCase{Status: "resolved", Former: former}) {
-				t.Fatalf("the sweep's reorg case = %+v, want resolved over %s with no fence", got, former)
 			}
 			m.requireQuiet(t, sweep, landed)
 		})

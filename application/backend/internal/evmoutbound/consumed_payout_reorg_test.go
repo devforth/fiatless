@@ -1,0 +1,257 @@
+package evmoutbound
+
+import (
+	"bytes"
+	"errors"
+	"math/big"
+	"strings"
+	"testing"
+
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+)
+
+func linkPayout(t *testing.T, fixture preparationFixture) {
+	t.Helper()
+	if result, err := fixture.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement"); err != nil ||
+		!result.Linked {
+		t.Fatalf("link the detected payout: %+v %v", result, err)
+	}
+}
+
+// Linked and still on chain, a payout is not waiting on its nonce, whatever the node says about it.
+func TestTheConsumedNonceDoorLeavesALinkedPayoutNoReorgTook(t *testing.T) {
+	t.Parallel()
+	fixture, prepared, _ := evictedPayoutFixture(t)
+	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, prepared.TxHash, "detected")
+	linkPayout(t, fixture)
+	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db, prepared.WithdrawalID))
+	var refusal *ops.ConsumedPayoutRefusal
+	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedPayoutNotStuck {
+		t.Fatalf("door on a linked payout = %v, want the %s refusal", err, ops.ConsumedPayoutNotStuck)
+	}
+}
+
+// A reorg took the payout's block and another transaction took its nonce: the door fails the payout on that proof, and
+// the payout queued behind it is paid. Linked, the payout is confirming.
+func TestTheConsumedNonceDoorFailsAPayoutAReorgTook(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{false, true} {
+		t.Run(map[bool]string{false: "broadcast", true: "linked"}[linked], func(t *testing.T) {
+			fixture, prepared, signed := evictedPayoutFixture(t)
+			landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, prepared.TxHash, "detected")
+			if linked {
+				linkPayout(t, fixture)
+			}
+			reorgOutPayout(t, fixture.db, fixture.blockchainID, prepared.TxHash)
+			confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
+			reconcilePayouts(t, fixture, consumedNonceNode(signed), 2)
+			sinkProofs(t, fixture.db, fixture.blockchainID)
+
+			if _, err := failConsumedPayoutAsRuntime(t, fixture.db,
+				consumedPayoutRequest(t, fixture.db, prepared.WithdrawalID)); err != nil {
+				t.Fatalf("fail the payout whose nonce was taken: %v", err)
+			}
+			if state := loadFailedPayout(t, fixture.db, prepared.WithdrawalID); state.Withdrawal != "failed" ||
+				state.ActiveHolds != 0 || state.FailedEvents != 1 {
+				t.Fatalf("the failed payout is %+v, want failed with its holds released and announced once", state)
+			}
+
+			second := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+			sendQueued(t, fixture, signed.Nonce()+1)
+			if got := payoutState(t, fixture, second); got != "broadcast/1/-/1/2" {
+				t.Fatalf("the payout behind the failed one is %s, want sent", got)
+			}
+		})
+	}
+}
+
+// One claim cycle over a treasury whose next free nonce is the given one.
+func sendQueued(t *testing.T, fixture preparationFixture, nonce uint64) {
+	t.Helper()
+	node := &fakeOutboundNode{nonce: nonce, canonicalNonce: nonce, gasPrice: big.NewInt(1_000_000_000),
+		header: &types.Header{Number: big.NewInt(1), BaseFee: big.NewInt(1)}}
+	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+		cycle(t, worker, 1)
+	})
+}
+
+// The settled payout of an evicted fixture after a reorg took its block, with its landing for a second one.
+func settledPayoutReorgedOut(
+	t *testing.T, succeeded bool,
+) (preparationFixture, PreparedSignedAttempt, *types.Transaction, canonicalSettlementFixture) {
+	t.Helper()
+	fixture, prepared, signed := evictedPayoutFixture(t)
+	landing := canonicalSettlementFixture{
+		broadcast:   broadcastFixture{db: fixture.db, store: fixture.store, prepared: prepared},
+		transaction: settleLandedPayout(t, fixture, prepared, succeeded),
+	}
+	reverseCanonicalOutbound(t, landing, "reorg")
+	return fixture, prepared, signed, landing
+}
+
+func failReorgedPayoutAsRuntime(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) (ops.FailedReorgedPayout, error) {
+	t.Helper()
+	var (
+		failed ops.FailedReorgedPayout
+		err    error
+	)
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		failed, err = ops.FailReorgedPayout(t.Context(), runtime, ops.FailReorgedPayoutRequest{
+			WithdrawalID: withdrawalID, Operator: "owner@example.test", Reason: consumedPayoutReason,
+		})
+	})
+	return failed, err
+}
+
+// A confirmed payout a reorg took is failed by the door once another transaction is proven to hold its nonce, and
+// not one block earlier; its bytes are never sent again after it.
+func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
+	t.Parallel()
+	fixture, prepared, signed, _ := settledPayoutReorgedOut(t, true)
+	db, withdrawalID := fixture.db, prepared.WithdrawalID
+	refused := func(when string) {
+		t.Helper()
+		if _, err := failReorgedPayoutAsRuntime(t, db, withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
+			t.Fatalf("the door %s = %v, want it refused: the bytes can still land", when, err)
+		}
+		if got, want := reorgedBooks(t, db, withdrawalID),
+			"confirmed/reverted settled=2 reversals=0 frozen=0 off_chain=true"; got != want {
+			t.Fatalf("the refused door %s left the payout %s, want %s", when, got, want)
+		}
+	}
+	refused("without a proof")
+	confirmPayoutChain(t, db, fixture.blockchainID, 1, testReorgDepth)
+	reconcilePayouts(t, fixture, consumedNonceNode(signed), 1)
+	if proofs := loadPayoutProofs(t, db, prepared); len(proofs) != 1 {
+		t.Fatalf("proofs %+v, want the taken nonce of the reorged payout proven once", proofs)
+	}
+	if flags := loadPayoutFlags(t, db, withdrawalID); len(flags) != 0 {
+		t.Fatalf("a settled payout was flagged: %+v", flags)
+	}
+	refused("on a proof a followed reorg can still take")
+	sinkProofs(t, db, fixture.blockchainID)
+
+	failed, err := failReorgedPayoutAsRuntime(t, db, withdrawalID)
+	if err != nil || failed.Landed || failed.TxHash != prepared.TxHash {
+		t.Fatalf("the door answered %+v, %v; want the payout failed as dead", failed, err)
+	}
+	if got, want := reorgedBooks(t, db, withdrawalID),
+		"failed/reverted settled=2 reversals=2 frozen=0 off_chain=true"; got != want {
+		t.Fatalf("the door left the payout %s, want %s", got, want)
+	}
+	if _, err := failReorgedPayoutAsRuntime(t, db, withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
+		t.Fatalf("a second run = %v, want it refused", err)
+	}
+	node := evictionNode(signed)
+	node.header = underCap(signed)
+	reconcilePayouts(t, fixture, node, 2)
+	if len(node.sent) != 0 {
+		t.Fatalf("a payout reported failed was sent again %d times", len(node.sent))
+	}
+}
+
+// A payout the chain failed is never sent again, so a reorg of its block leaves its nonce empty below the next payout.
+// The door fills that nonce, and the lane signs the fill only while the failed payout's bytes are still off chain.
+func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
+	t.Parallel()
+	seed := func(t *testing.T, succeeded bool) (
+		preparationFixture, *types.Transaction, canonicalSettlementFixture, uuid.UUID) {
+		t.Helper()
+		fixture, prepared, signed := evictedPayoutFixture(t)
+		landing := canonicalSettlementFixture{
+			broadcast:   broadcastFixture{db: fixture.db, store: fixture.store, prepared: prepared},
+			transaction: settleLandedPayout(t, fixture, prepared, succeeded),
+		}
+		if err := fixture.db.First(&landing.block, "blockchain_id = ? AND position = 1", fixture.blockchainID).Error; err != nil {
+			t.Fatal(err)
+		}
+		next := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+		sendQueued(t, fixture, signed.Nonce()+1)
+		if got := payoutState(t, fixture, next); got != "broadcast/1/-/1/2" {
+			t.Fatalf("premise: the next payout is %s, want sent above the settled one", got)
+		}
+		reverseCanonicalOutbound(t, landing, "reorg")
+		return fixture, signed, landing, next
+	}
+	atNonce := func(signed *types.Transaction) *fakeOutboundNode {
+		node := evictionNode(signed)
+		node.header = underCap(signed)
+		return node
+	}
+
+	t.Run("filled", func(t *testing.T) {
+		t.Parallel()
+		fixture, signed, landing, next := seed(t, false)
+		requested, err := requestGapFill(t, fixture.db, next, signed.Nonce())
+		if err != nil {
+			t.Fatalf("the door refused the nonce of a failed payout a reorg took: %v", err)
+		}
+		node := atNonce(signed)
+		reconcilePayouts(t, fixture, node, 1)
+		if fill := loadGapFill(t, fixture.db, requested.ID); fill.Status != "signed" || fill.TxHash == nil ||
+			*fill.TxHash == landing.transaction.TxHash {
+			t.Fatalf("the fill is %+v, want signed", fill)
+		}
+		atGap := 0
+		for _, wire := range node.sent {
+			if bytes.Equal(wire, landing.broadcast.prepared.SignedTransactionBytes()) {
+				t.Fatal("the failed payout's bytes were sent again")
+			}
+			if reconciliationTestTransaction(t, wire).Nonce() == signed.Nonce() {
+				atGap++
+			}
+		}
+		if atGap != 1 {
+			t.Fatalf("sent %v, want one fill at the failed payout's nonce", sentNonces(t, node))
+		}
+	})
+
+	t.Run("not signed once the failed payout lands", func(t *testing.T) {
+		t.Parallel()
+		fixture, signed, landing, next := seed(t, false)
+		requested, err := requestGapFill(t, fixture.db, next, signed.Nonce())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// It lands before the lane signs, and a node behind that block still shows its nonce empty.
+		checkpointID := seedCanonicalReorgCheckpoint(t, landing)
+		reincludeCanonicalOutbound(t, landing, checkpointID, landing.block.Position+1, "0x"+strings.Repeat("e", 64))
+		node := atNonce(signed)
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			testutil.RequireRefusal(t, worker.ReconcileNext(t.Context()), "23514",
+				"a nonce gap fill takes only a nonce never signed by the gateway, below a waiting payout",
+				"sign a fill at the nonce of a payout that landed again")
+		})
+		if fill := loadGapFill(t, fixture.db, requested.ID); fill.Status != "requested" || fill.TxHash != nil {
+			t.Fatalf("the fill is %+v, want it unsigned", fill)
+		}
+		for _, nonce := range sentNonces(t, node) {
+			if nonce == signed.Nonce() {
+				t.Fatal("a fill was sent at the nonce of a payout that landed again")
+			}
+		}
+	})
+
+	t.Run("refused for a confirmed payout", func(t *testing.T) {
+		t.Parallel()
+		fixture, signed, _, next := seed(t, true)
+		_, err := requestGapFill(t, fixture.db, next, signed.Nonce())
+		requireGapFillRefusal(t, err, ops.GapFillNonceSignedByUs)
+		auditID := uuid.New()
+		testutil.MustExec(t, fixture.db, `
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+			VALUES (?, 'admin_user', 'owner@example.test', 'withdrawal.nonce_gap_fill_requested', 'withdrawal', ?,
+			        clock_timestamp())`, auditID, next.String())
+		testutil.RequireRefusal(t, fixture.db.Exec(`
+			INSERT INTO evm_nonce_gap_fills (blockchain_id, address, nonce, withdrawal_id, requested_by, reason, audit_event_id)
+			VALUES (?, ?, ?, ?, 'owner@example.test', 'probe', ?)`, fixture.blockchainID, fixture.signerAddress,
+			signed.Nonce(), next, auditID).Error, "23514",
+			"a nonce gap fill takes only a nonce never signed by the gateway, below a waiting payout",
+			"fill the nonce of a confirmed payout that is still sent again")
+	})
+}

@@ -33,6 +33,25 @@ type payoutTransfer struct {
 	Rent         int64     `gorm:"column:rent"`
 }
 
+// LandAgain puts a transaction a reorg took back on the chain, confirmed in the block its events still name.
+func LandAgain(t *testing.T, db *gorm.DB, txHash string) {
+	t.Helper()
+	landed := db.Exec(`
+		UPDATE chain_transactions AS transaction
+		   SET state = 'confirmed', reverted_at = NULL, confirmed_at = now(),
+		       inclusion_block_id = event.block_id, inclusion_position = event.block_position,
+		       inclusion_block_hash = event.block_hash,
+		       current_confirmation_count = transaction.required_confirmation_count, remaining_confirmation_count = 0,
+		       progress_percent = 100, confirmation_calculated_at = now(), scanner_stale = false, updated_at = now()
+		  FROM chain_events AS event
+		 WHERE transaction.tx_hash = ? AND transaction.state = 'reverted'
+		   AND event.id = (SELECT id FROM chain_events WHERE chain_transaction_id = transaction.id LIMIT 1)`, txHash)
+	if landed.Error != nil || landed.RowsAffected != 1 {
+		t.Fatalf("put %s back on the chain: %d rows, %v", txHash, landed.RowsAffected, landed.Error)
+	}
+	MustExec(t, db, `UPDATE chain_events SET status = 'canonical', updated_at = now() WHERE tx_id = ?`, txHash)
+}
+
 // RecordPayoutTransfer writes the family decoder's record of the payout landed as txID: its sender's debit (a sweep's
 // deposit address, else the treasury) and the destination's credit of its amount, and on Solana the rent of a token
 // account its intent opened. Bitcoin's debit is the caller's spent coins.

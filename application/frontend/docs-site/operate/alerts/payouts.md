@@ -131,9 +131,7 @@ treasury's nonce, and the payouts queue behind it ([SweepNotOnChain](sweeps.md#s
    Back-pressure that arrives after the claim, before the payout is signed,
    spends no attempt either: on every network the scanner falling as many
    blocks behind as the confirmation count or opening its reorg fence
-   (`canonical_checkpoint_unavailable`, see [ScannerBehindHead](scanners.md#scannerbehindhead)), and on EVM,
-   Tron and Bitcoin a reorg case freezing an account the payout draws on
-   (`ledger_account_frozen`, see [OutboundReorgCasesOpen](#outboundreorgcasesopen)). The payout goes
+   (`canonical_checkpoint_unavailable`, see [ScannerBehindHead](scanners.md#scannerbehindhead)). The payout goes
    out at the next claim once the scanner is back inside the count. On XRPL a
    payout also waits as `canonical_checkpoint_unavailable` while its node's
    validated ledger is more than 20 ledgers past the last ledger the scanner
@@ -494,7 +492,8 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.kind, withdrawal.stat
   treasury incident on the fill's hash, which you acknowledge as the fill's
   fee. The door refuses a nonce any payout or gas top-up
   of ours was ever signed at (its bytes may still land: that payout has its own
-  exit), one not below the payout's own, a second fill of the same nonce, and a
+  exit), but for a failed payout's that a reorg took out of the chain
+  ([PayoutOffChain](#payoutoffchain)), one not below the payout's own, a second fill of the same nonce, and a
   gap at a deposit address below a sweep (`nonce_gap_not_at_the_treasury`: send
   that address's own transaction at the nonce);
   the task refuses one that is no longer the empty nonce when it reads the
@@ -538,7 +537,7 @@ still unconsumed at the scanner's latest block and the base fee is within the
 cap. And when the scanner records that exact transaction, the task adopts it and
 the payout settles as usual, whatever its case says. Otherwise the funds stay
 uncertain until the bytes land or the nonce is taken. A node that answers those
-sends with a refusal does not fail the task; see [OutboundReorgCasesOpen](#outboundreorgcasesopen) for
+sends with a refusal does not fail the task; see [PayoutOffChain](#payoutoffchain) for
 the log line and what to do.
 
 A sweep's or gas top-up's case is a payout case too, here and below: the same
@@ -598,8 +597,8 @@ funding branch posted it already where it runs, a Count counted it if one read
 the treasury at or above its block, and otherwise the door posts it as the
 branch would. So both holds go back instead of posting the amount and fee
 again, and the transaction's link to the payout keeps the branch from posting
-it later. Any of its coins no transaction spent go back to the treasury, its
-cases close, a reorg case too, all audited under your name. Acknowledge the
+it later. Any of its coins no transaction spent go back to the treasury and its
+cases close, all audited under your name. Acknowledge the
 `reserved_input_spent` incident the branch raised for it
 ([TreasuryIncidentsUnacknowledged](#treasuryincidentsunacknowledged)). Until you act, the payout's holds and
 that debit both count against what the ledger can pay out. The door refuses
@@ -615,8 +614,8 @@ fiatless fail-spent-payout -withdrawal <id> -spender-is-not-this-payout -operato
 ```
 
 It fails as `coins_spent_elsewhere`: both holds go back to the ledger, any of
-its coins no transaction spent go back to the treasury, its cases close, a
-reorg case too, and the merchant gets `payout.failed`, all audited under
+its coins no transaction spent go back to the treasury, its cases close and
+the merchant gets `payout.failed`, all audited under
 your name. The door refuses a payout with no signed version, or one that is
 neither queued, broadcast nor left `signing` by a claim whose lease lapsed
 (`payout_not_awaiting_its_coins`, as while a live claim holds it), and one with
@@ -655,8 +654,7 @@ A payout whose nonce was taken has one more exit, and it is a person's. The
 reconciliation task reads the treasury's nonce at the block the chain's
 confirmation policy calls confirmed, where a full node keeps state, for a
 payout in reconciliation, one flagged `nonce_consumed_elsewhere`, or one whose
-block a reorg took after settlement linked it (`confirming` with an open reorg
-case), and records the node's answer in `evm_nonce_consumption_proofs`, with
+block a reorg took after settlement linked it, settled or not, and records the node's answer in `evm_nonce_consumption_proofs`, with
 the deepest reorg the scanner follows (`EVM_MAX_REORG_DEPTH`, 128 by default),
 once it is past the payout's while the payout's own hash is not on chain. The
 door accepts such a proof only once its block has sunk below that depth (with
@@ -669,11 +667,11 @@ fail the payout from the console's Cases (Outgoing), beside its case, once
 you have checked on chain that the transaction which took the nonce is not this
 payout: the door records your attestation of exactly that. The payout fails
 with `nonce_consumed_elsewhere`, both of its holds go back to the ledger and
-every open case closes, its reorg case too, which lifts that case's account
-freeze, and its set-aside cases end; all of it audited under your name. The door refuses without the proof,
+its open cases, set-aside ones too, end; all of it audited under your name. The door refuses without the proof,
 while a reconciliation of the payout is running, and for a payout no longer
-waiting on its signed nonce. A linked payout a reorg took has no reconciliation
-case, and the console does not offer the door beside a reorg case yet. Read the
+waiting on its signed nonce: a confirmed one has `fiatless fail-reorged-payout`
+([PayoutOffChain](#payoutoffchain)). A `confirming` payout whose block a reorg took has no reconciliation
+case, so the console does not offer the door for it yet. Read the
 proof with:
 
 ```sql
@@ -713,146 +711,51 @@ A payout is checked before it is signed. Once it is signed its exact bytes go
 out, whatever the ledger or the asset's switch says since: switching an asset
 off does not stop a payout already signed.
 
-## OutboundReorgCasesOpen {#outboundreorgcasesopen}
+## PayoutOffChain {#payoutoffchain}
 
-A payout's transaction the scanner had seen was orphaned by a chain
-reorganisation. The case freezes the payout's accounts, the network's native
-account among them, and while that account is frozen no payout on the network
-is signed. A settled payout's debits are reversed until the case ends. A
-sweep's or gas top-up's case freezes nothing and tells no merchant: the move
-posted only what the chain moved, and the reorg reverses that. It ends by itself
-when the transaction confirms again, with either outcome; one that never comes
-back is ended with the door below, as a payout's is.
-
-A case ends without you when its exact transaction confirms again, which also
-restores a settled payout's debits. A re-inclusion with the same outcome counts,
-at another height and at another fee too: the ledger then charges the fee that
-block charged. So does one with the other outcome, and the payout takes it: a
-confirmed payout re-included as failed becomes failed
-(`protocol_execution_failed`), its principal and any account rent stay reversed,
-the ledger charges the fee the failed inclusion burned, and the merchant
-receives `payout.failed`; a failed payout re-included as succeeded becomes
-confirmed, its principal and any rent are charged again, even where the
-ledger's balance no longer covers them, and the merchant receives
-`payout.confirmed`. On every chain the outcome is what the transaction
-moved: a success that moved none of the payout's asset is a failure here too,
-and one its token skimmed confirms beside its `transfer_shortfall` incident. A
-failed payout back as a success whose transfer is anything else is refused
-every cycle (`<Family> principal settlement requires exact canonical paired
-transfer effects` for that transaction), its case open and the network frozen,
-until you rule on it with `fiatless settle-payout` (see
-[LaneFailingEveryCycle](lanes.md#lanefailingeverycycle)); the next cycle settles it as ruled and ends the
-case. A re-inclusion reorganised out again before it confirms leaves the case as it was. A Tron or Bitcoin payout
-says `confirming` from the block that holds its transaction; once a reorg takes that block, its lane's next
-settlement pass returns it to `broadcast`, unlinked, until that transaction or another it signed lands. On Tron,
-Solana and XRPL it also ends when
-the lane proves the send absent (its window closed and the scanner read every
-block that could hold it): in that transaction the lane requeues the payout, or
-fails it once its attempts are spent, and the case records the proof's code as
-`superseded_reason_code`. On EVM the consumed-nonce door above fails the payout
-and ends its case with it. The proof ends only an unsettled payout's case by
-itself. A settled Tron payout whose transaction a reorg took after its window
-closed can never land again, and its network's payouts wait behind the freeze
-until you end its case with the door below, once the same proof holds: until
-then the door refuses with "the settled Tron payout's transaction is out of
-the chain but may still land" and changes nothing. The door fails a confirmed
-payout as `failed_by_operator` and the merchant receives `payout.failed`
-(the merchant pays the customer with a new payout); a payout that had failed on
-chain stays failed. Nothing is sent. The reversal of its settlement stands, so
-what the payout charged the ledger is the ledger's again, as it is still the
-treasury's on chain, and the network's payouts go on. At Tron's default of
-25 confirmations, above its solidification depth of 19, only a consensus
-failure reorganises a settled payout: record it in the incident. A network
-set below 19 can see it after an ordinary fork.
-
-On Bitcoin every version a payout signs spends the same coins, and only the
-version whose hash the payout records opens a case. A reorg that takes another
-version, such as one whose send went unanswered before a dearer one was
-accepted, opens nothing: the payout stays broadcast and settles by whichever
-version lands. When another version lands and settles the payout, the recorded
-one can never land, so the settlement ends the case, records
-`bitcoin_other_version_confirmed` as its `superseded_reason_code` and thaws the
-accounts.
-
-On EVM the lane re-sends the payout's exact signed bytes itself, broadcast,
-confirming, or settled with its case still open, while a healthy node does not
-hold them, the treasury nonce is still unconsumed at the scanner's latest block
-and the base fee is within the cap. Those bytes carry the same nonce, so they
-can land at most once, and their confirmation resolves the case and thaws the
-accounts. If another transaction took the nonce an unsettled payout is flagged
-`nonce_consumed_elsewhere` and stays; treat that as an incident. A settled
-payout is never flagged: its open case already names it.
-
-A node can answer those sends with a refusal, for example `insufficient funds`
-when the same reorg also took a sweep that funded the treasury. The
-reconciliation task then logs "the node refused an evicted EVM withdrawal's
-bytes" with the payout, the node's code and its reason, every cycle. It does not
-fail for it and goes on to the next payout; only a node it cannot reach fails
-the task. For a settled payout this alert is the page; nothing else pages for a
-payout still broadcast, so find those with the query below. Remove the reason
-(for insufficient funds, fund the treasury): the task's next send lands the
-exact bytes, and they settle the payout or end its case. A broadcast or
-confirming payout that must not be paid ends only once another transaction
-takes its nonce: it is flagged `nonce_consumed_elsewhere` and the consumed-nonce
-door above fails it. A settled payout whose nonce another transaction took has
-no exit (the door below refuses it): record it in the incident
-and escalate it to whoever owns the deployment's funds.
+A reorg took a payout's transaction out of the chain after the payout had settled. Normally there is nothing to do:
+the payout stays `confirmed`, the books and the merchant see no change, other payouts go on, and the alert clears once
+the transaction lands again. Until then **Count** and the credit of a deposit gap refuse that asset with
+`payout_off_chain`, since the treasury holds the payout's money again.
 
 ```sql
-SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.status, intent.tx_hash, withdrawal.broadcast_at
-  FROM withdrawals AS withdrawal
-  JOIN signed_transaction_intents AS intent
-    ON intent.withdrawal_id = withdrawal.id AND intent.tx_hash = withdrawal.tx_hash
- WHERE withdrawal.status IN ('broadcast', 'confirming')
-   AND intent.protocol = 'evm'
-   AND NOT EXISTS (SELECT 1 FROM chain_transactions AS landed
-                    WHERE landed.blockchain_id = withdrawal.blockchain_id
-                      AND landed.tx_hash = intent.tx_hash AND landed.state <> 'reverted')
- ORDER BY withdrawal.broadcast_at;
+SELECT payout.id, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce
+  FROM chain_transactions AS reverted
+  JOIN withdrawals AS payout ON payout.chain_transaction_id = reverted.id AND payout.kind = 'payout'
+  JOIN blockchains AS network ON network.id = payout.blockchain_id
+  LEFT JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = payout.id
+ WHERE reverted.state = 'reverted' AND payout.status IN ('confirmed', 'failed');
 ```
 
-What nothing else closes, a Bitcoin payout's case while none of its versions
-lands (no window to prove closed), or the case of a settled Tron payout whose transaction can land no more (above), you end with
-the audited door. Before you run it on a settled Tron payout, look its transaction up on Tronscan or another explorer
-that is not your node: the door takes your node's word that the transaction is gone, and fails a payout the merchant
-then pays again. If any explorer shows it in a block, it paid: do not run the door, and replace your node.
+* **A confirmed payout on an EVM network or Bitcoin.** The gateway sends the same signed bytes again until a block holds
+  them. They carry the same nonce, or spend the same coins, so they pay once. If a node refuses them, the api's log says
+  why ("the node refused an evicted EVM withdrawal's bytes", "the Bitcoin node refused a payout a reorg took off the
+  chain"): remove the reason, such as a treasury short of the network's coin. On EVM another transaction may have
+  taken the nonce; then see "proven gone" below.
+* **A failed EVM payout.** It is never sent again, so its nonce is empty and every later payout on the network waits
+  behind it. Fill that nonce with `fiatless fill-nonce-gap` ([PayoutNotOnChain](#payoutnotonchain)), with the id of
+  the payout that waits. The alert clears once the fill is proven to hold the nonce.
+* **A confirmed payout on Tron, Solana or XRPL.** Its transaction has expired, so nothing sends it again. At the
+  default counts this takes a failure of the network's consensus, or a node that lost its chain: check the node first.
+
+A confirmed payout that is **proven gone** you fail by hand. First look its transaction up on an explorer that is not
+your node: if a block holds it, it paid, so do not run this and replace your node.
 
 ```
-fiatless supersede-reorg-case -case <id> -operator <name> -reason "<what you checked>"
+fiatless fail-reorged-payout -withdrawal <id> -operator <name> -reason "<what you checked>"
 ```
 
-It thaws the accounts only that case froze and leaves the payout what it holds,
-so it still settles if its bytes land, except the settled Tron payout above,
-which it fails, its audit row `withdrawal.failed_after_reorg` beside the case's.
-The database refuses a settled payout's case (its reversed debits would become
-spendable while its bytes can still land; only their reappearance ends it),
-except that Tron payout's once it is proven absent and failed; it also refuses
-a transaction back on chain and an EVM case whose nonce is not proven taken.
+The payout ends `failed` (`failed_by_operator`), what it charged goes back to the ledger, and the merchant gets
+`payout.failed` and pays the customer with a new payout. The database accepts it on Tron once the transaction's window
+has closed and the scanner read past it, and on EVM once another transaction is proven to hold its nonce. It refuses
+every other payout off the chain: record one of those in the incident and escalate it to whoever owns the deployment's
+funds. The same command fails a confirmed payout whose transaction landed again and failed there
+([TreasuryIncidentsUnacknowledged](#treasuryincidentsunacknowledged)); the fee it spent stays charged.
 
-One settled case the door does end: the one whose transaction is back on chain
-with the other outcome (failed where it had succeeded, or the reverse), for when
-the confirmation lane reports an error for that transaction every cycle instead
-of ending the case itself. The lane sets that transaction aside for the cycle,
-even when the database refuses it only at commit, and confirms the network's
-other transactions meanwhile. The door first re-debits what the reorg reversed,
-so the payout keeps the status and the charges it settled with, then thaws the
-network. No event tells the merchant: the payout's newest event stays
-`payout.reorg_detected`, and `getPayout` shows the status it kept. The
-chain now disagrees with that payout, so reconcile it by hand
-before you close the incident: a payout that stays confirmed never reached the
-customer, and one that stays failed did, although the ledger still counts its
-amount as the ledger's.
+### OutboundReorgCasesOpen {#outboundreorgcasesopen}
 
-Establish whether the transaction was re-included at a different height before
-anything is re-broadcast. Signing one withdrawal twice is a double payout.
-
-```sql
-SELECT id, withdrawal_id, blockchain_id, tx_hash, former_withdrawal_status,
-       created_at AS detected_at
-  FROM outbound_canonical_reorg_cases
- WHERE status <> 'resolved'
- ORDER BY created_at;
-```
+The alert of an older version, which [PayoutOffChain](#payoutoffchain) replaced. The console's **Cases** still lists the
+payout reorg cases of that version: all are closed, and nothing opens one now.
 
 ## TreasuryNonceDrift {#treasurynoncedrift}
 
@@ -1015,12 +918,14 @@ still counts that money, and paying the same payout again pays it twice. A
 proof is taken and accepted only below the deepest reorg the scanner follows,
 so this needs a deeper one (a halted chain recovered onto a branch that drops
 what the proof read, or `EVM_MAX_REORG_DEPTH` raised past proofs taken
-before), or a node that answered the proof wrongly. The confirmation lane
+before), or a node that answered the proof wrongly. A payout the chain itself
+failed raises it too, when a reorg runs its transaction again and it succeeds.
+The confirmation lane
 raises a `failed_payout_landed` treasury incident instead of skipping the
 payout's own hash (`amount` is the principal, negative); nothing else moves.
-Where no treasury wallet row can name the incident, it logs "a failed payout's
-own transaction confirmed and no treasury wallet row names its incident" with
-the payout instead. If it paid one of the install's own customer addresses,
+Where no treasury wallet row can name the incident, it logs "a payout's own
+transaction confirmed otherwise than the payout settled and no treasury wallet
+row names its incident" with the payout instead. If it paid one of the install's own customer addresses,
 its transaction's `transaction.confirmed` carries that address's credit alone,
 as `getTransaction` does, and on EVM and Tron waits, with this incident, until
 the payout has failed.
@@ -1064,9 +969,12 @@ the chain charged past its hold (`fee_hold_overrun`), a Solana token account's
 rent past its hold, after the cluster's rent rose between signing and landing
 or a node under-reported it (`rent_hold_overrun`: compare the node's
 `getMinimumBalanceForRentExemption` for 165 bytes with another node's, and
-replace a node that answers less), or a token that delivered less than the treasury paid
-(`transfer_shortfall`). Those payouts, sweeps and gas top-ups already settled at
-what the chain shows.
+replace a node that answers less), a token that delivered less than the treasury paid
+(`transfer_shortfall`), or a confirmed payout whose transaction a reorg ran again and
+it failed there (`confirmed_payout_failed`). Those payouts, sweeps and gas top-ups already settled at
+what the chain shows, but for the last: that payout still reads `confirmed` and paid
+nobody. Fail it with `fiatless fail-reorged-payout`
+([PayoutOffChain](#payoutoffchain)), then acknowledge the incident.
 
 ```sql
 SELECT incident.kind, network.name, network.network, landed.tx_hash, incident.amount, incident.detected_at

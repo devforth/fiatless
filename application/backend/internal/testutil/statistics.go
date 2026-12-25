@@ -3,6 +3,7 @@ package testutil
 import (
 	"testing"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -37,4 +38,30 @@ func RowsRead(t testing.TB, tx *gorm.DB, tables ...string) int64 {
 		total += read
 	}
 	return total
+}
+
+// SettledCopies adds count payouts like the settled one, each with a transaction, an intent and, where it holds one, a
+// nonce of its own: the history a query must not read whole.
+func SettledCopies(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, count int) {
+	t.Helper()
+	const hash = `'tx_hash', left(one.tx_hash, -64) || encode(sha256(convert_to('copy-' || i, 'UTF8')), 'hex')`
+	for _, copied := range []struct{ table, key, own string }{
+		{"chain_transactions", "id = (SELECT chain_transaction_id FROM withdrawals WHERE id = ?)",
+			`'id', md5('copy-t' || i)::uuid, ` + hash},
+		{"withdrawals", "id = ?", `'id', md5('copy-w' || i)::uuid, 'external_id', 'copy-' || i,
+			'chain_transaction_id', md5('copy-t' || i)::uuid, ` + hash},
+		{"evm_nonce_allocations", "withdrawal_id = ?", `'id', md5('copy-a' || i)::uuid,
+			'withdrawal_id', md5('copy-w' || i)::uuid, 'nonce', 1000 + i, 'allocation_fencing_token', 1000 + i`},
+		{"signed_transaction_intents", "withdrawal_id = ?", `'id', md5('copy-i' || i)::uuid,
+			'withdrawal_id', md5('copy-w' || i)::uuid, ` + hash + `,
+			'evm_nonce_allocation_id', CASE WHEN one.evm_nonce_allocation_id IS NOT NULL THEN md5('copy-a' || i)::uuid END,
+			'signed_transaction_sha256', sha256(convert_to('copy-' || i, 'UTF8'))`},
+	} {
+		WithTriggersDisabled(t, db, copied.table, func(tx *gorm.DB) {
+			MustExec(t, tx, `
+				INSERT INTO `+copied.table+`
+				SELECT (jsonb_populate_record(one, jsonb_build_object(`+copied.own+`))).*
+				  FROM `+copied.table+` AS one, generate_series(1, ?) AS i WHERE one.`+copied.key, count, withdrawalID)
+		})
+	}
 }

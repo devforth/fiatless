@@ -63,11 +63,7 @@ func TestABitcoinPayoutEndsByWhicheverVersionLandsAcrossAReorg(t *testing.T) {
 			if halted := lane.halted(t); halted != "-" {
 				t.Fatalf("the reorg halted the Bitcoin chain: %s", halted)
 			}
-			// Only the version the payout records opens a case; another version's coins decide what lands.
-			want := "broadcast tx=" + lane.txids[recorded] + " cases= account=active"
-			if race.orphaned == recorded {
-				want = "broadcast tx=" + lane.txids[recorded] + " cases=open:" + lane.txids[recorded] + " account=frozen"
-			}
+			want := "broadcast tx=" + lane.txids[recorded] + " account=active"
 			if got := lane.payout(t); got != want {
 				t.Fatalf("after the reorg the payout is %q, want %q", got, want)
 			}
@@ -86,14 +82,7 @@ func TestABitcoinPayoutEndsByWhicheverVersionLandsAcrossAReorg(t *testing.T) {
 			if err := lane.worker.SettleNext(t.Context()); err != nil {
 				t.Fatalf("settle the payout: %v", err)
 			}
-			want = "confirmed tx=" + lane.txids[race.replacing] + " cases= account=active"
-			switch {
-			case race.orphaned == recorded && race.replacing == recorded:
-				want = "confirmed tx=" + lane.txids[recorded] + " cases=reappeared:" + lane.txids[recorded] + " account=active"
-			case race.orphaned == recorded:
-				want = "confirmed tx=" + lane.txids[lost] + " cases=bitcoin_other_version_confirmed:" +
-					lane.txids[recorded] + " account=active"
-			}
+			want = "confirmed tx=" + lane.txids[race.replacing] + " account=active"
 			if got := lane.payout(t); got != want {
 				t.Fatalf("the payout ended as %q, want %q", got, want)
 			}
@@ -287,7 +276,7 @@ func seedTwoBitcoinVersions(t *testing.T) versionsLane {
 			version.TxID, bitcoinNonPalindromicTxID, satoshisAsBTC(900_000), treasury,
 			hex.EncodeToString(script), outputs)
 	}
-	if got := lane.payout(t); got != "broadcast tx="+lane.txids[1]+" cases= account=active" {
+	if got := lane.payout(t); got != "broadcast tx="+lane.txids[1]+" account=active" {
 		t.Fatalf("after two sends the payout is %q", got)
 	}
 	return lane
@@ -341,18 +330,11 @@ func runBitcoinTask(t *testing.T, scheduled []tasks.Task, prefix string) error {
 	return nil
 }
 
-// A superseded case shows its code, one ended by its transaction's return shows its status.
 func (l versionsLane) payout(t *testing.T) string {
 	t.Helper()
 	var row struct{ S string }
 	if err := l.db.Raw(`
 		SELECT w.status || ' tx=' || COALESCE(w.tx_hash, '-') ||
-		       ' cases=' || COALESCE((SELECT string_agg(
-		                      CASE WHEN c.status = 'resolved' AND c.superseded_reason_code IS NOT NULL
-		                           THEN c.superseded_reason_code
-		                           WHEN c.status = 'resolved' THEN 'reappeared'
-		                           ELSE c.status END || ':' || c.tx_hash, ',' ORDER BY c.generation)
-		                     FROM outbound_canonical_reorg_cases AS c WHERE c.withdrawal_id = w.id), '') ||
 		       ' account=' || (SELECT string_agg(status, ',') FROM ledger_accounts
 		                        WHERE blockchain_id = w.blockchain_id) AS s
 		  FROM withdrawals AS w WHERE w.id = ?`, l.withdrawalID).Scan(&row).Error; err != nil {

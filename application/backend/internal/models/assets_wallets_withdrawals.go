@@ -74,7 +74,6 @@ const (
 	WithdrawalWaitingTreasuryBusy        WithdrawalWaitingReason = "treasury_busy"
 	WithdrawalWaitingTreasuryNonceDrift  WithdrawalWaitingReason = "treasury_nonce_drift"
 	WithdrawalWaitingNetworkUnavailable  WithdrawalWaitingReason = "network_unavailable"
-	WithdrawalWaitingReorgInProgress     WithdrawalWaitingReason = "reorg_in_progress"
 	WithdrawalWaitingNeedsOperator       WithdrawalWaitingReason = "needs_operator"
 	WithdrawalWaitingRetryScheduled      WithdrawalWaitingReason = "retry_scheduled"
 )

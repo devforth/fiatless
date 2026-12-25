@@ -270,7 +270,7 @@ webhooks:
   payout.confirmed:
     post:
       summary: Payout confirmed
-      description: The payout arrived. This status is final unless a reorganisation includes the payout's transaction again and it fails there; payout.failed then follows.
+      description: The payout arrived. A reorganisation that takes its transaction back changes nothing here, since the same transaction goes on chain again; payout.failed follows only if the operator finds that it never will, or that it failed there.
       requestBody:
         required: true
         content:
@@ -297,7 +297,7 @@ webhooks:
   payout.failed:
     post:
       summary: Payout failed
-      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator failed a payout that could never be paid and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again. If a reorganisation includes a failed payout's transaction again and it succeeds there, payout.confirmed follows.
+      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator failed a payout that could never be paid, or a confirmed one that a reorganisation undid for good, and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again. A failed payout stays failed; in the rare case that a reorganisation then pays it, the operator settles it with you.
       requestBody:
         required: true
         content:
@@ -377,117 +377,6 @@ webhooks:
                     failure:
                       code: attempts_exhausted
                       message: every delivery attempt was spent before a transaction was signed
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  payout.reorg_detected:
-    post:
-      summary: Payout reorganised out
-      description: A reorganisation removed the payout's transaction; the payout shows reorged until that transaction confirms again, or until the case ends without it (the send proven absent and the payout sent again or failed, another version of a Bitcoin payout settling it, or an operator closing the case), when the payout shows its own status. No event says the case ended, but a step that also settles or fails the payout sends payout.confirmed or payout.failed as usual. A settled payout whose transaction confirms again with the other outcome takes it, and payout.failed or payout.confirmed says so.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/PayoutEvent' }
-            example:
-              id: e6f8c87b-e0a7-5c42-8eb0-99a973af6671
-              type: payout.reorg_detected
-              occurred_at: '2026-12-09T08:20:44.391026Z'
-              data:
-                payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                external_id: payout-8842
-                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
-                network: bitcoin
-                asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
-                asset: btc
-                amount: '0.1'
-                status: reorged
-                transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                tx_hash: '36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77'
-      responses:
-        '2XX': { $ref: '#/components/responses/Delivered' }
-
-  payout.reorg_resolved:
-    post:
-      summary: Payout back on chain
-      description: After a reorganisation, the payout's transaction is on chain again with the outcome it had, and status says where the payout stands, as before the reorganisation.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/PayoutEvent' }
-            examples:
-              broadcast:
-                summary: The payout was broadcast
-                value:
-                  id: aa091708-ae2f-5fe6-80a2-d0c8dbba4148
-                  type: payout.reorg_resolved
-                  occurred_at: '2026-12-09T08:31:09.556271Z'
-                  data:
-                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                    external_id: payout-8842
-                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
-                    network: bitcoin
-                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
-                    asset: btc
-                    amount: '0.1'
-                    status: broadcast
-                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                    tx_hash: '36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77'
-              confirming:
-                summary: The payout was confirming
-                value:
-                  id: a882d4d7-ecb3-58a6-9974-ad630b605cd2
-                  type: payout.reorg_resolved
-                  occurred_at: '2026-12-09T08:31:09.556271Z'
-                  data:
-                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                    external_id: payout-8842
-                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
-                    network: bitcoin
-                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
-                    asset: btc
-                    amount: '0.1'
-                    status: confirming
-                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                    tx_hash: '36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77'
-              confirmed:
-                summary: The payout had confirmed
-                value:
-                  id: ff63dc6c-7674-5e25-abb4-2ff51d2f11fd
-                  type: payout.reorg_resolved
-                  occurred_at: '2026-12-09T08:31:09.556271Z'
-                  data:
-                    payout_id: c17401b0-2256-438c-b9fd-4b860c9216a7
-                    external_id: payout-8842
-                    network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
-                    network: bitcoin
-                    asset_id: 88ff7129-30fb-5f41-ae6b-f6d93eea1bc9
-                    asset: btc
-                    amount: '0.1'
-                    status: confirmed
-                    transaction_id: 3b5d7f9a-1c2e-4a6b-8d0f-2a4c6e8a0b1d
-                    tx_hash: '36404c6d342f95f4149852454ba24ffdd1045292e571f59eb7896cf94939de77'
-              failed:
-                summary: The payout had failed on chain
-                value:
-                  id: ca4b506a-47fd-5127-ada0-7d832148142e
-                  type: payout.reorg_resolved
-                  occurred_at: '2026-12-09T08:31:09.556271Z'
-                  data:
-                    payout_id: a386b2a5-eaa1-563b-9988-ba8c4ea9350a
-                    external_id: payout-8848
-                    network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
-                    network: ethereum
-                    asset_id: e6af77d7-aabc-5c3f-93c2-6fd13ea974c8
-                    asset: eth
-                    amount: '0.02'
-                    status: failed
-                    transaction_id: 9c5aa02b-7683-5d9c-89c7-67617b10c502
-                    tx_hash: '0x0afc48053ba19065b3bd9ba179caa490620b1c98080ea77d0c65d837b5136c3e'
-                    failure:
-                      code: protocol_execution_failed
-                      message: transaction execution reverted
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
@@ -783,7 +672,7 @@ components:
           description: The payout's amount, a decimal string in the asset's own units.
         status:
           type: string
-          enum: [needs_approval, queued, broadcast, confirming, confirmed, failed, reorged]
+          enum: [needs_approval, queued, broadcast, confirming, confirmed, failed]
           description: The payout's status after this event. No event announces signing.
         approval_reason:
           type: string
@@ -801,7 +690,7 @@ components:
           type: object
           additionalProperties: false
           required: [code, message]
-          description: Why the payout failed, while it is failed, and under reorged for a payout that had failed.
+          description: Why the payout failed, while it is failed.
           properties:
             code:
               type: string

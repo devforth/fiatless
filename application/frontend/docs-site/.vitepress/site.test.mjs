@@ -76,8 +76,8 @@ test('the operator reference has curl read the key by name', () => {
 
 test('an event family without a page, or an event without an example, fails', () => {
   const stray = inputs()
-  stray.catalog.webhooks['sweep.reorg_detected'] = stray.catalog.webhooks['payout.queued']
-  assert.throws(() => render(stray), /event sweep\.reorg_detected: no page for the event family "sweep"/)
+  stray.catalog.webhooks['sweep.confirmed'] = stray.catalog.webhooks['payout.queued']
+  assert.throws(() => render(stray), /event sweep\.confirmed: no page for the event family "sweep"/)
   const bare = inputs()
   delete bare.catalog.webhooks['payout.failed'].post.requestBody.content['application/json'].example
   assert.throws(() => render(bare), /event payout\.failed has no example/)
@@ -233,7 +233,7 @@ test('{{ facts.key }} becomes its value, and a key facts.json lacks fails the pa
 test('a backticked identifier must be a name the contracts define', async () => {
   const known = [
     'createWallet', 'external_id', 'page.next_cursor', 'data.address', 'failure.code', 'cursor', 'payout.failed',
-    'queued', 'reorged', 'resource_conflict', 'wallets:write', 'webhook_timeout_s', 'insufficient_balance', 'null',
+    'queued', 'broadcast', 'resource_conflict', 'wallets:write', 'webhook_timeout_s', 'insufficient_balance', 'null',
   ]
   await page('ok.md', known.map((name) => `\`${name}\``).join(' '))
   await page('shapes.md', '`202` `X-Request-ID` `status: "queued"` `$FIATLESS_URL` `2xx`')
@@ -274,10 +274,9 @@ test('the rails draw the spec enum, facts.json edges and catalog events', () => 
   const shape = (family) => rails[family].states.map((s) => `${s.kind} ${s.name}${s.settled ? ' settled' : ''}`)
   assert.deepEqual(shape('payout'), [
     'step queued', 'step signing', 'step broadcast', 'step confirming',
-    'final confirmed settled', 'final failed', 'overlay reorged',
+    'final confirmed settled', 'final failed',
   ])
   assert.deepEqual(rails.payout.back, [{ to: 'queued', from: ['signing', 'broadcast'] }])
-  assert.equal(rails.payout.states.at(-1).note, 'After a reorg')
   assert.deepEqual(shape('transaction'), ['step detected', 'step confirming', 'step confirmed', 'step reverted'])
   assert.deepEqual(rails.transaction.states.map((s) => s.events.length), [0, 0, 1, 1])
   assert.deepEqual(rails.transaction.flips, [{ from: 'confirmed', to: 'reverted' }])
@@ -286,19 +285,25 @@ test('the rails draw the spec enum, facts.json edges and catalog events', () => 
 
 test('each state lists the events whose catalog example announces it', () => {
   const events = (family, from = inputs()) => Object.fromEntries(buildRails(from)[family].states.map((s) => [s.name, s.events]))
-  // Every named example counts: payout.reorg_resolved announces either status the payout had.
   assert.deepEqual(events('payout'), {
     queued: ['payout.queued'],
     signing: ['payout.signing'],
-    broadcast: ['payout.broadcast', 'payout.reorg_resolved'],
-    confirming: ['payout.confirming', 'payout.reorg_resolved'],
-    confirmed: ['payout.confirmed', 'payout.reconfirmed'],
-    failed: ['payout.failed', 'payout.attempts_exhausted', 'payout.refailed'],
-    reorged: ['payout.reorg_detected'],
+    broadcast: ['payout.broadcast'],
+    confirming: ['payout.confirming'],
+    confirmed: ['payout.confirmed'],
+    failed: ['payout.failed', 'payout.attempts_exhausted'],
   })
   const moved = inputs()
   moved.catalog.webhooks['payout.signing'].post.requestBody.content['application/json'].example.data.status = 'broadcast'
-  assert.deepEqual(events('payout', moved).broadcast, ['payout.signing', 'payout.broadcast', 'payout.reorg_resolved'])
+  assert.deepEqual(events('payout', moved).broadcast, ['payout.signing', 'payout.broadcast'])
+  // Every named example counts: one event may announce several statuses.
+  const named = inputs()
+  const media = named.catalog.webhooks['payout.confirming'].post.requestBody.content['application/json']
+  const { example } = media
+  delete media.example
+  media.examples = { on: { value: example }, back: { value: { ...example, data: { ...example.data, status: 'broadcast' } } } }
+  const both = events('payout', named)
+  assert.deepEqual([both.confirming, both.broadcast], [['payout.confirming'], ['payout.broadcast', 'payout.confirming']])
 })
 
 test('a family without states draws no rail, and its event page shows none', () => {
@@ -311,7 +316,7 @@ test('a family without states draws no rail, and its event page shows none', () 
 test('a rail naming a state or event the contracts lack fails', () => {
   const noState = inputs()
   noState.spec.components.schemas.PayoutStatus.enum.pop()
-  assert.throws(() => buildRails(noState), /payout rail: unknown state reorged, not in PayoutStatus/)
+  assert.throws(() => buildRails(noState), /payout rail: unknown state failed, not in PayoutStatus/)
 
   const shapeless = inputs()
   shapeless.facts.withdrawal_transitions = [{ from: 'queued', to: 'signing' }]
@@ -324,10 +329,6 @@ test('a rail naming a state or event the contracts lack fails', () => {
   const unsettled = inputs()
   unsettled.facts.withdrawal_final = ['failed']
   assert.throws(() => buildRails(unsettled), /payout rail: confirmed is not final in facts\.json/)
-
-  const moving = inputs()
-  moving.facts.withdrawal_transitions.push(['confirming', 'reorged'])
-  assert.throws(() => buildRails(moving), /payout rail: reorged moves in facts\.json, so it is not an overlay/)
 
   const announcing = inputs()
   announcing.catalog.webhooks['payout.queued'].post.requestBody.content['application/json'].example.data.status = 'cancelled'
@@ -347,7 +348,7 @@ test('a rail naming a state or event the contracts lack fails', () => {
 test('StatusRail refuses an unknown family or state, naming the page', () => {
   const rails = buildRails(inputs())
   assert.equal(railFor(rails, 'payout', 'queued', 'payouts.md'), rails.payout)
-  assert.equal(railFor(rails, 'payout', 'reorged'), rails.payout)
+  assert.equal(railFor(rails, 'payout', 'failed'), rails.payout)
   assert.throws(() => railFor(rails, 'withdrawal', undefined, 'payouts.md'), /payouts\.md: StatusRail has unknown family "withdrawal", expected transaction, payout/)
   assert.throws(() => railFor(rails, 'wallet', undefined, 'quickstart.md'), /quickstart\.md: StatusRail has unknown family "wallet"/)
   assert.throws(() => railFor(rails, 'payout', 'queud', 'payouts.md'), /payouts\.md: StatusRail has unknown state "queud" for family "payout"/)

@@ -82,7 +82,7 @@ type consumedPayoutAllocation struct {
 
 // Fails an EVM payout whose nonce another transaction took, once a person attests the consumer is not this payout
 // and a proof holds at a confirmed block no followed reorg can revert. Both holds go back to the ledger; every open
-// case closes, a reorg case too.
+// case closes.
 func FailConsumedPayout(
 	ctx context.Context, db *gorm.DB, request FailConsumedPayoutRequest,
 ) (FailedConsumedPayout, error) {
@@ -139,9 +139,10 @@ func FailConsumedPayout(
 			return fmt.Errorf("lock the payout's nonce allocation: %w", err)
 		}
 		var reorged bool
-		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases
-			WHERE withdrawal_id = ? AND status <> 'resolved')`, request.WithdrawalID).Row().Scan(&reorged); err != nil {
-			return fmt.Errorf("read the payout's reorg case: %w", err)
+		if err := tx.Raw(`SELECT EXISTS (SELECT 1 FROM withdrawals AS withdrawal
+			JOIN chain_transactions AS reverted ON reverted.id = withdrawal.chain_transaction_id
+			WHERE withdrawal.id = ? AND reverted.state = 'reverted')`, request.WithdrawalID).Row().Scan(&reorged); err != nil {
+			return fmt.Errorf("read whether a reorg took the payout's transaction: %w", err)
 		}
 		if len(signed) != 1 ||
 			(withdrawal.Status != "broadcast" || signed[0].Status != "broadcast") &&

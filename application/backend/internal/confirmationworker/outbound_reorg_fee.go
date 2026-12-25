@@ -13,197 +13,62 @@ import (
 	"gorm.io/gorm"
 )
 
-// A re-inclusion charges its own block's fee: the settled fee comes back off, exactly, and the
-// transaction's live signer fee effect posts instead. Runs after the case's exact re-debits.
-func (p *Processor) rederiveOutboundNetworkFee(
-	tx *gorm.DB,
-	reorgCase models.OutboundCanonicalReorgCase,
-	transaction *models.ChainTransaction,
-	auditID uuid.UUID,
-	now time.Time,
-) error {
-	// Unsettled, the settlement reads the new fee itself; an unknown fee keeps the settled one.
-	if (reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusConfirmed &&
-		reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusFailed) || transaction.Fee == nil {
-		return nil
-	}
-	var roots []models.LedgerPosting
-	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", reorgCase.WithdrawalID,
-		models.LedgerPostingSourceWithdrawalSettlement, models.LedgerPostingRoleNetworkFee).
-		Find(&roots).Error; err != nil {
-		return fmt.Errorf("load the settled network fee: %w", err)
-	}
-	// At most one (uq_ledger_postings_withdrawal); a free first inclusion settled none.
-	settled := ledger.ExactAmount{}
-	if len(roots) == 1 {
-		settled = roots[0].Amount
-	}
-	if settled.Cmp(*transaction.Fee) == 0 {
-		return nil
-	}
-	if len(roots) == 1 {
-		leaf, err := lockPostingChainLeaf(tx, roots[0])
-		if err != nil {
-			return err
-		}
-		if leaf.Direction != models.LedgerPostingDirectionDebit {
-			return errors.New("the settled network fee is not currently debited")
-		}
-		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
-			return fmt.Errorf("take back the settled network fee: %w", err)
-		}
-	}
-	if transaction.Fee.IsZero() {
-		return nil
-	}
-	if transaction.SenderAddress == nil {
-		return errors.New("a re-included payout names no sender to charge its fee")
-	}
-	var effects []confirmedEffectRow
-	if err := tx.Raw(`
-		SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id,
-		       effect.amount::text AS amount, effect.kind,
-		       COALESCE(event.event_time, clock_timestamp()) AS effective_at, effect.effect_index
-		  FROM chain_effects effect
-		  JOIN chain_events event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		 WHERE event.chain_transaction_id = ?
-		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-		   AND effect.kind = 'fee' AND effect.address = ?
-		 ORDER BY effect.id`, transaction.ID, *transaction.SenderAddress).
-		Scan(&effects).Error; err != nil {
-		return fmt.Errorf("load the re-inclusion's fee effect: %w", err)
-	}
-	if len(effects) != 1 {
-		return fmt.Errorf("a re-included payout has %d live signer fee effects, want 1", len(effects))
-	}
-	charged, err := ledger.ParseExactAmount(effects[0].Amount)
-	if err != nil || charged.Cmp(transaction.Fee.Neg()) != 0 ||
-		(len(roots) == 1 && effects[0].ChainAssetID != roots[0].ChainAssetID) {
-		return errors.New("the re-inclusion's fee effect differs from its recorded fee")
-	}
-	var holds []struct {
-		Held    string    `gorm:"column:held"`
-		AssetID uuid.UUID `gorm:"column:chain_asset_id"`
-	}
-	if err := tx.Raw(`
-		SELECT hold.amount::text AS held, hold.chain_asset_id
-		  FROM withdrawal_reservations AS hold
-		  JOIN signed_transaction_intents AS intent ON intent.id = ?
-		 WHERE hold.withdrawal_id = ? AND hold.generation = intent.signing_generation
-		   AND hold.purpose = 'network_fee'`, reorgCase.SignedTransactionIntentID, reorgCase.WithdrawalID).
-		Scan(&holds).Error; err != nil {
-		return fmt.Errorf("read the landed attempt's fee hold: %w", err)
-	}
-	// Past its hold, as settlement does: beside the incident naming the overrun.
-	if len(holds) == 1 {
-		if err := raiseReincludedOverrun(
-			tx, "fee_hold_overrun", transaction.ID, holds[0].AssetID, holds[0].Held, transaction.Fee.String()); err != nil {
-			return err
-		}
-	}
-	posted, err := p.postEffects(tx, effects, now)
-	if err != nil {
-		return err
-	}
-	if posted[0].leaf.Direction == posted[0].root.Direction {
-		return nil
-	}
-	// Posted by an earlier cycle and reversed by the reorg since: re-apply it.
-	return appendExactPostingReversal(tx, p.workerID, posted[0].leaf, auditID, now)
+// What the chain charges a payout's signer beside the principal: its settlement posting's role, its hold's purpose, the
+// incident of an overrun, and the landed transaction's effects it is made of.
+type settledCharge struct {
+	role             models.LedgerPostingRole
+	purpose, overrun string
+	effects          string
 }
 
-// So does its rent, where the landed attempt held some to open an account: the settled rent comes back off and the
-// signer's lamport delta beyond the fee, the rent withdrawal_rent_charged reads, posts instead. Same outcome only.
-func (p *Processor) rederiveOutboundRent(
-	tx *gorm.DB,
-	reorgCase models.OutboundCanonicalReorgCase,
-	transaction *models.ChainTransaction,
-	auditID uuid.UUID,
-	now time.Time,
-) error {
-	if reorgCase.FormerWithdrawalStatus != models.WithdrawalStatusConfirmed {
-		return nil
-	}
-	var rent []struct {
-		Charged string    `gorm:"column:charged"`
-		Held    string    `gorm:"column:held"`
-		AssetID uuid.UUID `gorm:"column:chain_asset_id"`
-	}
+var (
+	settledFee = settledCharge{models.LedgerPostingRoleNetworkFee, "network_fee", "fee_hold_overrun",
+		` AND effect.kind = 'fee' AND effect.address = landed.sender_address`}
+	// The effects public.withdrawal_rent_charged sums.
+	settledRent = settledCharge{models.LedgerPostingRoleRent, "account_rent", "rent_hold_overrun",
+		` AND effect.kind = 'balance_delta' AND EXISTS (
+		    SELECT 1 FROM chain_signer_bindings AS signer
+		      JOIN chain_assets AS native ON native.blockchain_id = signer.blockchain_id AND native.asset_key = 'native'
+		     WHERE signer.blockchain_id = effect.blockchain_id AND signer.main_address = effect.address
+		       AND native.id = effect.chain_asset_id)`}
+)
+
+// The hold of the payout's attempt that landed.
+const landedHold = `
+	  FROM withdrawal_reservations AS hold
+	  JOIN signed_transaction_intents AS intent
+	    ON intent.withdrawal_id = hold.withdrawal_id AND intent.signing_generation = hold.generation
+	 WHERE hold.withdrawal_id = ? AND intent.tx_hash = ? AND hold.purpose = ?`
+
+// The transaction a payout settled on landed again after a reorg. What the payout paid stays as it settled; its fee and
+// rent follow the block that holds them now, since no door can lower the ledger.
+func (p *Processor) followSettledPayout(tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
+	var payouts []uuid.UUID
 	if err := tx.Raw(`
-		SELECT public.withdrawal_rent_charged(hold.withdrawal_id, ?)::text AS charged, hold.amount::text AS held,
-		       hold.chain_asset_id
-		  FROM withdrawal_reservations AS hold
-		  JOIN signed_transaction_intents AS intent ON intent.id = ?
-		 WHERE hold.withdrawal_id = ? AND hold.generation = intent.signing_generation
-		   AND hold.purpose = 'account_rent'`, transaction.ID, reorgCase.SignedTransactionIntentID,
-		reorgCase.WithdrawalID).Scan(&rent).Error; err != nil {
-		return fmt.Errorf("read the re-inclusion's rent: %w", err)
+		SELECT payout.id FROM withdrawals AS payout
+		 WHERE payout.chain_transaction_id = ? AND payout.kind = 'payout' AND payout.status IN ('confirmed', 'failed')
+		   AND NOT `+paidByAnother+`
+		   FOR UPDATE`, transaction.ID).Scan(&payouts).Error; err != nil {
+		return fmt.Errorf("find the settled payout that landed again: %w", err)
 	}
-	if len(rent) == 0 {
-		return nil
-	}
-	charged, err := ledger.ParseExactAmount(rent[0].Charged)
-	if err != nil || charged.Coefficient().Sign() < 0 {
-		return fmt.Errorf("the re-inclusion charged its signer rent of %q", rent[0].Charged)
-	}
-	var roots []models.LedgerPosting
-	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", reorgCase.WithdrawalID,
-		models.LedgerPostingSourceWithdrawalSettlement, models.LedgerPostingRoleRent).
-		Find(&roots).Error; err != nil {
-		return fmt.Errorf("load the settled rent: %w", err)
-	}
-	settled := ledger.ExactAmount{}
-	if len(roots) == 1 {
-		settled = roots[0].Amount
-	}
-	if settled.Cmp(charged) == 0 {
-		return nil
-	}
-	if len(roots) == 1 {
-		leaf, err := lockPostingChainLeaf(tx, roots[0])
-		if err != nil {
-			return err
+	for _, payout := range payouts {
+		// An unknown fee keeps the settled one.
+		if transaction.Fee != nil {
+			if err := p.followCharge(tx, transaction, payout, settledFee, *transaction.Fee, now); err != nil {
+				return err
+			}
 		}
-		if leaf.Direction != models.LedgerPostingDirectionDebit {
-			return errors.New("the settled rent is not currently debited")
+		var rent []string
+		if err := tx.Raw(`SELECT public.withdrawal_rent_charged(hold.withdrawal_id, ?)::text`+landedHold,
+			transaction.ID, payout, transaction.TxHash, settledRent.purpose).Scan(&rent).Error; err != nil {
+			return fmt.Errorf("read the rent the landing charged: %w", err)
 		}
-		if err := appendExactPostingReversal(tx, p.workerID, leaf, auditID, now); err != nil {
-			return fmt.Errorf("take back the settled rent: %w", err)
-		}
-	}
-	if charged.IsZero() {
-		return nil
-	}
-	// The effects withdrawal_rent_charged sums.
-	var effects []confirmedEffectRow
-	if err := tx.Raw(`
-		SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id,
-		       effect.amount::text AS amount, effect.kind,
-		       COALESCE(event.event_time, clock_timestamp()) AS effective_at, effect.effect_index
-		  FROM chain_effects effect
-		  JOIN chain_events event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-		  JOIN chain_signer_bindings signer ON signer.blockchain_id = effect.blockchain_id
-		  JOIN chain_assets native ON native.blockchain_id = effect.blockchain_id AND native.asset_key = 'native'
-		 WHERE event.chain_transaction_id = ?
-		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-		   AND effect.kind = 'balance_delta' AND effect.chain_asset_id = native.id
-		   AND effect.address = signer.main_address
-		 ORDER BY effect.id`, transaction.ID).Scan(&effects).Error; err != nil {
-		return fmt.Errorf("load the re-inclusion's rent effects: %w", err)
-	}
-	// Past its hold, as settlement does: beside the incident naming the overrun.
-	if err := raiseReincludedOverrun(
-		tx, "rent_hold_overrun", transaction.ID, rent[0].AssetID, rent[0].Held, charged.String()); err != nil {
-		return err
-	}
-	posted, err := p.postEffects(tx, effects, now)
-	if err != nil {
-		return err
-	}
-	for _, effect := range posted {
-		if effect.leaf.Direction != effect.root.Direction {
-			// Posted by an earlier cycle and reversed by the reorg since: re-apply it.
-			if err := appendExactPostingReversal(tx, p.workerID, effect.leaf, auditID, now); err != nil {
+		for _, charged := range rent {
+			landed, err := ledger.ParseExactAmount(charged)
+			if err != nil || landed.Coefficient().Sign() < 0 {
+				return fmt.Errorf("the landing charged its signer rent of %q", charged)
+			}
+			if err := p.followCharge(tx, transaction, payout, settledRent, landed, now); err != nil {
 				return err
 			}
 		}
@@ -211,22 +76,116 @@ func (p *Processor) rederiveOutboundRent(
 	return nil
 }
 
-// A first inclusion that overran already named this transaction's overrun, and an incident never changes.
-func raiseReincludedOverrun(tx *gorm.DB, kind string, transactionID, assetID uuid.UUID, held, charged string) error {
-	raise, unnamed := outbound.RaiseFeeHoldOverrun, outbound.ErrFeeOverrunUnnamed
-	if kind == "rent_hold_overrun" {
-		raise, unnamed = outbound.RaiseRentHoldOverrun, outbound.ErrRentOverrunUnnamed
+// Leaves one live charge, the landed one: the settlement posting while the landing charged its amount, else the
+// transaction's own effects. An earlier landing or reorg may have turned either back, so each is turned as needed.
+func (p *Processor) followCharge(
+	tx *gorm.DB, transaction *models.ChainTransaction, payout uuid.UUID, charge settledCharge, landed ledger.ExactAmount,
+	now time.Time,
+) error {
+	var roots []models.LedgerPosting
+	// At most one (uq_ledger_postings_withdrawal); a free landing settled none.
+	if err := tx.Where("withdrawal_id = ? AND source_type = ? AND role = ?", payout,
+		models.LedgerPostingSourceWithdrawalSettlement, charge.role).Find(&roots).Error; err != nil {
+		return fmt.Errorf("load the settled %s: %w", charge.role, err)
+	}
+	asSettled := false
+	var turned []models.LedgerPosting
+	for _, root := range roots {
+		asSettled = root.Amount.Cmp(landed) == 0
+		leaf, err := lockPostingChainLeaf(tx, root)
+		if err != nil {
+			return err
+		}
+		if (leaf.Direction == root.Direction) != asSettled {
+			turned = append(turned, leaf)
+		}
+	}
+	if !asSettled && !landed.IsZero() {
+		posted, err := p.postLandedCharge(tx, transaction, payout, charge, landed, now)
+		if err != nil {
+			return err
+		}
+		for _, effect := range posted {
+			if effect.leaf.Direction != effect.root.Direction {
+				turned = append(turned, effect.leaf)
+			}
+		}
+	}
+	if len(turned) == 0 {
+		return nil
+	}
+	auditID, err := appendChainEffectCycleAudit(tx, p.workerID, transaction.ID, transaction.TxHash,
+		transaction.InclusionBlockHash, "ledger.settled_charge.followed", "canonical_chain_reinclusion", now)
+	if err != nil {
+		return err
+	}
+	if err := appendExactPostingReversals(tx, p.workerID, turned, auditID, now); err != nil {
+		return fmt.Errorf("follow the landed %s: %w", charge.role, err)
+	}
+	return nil
+}
+
+func (p *Processor) postLandedCharge(
+	tx *gorm.DB, transaction *models.ChainTransaction, payout uuid.UUID, charge settledCharge, landed ledger.ExactAmount,
+	now time.Time,
+) ([]postedEffect, error) {
+	var effects []confirmedEffectRow
+	if err := tx.Raw(`
+		SELECT effect.id AS effect_id, effect.blockchain_id, effect.chain_asset_id, effect.amount::text AS amount,
+		       effect.kind, COALESCE(event.event_time, clock_timestamp()) AS effective_at, effect.effect_index
+		  FROM chain_transactions AS landed
+		  JOIN chain_events AS event ON event.chain_transaction_id = landed.id
+		  JOIN chain_effects AS effect ON effect.event_id = event.id
+		 WHERE landed.id = ?`+settledEvents+charge.effects+`
+		 ORDER BY effect.id`, transaction.ID).Scan(&effects).Error; err != nil {
+		return nil, fmt.Errorf("load the landed %s: %w", charge.role, err)
+	}
+	unexplained := landed
+	for _, effect := range effects {
+		amount, err := ledger.ParseExactAmount(effect.Amount)
+		if err == nil {
+			unexplained, err = unexplained.Add(amount)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("add up the landed %s: %w", charge.role, err)
+		}
+	}
+	if !unexplained.IsZero() {
+		return nil, fmt.Errorf("the landed %s of %s is %s more than its effects", charge.role, landed, unexplained)
+	}
+	var holds []struct {
+		Held    string    `gorm:"column:held"`
+		AssetID uuid.UUID `gorm:"column:chain_asset_id"`
+	}
+	if err := tx.Raw(`SELECT hold.amount::text AS held, hold.chain_asset_id`+landedHold,
+		payout, transaction.TxHash, charge.purpose).Scan(&holds).Error; err != nil {
+		return nil, fmt.Errorf("read the landed attempt's %s hold: %w", charge.role, err)
+	}
+	// Past its hold, as settlement does: beside the incident naming the overrun.
+	for _, hold := range holds {
+		if err := raiseLandedOverrun(tx, charge, transaction.ID, hold.AssetID, hold.Held, landed.String()); err != nil {
+			return nil, err
+		}
+	}
+	return p.postEffects(tx, effects, now)
+}
+
+// An earlier landing that overran already named this transaction's overrun, and an incident never changes.
+func raiseLandedOverrun(tx *gorm.DB, charge settledCharge, transactionID, assetID uuid.UUID, held, charged string) error {
+	raise := outbound.RaiseFeeHoldOverrun
+	if charge.role == models.LedgerPostingRoleRent {
+		raise = outbound.RaiseRentHoldOverrun
 	}
 	err := raise(tx, transactionID, assetID, held, charged)
-	if !errors.Is(err, unnamed) {
+	if !errors.Is(err, outbound.ErrFeeOverrunUnnamed) && !errors.Is(err, outbound.ErrRentOverrunUnnamed) {
 		return err
 	}
 	var named bool
 	if lookup := tx.Raw(`
 		SELECT EXISTS (SELECT 1 FROM treasury_incidents
 		                WHERE chain_transaction_id = ? AND chain_asset_id = ? AND kind = ?)`,
-		transactionID, assetID, kind).Row().Scan(&named); lookup != nil {
-		return fmt.Errorf("check the earlier %s: %w", kind, lookup)
+		transactionID, assetID, charge.overrun).Row().Scan(&named); lookup != nil {
+		return fmt.Errorf("check the earlier %s: %w", charge.overrun, lookup)
 	}
 	if named {
 		return nil

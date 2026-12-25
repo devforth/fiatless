@@ -117,6 +117,10 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		applog.L().Error("bitcoin operator fencing failed; continuing", "error", err)
 	}
 
+	if err := w.resendOffChain(ctx); err != nil {
+		applog.L().Error("sending the reorged Bitcoin payouts again failed; continuing to claim", "error", err)
+	}
+
 	due, err := w.store.hasDueWork(ctx, w.config.NetworkIDs)
 	if err != nil || !due {
 		return err

@@ -234,31 +234,40 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 	return nil
 }
 
-// A failed payout's own bytes confirmed after all, on any network: the treasury paid what the ledger had given back.
-// The branch above skips our signed hashes, so without this nothing would name it. An internal move's landing
-// posts from its effects instead, so it names nothing.
-func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
+// A payout's own transaction confirmed against what the payout settled as, on any network: a failed one's paid after all
+// what the ledger had given back, or a confirmed one's, back from a reorg, failed. The branch above skips our signed
+// hashes, so without this nothing would name it. An internal move's landing posts from its effects, so it names nothing.
+func raisePayoutLandedOtherwise(tx *gorm.DB, transactionID uuid.UUID) error {
 	var landed []struct {
 		WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
+		Kind         string    `gorm:"column:kind"`
 		Named        bool      `gorm:"column:named"`
 	}
 	if err := tx.Raw(`
-		WITH failed AS (
+		WITH otherwise AS (
 		    SELECT landed.blockchain_id, landed.id AS transaction_id, withdrawal.id AS withdrawal_id,
-		           withdrawal.chain_asset_id, withdrawal.amount
+		           withdrawal.chain_asset_id,
+		           CASE withdrawal.status WHEN 'failed' THEN -withdrawal.amount ELSE withdrawal.amount END AS amount,
+		           CASE withdrawal.status WHEN 'failed' THEN 'failed_payout_landed'
+		                                  ELSE 'confirmed_payout_failed' END AS kind
 		      FROM chain_transactions AS landed
 		     CROSS JOIN LATERAL (`+intentsByHash("landed")+`) AS intent
 		      JOIN withdrawals AS withdrawal
-		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.status = 'failed' AND withdrawal.kind = 'payout'
-		       AND withdrawal.chain_transaction_id IS DISTINCT FROM landed.id
+		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.kind = 'payout'
 		     WHERE landed.id = ? AND landed.state = 'confirmed' AND intent.blockchain_id = landed.blockchain_id
+		       AND CASE withdrawal.status
+		           WHEN 'failed' THEN withdrawal.chain_transaction_id IS DISTINCT FROM landed.id
+		                OR public.withdrawal_transaction_outcome(withdrawal.id, landed.id)
+		           WHEN 'confirmed' THEN withdrawal.chain_transaction_id = landed.id
+		                AND NOT public.withdrawal_transaction_outcome(withdrawal.id, landed.id)
+		           END
 		), named AS (
 		    INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
-		    SELECT failed.blockchain_id, failed.transaction_id, treasury.id, failed.chain_asset_id, -failed.amount,
-		           'failed_payout_landed'
-		      FROM failed
-		      JOIN chain_signer_bindings AS signer ON signer.blockchain_id = failed.blockchain_id
-		      JOIN wallet_meta AS meta ON meta.blockchain_id = failed.blockchain_id
+		    SELECT otherwise.blockchain_id, otherwise.transaction_id, treasury.id, otherwise.chain_asset_id,
+		           otherwise.amount, otherwise.kind
+		      FROM otherwise
+		      JOIN chain_signer_bindings AS signer ON signer.blockchain_id = otherwise.blockchain_id
+		      JOIN wallet_meta AS meta ON meta.blockchain_id = otherwise.blockchain_id
 		      JOIN wallets AS treasury
 		        ON treasury.meta_id = meta.id AND lower(treasury.address) = lower(signer.main_address)
 		     ORDER BY treasury.derivation_index, treasury.id
@@ -266,18 +275,19 @@ func raiseFailedPayoutLanded(tx *gorm.DB, transactionID uuid.UUID) error {
 		    ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING
 		    RETURNING 1
 		)
-		SELECT failed.withdrawal_id,
+		SELECT otherwise.withdrawal_id, otherwise.kind,
 		       EXISTS (SELECT 1 FROM named) OR EXISTS (
 		           SELECT 1 FROM treasury_incidents AS raised
-		            WHERE raised.chain_transaction_id = failed.transaction_id
-		              AND raised.kind = 'failed_payout_landed') AS named
-		  FROM failed`, transactionID).Scan(&landed).Error; err != nil {
-		return fmt.Errorf("raise the failed payout's landing: %w", err)
+		            WHERE raised.chain_transaction_id = otherwise.transaction_id
+		              AND raised.kind = otherwise.kind) AS named
+		  FROM otherwise`, transactionID).Scan(&landed).Error; err != nil {
+		return fmt.Errorf("raise the payout that landed otherwise than it settled: %w", err)
 	}
 	for _, payout := range landed {
 		if !payout.Named {
-			applog.L().Error("a failed payout's own transaction confirmed and no treasury wallet row names its "+
-				"incident", "withdrawal_id", payout.WithdrawalID, "chain_transaction_id", transactionID)
+			applog.L().Error("a payout's own transaction confirmed otherwise than the payout settled and no treasury "+
+				"wallet row names its incident", "withdrawal_id", payout.WithdrawalID, "kind", payout.Kind,
+				"chain_transaction_id", transactionID)
 		}
 	}
 	return nil

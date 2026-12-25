@@ -47,12 +47,7 @@ func TestANodeRefusingAReorgedSettledPayoutDoesNotFailTheLane(t *testing.T) {
 		{"the node cannot be reached", errors.New("dial tcp: connection refused"), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture, prepared, signed := evictedPayoutFixture(t)
-			transaction := settleLandedPayout(t, fixture, prepared, true)
-			reverseCanonicalOutbound(t, canonicalSettlementFixture{
-				broadcast:   broadcastFixture{db: fixture.db, store: fixture.store, prepared: prepared},
-				transaction: transaction,
-			}, "reorg")
+			fixture, prepared, signed, _ := settledPayoutReorgedOut(t, true)
 			want := loadReorgedPayout(t, fixture.db, prepared.WithdrawalID)
 			rpc := evictionNode(signed)
 			rpc.header = underCap(signed)

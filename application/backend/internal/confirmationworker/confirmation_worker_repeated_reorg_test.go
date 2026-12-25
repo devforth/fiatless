@@ -107,15 +107,6 @@ func TestConfirmationWorkerRepeatedSameHashReorgMaintainsExactDepositPostingChai
 			}
 		}
 	}
-
-	var outboundCases int64
-	if err := db.Model(&models.OutboundCanonicalReorgCase{}).
-		Where("chain_transaction_id = ?", transaction.ID).Count(&outboundCases).Error; err != nil {
-		t.Fatal(err)
-	}
-	if outboundCases != 0 {
-		t.Fatalf("deposit-only repeated reorg created %d outbound cases", outboundCases)
-	}
 }
 
 func reverseRepeatedReorgDeposit(

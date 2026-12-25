@@ -32,7 +32,6 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_lane_items_quarantined` | gauge | `lane` | Lane items set aside for an operator after failing the same way five times in a row, by lane. |
 | `fiatless_lane_stalled_seconds` | gauge | `lane`, `network`, `network_id` | Seconds a lane has owed work on a network without finishing any; absent while it owes nothing. |
 | `fiatless_outbound_reconciliation_cases` | gauge | `status` | Outbound reconciliation cases by status; anything not resolved is operator work. |
-| `fiatless_outbound_reorg_cases` | gauge | `status` | Outbound canonical reorg cases by status. |
 | `fiatless_outbox_events_unpublished` | gauge |  | Durable events not yet fanned out to webhook deliveries. |
 | `fiatless_outbox_oldest_unpublished_seconds` | gauge |  | Age of the oldest unpublished event; 0 when the outbox is drained. |
 | `fiatless_payout_approval_oldest_wait_seconds` | gauge |  | How long the oldest payout waiting for approval has waited since it was requested; 0 when none waits. |
@@ -41,6 +40,7 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_payout_destinations_today` | gauge |  | Distinct destination addresses of the payouts created since 00:00 UTC. |
 | `fiatless_payouts_approved_usd_today` | gauge |  | USD of the payouts operators approved since 00:00 UTC, at the rates they were created with. |
 | `fiatless_payouts_awaiting_approval` | gauge |  | Payouts waiting for an operator's approval. |
+| `fiatless_payouts_off_chain` | gauge | `network_id` | Payouts a chain reorganisation took out of the chain, by network: confirmed ones that have not landed again, and failed EVM ones whose nonce is still empty. |
 | `fiatless_payouts_without_approval_last_hour` | gauge |  | Payouts created in the last hour that the approval never held. |
 | `fiatless_payouts_without_approval_usd_24h` | gauge |  | USD of the payouts created in the last 24 hours that the approval never held, at the rates they were created with, USDT and USDC at 1 USD; another coin's payout with no fresh rate counts nothing. |
 | `fiatless_ready` | gauge |  | 1 while GET /readyz answers ready; 0 while it answers starting or degraded. |

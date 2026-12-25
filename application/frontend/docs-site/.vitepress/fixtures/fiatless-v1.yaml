@@ -165,7 +165,7 @@ components:
 
     PayoutStatus:
       type: string
-      enum: [queued, signing, broadcast, confirming, confirmed, failed, reorged]
+      enum: [queued, signing, broadcast, confirming, confirmed, failed]
 
     CreateWalletRequest:
       type: object

@@ -11,6 +11,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -94,9 +95,8 @@ func ReverseGapCredit(
 		if err := depositrecon.LockWallet(tx, wallet); err != nil {
 			return err
 		}
-		var account string
-		if err := tx.Raw(`SELECT status FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?
-			FOR UPDATE`, network, asset).Row().Scan(&account); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := tx.Exec(`SELECT 1 FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?
+			FOR UPDATE`, network, asset).Error; err != nil {
 			return fmt.Errorf("lock the asset's ledger account: %w", err)
 		}
 		var rows []gapRow
@@ -187,8 +187,13 @@ func ReverseGapCredit(
 			return refuse(DepositGapUncountedSpend, "before this install allocated the address, its movements that "+
 				"name no wallet spent %s more than they brought in", beforeFloor.Abs())
 		}
-		if account != "active" {
-			return refuse(DepositGapAccountFrozen, "the asset's ledger account is %s: resolve its case first", account)
+		var offChain bool
+		if err := tx.Raw(`SELECT `+outbound.PayoutOffChain("?", "?"), network, asset).
+			Row().Scan(&offChain); err != nil {
+			return fmt.Errorf("check the asset's payouts a reorg took: %w", err)
+		}
+		if offChain {
+			return refuse(DepositGapPayoutOffChain, payoutOffChainMessage)
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{
 			Operator: operator, Action: "deposit_gap.credit_reversed", TargetType: "deposit_gap_incident",

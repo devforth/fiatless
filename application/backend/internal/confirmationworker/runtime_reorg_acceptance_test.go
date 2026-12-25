@@ -46,12 +46,11 @@ func tronReorgConfig(owner string) tronruntime.Config {
 }
 
 var reorgAttempts = []struct {
-	name       string
-	resign     bool
-	generation int64
+	name   string
+	resign bool
 }{
-	{"first attempt", false, 1},
-	{"second attempt", true, 2},
+	{"first attempt", false},
+	{"second attempt", true},
 }
 
 func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
@@ -79,15 +78,14 @@ func TestTheTronRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 
 			runLiveTask(t, bundle.Tasks(), "canonical-tron-live")
 
-			confirmationworker.AssertCanonicalOrphan(t, db, orphan.WithdrawalID(),
-				attempt.generation, "network_fee,principal", "network_fee,principal")
+			confirmationworker.AssertPayoutStands(t, db, orphan.WithdrawalID(), true)
 
 			assertReverted(t, db, orphan.TransactionID())
 			node.reappear(t, orphaned, tronRequiredConfirmations)
 			drainLiveAndConfirm(t, bundle.Tasks(), "tron", 4)
 			assertReconfirmed(t, db, orphan.TransactionID())
 
-			confirmationworker.AssertCanonicalReappearance(t, db, orphan.WithdrawalID(), 2)
+			confirmationworker.AssertPayoutStands(t, db, orphan.WithdrawalID(), false)
 		})
 	}
 }
@@ -345,18 +343,13 @@ func solanaReorgConfig(owner string) solanaruntime.Config {
 func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 	t.Parallel()
 	for _, lane := range []struct {
-		name            string
-		spl             bool
-		rent            int64
-		fencePurposes   string
-		settlementRoles string
-		// Settlement roots of the landing generation: the reversal/re-debit pairs owed.
-		compensations int
+		name string
+		spl  bool
+		rent int64
 	}{
-		{"native", false, 0, "network_fee,principal", "network_fee,principal", 2},
-		{"spl without rent", true, 0, "network_fee,principal", "network_fee,principal", 2},
-		{"spl with account rent", true, confirmationworker.DestinationRentLamports,
-			"account_rent,network_fee,principal", "network_fee,principal,rent", 3},
+		{"native", false, 0},
+		{"spl without rent", true, 0},
+		{"spl with account rent", true, confirmationworker.DestinationRentLamports},
 	} {
 		for _, attempt := range reorgAttempts {
 			t.Run(lane.name+"/"+attempt.name, func(t *testing.T) {
@@ -382,16 +375,14 @@ func TestTheSolanaRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 
 				runLiveTask(t, bundle.Tasks(), "canonical-solana-live")
 
-				confirmationworker.AssertCanonicalOrphan(t, db, orphan.WithdrawalID(),
-					attempt.generation, lane.fencePurposes, lane.settlementRoles)
+				confirmationworker.AssertPayoutStands(t, db, orphan.WithdrawalID(), true)
 
 				assertReverted(t, db, orphan.TransactionID())
 				node.reappear(t, orphaned, solanaRequiredConfirmations)
 				drainLiveAndConfirm(t, bundle.Tasks(), "solana", 4)
 				assertReconfirmed(t, db, orphan.TransactionID())
 
-				confirmationworker.AssertCanonicalReappearance(
-					t, db, orphan.WithdrawalID(), lane.compensations)
+				confirmationworker.AssertPayoutStands(t, db, orphan.WithdrawalID(), false)
 			})
 		}
 	}
@@ -569,15 +560,14 @@ func TestTheXRPLRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 
 			runLiveTask(t, bundle.Tasks(), "canonical-xrpl-live")
 
-			confirmationworker.AssertCanonicalOrphan(t, db, orphan.WithdrawalID(),
-				attempt.generation, "network_fee,principal", "network_fee,principal")
+			confirmationworker.AssertPayoutStands(t, db, orphan.WithdrawalID(), true)
 
 			assertReverted(t, db, orphan.TransactionID())
 			node.reappear(t, orphaned)
 			drainLiveAndConfirm(t, bundle.Tasks(), "xrpl", 4)
 			assertReconfirmed(t, db, orphan.TransactionID())
 
-			confirmationworker.AssertCanonicalReappearance(t, db, orphan.WithdrawalID(), 2)
+			confirmationworker.AssertPayoutStands(t, db, orphan.WithdrawalID(), false)
 		})
 	}
 }

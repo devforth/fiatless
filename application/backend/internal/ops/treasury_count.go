@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 )
 
@@ -24,6 +25,9 @@ const (
 	CountNothingToCount = "nothing_to_count"
 	CountNegativeGap    = "negative_gap"
 )
+
+const payoutOffChainMessage = "a reorg took a confirmed payout of the asset out of the chain, so the treasury holds " +
+	"its money again until it lands"
 
 type CountRefusal struct {
 	Code string
@@ -300,11 +304,12 @@ func creditAdjustment(
 		return uuid.Nil, fmt.Errorf("ensure the ledger account: %w", err)
 	}
 	var account struct {
-		ID     uuid.UUID `gorm:"column:id"`
-		Status string    `gorm:"column:status"`
+		ID       uuid.UUID `gorm:"column:id"`
+		OffChain bool      `gorm:"column:off_chain"`
 	}
 	found := tx.Raw(`
-		SELECT id, status FROM ledger_accounts
+		SELECT id, `+outbound.PayoutOffChain("ledger_accounts.blockchain_id", "ledger_accounts.chain_asset_id")+` AS off_chain
+		  FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id = ? FOR UPDATE`, networkID, assetID).Scan(&account)
 	if found.Error != nil {
 		return uuid.Nil, fmt.Errorf("lock the ledger account: %w", found.Error)
@@ -312,9 +317,9 @@ func creditAdjustment(
 	if found.RowsAffected != 1 {
 		return uuid.Nil, ErrCountAssetNotFound
 	}
-	if account.Status != "active" {
-		return uuid.Nil, &CountRefusal{Code: CountNotSettled, Rule: treasurycustody.ReasonAccountFrozen,
-			Message: "the asset's ledger account is " + account.Status}
+	if account.OffChain {
+		return uuid.Nil, &CountRefusal{Code: CountNotSettled, Rule: treasurycustody.ReasonPayoutOffChain,
+			Message: payoutOffChainMessage}
 	}
 	postingID := uuid.New()
 	if err := tx.Exec(`

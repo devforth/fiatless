@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
+
 	"github.com/google/uuid"
 )
 
@@ -27,7 +29,14 @@ func (s *Store) consumedPayoutCandidates(
 		       confirmed.position AS block_position,
 		       confirmed.block_hash,
 		       ?::bigint AS reorg_depth
-		  FROM withdrawals AS withdrawal
+		  FROM (
+		       SELECT live.* FROM withdrawals AS live
+		        WHERE live.blockchain_id IN ? AND live.status IN ('signing', 'broadcast')
+		       UNION ALL
+		       -- Linked or settled, then a reorg took the block.
+		       SELECT linked.* FROM `+outbound.TakenByReorg("blockchain_id IN ?", "linked")+`
+		        WHERE linked.status = 'confirming' OR linked.kind = 'payout' AND linked.status IN ('confirmed', 'failed')
+		       ) AS withdrawal
 		  JOIN evm_nonce_allocations AS allocation
 		    ON allocation.withdrawal_id = withdrawal.id
 		   AND allocation.blockchain_id = withdrawal.blockchain_id
@@ -35,23 +44,18 @@ func (s *Store) consumedPayoutCandidates(
 		    ON intent.evm_nonce_allocation_id = allocation.id
 		   AND intent.withdrawal_id = withdrawal.id
 		   AND intent.protocol = 'evm'
-		  JOIN chain_blocks AS confirmed
-		    ON confirmed.blockchain_id = withdrawal.blockchain_id
-		   AND confirmed.status = 'canonical'
-		   AND confirmed.position = evm_confirmed_position(withdrawal.blockchain_id)
-		 WHERE withdrawal.blockchain_id IN ?
-		   AND ((withdrawal.status = 'signing' AND allocation.status = 'reconciliation_required') OR
+		 CROSS JOIN LATERAL (
+		       SELECT block.id, block.position, block.block_hash FROM chain_blocks AS block
+		        WHERE block.blockchain_id = withdrawal.blockchain_id AND block.status = 'canonical'
+		          AND block.position = evm_confirmed_position(withdrawal.blockchain_id) OFFSET 0) AS confirmed
+		 WHERE ((withdrawal.status = 'signing' AND allocation.status = 'reconciliation_required') OR
 		        (withdrawal.status = 'broadcast' AND allocation.status = 'broadcast' AND EXISTS (
 		            SELECT 1
 		              FROM outbound_reconciliation_cases AS flag
 		             WHERE flag.signed_transaction_intent_id = intent.id
 		               AND flag.reason_code = ?)) OR
-		        -- Linked, then a reorg took the block: its open case says the bytes are off chain.
-		        (withdrawal.status = 'confirming' AND allocation.status = 'broadcast' AND EXISTS (
-		            SELECT 1
-		              FROM outbound_canonical_reorg_cases AS reorg_case
-		             WHERE reorg_case.withdrawal_id = withdrawal.id
-		               AND reorg_case.status <> 'resolved')))
+		        (withdrawal.status = 'confirming' AND allocation.status = 'broadcast') OR
+		        (withdrawal.status IN ('confirmed', 'failed') AND allocation.status = 'confirmed'))
 		   AND NOT EXISTS (
 		       SELECT 1
 		         FROM evm_nonce_consumption_proofs AS proof
@@ -64,16 +68,10 @@ func (s *Store) consumedPayoutCandidates(
 		          AND NOT EXISTS (
 		              SELECT 1 FROM evm_nonce_proof_retirements AS retired WHERE retired.proof_id = proof.id)
 		   )
-		   AND NOT EXISTS (
-		       SELECT 1
-		         FROM chain_transactions AS landed
-		        WHERE landed.blockchain_id = withdrawal.blockchain_id
-		          AND landed.tx_hash = intent.tx_hash
-		          AND landed.state <> 'reverted'
-		   )
+		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()
 		 LIMIT ?
-	`, int64(reorgDepth), allowed, consumedPayoutCode, evictedPayoutBatch). //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
+	`, int64(reorgDepth), allowed, allowed, consumedPayoutCode, evictedPayoutBatch). //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		Scan(&payouts).Error; err != nil {
 		return nil, fmt.Errorf("find signed EVM withdrawals a consumed nonce may end: %w", err)
 	}

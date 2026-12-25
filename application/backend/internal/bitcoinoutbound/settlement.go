@@ -101,11 +101,8 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 		now); err != nil {
 		return fmt.Errorf("finish the Bitcoin withdrawal: %w", err)
 	}
-	// The coins are spent, so a reorg case over another version of this payout can never see that version land.
-	return outbound.SupersedeByProof(tx, candidate.WithdrawalID, owner, codeOtherVersionConfirmed)
+	return nil
 }
-
-const codeOtherVersionConfirmed = "bitcoin_other_version_confirmed"
 
 // An aggregate takes no row lock: a second worker loses in settleHolds, which finds no active hold.
 func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {

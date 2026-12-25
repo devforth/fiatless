@@ -3,7 +3,7 @@ import test from "node:test";
 import type { AfterDataSourceResponseFunction, BeforeDataSourceRequestFunction } from "adminforth";
 import reorgs from "./outbound_canonical_reorg_cases.js";
 import reconciliation from "./outbound_reconciliation_cases.js";
-import withdrawals, { MOVE_KIND_SQL, annotateMoveKinds } from "./withdrawals.js";
+import withdrawals, { EVIDENCE_SQL, MOVE_KIND_SQL, annotateMoveKinds } from "./withdrawals.js";
 
 test("the list and a payout's page read payouts alone, whatever the request filters on", async () => {
   const fence = { field: "kind", operator: "eq", value: "payout" };
@@ -27,7 +27,6 @@ test("the list and a payout's page read payouts alone, whatever the request filt
 type Row = Record<string, unknown>;
 
 function adminforthWith(evidence: () => Promise<{ rows: Row[] }>) {
-  const statements: string[] = [];
   const adminforth = {
     resource: (name: string) => {
       if (name === "withdrawals") {
@@ -35,8 +34,7 @@ function adminforthWith(evidence: () => Promise<{ rows: Row[] }>) {
           dataConnector: {
             client: {
               query: async (sql: string) => {
-                statements.push(sql);
-                return sql.includes("outbound_canonical_reorg_cases") ? evidence() : { rows: [] };
+                return sql === EVIDENCE_SQL ? evidence() : { rows: [] };
               },
             },
           },
@@ -45,7 +43,7 @@ function adminforthWith(evidence: () => Promise<{ rows: Row[] }>) {
       return { list: async () => [] };
     },
   };
-  return { adminforth, statements };
+  return { adminforth };
 }
 
 // Every console read through query; other resources list nothing.
@@ -61,40 +59,24 @@ const run = (phase: "list" | "show", rows: Row[], adminforth: unknown) => {
   return hook({ response: rows, adminforth } as unknown as Parameters<typeof hook>[0]);
 };
 
-test("an open reorg case overrides the status on the list and on the detail, and block and fee ride along", async () => {
+test("block and fee ride along on the list and on the detail", async () => {
   for (const phase of ["list", "show"] as const) {
     const rows: Row[] = [
-      { id: "w-reorged", status: "confirmed", chain_asset_id: "a" },
-      { id: "w-attention", status: "confirmed", chain_asset_id: "a" },
-      { id: "w-plain", status: "confirmed", chain_asset_id: "a" },
+      { id: "w-landed", status: "confirmed", chain_asset_id: "a" },
+      { id: "w-queued", status: "queued", chain_asset_id: "a" },
     ];
-    const { adminforth, statements } = adminforthWith(async () => ({
+    const { adminforth } = adminforthWith(async () => ({
       rows: [
-        { withdrawal_id: "w-reorged", open_case_status: "open", block: "812", fee: "0.000021" },
-        { withdrawal_id: "w-attention", open_case_status: "operator_attention", block: null, fee: null },
-        { withdrawal_id: "w-plain", open_case_status: null, block: "9", fee: "1" },
+        { withdrawal_id: "w-landed", block: "812", fee: "0.000021" },
+        { withdrawal_id: "w-queued", block: null, fee: null },
       ],
     }));
     assert.deepEqual(await run(phase, rows, adminforth), { ok: true }, phase);
     assert.deepEqual(
-      rows.map((row) => row._display_status),
-      ["reconciliation_required", "operator_attention", "confirmed"],
+      rows.map((row) => `${row.status}/${row._block}/${row._fee}`),
+      ["confirmed/812/0.000021", "queued/null/null"],
       phase,
     );
-    assert.equal(rows[0]._block, "812");
-    assert.equal(rows[0]._fee, "0.000021");
-    assert.equal(rows[1]._block, null);
-    // The case is picked as external_api.go picks it: same network and asset, not resolved, newest generation.
-    const sql = statements.find((statement) => statement.includes("outbound_canonical_reorg_cases")) ?? "";
-    for (const clause of [
-      "reorg_case.withdrawal_id = w.id",
-      "reorg_case.blockchain_id = w.blockchain_id",
-      "reorg_case.chain_asset_id = w.chain_asset_id",
-      "reorg_case.status <> 'resolved'",
-      "ORDER BY reorg_case.generation DESC, reorg_case.created_at DESC, reorg_case.id DESC",
-    ]) {
-      assert.ok(sql.includes(clause), `${phase}: the case read lost "${clause}"`);
-    }
   }
 });
 
@@ -134,9 +116,7 @@ test("an unreadable headroom row leaves the payout's status and only drops the w
   const adminforth = consoleWith(async (sql) => {
     if (sql.includes("treasury_payout_headroom"))
       throw new Error("permission denied for table treasury_payout_headroom");
-    return {
-      rows: sql.includes("outbound_canonical_reorg_cases") ? [{ withdrawal_id: "w1", open_case_status: null }] : [],
-    };
+    return { rows: [] };
   });
   const errors: unknown[] = [];
   const original = console.error;
@@ -146,7 +126,7 @@ test("an unreadable headroom row leaves the payout's status and only drops the w
   } finally {
     console.error = original;
   }
-  assert.equal(rows[0]._display_status, "queued");
+  assert.equal(rows[0].status, "queued");
   assert.equal(rows[0]._treasury_short, undefined);
   assert.equal(errors.length, 1);
 });
@@ -195,9 +175,9 @@ test("the status filter offers only what a payout can reach", () => {
   );
 });
 
-test("an unreadable reorg case fails the read instead of showing the raw status", async () => {
+test("an unreadable transaction fails the read instead of showing no block and no fee", async () => {
   const { adminforth } = adminforthWith(async () => {
-    throw new Error("permission denied for table outbound_canonical_reorg_cases");
+    throw new Error("permission denied for table chain_transactions");
   });
   const rows: Row[] = [{ id: "w1", status: "confirmed" }];
   const errors: unknown[] = [];
@@ -207,12 +187,11 @@ test("an unreadable reorg case fails the read instead of showing the raw status"
     const result = await run("list", rows, adminforth);
     assert.equal(result.ok, false);
     // The DB message names a table: it goes to the log, never to the browser.
-    assert.equal((result as { error?: string }).error, "Payout status is unavailable");
+    assert.equal((result as { error?: string }).error, "Payout transactions are unavailable");
   } finally {
     console.error = original;
   }
   assert.equal(errors.length, 1);
-  assert.equal(rows[0]._display_status, undefined);
 });
 
 // Cases' "Sweep" tag: a case resource names its withdrawal's kind when it is an internal move, and fails closed.

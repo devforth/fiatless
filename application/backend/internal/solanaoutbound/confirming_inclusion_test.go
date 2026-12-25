@@ -53,7 +53,7 @@ func TestASolanaPayoutSaysConfirmingFromItsInclusionAndItsOutcomeAtTheDepth(t *t
 }
 
 // A reorg takes the block of a payout that said confirming: the next pass returns it to broadcast, unlinked, with both
-// holds, and once its blockhash ages out the absence proof requeues it to be sent again and ends the reorg case.
+// holds, and once its blockhash ages out the absence proof requeues it to be sent again.
 func TestASolanaPayoutAReorgTookAfterItsInclusionWaitsAsBroadcastAndIsSentAgain(t *testing.T) {
 	f := newFixture(t)
 	prepared := f.accepted(t, 100_000, 100_100)
@@ -65,10 +65,6 @@ func TestASolanaPayoutAReorgTookAfterItsInclusionWaitsAsBroadcastAndIsSentAgain(
 	}
 
 	f.reorgOut(t, prepared.TxHash)
-	if got := f.scalar(t, `SELECT former_withdrawal_status FROM outbound_canonical_reorg_cases WHERE withdrawal_id = ?`,
-		f.withdrawalID); got != "confirming" {
-		t.Fatalf("the reorg case remembers the payout as %q, want confirming", got)
-	}
 	f.passAsRuntime(t)
 	if got := f.scalar(t, `SELECT status || ' ' || (chain_transaction_id IS NULL) FROM withdrawals WHERE id = ?`,
 		f.withdrawalID); got != "broadcast true" || f.activeHolds(t) != "2" {
@@ -83,8 +79,36 @@ func TestASolanaPayoutAReorgTookAfterItsInclusionWaitsAsBroadcastAndIsSentAgain(
 	if got := f.status(t) + " holds=" + f.activeHolds(t); got != "queued holds=0" {
 		t.Fatalf("after its blockhash aged out the payout is %s, want requeued to be sent again", got)
 	}
-	if got, want := f.reorgCase(t), "resolved blockhash_expired_without_inclusion by worker:recovery frozen=0"; got != want {
-		t.Fatalf("the reorg case is %q, want %q", got, want)
+}
+
+// While a reorg holds a confirming payout off the chain and its bytes can still land, another payout of the asset goes
+// out; once the first lands again it settles once.
+func TestASolanaPayoutAReorgTookSettlesOnceWhenItLandsAgain(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	prepared := f.accepted(t, 100_000, 100_100)
+	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
+	f.setDepth(t, prepared.TxHash, "detected")
+	f.passAsRuntime(t)
+	f.reorgOut(t, prepared.TxHash)
+	f.passAsRuntime(t)
+
+	reorged := f.withdrawalID
+	f.withdrawalID = f.seedWithdrawal(t, f.assetID, f.scalar(t, `SELECT destination_address FROM withdrawals WHERE id = ?`, reorged))
+	f.accepted(t, 100_000, 100_100)
+	f.withdrawalID = reorged
+	if got := f.status(t) + " holds=" + f.activeHolds(t); got != "broadcast holds=2" {
+		t.Fatalf("beside another payout the reorged one is %s, want waiting with its holds", got)
+	}
+
+	testutil.LandAgain(t, f.db, prepared.TxHash)
+	if err := f.settleAsRuntime(t); err != nil {
+		t.Fatalf("settle the payout that landed again: %v", err)
+	}
+	f.passAsRuntime(t)
+	if got := f.scalar(t, `SELECT status || ' postings=' || (SELECT count(*) FROM ledger_postings WHERE withdrawal_id = w.id)
+		FROM withdrawals AS w WHERE id = ?`, reorged); got != "confirmed postings=2" {
+		t.Fatalf("the payout that landed again is %q, want its amount and its fee charged once", got)
 	}
 }
 

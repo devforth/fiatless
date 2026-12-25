@@ -15,7 +15,6 @@ import (
 	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 // The deposit's key signs the sweep from the deposit to the treasury, for the payout's lifetime, and the row holds its
@@ -106,8 +105,8 @@ func TestATronSweepThatNoLongerFitsItsRowEndsStale(t *testing.T) {
 }
 
 // Two legs, in order: the treasury instance pays the gas top-up as a payout, its principal and a fee held for an
-// activation; the token sweep waits unclaimed, spending no attempt, until that top-up confirmed with no reorg case
-// open on it, then holds only its own fee.
+// activation; the token sweep waits unclaimed, spending no attempt, until that top-up confirmed and no reorg holds it
+// off the chain, then holds only its own fee.
 func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	t.Parallel()
 	f := newSweepFixture(t)
@@ -132,7 +131,8 @@ func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	}
 	requireWaiting("its top-up sent")
 
-	f.observeOutcome(t, f.text(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, topUp), 0, true)
+	topUpTx := f.text(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, topUp)
+	f.observeOutcome(t, topUpTx, 0, true)
 	f.asRuntime(t, &treasuryNode{trx: plentySun}, func(_ *Store, worker *Worker) {
 		if err := worker.SettleNext(context.Background()); err != nil {
 			t.Fatalf("settle the top-up: %v", err)
@@ -141,26 +141,9 @@ func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	if got := f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, topUp); got != "confirmed" {
 		t.Fatalf("the top-up is %s, want confirmed", got)
 	}
-	testutil.WithTriggersDisabled(t, f.db, "outbound_canonical_reorg_cases", func(tx *gorm.DB) {
-		mustExec(t, tx, `
-			INSERT INTO outbound_canonical_reorg_cases (
-				id, withdrawal_id, blockchain_id, chain_asset_id, chain_transaction_id, signed_transaction_intent_id,
-				generation, status, tx_hash, former_withdrawal_status, former_transaction_state,
-				former_inclusion_block_id, former_inclusion_position, former_inclusion_block_hash
-			) SELECT gen_random_uuid(), intent.withdrawal_id, intent.blockchain_id, intent.chain_asset_id, landed.id,
-			         intent.id, intent.signing_generation, 'open', intent.tx_hash, 'confirmed', 'confirmed',
-			         landed.inclusion_block_id, landed.inclusion_position, landed.inclusion_block_hash
-			    FROM signed_transaction_intents AS intent
-			    JOIN chain_transactions AS landed
-			      ON landed.blockchain_id = intent.blockchain_id AND landed.tx_hash = intent.tx_hash
-			   WHERE intent.withdrawal_id = ?`, topUp)
-	})
-	requireWaiting("a reorg case open on its top-up")
-	testutil.WithTriggersDisabled(t, f.db, "outbound_canonical_reorg_cases", func(tx *gorm.DB) {
-		mustExec(t, tx, `UPDATE outbound_canonical_reorg_cases
-			SET status = 'resolved', reappeared_at = clock_timestamp(), resolved_at = clock_timestamp()
-			WHERE withdrawal_id = ?`, topUp)
-	})
+	f.reverse(t, topUpTx)
+	requireWaiting("a reorg took its top-up off the chain")
+	testutil.LandAgain(t, f.db, topUpTx)
 
 	node.trx = map[string]int64{deposit: tokenSweepCapSun}
 	f.sweepCycle(t, node)

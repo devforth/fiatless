@@ -59,7 +59,7 @@ A payout's `external_id` is kept for good and unique across the install. It name
 |---|---|
 | `available`, while `spendable` is `true` | The payout fails with `insufficient_balance`, and nothing is sent. |
 | Treasury funds, while `available` covers it | The payout waits in `queued`, spending no attempt, until the treasury can fund it. Its `waiting_reason` is `treasury_underfunded`. |
-| A reorg, a scanner that has stopped (stale, halted or failing) or is at least the network's confirmation count behind its node, or a database restore's recovery the operator has not accepted (`spendable` is `false`) | The payout waits in `queued`, with `waiting_reason` `reorg_in_progress` or `network_unavailable`. The rows above apply once it ends. |
+| A scanner that has stopped (stale, halted or failing) or is at least the network's confirmation count behind its node, or a database restore's recovery the operator has not accepted (`spendable` is `false`) | The payout waits in `queued`, with `waiting_reason` `network_unavailable`. The rows above apply once it ends. |
 
 Where networks differ:
 
@@ -67,7 +67,7 @@ Where networks differ:
 - On EVM and Bitcoin, the fee is priced after the claim. A payout whose fee `available` cannot cover may first wait with `treasury_underfunded`, then fail with `insufficient_balance`.
 - On Tron and EVM, a token payout the token refuses, as under its issuer's blacklist or pause, does not wait either. It fails at once, unsigned and paying no fee, and its `failure.code` names the refusal.
 - On Bitcoin, a payout one of whose coins another transaction spent, so that none of its signed versions can pay it, waits for an operator, who fails it. Its `failure.code` says the coins were spent elsewhere, and the amount and fee are available again.
-- On EVM, a payout signed before a reorg froze its asset's balance, or before that balance fell short of it, is not sent while that lasts, for up to 30 minutes. Then it is sent as signed, so the network's later payouts wait no longer, and the operator reviews it.
+- On EVM, a payout signed before its asset's balance fell short of it is not sent while that lasts, for up to 30 minutes. Then it is sent as signed, so the network's later payouts wait no longer, and the operator reviews it.
 
 ::: warning
 A waiting payout cannot be cancelled, so a second payout sent as a retry can pay twice. Retry with the same `external_id`.
@@ -94,7 +94,6 @@ While a payout is `queued`, `getPayout` names what holds it in `waiting_reason`,
 | `treasury_busy` | On EVM the treasury sends one transaction at a time, and an earlier payout or a sweep's gas top-up is in flight. | That transaction confirms. |
 | `treasury_nonce_drift` | On EVM the treasury sent a transaction this gateway did not sign, or the network's node reports the treasury's transactions out of date. | That transaction is final, up to about 26 minutes on Ethereum, or the node reports them correctly again. |
 | `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or the network fee is above the gateway's ceiling on EVM, Tron or Bitcoin, or above the fee it pays on XRPL. On XRPL, also while its node's validated ledger has not moved since the payout was signed. A stop, or a slow database, that cuts the payout's signing short leaves it here too, and so does a restored database until its operator accepts the recovery, and an operator's hold on every payout's send for a planned backup. | The network is usable again, the ledger moves, the operator accepts the recovery or releases the hold, or the next attempt starts. |
-| `reorg_in_progress` | A reorg is being resolved on the network, and `spendable` is `false`. | The reorg is resolved. |
 | `needs_operator` | The payout failed the same way several times, its last send waits for the operator's ruling, or a transaction sent outside Fiatless already paid this amount to this address. | The operator returns it to the line or releases it, or fails it with `failed_by_operator` so it is not paid twice. |
 | `retry_scheduled` | An attempt ended without paying. | The next attempt starts, shortly. When no attempt is left, the payout fails with `attempts_exhausted`. |
 
@@ -104,7 +103,7 @@ While the operator recovers the gateway's database after a restore, a queued pay
 
 <StatusRail family="payout" current="queued" />
 
-Each status sends its event at most once per payout, except after a reorg as described below, so read `getPayout` for the current status. No event announces `signing`, and a retry returns the payout to `queued` with none.
+Each status sends its event at most once per payout, so read `getPayout` for the current status. No event announces `signing`, and a retry returns the payout to `queued` with none.
 
 | Event | Meaning |
 |---|---|
@@ -118,7 +117,7 @@ The network fee a payout paid is its `transaction.fee`, in the network's native 
 
 Missed some webhooks? `listPayouts` lists your payouts, the newest first, filtered by `status`, `network`, `asset` or creation time; a payout with no transaction yet is listed too.
 
-After a reorg, `getPayout` shows `reorged` until the payout's reorg case ends: its transaction confirms again (on Bitcoin, or another version of it settles the payout), the send is proven absent, or an operator closes the case. When the transaction confirms again with the outcome it had, `payout.reorg_resolved` says so. Where it lands again with the other outcome, the payout takes it: a confirmed payout sends `payout.failed`, and a failed one sends `payout.confirmed`, even if it sent that event before. [Payout events](./webhooks/events/payout.md) lists every `payout.*` event.
+A reorg does not change a `confirmed` or `failed` payout, and no event announces one. The gateway puts the payout's transaction back on the chain where the network allows it. In the rare case that a confirmed payout can never land again, the operator fails it: `payout.failed` follows with `failed_by_operator`, nothing having reached the destination, and you create a new payout. [Payout events](./webhooks/events/payout.md) lists every `payout.*` event.
 
 ## Handle an event
 
@@ -127,9 +126,9 @@ Store each event once by its `id`. Events can arrive twice, late and out of orde
 The `status` of the last event you applied is the payout's status as that event left it. Some moves send no event, so `getPayout` can show another:
 
 - A retry returns the payout to `queued` with no event, and a status the payout reaches again sends none.
-- A reorg case that ends because the send is proven absent, or because an operator closed it, sends no event of its own. The payout shows its own status again, and a settled one keeps the status it settled with, except a confirmed Tron payout whose transaction the reorg removed and that can no longer land: the operator's step fails it. When the same step fails the payout, `payout.failed` is sent as usual: with `attempts_exhausted` when the send is proven absent with every attempt spent, and when an operator fails a payout whose nonce another transaction took, a Bitcoin payout whose coin another transaction spent (its `failure.code` says so), or that confirmed Tron payout (`failed_by_operator`; nothing reached the destination).
+- A reorg that takes back the block of a payout still `confirming` can return it to `broadcast` with no event. It settles once it lands again.
 
-So once `getPayout` shows `confirmed` or `failed`, the payout's newest event says the same, unless that event is `payout.reorg_detected`. While the last event you applied is `payout.reorg_detected`, read `getPayout`.
+So once `getPayout` shows `confirmed` or `failed`, the payout's newest event says the same.
 
 ## Rare cases
 

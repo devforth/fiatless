@@ -290,7 +290,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	renamed := exampleData(t, catalog, "payout.queued")
 	renamed["chain_asset_id"] = renamed["asset_id"]
 	delete(renamed, "asset_id")
-	amountless := exampleData(t, catalog, "payout.reorg_detected")
+	amountless := exampleData(t, catalog, "payout.confirming")
 	delete(amountless, "amount")
 
 	removeAfterTest(t, db,
@@ -300,7 +300,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		insertOutboxEvent(t, db, "check:missing", "transaction.confirmed", "chain_transaction", encode(t, missing)),
 		insertOutboxEvent(t, db, "check:mistyped", "transaction.reverted", "chain_transaction", encode(t, mistyped)),
 		insertOutboxEvent(t, db, "check:renamed", "payout.queued", "withdrawal", encode(t, renamed)),
-		insertOutboxEvent(t, db, "check:amountless", "payout.reorg_detected", "withdrawal", encode(t, amountless)),
+		insertOutboxEvent(t, db, "check:amountless", "payout.confirming", "withdrawal", encode(t, amountless)),
 		insertOutboxEvent(t, db, "check:undocumented", "payout.renamed", "withdrawal",
 			encode(t, exampleData(t, catalog, "payout.queued"))),
 	)
@@ -313,12 +313,12 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		t.Errorf("a refused event or the check's own example counted as emitted: %v, %v", files, err)
 	}
 	want := map[string][]string{
-		"payout.broadcast (key check:extra)":           {"additional properties 'broadcast_attempt_id' not allowed"},
-		"transaction.confirmed (key check:missing)":    {"missing property 'generation'"},
-		"transaction.reverted (key check:mistyped)":    {"at '/data/generation': got string, want integer"},
-		"payout.queued (key check:renamed)":            {"missing property 'asset_id'", "additional properties 'chain_asset_id'"},
-		"payout.reorg_detected (key check:amountless)": {"missing property 'amount'"},
-		"payout.renamed (key check:undocumented)":      {"is not in api/fiatless-v1-webhooks.yaml"},
+		"payout.broadcast (key check:extra)":        {"additional properties 'broadcast_attempt_id' not allowed"},
+		"transaction.confirmed (key check:missing)": {"missing property 'generation'"},
+		"transaction.reverted (key check:mistyped)": {"at '/data/generation': got string, want integer"},
+		"payout.queued (key check:renamed)":         {"missing property 'asset_id'", "additional properties 'chain_asset_id'"},
+		"payout.confirming (key check:amountless)":  {"missing property 'amount'"},
+		"payout.renamed (key check:undocumented)":   {"is not in api/fiatless-v1-webhooks.yaml"},
 	}
 	for event, reasons := range want {
 		at := slices.IndexFunc(recorder.errors, func(reported string) bool {

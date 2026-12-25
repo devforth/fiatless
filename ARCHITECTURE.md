@@ -65,8 +65,8 @@ chain.
    `signed_transaction_intents`, and only then broadcasts it (`outbound_broadcast_attempts`).
 3. Once the scanner has seen the transaction at the network's depth, the lane's settlement posts it to the ledger. A
    trigger announces each status the payout reaches as a `payout.*` event, in the transaction that writes it. A reorg
-   opens `outbound_canonical_reorg_cases`, which `internal/confirmationworker` resolves; a send whose fate cannot be
-   proven opens `outbound_reconciliation_cases` for an operator.
+   changes no settled payout: on EVM and Bitcoin the lane sends the same bytes again until they land
+   (`outbound.OffChain`). A send whose fate cannot be proven opens `outbound_reconciliation_cases` for an operator.
 4. A sweep is the same: `internal/sweeps` queues `withdrawals` of kind `sweep`, with a `gas_top_up` first when the
    address cannot pay its fee, under `chain_sweep_policies`, and the same lanes send them. Bitcoin consolidates its
    coins in runs of its own (`bitcoin_sweep_runs`, `internal/bitcoinoutbound`).

@@ -18,9 +18,7 @@
     "payout.broadcast",
     "payout.confirming",
     "payout.confirmed",
-    "payout.failed",
-    "payout.reorg_detected",
-    "payout.reorg_resolved"
+    "payout.failed"
   ],
   "withdrawal_transitions": [
     [
@@ -93,7 +91,6 @@
     "canonical_checkpoint_unavailable",
     "destination_token_account_unknown",
     "fee_below_node_floor",
-    "ledger_account_frozen",
     "network_fee_above_limit",
     "node_not_ready",
     "reference_block_unavailable",

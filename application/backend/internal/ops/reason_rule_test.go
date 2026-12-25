@@ -72,8 +72,8 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Code: "confirmed_on_chain", Operator: operator, Reason: reason})
 			return err
 		},
-		"supersede-reorg-case": func(operator, reason string) error {
-			_, err := SupersedeReorgCase(ctx, db, SupersedeReorgCaseRequest{CaseID: id, Operator: operator,
+		"fail-reorged-payout": func(operator, reason string) error {
+			_, err := FailReorgedPayout(ctx, db, FailReorgedPayoutRequest{WithdrawalID: id, Operator: operator,
 				Reason: reason})
 			return err
 		},

@@ -16,7 +16,6 @@ DECLARE
     posting_direction text;
     posting_role text;
     posting_source text;
-    reincluded_succeeded BOOLEAN := FALSE;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION 'withdrawal reservations cannot be deleted'
@@ -37,20 +36,12 @@ BEGIN
         RAISE EXCEPTION 'withdrawal reservation identity and amount are immutable'
             USING ERRCODE = '55000';
     END IF;
-    IF OLD.status = 'released' AND NEW.status = 'consumed' AND
-       OLD.release_reason_code = 'protocol_execution_failed' THEN
-        reincluded_succeeded := EXISTS (
-            SELECT 1
-              FROM public.withdrawals AS withdrawal
-             WHERE withdrawal.id = NEW.withdrawal_id
-               AND withdrawal.status = 'confirmed');
-    END IF;
-    IF OLD.status IN ('consumed', 'released') AND NEW IS DISTINCT FROM OLD AND NOT reincluded_succeeded THEN
+    IF OLD.status IN ('consumed', 'released') AND NEW IS DISTINCT FROM OLD THEN
         RAISE EXCEPTION 'terminal withdrawal reservations are immutable'
             USING ERRCODE = '55000';
     END IF;
     IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
-        (OLD.status = 'active' AND NEW.status IN ('consumed', 'released')) OR reincluded_succeeded
+        OLD.status = 'active' AND NEW.status IN ('consumed', 'released')
     ) THEN
         RAISE EXCEPTION 'invalid withdrawal reservation status transition % -> %', OLD.status, NEW.status
             USING ERRCODE = '23514';

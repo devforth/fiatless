@@ -586,8 +586,7 @@ func (p *Processor) advanceTx(
 	if !confirmed {
 		return false, nil
 	}
-	// First: a payout that took its re-inclusion's other outcome is announced as what it now is.
-	if err := p.resolveOutboundCanonicalReorg(ctx, tx, transaction, now); err != nil {
+	if err := p.followSettledPayout(tx, transaction, now); err != nil {
 		return false, err
 	}
 	if err := linkOwnOutbound(tx, transaction, p.workerID, now); err != nil {
@@ -697,6 +696,14 @@ func ownedEffectsQuery(events string) string {
 		    SELECT moved.chain_transaction_id, leg.source, leg.destination
 		      FROM (SELECT DISTINCT event.chain_transaction_id FROM event) AS moved
 		     CROSS JOIN LATERAL (%[2]s) AS leg
+		), paid AS MATERIALIZED (
+		    -- Transactions a payout was settled on and did not sign (settle-spent-payout).
+		    SELECT moved.chain_transaction_id
+		      FROM (SELECT DISTINCT event.chain_transaction_id FROM event) AS moved
+		     CROSS JOIN LATERAL (
+		            SELECT 1 FROM withdrawals AS payout
+		             WHERE payout.chain_transaction_id = moved.chain_transaction_id AND %[3]s
+		            LIMIT 1) AS payout
 		)
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
@@ -753,8 +760,26 @@ func ownedEffectsQuery(events string) string {
 		JOIN leg ON leg.chain_transaction_id = effect.chain_transaction_id
 		WHERE effect.wallet_id IS NULL
 		  AND btrim(effect.address) IN (leg.source, leg.destination)
-	`, events, sqlfrag.InternalMoveLeg("moved.chain_transaction_id"))
+		UNION ALL
+		-- What settle-spent-payout or the treasury branch posted of one: a reorg reverses it, and the branch passes over
+		-- a transaction linked to a payout when it lands again.
+		SELECT effect.id AS effect_id,
+		       effect.blockchain_id, effect.chain_asset_id,
+		       effect.amount::text AS amount,
+		       effect.kind, effect.effective_at,
+		       effect.effect_index, effect.chain_transaction_id, effect.address, effect.block_position
+		FROM effect
+		JOIN paid ON paid.chain_transaction_id = effect.chain_transaction_id
+		WHERE effect.wallet_id IS NULL
+		  AND EXISTS (SELECT 1 FROM ledger_postings AS posted WHERE posted.chain_effect_id = effect.id)
+	`, events, sqlfrag.InternalMoveLeg("moved.chain_transaction_id"), paidByAnother)
 }
+
+// Alias payout was settled on a transaction it did not sign: the ledger has that transaction's treasury movements and
+// no settlement posting. Its door releases its holds under this code, which never changes after.
+const paidByAnother = `EXISTS (
+	SELECT 1 FROM withdrawal_reservations AS hold
+	 WHERE hold.withdrawal_id = payout.id AND hold.release_reason_code = 'paid_by_another_transaction')`
 
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	var effects []confirmedEffectRow
@@ -813,7 +838,7 @@ func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB
 			return err
 		}
 	}
-	if err := raiseFailedPayoutLanded(tx, transaction.ID); err != nil {
+	if err := raisePayoutLandedOtherwise(tx, transaction.ID); err != nil {
 		return err
 	}
 	// Announces a payment's confirmation, or repeats it when a late link or late event changed its credits.
@@ -939,9 +964,6 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 	// The scanner's transaction leaves JIT on, and stale statistics price these plans past its thresholds.
 	if err := tx.WithContext(ctx).Exec("SET LOCAL jit = off").Error; err != nil {
 		return fmt.Errorf("project the reorg without JIT: %w", err)
-	}
-	if err := p.projectOutboundCanonicalReorg(ctx, tx, transactionID, now); err != nil {
-		return err
 	}
 	type originalPosting struct {
 		models.LedgerPosting

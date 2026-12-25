@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -176,6 +177,54 @@ func TestTheSpentCoinsDoorPostsAPayingSpendTheLedgerHasNotCounted(t *testing.T) 
 	f.openTreasuryBranch(t)
 	if got := f.branchPostings(t, spend) + "/" + f.ledgerBalance(t); got != "2/0.99498" {
 		t.Fatalf("once the branch opened: %s, want 2/0.99498", got)
+	}
+}
+
+// Included again in a new canonical block, as the scanner writes a transaction a reorg took back.
+func (f *outboundFixture) landAgain(t *testing.T, transactionID uuid.UUID) {
+	t.Helper()
+	f.spends++
+	position, blockID := 60+f.spends, uuid.New()
+	blockHash := strings.Repeat("e", 62) + fmt.Sprintf("%02x", 10+f.spends)
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
+		blockID, f.blockchainID, position, blockHash, strings.Repeat("f", 64))
+	mustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET inclusion_block_id = ?, inclusion_position = ?, inclusion_block_hash = ?, state = 'detected',
+		       processed_position = NULL, scanner_stale = false, confirmed_at = NULL, reverted_at = NULL,
+		       required_position = ? + required_confirmation_count - 1, updated_at = clock_timestamp()
+		 WHERE id = ?`, blockID, position, blockHash, position, transactionID)
+	mustExec(t, f.db, `
+		UPDATE chain_events
+		   SET block_id = ?, block_position = ?, block_hash = ?, status = 'observed', updated_at = clock_timestamp()
+		 WHERE chain_transaction_id = ?`, blockID, position, blockHash, transactionID)
+}
+
+// The spend that paid the payout goes with its block and lands again, twice: each landing debits the treasury again.
+func TestAPayingSpendIsCountedAgainEachTimeItLandsAgain(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.broadcastSigned(t, nonPalindromicTxID)
+	spend := f.paidBy(t, paidElsewhere,
+		[]consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury, sats: 900_000}}, 398_000)
+	if _, err := f.settleSpent(t, true); err != nil {
+		t.Fatalf("settle the payout on the spend that paid it: %v", err)
+	}
+	f.openTreasuryBranch(t)
+	balances := []string{f.ledgerBalance(t)}
+	for range 2 {
+		if err := f.rewind(t, spend); err != nil {
+			t.Fatalf("take the spend's block back: %v", err)
+		}
+		balances = append(balances, f.ledgerBalance(t))
+		f.landAgain(t, spend)
+		f.drainConfirmations(t)
+		balances = append(balances, f.ledgerBalance(t))
+	}
+	if got, want := strings.Join(balances, ", "), "0.99498, 1, 0.99498, 1, 0.99498"; got != want {
+		t.Fatalf("the ledger read %s, want %s", got, want)
 	}
 }
 

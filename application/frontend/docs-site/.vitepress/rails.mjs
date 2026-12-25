@@ -17,7 +17,6 @@ export const FAMILIES = {
     statuses: 'PayoutStatus',
     facts: 'withdrawal',
     settled: 'confirmed',
-    overlays: { reorged: 'After a reorg' },
   },
   // sendWebhookTestEvent's one event: no states either.
   endpoint: {
@@ -63,7 +62,6 @@ export function buildRails({ spec, catalog, facts }) {
         if (status !== undefined) (events[state(status)] ??= []).push(type)
       }
     }
-    Object.keys(f.overlays ?? {}).forEach(state)
     const flips = (f.flips ?? []).map(([from, to]) => ({ from: state(from), to: state(to) }))
 
     // Facts may name states the public enum hides; the rail draws public ones only.
@@ -72,20 +70,15 @@ export function buildRails({ spec, catalog, facts }) {
       : []
     if (f.facts && !edges.length) throw new Error(`${family} rail: facts.json has no transitions between ${f.statuses} values`)
     const finals = f.facts ? factList(facts, `${f.facts}_final`, (s) => typeof s === 'string') : []
-    const moving = new Set(edges.flat())
-    const kind = (s) => (finals.includes(s) ? 'final' : !f.facts || moving.has(s) ? 'step' : 'overlay')
+    const kind = (s) => (finals.includes(s) ? 'final' : 'step')
 
     if (f.settled && kind(state(f.settled)) !== 'final') throw new Error(`${family} rail: ${f.settled} is not final in facts.json`)
-    for (const name of Object.keys(f.overlays ?? {})) {
-      if (kind(name) !== 'overlay') throw new Error(`${family} rail: ${name} moves in facts.json, so it is not an overlay`)
-    }
 
     const states = enumeration.map((name) => ({
       name,
       kind: kind(name),
       settled: name === f.settled,
       events: events[name] ?? [],
-      note: f.overlays?.[name],
     }))
     const steps = states.filter((s) => s.kind === 'step').map((s) => s.name)
     const back = new Map()

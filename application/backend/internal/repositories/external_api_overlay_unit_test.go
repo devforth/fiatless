@@ -10,13 +10,12 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestMarshalWithdrawalRecordUsesEffectiveAndPersistedStatuses(t *testing.T) {
+func TestMarshalWithdrawalRecordShowsNoInternalField(t *testing.T) {
 	t.Parallel()
 	record := WithdrawalRecord{
 		ID: uuid.New(), NetworkID: uuid.New(), AssetID: uuid.New(),
 		Amount:             testutil.MustParseExactAmount("1"),
 		Status:             models.WithdrawalStatusConfirmed,
-		EffectiveStatus:    "operator_attention",
 		DestinationAddress: "0x52908400098527886E0F7030069857D2E4169EE7",
 	}
 	body, err := marshalWithdrawalRecord(record)
@@ -27,8 +26,8 @@ func TestMarshalWithdrawalRecordUsesEffectiveAndPersistedStatuses(t *testing.T) 
 	if err := json.Unmarshal(body, &document); err != nil {
 		t.Fatal(err)
 	}
-	if _, settled := document["last_settled_status"]; document["status"] != "operator_attention" || settled {
-		t.Fatalf("marshalled withdrawal status overlay = %#v", document)
+	if document["status"] != "confirmed" {
+		t.Fatalf("marshalled withdrawal = %#v, want its own status", document)
 	}
 	for _, forbidden := range []string{"signed_transaction_bytes", "signed_bytes", "case_id", "reason_code"} {
 		if _, exposed := document[forbidden]; exposed {

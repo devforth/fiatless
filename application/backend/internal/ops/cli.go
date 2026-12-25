@@ -18,29 +18,27 @@ const Usage = `fiatless <command> [flags]
 
 Operator actions (each records an audit_events row):
 
-  supersede-reorg-case
-               End an outbound reorg case whose transaction is not coming back,
-               and lift the account freeze it holds. The payout keeps what it
-               holds. The database refuses a settled payout's case, a
-               transaction back on chain, and an EVM case whose nonce is not
-               proven taken, except a settled payout's transaction back with
-               the other outcome: that payout keeps what it settled. A settled
-               Tron payout whose transaction can land no more (its window closed
-               and the scanner read past it) ends failed (failed_by_operator):
-               the reversal of its settlement stands and the merchant gets
-               payout.failed. A sweep's or a gas top-up's case ends the same
-               way, and no merchant hears of it.
-               -case <uuid>         the outbound_canonical_reorg_cases row
+  fail-reorged-payout
+               Fail a confirmed payout that a chain reorganisation undid: its
+               transaction landed again and failed, or it left the chain and
+               can land no more. The database decides which: on Tron the window
+               of the transaction has closed and the scanner read past it, on
+               an EVM network another transaction is proven to hold its nonce;
+               a Bitcoin payout off chain has no such proof and is refused.
+               What the payout charged the ledger goes back, but for the fee a
+               failed transaction spent, and the merchant gets payout.failed
+               with failed_by_operator. Nothing is sent: pay the customer by a
+               new payout.
+               -withdrawal <uuid>   the confirmed payout
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
   settle-payout
                Rule what a payout's transaction did when the chain shows its
-               transfer short or unclear: one whose settlement is refused, or a
-               failed payout's that a reorg brought back. It then settles on its
-               next cycle: delivered posts the principal and the fee, failed
-               releases the principal and posts the fee. The database refuses a
-               payout the chain settles by itself.
+               transfer short or unclear and its settlement is refused. It then
+               settles on its next cycle: delivered posts the principal and the
+               fee, failed releases the principal and posts the fee. The
+               database refuses a payout the chain settles by itself.
                -withdrawal <uuid>   the refused withdrawal
                -as <outcome>        delivered | failed
                -operator <name>     who is accountable
@@ -82,8 +80,9 @@ Operator actions (each records an audit_events row):
                its own with a zero-value transfer to the treasury. The payout
                lane signs it once it reads the nonce still empty at the
                scanner's latest block, and sends it until the nonce is taken.
-               Refused for a nonce the gateway ever signed, or one not below
-               the payout's. A gap at a deposit address below a sweep is
+               Refused for a nonce the gateway signed at, but for a failed
+               payout's that a reorg took out of the chain, and for one not
+               below the payout's. A gap at a deposit address below a sweep is
                refused too: send that address's transaction at the nonce
                yourself.
                -withdrawal <uuid>   the payout waiting above the nonce
@@ -359,8 +358,8 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 	case "help", "-h", "--help":
 		fmt.Fprint(output, Usage)
 		return flag.ErrHelp
-	case "supersede-reorg-case":
-		return runSupersedeReorgCase(ctx, db, output, args[1:])
+	case "fail-reorged-payout":
+		return runFailReorgedPayout(ctx, db, output, args[1:])
 	case "settle-payout":
 		return runSettlePayout(ctx, db, output, args[1:])
 	case "fail-spent-payout":
@@ -428,10 +427,10 @@ func noFlags(name string, output io.Writer, args []string) error {
 	return parseFlags(set, args)
 }
 
-func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
-	set := flag.NewFlagSet("supersede-reorg-case", flag.ContinueOnError)
+func runFailReorgedPayout(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
+	set := flag.NewFlagSet("fail-reorged-payout", flag.ContinueOnError)
 	set.SetOutput(output)
-	caseID := set.String("case", "", "outbound_canonical_reorg_cases id")
+	withdrawal := set.String("withdrawal", "", "the confirmed payout's id")
 	operator := set.String("operator", "", "who is accountable")
 	reason := set.String("reason", "", "what was checked, and what it showed")
 	if err := parseFlags(set, args); err != nil {
@@ -441,43 +440,26 @@ func runSupersedeReorgCase(ctx context.Context, db *gorm.DB, output io.Writer, a
 	if err != nil {
 		return err
 	}
-	id, err := uuid.Parse(*caseID)
+	id, err := uuid.Parse(*withdrawal)
 	if err != nil {
-		return fmt.Errorf("-case must be a reorg case uuid: %w", err)
+		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
 	}
-	result, err := SupersedeReorgCase(ctx, db, SupersedeReorgCaseRequest{
-		CaseID: id, Operator: who, Reason: *reason,
-	})
+	failed, err := FailReorgedPayout(ctx, db, FailReorgedPayoutRequest{WithdrawalID: id, Operator: who, Reason: *reason})
 	if err != nil {
 		return err
 	}
-	if result.LandsNoMore {
-		fmt.Fprintf(output, `superseded reorg case %s (chain %s)
-  withdrawal:  %s
-  transaction: %s
-  audit event: %s
-
-The payout's transaction can land no more, so the payout is failed
-(failed_by_operator) and the merchant gets payout.failed; a payout that had
-already failed stays failed. The reversal of its settlement stands: what it
-charged the ledger is the ledger's again. The accounts only this case froze
-are active again. Nothing was sent: the merchant pays the customer by a new
-payout.
-`, result.CaseID, result.BlockchainID, result.WithdrawalID, result.TxHash, result.AuditEventID)
-		return nil
+	ledger := "The transaction can land no more, so its amount and fee are the ledger's again."
+	if failed.Landed {
+		ledger = "The transaction landed again and failed, so its amount is the ledger's again; the chain kept its fee."
 	}
-	fmt.Fprintf(output, `superseded reorg case %s (chain %s)
-  withdrawal:  %s
+	fmt.Fprintf(output, `failed payout %s (chain %s)
   transaction: %s
   audit event: %s
 
-The accounts only this case froze are active again, and the payout keeps what it
-holds: it settles if its transaction lands again, and on Tron, Solana and XRPL
-its lane requeues it once the chain proves the send absent. A Bitcoin payout
-has no such proof and stays with an operator. A settled payout whose
-transaction came back with the other outcome keeps the status and charges it
-settled with, so the chain disagrees with it: reconcile it by hand.
-`, result.CaseID, result.BlockchainID, result.WithdrawalID, result.TxHash, result.AuditEventID)
+%s The merchant
+gets payout.failed (failed_by_operator). Nothing was sent: the merchant pays the
+customer by a new payout.
+`, failed.WithdrawalID, failed.BlockchainID, failed.TxHash, failed.AuditEventID, ledger)
 	return nil
 }
 
@@ -510,7 +492,7 @@ func runSettlePayout(ctx context.Context, db *gorm.DB, output io.Writer, args []
   transfer:    %s
   audit event: %s
 
-The payout's lane, or its reorg case, settles it on its next cycle, as ruled.
+The payout's lane settles it on its next cycle, as ruled.
 `, ruled.WithdrawalID, ruled.Outcome, ruled.BlockchainID, ruled.TxHash, ruled.Movement, ruled.AuditEventID)
 	return nil
 }

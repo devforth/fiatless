@@ -323,8 +323,8 @@ export function notSpendableReason(
   } catch {
     return NOT_SPENDABLE;
   }
-  // With money in the ledger, only a network or reorganisation fence is left.
-  return "Payouts cannot use this balance until the network's scanner catches up or a reorganisation is resolved.";
+  // With money in the ledger, only a network fence is left.
+  return "Payouts cannot use this balance until the network's scanner catches up.";
 }
 
 // randomUUID exists only in secure contexts; getRandomValues keeps plain-http LAN consoles working.

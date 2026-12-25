@@ -438,8 +438,7 @@ test("a balance the ledger holds back says which of the API's cases it is", () =
   const usdt = { networkId: "n-eth", chainCode: "ethereum", standard: "evm_erc20", symbol: "USDT" };
   const reserves = [{ blockchain_id: "n-xrpl", reserve: "10.000000" }];
   const unspendable = (confirmed: string, held = "0") => ({ confirmed, held, available: "0", spendable: false });
-  const fenced =
-    "Payouts cannot use this balance until the network's scanner catches up or a reorganisation is resolved.";
+  const fenced = "Payouts cannot use this balance until the network's scanner catches up.";
   const unknown = "Payouts cannot use this balance right now.";
   // Spendable, or no ledger row: nothing to say.
   assert.equal(notSpendableReason({ confirmed: "5", held: "0", spendable: true }, usdt, null), "");
@@ -459,7 +458,7 @@ test("a balance the ledger holds back says which of the API's cases it is", () =
   assert.equal(notSpendableReason(unspendable("50"), xrp, null), unknown);
   // Before the first confirmed movement.
   assert.equal(notSpendableReason(unspendable("0"), usdt, null), "Nothing confirmed to pay out.");
-  // Money in the ledger: a network or reorganisation fence.
+  // Money in the ledger: a network fence.
   assert.equal(notSpendableReason(unspendable("100"), usdt, null), fenced);
   assert.equal(
     notSpendableReason(unspendable("100", "100"), usdt, null),

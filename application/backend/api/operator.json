@@ -6,12 +6,12 @@
         "text": "Operator actions (each records an audit_events row):",
         "commands": [
           {
-            "name": "supersede-reorg-case",
-            "description": "End an outbound reorg case whose transaction is not coming back, and lift the account freeze it holds. The payout keeps what it holds. The database refuses a settled payout's case, a transaction back on chain, and an EVM case whose nonce is not proven taken, except a settled payout's transaction back with the other outcome: that payout keeps what it settled. A settled Tron payout whose transaction can land no more (its window closed and the scanner read past it) ends failed (failed_by_operator): the reversal of its settlement stands and the merchant gets payout.failed. A sweep's or a gas top-up's case ends the same way, and no merchant hears of it.",
+            "name": "fail-reorged-payout",
+            "description": "Fail a confirmed payout that a chain reorganisation undid: its transaction landed again and failed, or it left the chain and can land no more. The database decides which: on Tron the window of the transaction has closed and the scanner read past it, on an EVM network another transaction is proven to hold its nonce; a Bitcoin payout off chain has no such proof and is refused. What the payout charged the ledger goes back, but for the fee a failed transaction spent, and the merchant gets payout.failed with failed_by_operator. Nothing is sent: pay the customer by a new payout.",
             "flags": [
               {
-                "flag": "-case <uuid>",
-                "meaning": "the outbound_canonical_reorg_cases row"
+                "flag": "-withdrawal <uuid>",
+                "meaning": "the confirmed payout"
               },
               {
                 "flag": "-operator <name>",
@@ -25,7 +25,7 @@
           },
           {
             "name": "settle-payout",
-            "description": "Rule what a payout's transaction did when the chain shows its transfer short or unclear: one whose settlement is refused, or a failed payout's that a reorg brought back. It then settles on its next cycle: delivered posts the principal and the fee, failed releases the principal and posts the fee. The database refuses a payout the chain settles by itself.",
+            "description": "Rule what a payout's transaction did when the chain shows its transfer short or unclear and its settlement is refused. It then settles on its next cycle: delivered posts the principal and the fee, failed releases the principal and posts the fee. The database refuses a payout the chain settles by itself.",
             "flags": [
               {
                 "flag": "-withdrawal <uuid>",
@@ -91,7 +91,7 @@
           },
           {
             "name": "fill-nonce-gap",
-            "description": "Fill an empty treasury nonce below an EVM payout that waits on its own with a zero-value transfer to the treasury. The payout lane signs it once it reads the nonce still empty at the scanner's latest block, and sends it until the nonce is taken. Refused for a nonce the gateway ever signed, or one not below the payout's. A gap at a deposit address below a sweep is refused too: send that address's transaction at the nonce yourself.",
+            "description": "Fill an empty treasury nonce below an EVM payout that waits on its own with a zero-value transfer to the treasury. The payout lane signs it once it reads the nonce still empty at the scanner's latest block, and sends it until the nonce is taken. Refused for a nonce the gateway signed at, but for a failed payout's that a reorg took out of the chain, and for one not below the payout's. A gap at a deposit address below a sweep is refused too: send that address's transaction at the nonce yourself.",
             "flags": [
               {
                 "flag": "-withdrawal <uuid>",

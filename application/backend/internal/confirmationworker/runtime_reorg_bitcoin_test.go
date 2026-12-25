@@ -68,14 +68,11 @@ func TestTheBitcoinRuntimeHaltsRatherThanReversingASettledWithdrawal(t *testing.
 	if after != before {
 		t.Fatalf("the halted lane still moved money: %+v, was %+v", after, before)
 	}
-	if before.ReorgCases != 0 {
-		t.Fatalf("a reorg case was opened for a Bitcoin withdrawal: %+v", before)
-	}
 }
 
-// Once a person raised the count and the depth past the fork, the same reorg takes the settled payout back into a case:
-// its postings and its spent coin stay, and the network runs on, through a restart too.
-func TestARaisedDepthTakesASettledBitcoinPayoutBackIntoItsCase(t *testing.T) {
+// Once a person raised the count and the depth past the fork, the same reorg takes the settled payout off chain: its
+// postings and its spent coin stay, and the network runs on, through a restart too.
+func TestARaisedDepthLeavesASettledBitcoinPayoutsBooks(t *testing.T) {
 	t.Parallel()
 	lane := seedSettledBitcoinLane(t)
 	db := lane.db
@@ -122,7 +119,7 @@ func TestARaisedDepthTakesASettledBitcoinPayoutBackIntoItsCase(t *testing.T) {
 		bundle = compose(4)
 	}
 	want := before
-	want.TransactionState, want.ReorgCases, want.FrozenAccounts = "reverted", 1, 1
+	want.TransactionState = "reverted"
 	if after := bitcoinLedgerSnapshot(t, db, lane.withdrawalID, lane.transactionID); after != want {
 		t.Fatalf("after the repair %+v, want %+v", after, want)
 	}
@@ -181,7 +178,6 @@ type bitcoinLedgerState struct {
 	ReversalRows     int64  `gorm:"column:reversal_rows"`
 	AvailableCoins   int64  `gorm:"column:available_coins"`
 	SpentCoins       int64  `gorm:"column:spent_coins"`
-	ReorgCases       int64  `gorm:"column:reorg_cases"`
 	FrozenAccounts   int64  `gorm:"column:frozen_accounts"`
 }
 
@@ -205,8 +201,6 @@ func bitcoinLedgerSnapshot(
 		       (SELECT count(*) FROM bitcoin_utxos coin
 		         WHERE coin.blockchain_id = withdrawal.blockchain_id
 		           AND coin.status = 'spent') AS spent_coins,
-		       (SELECT count(*) FROM outbound_canonical_reorg_cases reorg
-		         WHERE reorg.withdrawal_id = withdrawal.id) AS reorg_cases,
 		       (SELECT count(*) FROM ledger_accounts account
 		         WHERE account.blockchain_id = withdrawal.blockchain_id
 		           AND account.status <> 'active') AS frozen_accounts

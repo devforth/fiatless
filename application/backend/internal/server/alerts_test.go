@@ -40,7 +40,7 @@ var requiredAlertDomains = map[string]string{
 	"unswept deposits": "fiatless_deposit_unswept_seconds",
 	"lane progress":    "fiatless_lane_stalled_seconds",
 	"readiness":        "fiatless_ready",
-	"reorg":            "fiatless_outbound_reorg_cases",
+	"reorg":            "fiatless_payouts_off_chain",
 	"reconciliation":   "fiatless_outbound_reconciliation_cases",
 	"webhook":          "fiatless_outbox_oldest_unpublished_seconds",
 	"webhook delivery": "fiatless_webhook_oldest_due_delivery_seconds",

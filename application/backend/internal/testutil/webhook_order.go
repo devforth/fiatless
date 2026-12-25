@@ -138,15 +138,13 @@ func checkInternalMovesQuiet(tb testing.TB, db *gorm.DB) {
 }
 
 // Runs after every DB test, over each payout a writer left: payouts.md's rule ends at one event in every delivery
-// order, and at the final status getPayout shows, unless at a reorg_detected whose case ended with no event.
+// order, and at the final status getPayout shows.
 func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 	tb.Helper()
 	// A test that leaves an older schema behind has nothing this check reads.
 	var present bool
 	if err := db.Raw(`SELECT to_regclass('public.outbox_events') IS NOT NULL AND
-		to_regclass('public.withdrawals') IS NOT NULL AND EXISTS (
-		    SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.outbound_canonical_reorg_cases')
-		       AND attname = 'superseded_reason_code' AND NOT attisdropped)`).Scan(&present).Error; err != nil {
+		to_regclass('public.withdrawals') IS NOT NULL`).Scan(&present).Error; err != nil {
 		tb.Errorf("payout event check: %v", err)
 		return
 	}
@@ -162,17 +160,10 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		OccurredAt       time.Time `gorm:"column:occurred_at"`
 		Payload          string    `gorm:"column:payload"`
 		Status           string    `gorm:"column:status"`
-		Open             bool      `gorm:"column:open"`
-		Superseded       bool      `gorm:"column:superseded"`
 	}
 	if err := db.Raw(`
 		SELECT event.id, event.deduplication_key, event.event_type, event.aggregate_id,
-		       event.occurred_at, event.payload::text AS payload, withdrawal.status,
-		       EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg_case
-		                WHERE reorg_case.withdrawal_id = withdrawal.id AND reorg_case.status <> 'resolved') AS open,
-		       EXISTS (SELECT 1 FROM outbound_canonical_reorg_cases AS reorg_case
-		                WHERE reorg_case.withdrawal_id = withdrawal.id
-		                  AND reorg_case.superseded_reason_code IS NOT NULL) AS superseded
+		       event.occurred_at, event.payload::text AS payload, withdrawal.status
 		  FROM outbox_events AS event
 		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
 		 WHERE event.aggregate_type = 'withdrawal'`).Scan(&rows).Error; err != nil {
@@ -180,9 +171,8 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		return
 	}
 	type payout struct {
-		events     []delivered
-		status     string
-		superseded bool
+		events []delivered
+		status string
 	}
 	payouts := map[string]*payout{}
 	for _, row := range rows {
@@ -202,10 +192,7 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 		}
 		found := payouts[row.AggregateID]
 		if found == nil {
-			found = &payout{status: row.Status, superseded: row.Superseded}
-			if row.Open {
-				found.status = "reorged"
-			}
+			found = &payout{status: row.Status}
 			payouts[row.AggregateID] = found
 		}
 		found.events = append(found.events, event)
@@ -218,8 +205,7 @@ func CheckPayoutEvents(tb testing.TB, db *gorm.DB) {
 			continue
 		}
 		end, final := ends[0], found.status == "confirmed" || found.status == "failed"
-		if final && !strings.HasSuffix(end, "/"+found.status) &&
-			!(found.superseded && end == "payout.reorg_detected/reorged") {
+		if final && !strings.HasSuffix(end, "/"+found.status) {
 			tb.Errorf("payout %s: getPayout shows %s, but a merchant applying payouts.md's rule ends at %s",
 				id, found.status, end)
 		}

@@ -174,7 +174,7 @@ pages name is one this build exports.
 | Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | Treasury funding on Bitcoin, where a stalled run blocks payouts first. |
 | Deposits not swept | `max by (network_id, asset_id) (fiatless_deposit_unswept_seconds)` | Age of the oldest deposit no sweep has handled; it should fall back with every sweep cycle. |
 | Sweeps waiting for funds | `max by (network_id) (fiatless_sweeps_waiting_for_native_funds)` | Queued sweeps whose fee ceiling the ledger's native balance cannot hold; 0 while it can. |
-| Reorg cases | `sum by (status) (fiatless_outbound_reorg_cases)` | Orphaned payouts, sweeps and gas top-ups. |
+| Payouts off chain | `max by (network_id) (fiatless_payouts_off_chain)` | Settled payouts a reorg took out of the chain; 0 while each is in a block. |
 | Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` | Parked payout, sweep and gas top-up cases; on EVM only the exact signed transaction landing closes one without a human. |
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | Customer addresses read on chain against the ledger; `ledger_above_chain` is an alarm. |
 | Balance checks | `max by (network_id) (fiatless_deposit_balance_check_oldest_due_seconds)` | How long the balance check due longest has waited past its time; near 0 while the checks keep up, a ramp is one never read. |

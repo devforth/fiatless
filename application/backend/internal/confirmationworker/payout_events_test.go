@@ -1,16 +1,12 @@
 package confirmationworker
 
 import (
-	"context"
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -192,64 +188,4 @@ func TestAQueuedPayoutCannotBeCancelled(t *testing.T) {
 			uuid.New(), fixture.blockchainID, fixture.assetID, "TWd4WrZ9wn84f5x1hZhL4DHvk738ns5jwb").Error
 	})
 	testutil.RequireRefusal(t, err, "23514", "ck_withdrawals_status", "write a cancelled payout past its guard")
-}
-
-// A failed payout whose transaction a reorganisation removes and re-includes stays failed, and says so.
-func TestAReincludedFailedPayoutSendsRefailed(t *testing.T) {
-	t.Parallel()
-	fixture := seedTronNetwork(t)
-	execution, err := fixture.store.Claim(
-		context.Background(), "tron-worker", []uuid.UUID{fixture.blockchainID}, time.Minute)
-	if err != nil || execution == nil {
-		t.Fatalf("claim the Tron withdrawal: %v", err)
-	}
-	prepared, err := fixture.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, fixture.signer, tronSigningRequest(time.Minute))
-	if err != nil {
-		t.Fatalf("sign the Tron withdrawal: %v", err)
-	}
-	if _, err := fixture.store.Broadcast(context.Background(), prepared,
-		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
-			return tronoutbound.SendAccepted, "node-1", nil
-		}); err != nil {
-		t.Fatalf("broadcast the Tron withdrawal: %v", err)
-	}
-	transactionID := observeTronInclusion(t, fixture, prepared.TxHash, 420_000)
-	testutil.WithTriggersDisabled(t, fixture.db, "chain_transactions", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `UPDATE chain_transactions SET succeeded = false WHERE id = ?`, transactionID)
-	})
-	if err := fixture.store.SettleNext(context.Background(), "tron-settler"); err != nil {
-		t.Fatalf("settle the failed Tron withdrawal: %v", err)
-	}
-
-	orphan := laneOrphan{db: fixture.db, withdrawalID: fixture.withdrawalID, transactionID: transactionID}
-	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
-	resolveCanonicalReappearance(t, orphan)
-
-	var events []struct {
-		EventType string `gorm:"column:event_type"`
-		Payload   string `gorm:"column:payload"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT event_type, payload::text AS payload FROM outbox_events
-		 WHERE aggregate_id = ?
-		   AND event_type LIKE 'payout.reorg%'
-		 ORDER BY created_at, event_type
-	`, fixture.withdrawalID.String()).Scan(&events).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(events) != 2 || events[1].EventType != "payout.reorg_resolved" {
-		t.Fatalf("reorg events = %+v, want payout.reorg_detected then one payout.reorg_resolved", events)
-	}
-	var data map[string]any
-	if err := json.Unmarshal([]byte(events[1].Payload), &data); err != nil || data["status"] != "failed" ||
-		data["failure"] == nil {
-		t.Fatalf("payout.reorg_resolved data = %s (err %v), want the payout failed, with its failure",
-			events[1].Payload, err)
-	}
-	for _, dropped := range []string{"last_settled_status", "generation", "inclusion_block_hash"} {
-		if _, sent := data[dropped]; sent {
-			t.Fatalf("payout.reorg_resolved data carries %s: %s", dropped, events[1].Payload)
-		}
-	}
 }

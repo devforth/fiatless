@@ -156,8 +156,7 @@ func TestARestartedTronRuntimeProjectsTheReorgOfItsAnchoredPayout(t *testing.T) 
 	runLiveTask(t, restarted.Tasks(), "canonical-tron-live")
 
 	assertReverted(t, db, orphan.TransactionID())
-	confirmationworker.AssertCanonicalOrphan(t, db, orphan.WithdrawalID(), 1,
-		"network_fee,principal", "network_fee,principal")
+	confirmationworker.AssertPayoutStands(t, db, orphan.WithdrawalID(), true)
 }
 
 func TestARestartedBitcoinRuntimeRewindsAForkOfItsAnchoredTip(t *testing.T) {

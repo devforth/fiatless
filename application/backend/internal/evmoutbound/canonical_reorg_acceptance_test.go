@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -18,226 +18,142 @@ import (
 	"gorm.io/gorm"
 )
 
-type canonicalReorgCaseRow struct {
-	ID                       uuid.UUID  `gorm:"column:id"`
-	WithdrawalID             uuid.UUID  `gorm:"column:withdrawal_id"`
-	BlockchainID             uuid.UUID  `gorm:"column:blockchain_id"`
-	ChainAssetID             uuid.UUID  `gorm:"column:chain_asset_id"`
-	ChainTransactionID       uuid.UUID  `gorm:"column:chain_transaction_id"`
-	SignedTransactionIntent  uuid.UUID  `gorm:"column:signed_transaction_intent_id"`
-	EVMNonceAllocationID     uuid.UUID  `gorm:"column:evm_nonce_allocation_id"`
-	Generation               int64      `gorm:"column:generation"`
-	Status                   string     `gorm:"column:status"`
-	TxHash                   string     `gorm:"column:tx_hash"`
-	FormerWithdrawalStatus   string     `gorm:"column:former_withdrawal_status"`
-	FormerTransactionState   string     `gorm:"column:former_transaction_state"`
-	FormerInclusionBlockID   *uuid.UUID `gorm:"column:former_inclusion_block_id"`
-	FormerInclusionPosition  *int64     `gorm:"column:former_inclusion_position"`
-	FormerInclusionBlockHash *string    `gorm:"column:former_inclusion_block_hash"`
-	AuditEventID             uuid.UUID  `gorm:"column:audit_event_id"`
+// What a reorg must leave of a payout: its status, its linked transaction's state, its settlement postings, the
+// reversals and frozen accounts of its network, and whether outbound.OffChain names it.
+func reorgedBooks(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
+	t.Helper()
+	var books string
+	if err := db.Raw(`
+		SELECT withdrawal.status || '/' || COALESCE(landed.state, '-') || ' settled=' ||
+		       (SELECT count(*) FROM ledger_postings AS posting
+		         WHERE posting.withdrawal_id = withdrawal.id AND posting.source_type = 'withdrawal_settlement')
+		       || ' reversals=' ||
+		       (SELECT count(*) FROM ledger_postings AS posting
+		         WHERE posting.blockchain_id = withdrawal.blockchain_id AND posting.source_type = 'reversal')
+		       || ' frozen=' ||
+		       (SELECT count(*) FROM ledger_accounts AS account
+		         WHERE account.blockchain_id = withdrawal.blockchain_id AND account.status = 'frozen')
+		       || ' off_chain=' || `+outbound.OffChain("withdrawal")+`
+		  FROM withdrawals AS withdrawal
+		  LEFT JOIN chain_transactions AS landed ON landed.id = withdrawal.chain_transaction_id
+		 WHERE withdrawal.id = ?`, withdrawalID).Scan(&books).Error; err != nil {
+		t.Fatal(err)
+	}
+	return books
 }
 
-type canonicalReorgPostingPair struct {
-	OriginalID        uuid.UUID `gorm:"column:original_id"`
-	OriginalAccountID uuid.UUID `gorm:"column:original_account_id"`
-	OriginalDirection string    `gorm:"column:original_direction"`
-	OriginalAmount    string    `gorm:"column:original_amount"`
-	ReversalID        uuid.UUID `gorm:"column:reversal_id"`
-	ReversalAccountID uuid.UUID `gorm:"column:reversal_account_id"`
-	ReversalDirection string    `gorm:"column:reversal_direction"`
-	ReversalAmount    string    `gorm:"column:reversal_amount"`
-	ReversalRole      string    `gorm:"column:reversal_role"`
-	ReversalSource    string    `gorm:"column:reversal_source"`
-}
-
-func TestReverseReorgTxPreSettlementRetainsActiveHoldsAndEmitsOutboundEvidence(t *testing.T) {
+// A reorg takes the block of a payout its lane linked and has not settled: its holds and its nonce stay, nothing is
+// posted or frozen, and once the same transaction lands again it settles once and the payout behind it is claimed.
+func TestAReorgOfALinkedPayoutKeepsItsHoldsUntilItLandsAgain(t *testing.T) {
 	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
 	)
-	linked, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "pre-reorg-settlement")
-	if err != nil || !linked.Linked || linked.Settled || linked.Status != models.WithdrawalStatusConfirming {
-		t.Fatalf("link pre-settlement withdrawal: result=%+v err=%v", linked, err)
+	db, withdrawalID := fixture.broadcast.db, fixture.broadcast.prepared.WithdrawalID
+	settle := func() CanonicalSettlementResult {
+		t.Helper()
+		result, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "linked-reorg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
 	}
-
-	reverseCanonicalOutbound(t, fixture, "pre-reorg-projector")
-
-	caseRow := assertCanonicalReorgCase(
-		t, fixture, models.WithdrawalStatusConfirming, models.ChainTransactionStateDetected,
-	)
-	assertCanonicalReorgOutbox(t, fixture, caseRow)
+	if linked := settle(); !linked.Linked || linked.Status != models.WithdrawalStatusConfirming {
+		t.Fatalf("link the detected payout: %+v", linked)
+	}
+	checkpointID := seedCanonicalReorgCheckpoint(t, fixture)
+	reverseCanonicalOutbound(t, fixture, "linked-reorg")
 	assertCanonicalReorgReservationState(
 		t, fixture, models.WithdrawalStatusConfirming,
 		models.WithdrawalReservationStatusActive,
 		models.WithdrawalReservationStatusActive,
 		EVMNonceAllocationStatusBroadcast,
 	)
-
-	if got := canonicalReorgCount(t, fixture.broadcast.db, "ledger_postings", "withdrawal_id = ? AND source_type IN ('withdrawal_settlement', 'reversal')", fixture.broadcast.prepared.WithdrawalID); got != 0 {
-		t.Fatalf("pre-settlement reorg created terminal postings = %d, want 0", got)
+	if got, want := reorgedBooks(t, db, withdrawalID),
+		"confirming/reverted settled=0 reversals=0 frozen=0 off_chain=false"; got != want {
+		t.Fatalf("the reorged payout is %s, want %s", got, want)
 	}
-	if got := canonicalReorgCount(t, fixture.broadcast.db, "outbound_canonical_reorg_account_fences", "case_id = ?", caseRow.ID); got != 2 {
-		t.Fatalf("pre-settlement durable account-purpose fences = %d, want 2", got)
+	if _, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(
+		t.Context(), "linked-reorg"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
+		t.Fatalf("settlement took a reverted transaction: %v", err)
+	}
+
+	reincludeCanonicalOutbound(t, fixture, checkpointID, fixture.block.Position+1, "0x"+strings.Repeat("e", 64))
+	confirmReincluded(t, fixture)
+	if settled := settle(); !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
+		t.Fatalf("settle the payout that landed again: %+v", settled)
+	}
+	if got, want := reorgedBooks(t, db, withdrawalID),
+		"confirmed/confirmed settled=2 reversals=0 frozen=0 off_chain=false"; got != want {
+		t.Fatalf("the payout that landed again is %s, want %s", got, want)
+	}
+	if _, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(
+		t.Context(), "linked-reorg"); !errors.Is(err, ErrNoCanonicalWithdrawal) {
+		t.Fatalf("a payout that landed again was settled twice: %v", err)
+	}
+	assertPayoutTransactionUnannounced(t, fixture)
+}
+
+// A settled payout keeps its outcome and its books through one reorg and the next; all that says it left the chain is
+// that its transaction is reverted, and that ends when the same bytes land again.
+func TestAReorgOfASettledPayoutKeepsItsBooks(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		seed     func(*testing.T) canonicalSettlementFixture
+		status   models.WithdrawalStatus
+		postings int
+	}{
+		"a token payout that paid": {func(t *testing.T) canonicalSettlementFixture {
+			return seedCanonicalSettlementFixture(
+				t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress)
+		}, models.WithdrawalStatusConfirmed, 2},
+		"a token payout that failed": {func(t *testing.T) canonicalSettlementFixture {
+			return seedCanonicalSettlementFixture(
+				t, models.ChainTransactionStateConfirmed, false, false, true, testSignerAddress)
+		}, models.WithdrawalStatusFailed, 1},
+		"a native payout that paid": {func(t *testing.T) canonicalSettlementFixture {
+			return seedNativeCanonicalReorgFixture(t, true)
+		}, models.WithdrawalStatusConfirmed, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := test.seed(t)
+			db, withdrawalID := fixture.broadcast.db, fixture.broadcast.prepared.WithdrawalID
+			settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "reorg-books")
+			if err != nil || !settled.Settled || settled.Status != test.status {
+				t.Fatalf("settle the payout: %+v %v", settled, err)
+			}
+			checkpointID := seedCanonicalReorgCheckpoint(t, fixture)
+			books := func(state string, offChain bool) string {
+				return fmt.Sprintf("%s/%s settled=%d reversals=0 frozen=0 off_chain=%t",
+					test.status, state, test.postings, offChain)
+			}
+			for round := range 2 {
+				reverseCanonicalOutbound(t, fixture, "reorg-books")
+				if got, want := reorgedBooks(t, db, withdrawalID), books("reverted", true); got != want {
+					t.Fatalf("reorg %d left the payout %s, want %s", round+1, got, want)
+				}
+				reincludeCanonicalOutbound(t, fixture, checkpointID, fixture.block.Position+int64(round)+1,
+					"0x"+strings.Repeat(string("ef"[round]), 64))
+				confirmReincluded(t, fixture)
+				if got, want := reorgedBooks(t, db, withdrawalID), books("confirmed", false); got != want {
+					t.Fatalf("landing %d left the payout %s, want %s", round+1, got, want)
+				}
+			}
+			assertPayoutTransactionUnannounced(t, fixture)
+		})
 	}
 }
 
-func TestReverseReorgTxSettledSuccessFreezesAndExactlyReversesOnce(t *testing.T) {
-	t.Parallel()
-	fixture := seedCanonicalSettlementFixture(
-		t, models.ChainTransactionStateConfirmed, true, true, true, testSignerAddress,
-	)
-	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "success-reorg-settlement")
-	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
-		t.Fatalf("settle successful withdrawal: result=%+v err=%v", settled, err)
-	}
-
-	reverseCanonicalOutbound(t, fixture, "success-reorg-projector")
-	projectCanonicalReorgConcurrently(t, fixture, 2)
-
-	caseRow := assertCanonicalReorgCase(
-		t, fixture, models.WithdrawalStatusConfirmed, models.ChainTransactionStateConfirmed,
-	)
-	assertCanonicalReorgOutbox(t, fixture, caseRow)
-	assertCanonicalReorgReservationState(
-		t, fixture, models.WithdrawalStatusConfirmed,
-		models.WithdrawalReservationStatusConsumed,
-		models.WithdrawalReservationStatusConsumed,
-		EVMNonceAllocationStatusConfirmed,
-	)
-	assertCanonicalReorgAccountFences(t, fixture, caseRow.ID, 2)
-	assertCanonicalReorgExactPostingPairs(t, fixture, caseRow.ID, 2)
-	assertCanonicalReorgReplayCardinality(t, fixture, caseRow, 2)
-}
-
-func TestReverseReorgTxSettledFailureReversesFeeAndFencesPrincipal(t *testing.T) {
-	t.Parallel()
-	fixture := seedCanonicalSettlementFixture(
-		t, models.ChainTransactionStateConfirmed, false, false, true, testSignerAddress,
-	)
-	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "failed-reorg-settlement")
-	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusFailed {
-		t.Fatalf("settle failed withdrawal: result=%+v err=%v", settled, err)
-	}
-
-	reverseCanonicalOutbound(t, fixture, "failed-reorg-projector")
-
-	caseRow := assertCanonicalReorgCase(
-		t, fixture, models.WithdrawalStatusFailed, models.ChainTransactionStateConfirmed,
-	)
-	assertCanonicalReorgOutbox(t, fixture, caseRow)
-	assertCanonicalReorgReservationState(
-		t, fixture, models.WithdrawalStatusFailed,
-		models.WithdrawalReservationStatusReleased,
-		models.WithdrawalReservationStatusConsumed,
-		EVMNonceAllocationStatusConfirmed,
-	)
-	assertCanonicalReorgAccountFences(t, fixture, caseRow.ID, 2)
-	assertCanonicalReorgExactPostingPairs(t, fixture, caseRow.ID, 1)
-
-	var fencedPrincipal int64
-	if err := fixture.broadcast.db.Raw(`
-		SELECT COUNT(*)
-		  FROM outbound_canonical_reorg_account_fences
-		 WHERE case_id = ? AND purpose = 'principal'
-	`, caseRow.ID).Scan(&fencedPrincipal).Error; err != nil {
-		t.Fatal(err)
-	}
-	if fencedPrincipal != 1 {
-		t.Fatalf("failed withdrawal principal fences = %d, want 1", fencedPrincipal)
-	}
-}
-
-func TestReverseReorgTxNativeUsesOneFrozenAccountWithTwoPurposeFences(t *testing.T) {
-	t.Parallel()
-	fixture := seedNativeCanonicalReorgFixture(t, true)
-	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "native-reorg-settlement")
-	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
-		t.Fatalf("settle native withdrawal: result=%+v err=%v", settled, err)
-	}
-
-	reverseCanonicalOutbound(t, fixture, "native-reorg-projector")
-
-	caseRow := assertCanonicalReorgCase(
-		t, fixture, models.WithdrawalStatusConfirmed, models.ChainTransactionStateConfirmed,
-	)
-	assertCanonicalReorgOutbox(t, fixture, caseRow)
-	assertCanonicalReorgAccountFences(t, fixture, caseRow.ID, 1)
-	assertCanonicalReorgExactPostingPairs(t, fixture, caseRow.ID, 2)
-
-	var purposes, accounts int64
-	if err := fixture.broadcast.db.Raw(`
-		SELECT COUNT(*) AS purposes,
-		       COUNT(DISTINCT ledger_account_id) AS accounts
-		  FROM outbound_canonical_reorg_account_fences
-		 WHERE case_id = ?
-	`, caseRow.ID).Row().Scan(&purposes, &accounts); err != nil {
-		t.Fatal(err)
-	}
-	if purposes != 2 || accounts != 1 {
-		t.Fatalf("native reorg fence purposes/accounts = %d/%d, want 2/1", purposes, accounts)
-	}
-}
-
-func TestConfirmedOutboundReappearanceResolvesAndRepeatedReorgStartsNextGeneration(t *testing.T) {
-	t.Parallel()
-	fixture := seedCanonicalSettlementFixture(
-		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
-	)
-	linked, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "reappearance-linker")
-	if err != nil || !linked.Linked || linked.Status != models.WithdrawalStatusConfirming {
-		t.Fatalf("link reappearance fixture withdrawal: result=%+v err=%v", linked, err)
-	}
-	checkpointID := seedCanonicalReorgCheckpoint(t, fixture)
-	processor, err := confirmationworker.NewProcessor(fixture.broadcast.db, "reappearance-confirmations")
+func confirmReincluded(t *testing.T, fixture canonicalSettlementFixture) {
+	t.Helper()
+	processor, err := confirmationworker.NewProcessor(fixture.broadcast.db, "reinclusion")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := processor.ProcessNext(t.Context(), fixture.transaction.BlockchainID, canonicalReorgStream); err != nil {
-		t.Fatalf("confirm original outbound inclusion: %v", err)
+		t.Fatalf("confirm the transaction that landed again: %v", err)
 	}
-	settled, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "reappearance-settlement")
-	if err != nil || !settled.Settled || settled.Status != models.WithdrawalStatusConfirmed {
-		t.Fatalf("settle original outbound inclusion: result=%+v err=%v", settled, err)
-	}
-
-	reverseCanonicalOutbound(t, fixture, "reappearance-first-reorg")
-	firstCase := assertCanonicalReorgCase(
-		t, fixture, models.WithdrawalStatusConfirmed, models.ChainTransactionStateConfirmed,
-	)
-	assertCanonicalReorgOutbox(t, fixture, firstCase)
-
-	newPosition := fixture.block.Position + 1
-	newHash := "0x" + strings.Repeat("e", 64)
-	newBlock := reincludeCanonicalOutbound(t, fixture, checkpointID, newPosition, newHash)
-	if err := processor.ProcessNext(t.Context(), fixture.transaction.BlockchainID, canonicalReorgStream); err != nil {
-		t.Fatalf("confirm identical outbound re-inclusion: %v", err)
-	}
-	assertResolvedCanonicalReorg(t, fixture, firstCase, newBlock)
-	if err := processor.ProcessNext(t.Context(), fixture.transaction.BlockchainID, canonicalReorgStream); !errors.Is(err, confirmationworker.ErrNoTransaction) {
-		t.Fatalf("resolved re-inclusion replay = %v, want ErrNoTransaction", err)
-	}
-	assertResolvedCanonicalReorg(t, fixture, firstCase, newBlock)
-
-	reverseCanonicalOutbound(t, fixture, "reappearance-second-reorg")
-	projectCanonicalReorg(t, fixture, "reappearance-second-replay")
-	assertRepeatedCanonicalReorg(t, fixture, firstCase, newBlock)
-
-	secondCase := loadCanonicalReorgCaseGeneration(t, fixture, 2)
-	reincludeCanonicalOutboundAtExistingBlock(t, fixture, checkpointID, newBlock)
-	if err := processor.ProcessNext(t.Context(), fixture.transaction.BlockchainID, canonicalReorgStream); err != nil {
-		t.Fatalf("confirm repeated-hash outbound re-inclusion: %v", err)
-	}
-	assertResolvedCanonicalReorg(t, fixture, secondCase, newBlock)
-
-	reverseCanonicalOutbound(t, fixture, "reappearance-third-same-block-reorg")
-	thirdCase := loadCanonicalReorgCaseGeneration(t, fixture, 3)
-	if thirdCase.FormerInclusionBlockHash == nil || newBlock.BlockHash == nil ||
-		*thirdCase.FormerInclusionBlockHash != *newBlock.BlockHash ||
-		secondCase.FormerInclusionBlockHash == nil ||
-		*thirdCase.FormerInclusionBlockHash != *secondCase.FormerInclusionBlockHash {
-		t.Fatalf("same-block repeated reorg cases = second %#v third %#v", secondCase, thirdCase)
-	}
-	assertCanonicalReorgOutbox(t, fixture, thirdCase)
 }
 
 const canonicalReorgStream = "live:evm:canonical:v1"
@@ -333,8 +249,8 @@ func reincludeCanonicalOutbound(
 		if events.Error != nil {
 			return events.Error
 		}
-		if events.RowsAffected != 2 {
-			return fmt.Errorf("resurrect identical outbound events: rows=%d", events.RowsAffected)
+		if events.RowsAffected == 0 {
+			return errors.New("the transaction that lands again has no events")
 		}
 		lag := int64(0)
 		checkpoint := tx.Model(&models.ChainSyncCheckpoint{}).
@@ -357,249 +273,6 @@ func reincludeCanonicalOutbound(
 		t.Fatalf("reinclude identical canonical outbound transaction: %v", err)
 	}
 	return block
-}
-
-func reincludeCanonicalOutboundAtExistingBlock(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	checkpointID uuid.UUID,
-	block models.ChainBlock,
-) {
-	t.Helper()
-	if block.BlockHash == nil {
-		t.Fatal("existing reappearance block has no hash")
-	}
-	now := databaseTime(t, fixture.broadcast.db)
-	if err := fixture.broadcast.db.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&models.ChainTransaction{}).
-			Where("id = ? AND state = 'reverted'", fixture.transaction.ID).
-			Updates(map[string]any{
-				"inclusion_block_id": block.ID, "inclusion_position": block.Position,
-				"inclusion_block_hash": *block.BlockHash, "state": models.ChainTransactionStateDetected,
-				"current_confirmation_count":   int64(0),
-				"remaining_confirmation_count": fixture.transaction.RequiredConfirmationCount,
-				"progress_percent":             int16(0), "required_position": block.Position,
-				"processed_position": nil, "confirmation_calculated_at": now,
-				"scanner_stale": true, "scanner_lag": nil,
-				"confirmed_at": nil, "reverted_at": nil, "updated_at": now,
-			})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return fmt.Errorf("resurrect outbound transaction at existing block: rows=%d", result.RowsAffected)
-		}
-		events := tx.Model(&models.ChainEvent{}).
-			Where("chain_transaction_id = ? AND status = 'orphaned'", fixture.transaction.ID).
-			Updates(map[string]any{
-				"block_id": block.ID, "block_position": block.Position, "block_hash": *block.BlockHash,
-				"status":   models.ChainEventStatusObserved,
-				"finality": models.ChainFinalityProvisional, "updated_at": now,
-			})
-		if events.Error != nil {
-			return events.Error
-		}
-		if events.RowsAffected != 2 {
-			return fmt.Errorf("resurrect outbound events at existing block: rows=%d", events.RowsAffected)
-		}
-		lag := int64(0)
-		checkpoint := tx.Model(&models.ChainSyncCheckpoint{}).
-			Where("id = ? AND blockchain_id = ?", checkpointID, fixture.transaction.BlockchainID).
-			Updates(map[string]any{
-				"next_position": block.Position + 1, "last_block_id": block.ID,
-				"last_block_hash": *block.BlockHash, "observed_position": block.Position,
-				"observed_hash": *block.BlockHash, "node_heads_observed_at": now,
-				"last_successful_scan_at": now, "scanner_stale": false, "scanner_lag": lag,
-				"version": gorm.Expr("version + 1"), "updated_at": now,
-			})
-		if checkpoint.Error != nil {
-			return checkpoint.Error
-		}
-		if checkpoint.RowsAffected != 1 {
-			return fmt.Errorf("restore existing reappearance confirmation checkpoint: rows=%d", checkpoint.RowsAffected)
-		}
-		return nil
-	}); err != nil {
-		t.Fatalf("reinclude identical outbound transaction at existing block: %v", err)
-	}
-}
-
-func loadCanonicalReorgCaseGeneration(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	generation int64,
-) canonicalReorgCaseRow {
-	t.Helper()
-	var row canonicalReorgCaseRow
-	if err := fixture.broadcast.db.Raw(`
-		SELECT c.id, c.withdrawal_id, c.blockchain_id, c.chain_asset_id,
-		       c.chain_transaction_id, c.signed_transaction_intent_id,
-		       intent.evm_nonce_allocation_id, c.generation, c.status, c.tx_hash,
-		       c.former_withdrawal_status, c.former_transaction_state,
-		       c.former_inclusion_block_id, c.former_inclusion_position,
-		       c.former_inclusion_block_hash, c.audit_event_id
-		  FROM outbound_canonical_reorg_cases AS c
-		  JOIN signed_transaction_intents AS intent ON intent.id = c.signed_transaction_intent_id
-		 WHERE c.withdrawal_id = ? AND c.generation = ?
-	`, fixture.broadcast.prepared.WithdrawalID, generation).Scan(&row).Error; err != nil {
-		t.Fatalf("load outbound canonical reorg generation %d: %v", generation, err)
-	}
-	if row.ID == uuid.Nil || row.Generation != generation {
-		t.Fatalf("outbound canonical reorg generation %d = %#v", generation, row)
-	}
-	return row
-}
-
-func assertResolvedCanonicalReorg(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	caseRow canonicalReorgCaseRow,
-	newBlock models.ChainBlock,
-) {
-	t.Helper()
-	var resolved models.OutboundCanonicalReorgCase
-	if err := fixture.broadcast.db.First(&resolved, "id = ?", caseRow.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Status != models.OutboundCanonicalReorgStatusResolved || resolved.ReappearedAt == nil ||
-		resolved.ResolvedAt == nil {
-		t.Fatalf("resolved outbound canonical reorg case = %#v", resolved)
-	}
-	assertCanonicalReorgReservationState(
-		t, fixture, models.WithdrawalStatusConfirmed,
-		models.WithdrawalReservationStatusConsumed,
-		models.WithdrawalReservationStatusConsumed,
-		EVMNonceAllocationStatusConfirmed,
-	)
-
-	var activeAccounts int64
-	if err := fixture.broadcast.db.Raw(`
-		SELECT COUNT(DISTINCT account.id)
-		  FROM outbound_canonical_reorg_account_fences AS fence
-		  JOIN ledger_accounts AS account ON account.id = fence.ledger_account_id
-		 WHERE fence.case_id = ?
-		   AND account.status = 'active'
-		   AND account.status_reason_code IS NULL
-	`, caseRow.ID).Scan(&activeAccounts).Error; err != nil {
-		t.Fatal(err)
-	}
-	if activeAccounts != 2 {
-		t.Fatalf("resolved canonical reorg active accounts = %d, want 2", activeAccounts)
-	}
-
-	type postingChain struct {
-		OrphanDirection  string    `gorm:"column:orphan_direction"`
-		RedebitDirection string    `gorm:"column:redebit_direction"`
-		OrphanAmount     string    `gorm:"column:orphan_amount"`
-		RedebitAmount    string    `gorm:"column:redebit_amount"`
-		OrphanAccountID  uuid.UUID `gorm:"column:orphan_account_id"`
-		RedebitAccountID uuid.UUID `gorm:"column:redebit_account_id"`
-	}
-	var chains []postingChain
-	if err := fixture.broadcast.db.Raw(`
-		SELECT orphan.direction AS orphan_direction,
-		       redebit.direction AS redebit_direction,
-		       orphan.amount::text AS orphan_amount,
-		       redebit.amount::text AS redebit_amount,
-		       orphan.ledger_account_id AS orphan_account_id,
-		       redebit.ledger_account_id AS redebit_account_id
-		  FROM outbound_canonical_reorg_posting_links AS orphan_link
-		  JOIN ledger_postings AS orphan
-		    ON orphan_link.case_id = ? AND orphan_link.posting_id = orphan.id
-		   AND orphan_link.role = 'orphan_reversal'
-		  JOIN ledger_postings AS redebit ON redebit.reverses_posting_id = orphan.id
-		  JOIN outbound_canonical_reorg_posting_links AS redebit_link
-		    ON redebit_link.case_id = orphan_link.case_id AND redebit_link.posting_id = redebit.id
-		   AND redebit_link.role = 'reappearance_redebit'
-		 ORDER BY orphan.role, orphan.id
-	`, caseRow.ID).Scan(&chains).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(chains) != 2 {
-		t.Fatalf("resolved canonical reorg posting chains = %d, want 2", len(chains))
-	}
-	for _, chain := range chains {
-		if chain.OrphanDirection != "credit" || chain.RedebitDirection != "debit" ||
-			chain.OrphanAmount != chain.RedebitAmount ||
-			chain.OrphanAccountID != chain.RedebitAccountID {
-			t.Fatalf("inexact resolved canonical reorg posting chain = %#v", chain)
-		}
-	}
-
-	if newBlock.BlockHash == nil {
-		t.Fatal("reappearance block has no hash")
-	}
-	resolvedKey := fmt.Sprintf(
-		"withdrawal:%s:reorg_resolved:%d:%s",
-		fixture.broadcast.prepared.WithdrawalID, caseRow.Generation, *newBlock.BlockHash,
-	)
-	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "outbox_events", "event_type = 'payout.reorg_resolved' AND deduplication_key = ?",
-		resolvedKey,
-	); got != 1 {
-		t.Fatalf("payout.reorg_resolved exact outbox rows = %d, want 1 (key %q)", got, resolvedKey)
-	}
-	assertPayoutTransactionUnannounced(t, fixture)
-	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "audit_events",
-		"action = 'withdrawal.canonical_reorg_resolved' AND target_id = ?",
-		fixture.broadcast.prepared.WithdrawalID.String(),
-	); got != caseRow.Generation {
-		t.Fatalf("canonical reappearance resolution audits = %d, want %d", got, caseRow.Generation)
-	}
-}
-
-func assertRepeatedCanonicalReorg(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	firstCase canonicalReorgCaseRow,
-	newBlock models.ChainBlock,
-) {
-	t.Helper()
-	var cases []models.OutboundCanonicalReorgCase
-	if err := fixture.broadcast.db.Where("withdrawal_id = ?", fixture.broadcast.prepared.WithdrawalID).
-		Order("generation").Find(&cases).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(cases) != 2 || cases[0].ID != firstCase.ID ||
-		cases[0].Status != models.OutboundCanonicalReorgStatusResolved ||
-		cases[1].Generation != 2 || cases[1].Status != models.OutboundCanonicalReorgStatusOpen ||
-		newBlock.BlockHash == nil || cases[1].FormerInclusionBlockID != newBlock.ID ||
-		cases[1].FormerInclusionPosition != newBlock.Position ||
-		cases[1].FormerInclusionBlockHash != *newBlock.BlockHash {
-		t.Fatalf("repeated outbound canonical reorg cases = %#v", cases)
-	}
-	second := cases[1]
-	assertCanonicalReorgAccountFences(t, fixture, second.ID, 2)
-	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "outbound_canonical_reorg_posting_links",
-		"case_id = ? AND role = 'orphan_reversal'", second.ID,
-	); got != 2 {
-		t.Fatalf("second-generation orphan reversals = %d, want 2", got)
-	}
-	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "outbound_canonical_reorg_posting_links",
-		"case_id = ? AND role = 'reappearance_redebit'", firstCase.ID,
-	); got != 2 {
-		t.Fatalf("first-generation reappearance re-debits = %d, want 2", got)
-	}
-	withdrawalKey := fmt.Sprintf(
-		"withdrawal:%s:reorg_detected:2:%s",
-		fixture.broadcast.prepared.WithdrawalID, *newBlock.BlockHash,
-	)
-	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "outbox_events", "event_type = 'payout.reorg_detected' AND deduplication_key = ?",
-		withdrawalKey,
-	); got != 1 {
-		t.Fatalf("second-generation payout.reorg_detected rows = %d, want 1", got)
-	}
-	assertPayoutTransactionUnannounced(t, fixture)
-	assertCanonicalReorgReservationState(
-		t, fixture, models.WithdrawalStatusConfirmed,
-		models.WithdrawalReservationStatusConsumed,
-		models.WithdrawalReservationStatusConsumed,
-		EVMNonceAllocationStatusConfirmed,
-	)
 }
 
 func reverseCanonicalOutbound(t *testing.T, fixture canonicalSettlementFixture, workerID string) {
@@ -640,111 +313,6 @@ func reverseCanonicalOutbound(t *testing.T, fixture canonicalSettlementFixture, 
 	}); err != nil {
 		t.Fatalf("atomically project canonical outbound reorg: %v", err)
 	}
-}
-
-func projectCanonicalReorg(t *testing.T, fixture canonicalSettlementFixture, workerID string) {
-	t.Helper()
-	processor, err := confirmationworker.NewProcessor(fixture.broadcast.db, workerID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := databaseTime(t, fixture.broadcast.db)
-	if err := fixture.broadcast.db.Transaction(func(tx *gorm.DB) error {
-		return processor.ReverseReorgTx(t.Context(), tx, fixture.transaction.ID, now)
-	}); err != nil {
-		t.Fatalf("project canonical outbound reorg: %v", err)
-	}
-}
-
-func projectCanonicalReorgConcurrently(t *testing.T, fixture canonicalSettlementFixture, replicas int) {
-	t.Helper()
-	errs := make(chan error, replicas)
-	var workers sync.WaitGroup
-	for replica := range replicas {
-		workers.Go(func() {
-			processor, err := confirmationworker.NewProcessor(
-				fixture.broadcast.db, fmt.Sprintf("reorg-replay-%d", replica),
-			)
-			if err == nil {
-				now := time.Now().UTC()
-				err = fixture.broadcast.db.Transaction(func(tx *gorm.DB) error {
-					return processor.ReverseReorgTx(t.Context(), tx, fixture.transaction.ID, now)
-				})
-			}
-			errs <- err
-		})
-	}
-	workers.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent canonical reorg replay: %v", err)
-		}
-	}
-}
-
-func assertCanonicalReorgCase(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	formerWithdrawal models.WithdrawalStatus,
-	formerTransaction models.ChainTransactionState,
-) canonicalReorgCaseRow {
-	t.Helper()
-	var rows []canonicalReorgCaseRow
-	if err := fixture.broadcast.db.Raw(`
-		SELECT c.id, c.withdrawal_id, c.blockchain_id, c.chain_asset_id,
-		       c.chain_transaction_id, c.signed_transaction_intent_id,
-		       intent.evm_nonce_allocation_id, c.generation, c.status, c.tx_hash,
-		       c.former_withdrawal_status, c.former_transaction_state,
-		       c.former_inclusion_block_id, c.former_inclusion_position,
-		       c.former_inclusion_block_hash, c.audit_event_id
-		  FROM outbound_canonical_reorg_cases AS c
-		  JOIN signed_transaction_intents AS intent ON intent.id = c.signed_transaction_intent_id
-		 WHERE c.withdrawal_id = ?
-		 ORDER BY c.generation
-	`, fixture.broadcast.prepared.WithdrawalID).Scan(&rows).Error; err != nil {
-		t.Fatalf("load outbound canonical reorg cases: %v", err)
-	}
-	if len(rows) != 1 {
-		t.Fatalf("outbound canonical reorg cases = %d, want 1", len(rows))
-	}
-	row := rows[0]
-	if row.ID == uuid.Nil || row.WithdrawalID != fixture.broadcast.prepared.WithdrawalID ||
-		row.BlockchainID != fixture.transaction.BlockchainID ||
-		row.ChainTransactionID != fixture.transaction.ID ||
-		row.SignedTransactionIntent != fixture.broadcast.prepared.SignedTransactionIntentID ||
-		row.EVMNonceAllocationID != fixture.broadcast.prepared.NonceAllocationID ||
-		row.Generation != int64(fixture.broadcast.lease.AttemptCount) || row.Status != "open" ||
-		row.TxHash != fixture.transaction.TxHash || row.FormerWithdrawalStatus != string(formerWithdrawal) ||
-		row.FormerTransactionState != string(formerTransaction) ||
-		row.FormerInclusionBlockID == nil || *row.FormerInclusionBlockID != fixture.block.ID ||
-		row.FormerInclusionPosition == nil || *row.FormerInclusionPosition != fixture.block.Position ||
-		row.FormerInclusionBlockHash == nil || fixture.block.BlockHash == nil ||
-		*row.FormerInclusionBlockHash != strings.ToLower(*fixture.block.BlockHash) ||
-		row.AuditEventID == uuid.Nil {
-		t.Fatalf("outbound canonical reorg case = %#v", row)
-	}
-	if got := canonicalReorgCount(t, fixture.broadcast.db, "audit_events", "id = ?", row.AuditEventID); got != 1 {
-		t.Fatalf("canonical reorg audit rows = %d, want 1", got)
-	}
-	return row
-}
-
-// A payout's transaction pays no customer: its reorganisation is announced by payout.reorg_detected alone, and no
-// transaction.* event names the transaction.
-func assertCanonicalReorgOutbox(t *testing.T, fixture canonicalSettlementFixture, caseRow canonicalReorgCaseRow) {
-	t.Helper()
-	withdrawalKey := fmt.Sprintf(
-		"withdrawal:%s:reorg_detected:%d:%s",
-		fixture.broadcast.prepared.WithdrawalID, caseRow.Generation, *caseRow.FormerInclusionBlockHash,
-	)
-	if got := canonicalReorgCount(
-		t, fixture.broadcast.db, "outbox_events", "event_type = 'payout.reorg_detected' AND deduplication_key = ?",
-		withdrawalKey,
-	); got != 1 {
-		t.Fatalf("payout.reorg_detected exact outbox rows = %d, want 1 (key %q)", got, withdrawalKey)
-	}
-	assertPayoutTransactionUnannounced(t, fixture)
 }
 
 func assertPayoutTransactionUnannounced(t *testing.T, fixture canonicalSettlementFixture) {
@@ -794,133 +362,6 @@ func assertCanonicalReorgReservationState(
 	if allocation.Status != nonceStatus {
 		t.Fatalf("reorg nonce allocation status = %s, want %s", allocation.Status, nonceStatus)
 	}
-}
-
-func assertCanonicalReorgAccountFences(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	caseID uuid.UUID,
-	wantAccounts int64,
-) {
-	t.Helper()
-	var rows struct {
-		Purposes       int64 `gorm:"column:purposes"`
-		Accounts       int64 `gorm:"column:accounts"`
-		FrozenAccounts int64 `gorm:"column:frozen_accounts"`
-	}
-	if err := fixture.broadcast.db.Raw(`
-		SELECT COUNT(*) AS purposes,
-		       COUNT(DISTINCT fence.ledger_account_id) AS accounts,
-		       COUNT(DISTINCT account.id) FILTER (
-		         WHERE account.status = 'frozen'
-		           AND account.status_reason_code = 'outbound_canonical_reorg'
-		       ) AS frozen_accounts
-		  FROM outbound_canonical_reorg_account_fences AS fence
-		  JOIN ledger_accounts AS account
-		    ON account.id = fence.ledger_account_id
-		   AND account.blockchain_id = fence.blockchain_id
-		   AND account.chain_asset_id = fence.chain_asset_id
-		 WHERE fence.case_id = ?
-	`, caseID).Scan(&rows).Error; err != nil {
-		t.Fatal(err)
-	}
-	if rows.Purposes != 2 || rows.Accounts != wantAccounts || rows.FrozenAccounts != wantAccounts {
-		t.Fatalf(
-			"canonical reorg purpose/account/frozen fences = %d/%d/%d, want 2/%d/%d",
-			rows.Purposes, rows.Accounts, rows.FrozenAccounts, wantAccounts, wantAccounts,
-		)
-	}
-}
-
-func assertCanonicalReorgExactPostingPairs(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	caseID uuid.UUID,
-	want int,
-) {
-	t.Helper()
-	var pairs []canonicalReorgPostingPair
-	if err := fixture.broadcast.db.Raw(`
-		SELECT original.id AS original_id,
-		       original.ledger_account_id AS original_account_id,
-		       original.direction AS original_direction,
-		       original.amount::text AS original_amount,
-		       reversal.id AS reversal_id,
-		       reversal.ledger_account_id AS reversal_account_id,
-		       reversal.direction AS reversal_direction,
-		       reversal.amount::text AS reversal_amount,
-		       reversal.role AS reversal_role,
-		       reversal.source_type AS reversal_source
-		  FROM ledger_postings AS original
-		  JOIN ledger_postings AS reversal
-		    ON reversal.reverses_posting_id = original.id
-		  JOIN outbound_canonical_reorg_posting_links AS link
-		    ON link.case_id = ?
-		   AND link.posting_id = reversal.id
-		   AND link.role = 'orphan_reversal'
-		 WHERE original.withdrawal_id = ?
-		   AND original.source_type = 'withdrawal_settlement'
-		 ORDER BY original.role, original.id
-	`, caseID, fixture.broadcast.prepared.WithdrawalID).Scan(&pairs).Error; err != nil {
-		t.Fatalf("load exact canonical reorg posting pairs: %v", err)
-	}
-	if len(pairs) != want {
-		t.Fatalf("canonical reorg posting pairs = %d, want %d", len(pairs), want)
-	}
-	for _, pair := range pairs {
-		if pair.OriginalID == uuid.Nil || pair.ReversalID == uuid.Nil ||
-			pair.OriginalDirection != "debit" || pair.ReversalDirection != "credit" ||
-			pair.OriginalAccountID != pair.ReversalAccountID ||
-			pair.OriginalAmount != pair.ReversalAmount ||
-			pair.ReversalRole != "reversal" || pair.ReversalSource != "reversal" {
-			t.Fatalf("inexact canonical reorg posting pair = %#v", pair)
-		}
-	}
-}
-
-func assertCanonicalReorgReplayCardinality(
-	t *testing.T,
-	fixture canonicalSettlementFixture,
-	caseRow canonicalReorgCaseRow,
-	wantReversals int64,
-) {
-	t.Helper()
-	for table, query := range map[string]string{
-		"cases":          "outbound_canonical_reorg_cases",
-		"account fences": "outbound_canonical_reorg_account_fences",
-		"posting links":  "outbound_canonical_reorg_posting_links",
-	} {
-		where := "case_id = ?"
-		args := []any{caseRow.ID}
-		want := wantReversals
-		switch table {
-		case "cases":
-			where, args, want = "id = ?", []any{caseRow.ID}, 1
-		case "account fences":
-			want = 2
-		}
-		if got := canonicalReorgCount(t, fixture.broadcast.db, query, where, args...); got != want {
-			t.Fatalf("replayed canonical reorg %s = %d, want %d", table, got, want)
-		}
-	}
-	var reversalPostings int64
-	if err := fixture.broadcast.db.Raw(`
-		SELECT COUNT(*)
-		  FROM outbound_canonical_reorg_posting_links AS link
-		  JOIN ledger_postings AS posting ON posting.id = link.posting_id
-		 WHERE link.case_id = ?
-		   AND link.role = 'orphan_reversal'
-		   AND posting.source_type = 'reversal'
-	`, caseRow.ID).Scan(&reversalPostings).Error; err != nil {
-		t.Fatal(err)
-	}
-	if reversalPostings != wantReversals {
-		t.Fatalf("replayed canonical reorg reversal postings = %d, want %d", reversalPostings, wantReversals)
-	}
-	if got := canonicalReorgCount(t, fixture.broadcast.db, "audit_events", "id = ?", caseRow.AuditEventID); got != 1 {
-		t.Fatalf("replayed canonical reorg audits = %d, want 1", got)
-	}
-	assertCanonicalReorgOutbox(t, fixture, caseRow)
 }
 
 func canonicalReorgCount(t *testing.T, db *gorm.DB, table, where string, args ...any) int64 {

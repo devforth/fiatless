@@ -51,7 +51,7 @@ type RequestedNonceGapFill struct {
 
 // Asks the payout lane to fill an empty treasury nonce below a waiting payout with a zero-value transfer to the
 // treasury itself. The lane signs it only while the nonce is the empty one at the scanner's latest canonical block;
-// this door refuses a nonce the gateway ever signed, or one not below the payout's.
+// this door refuses a nonce the gateway signed at, but for a failed payout's a reorg took, or one not below the payout's.
 func RequestNonceGapFill(ctx context.Context, db *gorm.DB, request NonceGapFillRequest) (RequestedNonceGapFill, error) {
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
 	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" {
@@ -104,7 +104,13 @@ func RequestNonceGapFill(ctx context.Context, db *gorm.DB, request NonceGapFillR
 			SELECT EXISTS (
 			           SELECT 1 FROM evm_nonce_allocations AS ours
 			             JOIN signed_transaction_intents AS intent ON intent.evm_nonce_allocation_id = ours.id
-			            WHERE ours.blockchain_id = ? AND ours.address = ? AND ours.nonce = ?::numeric),
+			            WHERE ours.blockchain_id = ? AND ours.address = ? AND ours.nonce = ?::numeric
+			              -- A failed payout a reorg took is never sent again, so its nonce is free to fill.
+			              AND NOT EXISTS (
+			                  SELECT 1 FROM withdrawals AS payout
+			                    JOIN chain_transactions AS reverted ON reverted.id = payout.chain_transaction_id
+			                   WHERE payout.id = ours.withdrawal_id AND payout.kind = 'payout' AND payout.status = 'failed'
+			                     AND reverted.tx_hash = intent.tx_hash AND reverted.state = 'reverted')),
 			       EXISTS (SELECT 1 FROM evm_nonce_gap_fills
 			                WHERE blockchain_id = ? AND address = ? AND nonce = ?::numeric AND status <> 'refused')`,
 			requested.BlockchainID, requested.Treasury, nonce,

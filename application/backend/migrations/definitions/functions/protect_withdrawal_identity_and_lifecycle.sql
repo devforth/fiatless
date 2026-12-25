@@ -1,5 +1,6 @@
--- Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable, and returns from broadcast to
---   the queue only on its family's proof that its signed bytes can never land.
+-- Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable but for a confirmed one a person
+--   fails that did not pay, and returns from broadcast to the queue only on its family's proof that its signed bytes
+--   can never land.
 -- Mechanism: re-check only, before the update.
 -- Without it: a payout could be sent twice: requeued while its first transaction can still confirm.
 CREATE OR REPLACE FUNCTION public.protect_withdrawal_identity_and_lifecycle() RETURNS trigger
@@ -29,38 +30,32 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
-    IF OLD.status IN ('confirmed', 'failed') AND NEW.status IN ('confirmed', 'failed') AND
-       NEW.status <> OLD.status AND
-       (NEW.status = 'confirmed' OR NEW.failure_code IN ('protocol_execution_failed', 'failed_by_operator')) THEN
+    -- A person fails a confirmed payout that did not pay: its transaction landed again as a failure, or a reorg took it
+    -- and its bytes are dead for good.
+    IF OLD.status = 'confirmed' AND OLD.kind = 'payout' AND
+       NEW.status = 'failed' AND NEW.failure_code = 'failed_by_operator' THEN
         unchanged := NEW;
         unchanged.status := OLD.status;
         unchanged.failure_code := OLD.failure_code;
         unchanged.failure_message := OLD.failure_message;
         unchanged.completed_at := OLD.completed_at;
         unchanged.updated_at := OLD.updated_at;
-        outcome_changed := unchanged IS NOT DISTINCT FROM OLD AND (EXISTS (
+        outcome_changed := unchanged IS NOT DISTINCT FROM OLD AND EXISTS (
             SELECT 1
-              FROM public.outbound_canonical_reorg_cases AS reorg
-              JOIN public.chain_transactions AS landed
-                ON landed.id = reorg.chain_transaction_id
-               AND landed.blockchain_id = reorg.blockchain_id
-             WHERE reorg.withdrawal_id = OLD.id
-               AND reorg.status IN ('open', 'reappeared')
-               AND landed.state = 'confirmed'
-               AND NEW.failure_code IS DISTINCT FROM 'failed_by_operator'
-               AND public.withdrawal_transaction_outcome(OLD.id, landed.id) = (NEW.status = 'confirmed')) OR (
-            -- A confirmed Tron payout a reorg took that can land no more, failed by the reorg case's door.
-            NEW.failure_code = 'failed_by_operator' AND
-            public.tron_signed_send_is_provably_absent(OLD.id, OLD.blockchain_id) AND EXISTS (
-                SELECT 1
-                  FROM public.outbound_canonical_reorg_cases AS reorg
-                  JOIN public.chain_transactions AS reverted
-                    ON reverted.id = reorg.chain_transaction_id
-                   AND reverted.blockchain_id = reorg.blockchain_id
-                 WHERE reorg.withdrawal_id = OLD.id
-                   AND reorg.status = 'open'
-                   AND reorg.former_withdrawal_status = 'confirmed'
-                   AND reverted.state = 'reverted')));
+              FROM public.chain_transactions AS settled_on
+             WHERE settled_on.id = OLD.chain_transaction_id
+               AND settled_on.blockchain_id = OLD.blockchain_id
+               AND CASE settled_on.state
+                   WHEN 'confirmed' THEN NOT public.withdrawal_transaction_outcome(OLD.id, settled_on.id)
+                   WHEN 'reverted' THEN
+                       public.tron_signed_send_is_provably_absent(OLD.id, OLD.blockchain_id) OR EXISTS (
+                           SELECT 1
+                             FROM public.evm_nonce_allocations AS allocation
+                            WHERE allocation.withdrawal_id = OLD.id
+                              AND allocation.status = 'confirmed'
+                              AND public.evm_payout_nonce_consumed_elsewhere(
+                                  OLD.blockchain_id, allocation.address, allocation.nonce, OLD.tx_hash))
+                   END);
     END IF;
 
     IF OLD.status IN ('confirmed', 'failed') AND NEW IS DISTINCT FROM OLD AND
@@ -140,21 +135,24 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.protect_withdrawal_identity_and_lifecycle() IS
-    'Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable, and returns from broadcast '
-    'to the queue only on its family''s proof that its signed bytes can never land. Mechanism: re-check only, '
+    'Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable but for a confirmed one a '
+    'person fails that did not pay, and returns from broadcast to the queue only on its family''s proof that its '
+    'signed bytes can never land. Mechanism: re-check only, '
     'before the update. Without it: a payout could be sent twice: requeued while its first transaction can still '
     'confirm.';
 
 REVOKE ALL ON FUNCTION public.protect_withdrawal_identity_and_lifecycle() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.protect_withdrawal_identity_and_lifecycle() TO fiatless_runtime;
 
--- Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable, and returns from broadcast to
---   the queue only on its family's proof that its signed bytes can never land.
+-- Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable but for a confirmed one a person
+--   fails that did not pay, and returns from broadcast to the queue only on its family's proof that its signed bytes
+--   can never land.
 -- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_withdrawal_identity_and_lifecycle.
 -- Without it: a payout could be sent twice: requeued while its first transaction can still confirm.
 CREATE OR REPLACE TRIGGER withdrawals_identity_lifecycle_guard BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_identity_and_lifecycle();
 COMMENT ON TRIGGER withdrawals_identity_lifecycle_guard ON public.withdrawals IS
-    'Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable, and returns from broadcast '
-    'to the queue only on its family''s proof that its signed bytes can never land. Mechanism: re-check only: '
+    'Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable but for a confirmed one a '
+    'person fails that did not pay, and returns from broadcast to the queue only on its family''s proof that its '
+    'signed bytes can never land. Mechanism: re-check only: '
     'BEFORE UPDATE row trigger running protect_withdrawal_identity_and_lifecycle. Without it: a payout could be '
     'sent twice: requeued while its first transaction can still confirm.';

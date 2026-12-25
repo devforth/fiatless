@@ -17,7 +17,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/webhooks"
 
@@ -72,7 +71,7 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 	}
 	// What withdrawalWaitingReason reads from last_error, and the EVM lane's nonce drift, stamped as its reason's word.
 	waiting := append([]string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt,
-		models.WithdrawalHeldBackFunds, outbound.AccountFrozenCode, string(models.WithdrawalWaitingTreasuryNonceDrift)},
+		models.WithdrawalHeldBackFunds, string(models.WithdrawalWaitingTreasuryNonceDrift)},
 		networkBackPressureCodes...)
 	sort.Strings(waiting)
 

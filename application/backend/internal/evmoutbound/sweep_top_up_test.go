@@ -12,7 +12,7 @@ import (
 )
 
 // A token sweep waits for the gas top-up it names. While the top-up is queued, signed or confirming, and while
-// a reorg case of it is open, the sweep is not claimed; once the treasury's top-up is confirmed it goes out from the
+// a reorg holds its transaction off the chain, the sweep is not claimed; once the treasury's top-up is confirmed it goes out from the
 // deposit, paid by the gas the top-up brought. The top-up posts nothing at settlement either.
 func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	t.Parallel()
@@ -55,16 +55,11 @@ func TestATokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 				t.Fatalf("the settled top-up left %s, want no posting and both holds released", trail)
 			}
 			if reorged {
-				// A reorg takes the top-up's block: while its case is open the sweep it paid for waits.
+				// A reorg takes the top-up's block: the sweep it paid for waits until it lands again.
 				reverseCanonicalOutbound(t, canonicalSettlementFixture{
 					broadcast:   broadcastFixture{db: f.db, store: f.store},
 					transaction: models.ChainTransaction{ID: landed, RequiredConfirmationCount: new(int64(1))},
 				}, "evm-sweep-reorg")
-				var open int64
-				if err := f.db.Raw(`SELECT count(*) FROM outbound_canonical_reorg_cases
-					WHERE withdrawal_id = ? AND status <> 'resolved'`, topUpID).Scan(&open).Error; err != nil || open != 1 {
-					t.Fatalf("premise: the reorged top-up has %d open cases (%v), want 1", open, err)
-				}
 				sweepOnce("queued/0/-/0/0/")
 				// The reorged top-up holds no treasury nonce, so payouts go on meanwhile.
 				payoutID := createPreparationWithdrawal(t, f.preparationFixture, f.nativeAssetID, "1")

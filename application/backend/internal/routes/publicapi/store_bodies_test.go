@@ -242,8 +242,8 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 	for _, code := range refunded {
 		want := "network_unavailable"
 		switch code {
-		case "ledger_account_frozen":
-			want = "reorg_in_progress"
+		case "ledger_account_frozen": // no code freezes an account any more
+			continue
 		case models.WithdrawalHeldBackFunds: // a Tron claim that lost a treasury race
 			want = "treasury_underfunded"
 		}
@@ -299,16 +299,9 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
 		VALUES (?, ?, 1, 0)`, network, "0x"+strings.Repeat("b", 40))
 	requireWaiting("an outside treasury nonce", "treasury_nonce_drift")
-	// Left open: a reorg and a set-aside still outrank it.
+	// Left open: a set-aside still outranks it.
 	testutil.OpenRecoveryHold(t, owner)
 	requireWaiting("an open recovery", "network_unavailable")
-	testutil.MustExec(t, owner, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, status_reason_code)
-		VALUES (gen_random_uuid(), ?, ?, 'frozen', 'canonical_chain_reorg')
-		ON CONFLICT (chain_asset_id) DO UPDATE
-		   SET status = 'frozen', status_reason_code = 'canonical_chain_reorg', updated_at = clock_timestamp()`,
-		network, assetID)
-	requireWaiting("a reorg's frozen account", "reorg_in_progress")
 	for range quarantine.Threshold {
 		if err := quarantine.Fail(runtime, quarantine.Item{
 			Lane: quarantine.Payout, ID: payoutID, BlockchainID: network,

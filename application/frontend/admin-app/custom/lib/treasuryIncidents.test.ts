@@ -23,7 +23,13 @@ test("every other kind keeps its own sentence", () => {
     what: "A payout's reserved coin was spent outside Fiatless",
     amount: "-0.001 BTC",
   });
-  for (const kind of ["fee_hold_overrun", "transfer_shortfall", "failed_payout_landed", "rent_hold_overrun"]) {
+  for (const kind of [
+    "fee_hold_overrun",
+    "transfer_shortfall",
+    "failed_payout_landed",
+    "confirmed_payout_failed",
+    "rent_hold_overrun",
+  ]) {
     const line = incidentLine({ kind, amount: "-1", symbol: "SOL" });
     assert.equal(line.what, `Treasury incident: ${kind.replace(/_/g, " ")}`);
     assert.notEqual(line.what, "Spent outside Fiatless", kind);

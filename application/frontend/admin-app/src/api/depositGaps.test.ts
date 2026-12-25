@@ -313,7 +313,7 @@ test("only an open deposit gap offers the credit, and each refusal reads as what
   assert.equal(offersDepositGapCredit(holder, { ...open, status: "resolved" }), false);
   assert.equal(offersDepositGapCredit(holder, null), false);
 
-  for (const code of ["gap_not_open", "gap_changed", "ledger_above_chain", "reading_orphaned", "account_frozen"]) {
+  for (const code of ["gap_not_open", "gap_changed", "ledger_above_chain", "reading_orphaned", "payout_off_chain"]) {
     assert.match(depositGapCreditRefusal(409, { error: { code, message: "backend words" } }), /^Nothing was credited/);
   }
   assert.equal(

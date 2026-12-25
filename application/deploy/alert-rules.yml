@@ -295,14 +295,16 @@ groups:
           summary: "Outbound reconciliation cases have stayed open for an hour; the node may not be answering."
           runbook: https://fiatless.devforth.io/operate/alerts/payouts#outboundreconciliationnotresolving
 
-      - alert: OutboundReorgCasesOpen
-        expr: fiatless_outbound_reorg_cases{status="open"} > 0
+      - alert: PayoutOffChain
+        # A reorg took a settled payout's transaction and it has not landed again. On EVM and Bitcoin the gateway sends
+        # the same bytes again; a failed EVM payout is not sent again, so its nonce stays empty until something takes it.
+        expr: fiatless_payouts_off_chain > 0
         for: 15m
         labels:
           severity: page
         annotations:
-          summary: "A confirmed outbound transaction was orphaned by a chain reorganisation."
-          runbook: https://fiatless.devforth.io/operate/alerts/payouts#outboundreorgcasesopen
+          summary: "A chain reorganisation took settled payouts out of the chain on network {{ $labels.network }} ({{ $value }}), and they have not landed again."
+          runbook: https://fiatless.devforth.io/operate/alerts/payouts#payoutoffchain
 
       - alert: TreasuryNonceDrift
         # The node reports a treasury nonce pending that the gateway never allocated: a transaction its key signed

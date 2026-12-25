@@ -70,7 +70,8 @@ const REFUSALS: Record<string, string> = {
   ledger_above_chain:
     "Nothing was credited: the ledger counts more than the chain holds. That is an alarm, not a credit.",
   reading_orphaned: "Nothing was credited: the block the gap was read at left the chain. Wait for a new reading.",
-  account_frozen: "Nothing was credited: a reorg froze this asset's ledger account. Resolve the reorg first.",
+  payout_off_chain:
+    "Nothing was credited: a chain reorganisation took a payout of this asset off the chain. Try again once it lands.",
 };
 
 export function depositGapCreditRefusal(status: number, body: unknown): string {

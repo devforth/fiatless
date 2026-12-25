@@ -44,12 +44,13 @@ type broadcastPayoutCheck struct {
 	TxHash        string    `gorm:"column:tx_hash"`
 	WireBytes     []byte    `gorm:"column:wire_bytes"`
 	AnchorHash    string    `gorm:"column:anchor_hash"`
-	// Still signing with no open case owning it, or settled with a reorg case naming it: sent again, never flagged.
+	// Still signing with no open case owning it, or settled and off chain: sent again, never flagged.
 	NoFlag bool `gorm:"column:no_flag"`
 }
 
-// Payouts broadcast longer than olderThan ago whose exact hash no canonical transaction carries: a confirming or
-// settled one is there only once a reorg reverted its transaction, and a settled one only while that case is open.
+// Payouts broadcast longer than olderThan ago whose exact hash no canonical transaction carries: a linked or settled
+// one is there only once a reorg reverted its transaction. A payout reported failed is never sent again; a failed sweep
+// or gas top-up, which nobody was told of, is.
 func (s *Store) broadcastPayoutsNotLanded(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -69,8 +70,14 @@ func (s *Store) broadcastPayoutsNotLanded(
 		       intent.tx_hash,
 		       intent.signed_transaction_bytes AS wire_bytes,
 		       checkpoint.last_block_hash AS anchor_hash,
-		       withdrawal.status IN ('confirmed', 'failed') AS no_flag
-		  FROM withdrawals AS withdrawal
+		       withdrawal.settled AS no_flag
+		  FROM (
+		       SELECT live.*, FALSE AS settled FROM withdrawals AS live
+		        WHERE live.blockchain_id IN ? AND live.status IN ('broadcast', 'confirming')
+		       UNION ALL
+		       SELECT settled.*, TRUE FROM `+outbound.TakenByReorg("blockchain_id IN ?", "settled")+`
+		        WHERE settled.status = 'confirmed' OR settled.status = 'failed' AND settled.kind <> 'payout'
+		       ) AS withdrawal
 		  JOIN signed_transaction_intents AS intent
 		    ON intent.withdrawal_id = withdrawal.id
 		   AND intent.blockchain_id = withdrawal.blockchain_id
@@ -83,25 +90,13 @@ func (s *Store) broadcastPayoutsNotLanded(
 		    ON checkpoint.blockchain_id = withdrawal.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
 		   AND `+sqlfrag.HealthyCheckpoint+`
-		 WHERE withdrawal.blockchain_id IN ?
-		   AND ((withdrawal.status IN ('broadcast', 'confirming') AND allocation.status = 'broadcast') OR
-		        (withdrawal.status IN ('confirmed', 'failed') AND allocation.status = 'confirmed' AND EXISTS (
-		            SELECT 1
-		              FROM outbound_canonical_reorg_cases AS reorg_case
-		             WHERE reorg_case.withdrawal_id = withdrawal.id
-		               AND reorg_case.status <> 'resolved')))
+		 WHERE allocation.status = CASE WHEN withdrawal.settled THEN 'confirmed' ELSE 'broadcast' END
 		   AND intent.protocol = 'evm'
 		   AND withdrawal.broadcast_at <= clock_timestamp() - (? * INTERVAL '1 microsecond')
-		   AND NOT EXISTS (
-		       SELECT 1
-		         FROM chain_transactions AS landed
-		        WHERE landed.blockchain_id = withdrawal.blockchain_id
-		          AND landed.tx_hash = intent.tx_hash
-		          AND landed.state <> 'reverted'
-		   )
+		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()
 		 LIMIT ?
-	`, allowed, olderThan.Microseconds(), evictedPayoutBatch).Scan(&payouts).Error; err != nil {
+	`, allowed, allowed, olderThan.Microseconds(), evictedPayoutBatch).Scan(&payouts).Error; err != nil {
 		return nil, fmt.Errorf("find broadcast EVM withdrawals not on chain: %w", err)
 	}
 	return payouts, nil

@@ -86,7 +86,7 @@ const REASONS: [string, string, "warning" | "neutral"][] = [
   ["not_covered", "Waiting for the scanner to reach the reading", "neutral"],
   ["reading_orphaned", "The reading's block left the chain; waiting for a new reading", "neutral"],
   ["payout_landed_after_failure", "A payout marked failed landed on chain", "warning"],
-  ["account_frozen", "A reorg froze this asset's ledger account", "warning"],
+  ["payout_off_chain", "Waiting for a payout a reorg took off the chain to land again", "neutral"],
   ["movement_unconfirmed", "Waiting for a treasury movement to confirm", "neutral"],
   ["payout_unsettled", "Waiting for a payout to settle", "neutral"],
   ["sweep_unlinked", "Waiting for a sweep to be linked", "neutral"],

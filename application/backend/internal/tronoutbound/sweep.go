@@ -50,8 +50,8 @@ func NewSweepWorker(store *Store, node Node, keys *DepositKeys, config WorkerCon
 	return &SweepWorker{store: &sweeps, node: node, keys: keys, config: config}, nil
 }
 
-// A token sweep behind its gas top-up waits until the top-up confirmed with no reorg case open on it, and every sweep
-// until the ledger's native account can hold its fee: unclaimed, so neither wait spends an attempt.
+// A token sweep behind its gas top-up waits for it, and every sweep until the ledger's native account can hold its fee:
+// unclaimed, so neither wait spends an attempt.
 var sweepClaimable = `
 	AND ` + outbound.ToppedUp("candidate") + `
 	AND candidate.max_fee_atomic <= ` + sqlfrag.NativeHoldableOf("candidate.blockchain_id")

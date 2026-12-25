@@ -12,6 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 // Lands the evicted fixture's payout, confirmed as the scanner writes it with succeeded's outcome, and settles it.
@@ -34,7 +35,8 @@ func settleLandedPayout(
 		VALUES (?, ?, 1, ?, ?, now(), 'canonical')`,
 		blockID, fixture.blockchainID, blockHash, checkpointBlock)
 	required := int64(1)
-	transaction := models.ChainTransaction{ID: uuid.New(), RequiredConfirmationCount: &required}
+	transaction := models.ChainTransaction{ID: uuid.New(), BlockchainID: fixture.blockchainID, TxHash: prepared.TxHash,
+		RequiredConfirmationCount: &required}
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
@@ -85,40 +87,35 @@ func settleLandedPayout(
 	return transaction
 }
 
-// A reorg takes a settled payout's block and the node loses the bytes. Its open case waits on exactly those bytes, so
-// they go out again while the nonce is free at the scanner's block. A settled payout is never flagged: the case
-// already names it.
+// A reorg takes a settled payout's block and the node loses the bytes. A payout that paid is sent again, the same bytes
+// at the same nonce, while that nonce is free at the scanner's block; one the chain failed was reported failed and
+// never is. Neither is flagged, and nothing of either moves.
 func TestAReorgedOutSettledPayoutIsSentAgainByteForByte(t *testing.T) {
 	t.Parallel()
 	for _, succeeded := range []bool{true, false} {
 		for _, node := range []string{"nonce free", "nonce taken", "fee cap under the base fee"} {
 			t.Run(fmt.Sprintf("succeeded=%t/%s", succeeded, node), func(t *testing.T) {
-				fixture, prepared, signed := evictedPayoutFixture(t)
-				transaction := settleLandedPayout(t, fixture, prepared, succeeded)
-				reverseCanonicalOutbound(t, canonicalSettlementFixture{
-					broadcast:   broadcastFixture{db: fixture.db, store: fixture.store, prepared: prepared},
-					transaction: transaction,
-				}, "reorg")
+				t.Parallel()
+				fixture, prepared, signed, _ := settledPayoutReorgedOut(t, succeeded)
 				want := loadReorgedPayout(t, fixture.db, prepared.WithdrawalID)
-				if want.ReorgCase != "open" || want.Allocation != "confirmed" {
-					t.Fatalf("premise: the reorged settled payout is %+v, want its case open", want)
+				if want.Allocation != "confirmed" || want.Nonces != 1 || !strings.HasSuffix(want.Books, "off_chain=true") {
+					t.Fatalf("premise: the reorged settled payout is %+v, want it off chain", want)
 				}
 
 				rpc := evictionNode(signed)
 				rpc.header = underCap(signed)
-				wantSent := 1
+				wantSent := 0
 				switch node {
 				case "nonce taken":
-					rpc.canonicalNonce, wantSent = signed.Nonce()+1, 0
+					rpc.canonicalNonce = signed.Nonce() + 1
 				case "fee cap under the base fee":
-					rpc.header.BaseFee, wantSent = new(big.Int).Add(signed.GasFeeCap(), big.NewInt(1)), 0
-				}
-				asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: rpc}, func(worker *Worker) {
-					worker.retryDelay = time.Microsecond
-					if err := worker.ReconcileNext(t.Context()); err != nil {
-						t.Fatalf("reconcile the reorged settled payout: %v", err)
+					rpc.header.BaseFee = new(big.Int).Add(signed.GasFeeCap(), big.NewInt(1))
+				case "nonce free":
+					if succeeded {
+						wantSent = 1
 					}
-				})
+				}
+				reconcilePayouts(t, fixture, rpc, 1)
 				if len(rpc.sent) != wantSent {
 					t.Fatalf("sent %d times, want %d", len(rpc.sent), wantSent)
 				}
@@ -134,6 +131,54 @@ func TestAReorgedOutSettledPayoutIsSentAgainByteForByte(t *testing.T) {
 					t.Fatalf("a settled payout was flagged: %+v", flags)
 				}
 			})
+		}
+	}
+}
+
+// The pass over the payouts a reorg took starts from the reverted transactions. On statistics from before the settled
+// payouts, or on none, it started from those payouts and read the network's transactions for each: past every deadline.
+func TestTheReorgedPayoutReadsLeaveTheSettledPayoutsAlone(t *testing.T) {
+	t.Parallel()
+	const settled = 3000
+	fixture, prepared, _ := evictedPayoutFixture(t)
+	landing := canonicalSettlementFixture{
+		broadcast:   broadcastFixture{db: fixture.db, store: fixture.store, prepared: prepared},
+		transaction: settleLandedPayout(t, fixture, prepared, true),
+	}
+	testutil.MustExec(t, fixture.db, `ANALYZE`)
+	testutil.SettledCopies(t, fixture.db, prepared.WithdrawalID, settled)
+	reverseCanonicalOutbound(t, landing, "reorg")
+	tables := []string{"withdrawals", "signed_transaction_intents", "evm_nonce_allocations", "chain_transactions"}
+	networks := []uuid.UUID{fixture.blockchainID}
+	for _, statistics := range []string{"from before the payouts", "none"} {
+		if statistics == "none" {
+			testutil.MustExec(t, fixture.db, clearStatistics)
+		}
+		if err := fixture.db.Transaction(func(tx *gorm.DB) error {
+			testutil.MustExec(t, tx, `SET LOCAL statement_timeout = '20s'`)
+			store, err := NewStore(tx)
+			if err != nil {
+				return err
+			}
+			before := testutil.RowsRead(t, tx, tables...)
+			resent, err := store.broadcastPayoutsNotLanded(t.Context(), networks, 0)
+			if err != nil {
+				return err
+			}
+			if _, err := store.consumedPayoutCandidates(t.Context(), networks, 1); err != nil {
+				return err
+			}
+			read := testutil.RowsRead(t, tx, tables...) - before
+			t.Logf("statistics %s: both reads took %d rows", statistics, read)
+			if len(resent) != 1 || resent[0].WithdrawalID != prepared.WithdrawalID {
+				t.Errorf("statistics %s: %d payouts to send again, want the one a reorg took", statistics, len(resent))
+			}
+			if read > 60 {
+				t.Errorf("statistics %s: %d rows read for one payout beside %d settled", statistics, read, settled)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("statistics %s: %v", statistics, err)
 		}
 	}
 }

@@ -11,7 +11,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// The scanner's rollback of the payout's included transaction: the reorg case opens and freezes the accounts.
+// The scanner's rollback of the payout's included transaction.
 func (f *fixture) reorgOut(t *testing.T, txHash string) {
 	t.Helper()
 	var landedID uuid.UUID
@@ -45,34 +45,15 @@ func (f *fixture) reorgOut(t *testing.T, txHash string) {
 	}); err != nil {
 		t.Fatalf("project the reorg: %v", err)
 	}
-	if got := f.reorgCase(t); got != "open frozen=1" {
-		t.Fatalf("after the reorg the case is %q, want open with the SOL account frozen", got)
-	}
 }
 
-// The case's status, why it ended and who ended it, and the network's frozen accounts.
-func (f *fixture) reorgCase(t *testing.T) string {
-	t.Helper()
-	return f.scalar(t, `
-		SELECT c.status
-		    || COALESCE(' ' || c.superseded_reason_code || ' by ' || audit.actor_type || ':' || audit.actor_id, '')
-		    || ' frozen=' || (SELECT count(*) FROM ledger_accounts AS account
-		                       WHERE account.blockchain_id = c.blockchain_id AND account.status = 'frozen')
-		  FROM outbound_canonical_reorg_cases AS c
-		  LEFT JOIN audit_events AS audit ON audit.action = 'withdrawal.canonical_reorg_superseded'
-		       AND audit.target_id = c.withdrawal_id::text AND audit.metadata ->> 'case_id' = c.id::text
-		 WHERE c.withdrawal_id = ?`, f.withdrawalID)
-}
-
-// The absence proof that requeues or fails a reorged-out payout ends its reorg case in the same transaction.
-func TestASolanaPayoutReorgedOutEndsItsReorgCaseWithItsAbsenceProof(t *testing.T) {
+// A reorged-out payout is requeued by its absence proof alone, and failed by it once no attempt is left.
+func TestASolanaPayoutReorgedOutIsReleasedByItsAbsenceProof(t *testing.T) {
 	for _, test := range []struct {
-		name, spent, withdrawal, reorgCase string
+		name, spent, withdrawal string
 	}{
-		{"with attempts left", "", "queued",
-			"resolved blockhash_expired_without_inclusion by worker:recovery frozen=0"},
-		{"with no attempts left", "spent", "failed",
-			"resolved attempts_exhausted by worker:recovery frozen=0"},
+		{"with attempts left", "", "queued"},
+		{"with no attempts left", "spent", "failed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -89,9 +70,6 @@ func TestASolanaPayoutReorgedOutEndsItsReorgCaseWithItsAbsenceProof(t *testing.T
 			}
 			if got := f.status(t); got != test.withdrawal {
 				t.Fatalf("withdrawal is %s, want %s", got, test.withdrawal)
-			}
-			if got := f.reorgCase(t); got != test.reorgCase {
-				t.Fatalf("the reorg case is %q, want %q", got, test.reorgCase)
 			}
 		})
 	}

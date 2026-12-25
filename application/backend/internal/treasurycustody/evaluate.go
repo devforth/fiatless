@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -18,7 +19,7 @@ const (
 	ReasonNotCovered               = "not_covered"
 	ReasonReadingOrphaned          = "reading_orphaned"
 	ReasonPayoutLandedAfterFailure = "payout_landed_after_failure"
-	ReasonAccountFrozen            = "account_frozen"
+	ReasonPayoutOffChain           = "payout_off_chain"
 	ReasonMovementUnconfirmed      = "movement_unconfirmed"
 	ReasonPayoutUnsettled          = "payout_unsettled"
 	ReasonSweepUnlinked            = "sweep_unlinked"
@@ -227,14 +228,13 @@ func unsettled(
 		return "", fmt.Errorf("check the consolidations landed at the reading: %w", err)
 	}
 
-	var frozen bool
-	if err := tx.Raw(`
-		SELECT EXISTS (SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? AND status <> 'active')`,
-		assetID).Row().Scan(&frozen); err != nil {
-		return "", fmt.Errorf("check the asset's ledger account: %w", err)
+	var offChain bool
+	if err := tx.Raw(`SELECT `+outbound.PayoutOffChain("?", "?"), blockchainID, assetID).
+		Row().Scan(&offChain); err != nil {
+		return "", fmt.Errorf("check the asset's payouts a reorg took: %w", err)
 	}
-	if frozen {
-		return ReasonAccountFrozen, nil
+	if offChain {
+		return ReasonPayoutOffChain, nil
 	}
 
 	var unconfirmed bool

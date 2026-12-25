@@ -7,7 +7,6 @@ import {
   PAYOUT_WAITING_CODES,
   PAYOUT_WAITING_REASONS,
   attemptsView,
-  displayStatus,
   payoutDots,
   payoutMark,
   payoutSteps,
@@ -62,15 +61,7 @@ test("a failure code this console does not know is printed verbatim", () => {
 test("a confirmed payout reads as confirmed, and is the only positive tone", () => {
   assert.equal(withdrawalView({ status: "confirmed" }).label, "Confirmed");
   assert.equal(withdrawalView({ status: "confirmed" }).tone, "positive");
-  const others = [
-    "queued",
-    "signing",
-    "broadcast",
-    "confirming",
-    "failed",
-    "reconciliation_required",
-    "operator_attention",
-  ];
+  const others = ["queued", "signing", "broadcast", "confirming", "failed"];
   for (const status of others) {
     assert.notEqual(withdrawalView({ status }).tone, "positive", status);
   }
@@ -84,37 +75,6 @@ test("an unrecognised status keeps its own spelling", () => {
   const view = withdrawalView({ status: "quarantined" });
   assert.equal(view.label, "quarantined");
   assert.notEqual(view.tone, "positive");
-});
-
-test("an open reorg case overrides the status the way the merchant API does", () => {
-  assert.equal(displayStatus("confirmed", null), "confirmed");
-  assert.equal(displayStatus("confirmed", undefined), "confirmed");
-  assert.equal(displayStatus("confirmed", ""), "confirmed");
-  assert.equal(displayStatus("confirmed", "resolved"), "confirmed", "a resolved case is not open");
-  assert.equal(displayStatus("confirmed", "operator_attention"), "operator_attention");
-  assert.equal(displayStatus("confirmed", "open"), "reconciliation_required");
-  assert.equal(displayStatus("confirming", "reappeared"), "reconciliation_required");
-  assert.equal(displayStatus("failed", "open"), "reconciliation_required");
-  assert.equal(displayStatus(null, null), "");
-});
-
-test("a reorged payout never reads as confirmed", () => {
-  const record = { status: "confirmed", tx_hash: "0xabc", _display_status: displayStatus("confirmed", "open") };
-  const view = withdrawalView(record);
-  assert.equal(view.label, "Reconciling");
-  assert.notEqual(view.tone, "positive");
-  assert.equal(view.reason, "Orphaned by a chain reorg");
-  assert.ok(view.why.length > 0);
-  const attention = withdrawalView({ ...record, _display_status: displayStatus("confirmed", "operator_attention") });
-  assert.equal(attention.label, "Needs an operator");
-  assert.equal(attention.tone, "negative");
-  // The overlay outranks a failure reason: the pill and its line must agree.
-  const failed = withdrawalView({
-    status: "failed",
-    failure_code: "node_rejected",
-    _display_status: "reconciliation_required",
-  });
-  assert.equal(failed.reason, "Orphaned by a chain reorg");
 });
 
 test("an error on a payout still in flight gets one neutral line, its cause in words, and the raw answer for Details", () => {
@@ -138,10 +98,6 @@ test("an error on a payout still in flight gets one neutral line, its cause in w
     assert.doesNotMatch(waiting.why, /treasury_/, "the code itself is not shown");
     assert.notEqual(waiting.tone, "negative", code);
   }
-  const frozen = withdrawalView({ status: "queued", last_error: "ledger_account_frozen" });
-  assert.equal(frozen.reason, "Waiting for a reorg to resolve");
-  assert.doesNotMatch(frozen.why, /ledger_account_frozen/, "the code itself is not shown");
-  assert.notEqual(frozen.tone, "negative");
   assert.equal(withdrawalView({ status: "failed", last_error: "old" }).reason, "");
 });
 
@@ -361,7 +317,7 @@ test("every reason the merchant API gives a queued payout has plain words, and o
   const spec = readFileSync(new URL("../../../../backend/api/fiatless-v1.yaml", import.meta.url), "utf8");
   const block = spec.slice(spec.indexOf("    PayoutWaitingReason:"), spec.indexOf("    Payout:\n"));
   const reasons = [...block.matchAll(/^ {8}- ([a-z_]+)$/gm)].map((match) => match[1]);
-  assert.ok(reasons.length >= 7, `read ${reasons.length} waiting reasons from the spec`);
+  assert.ok(reasons.length >= 6, `read ${reasons.length} waiting reasons from the spec`);
   assert.deepEqual([...PAYOUT_WAITING_REASONS].sort(), [...reasons].sort());
   for (const reason of reasons) {
     const view = withdrawalView({ status: "queued", _waiting_reason: reason, last_error: "rpc_estimate_failed" });
@@ -431,13 +387,6 @@ test("a stopped payout shows only the steps its record proves, then where it sto
     states({ status: "failed", failure_code: "send_outcome_unknown", broadcast_at: "2026-09-22T10:00:00Z" }),
     ["Queued:done", "Signing:done", "Sent:done", "Failed:stopped"],
   );
-  // A reorg case: never "Confirmed:done" while the case is open.
-  assert.deepEqual(states({ status: "confirmed", tx_hash: "0xabc", _display_status: "reconciliation_required" }), [
-    "Queued:done",
-    "Signing:done",
-    "Sent:done",
-    "Reconciling:stopped",
-  ]);
   assert.deepEqual(states({ status: "quarantined" }), ["Queued:done", "quarantined:stopped"]);
 });
 
@@ -446,7 +395,7 @@ const mark = (record: Record<string, unknown>) => {
   return `${word}/${tone}/${icon}/${reason}`;
 };
 
-test("a payout's S mark: grey on its way, green confirmed, amber when it waits or reorgs, red when it failed", () => {
+test("a payout's S mark: grey on its way, green confirmed, amber when it waits, red when it failed", () => {
   assert.equal(mark({ status: "queued" }), "Queued/ok/clock/");
   assert.equal(mark({ status: "signing" }), "Signing/ok/clock/");
   assert.equal(mark({ status: "broadcast", tx_hash: "0xabc" }), "Sent/ok/clock/");
@@ -469,15 +418,6 @@ test("a payout's S mark: grey on its way, green confirmed, amber when it waits o
     mark({ status: "failed", failure_code: "token_refuses_the_transfer" }),
     "Failed/bad/cross/Token refuses this transfer · funds untouched",
   );
-  // An open reorg case outranks the column, the way the merchant API reads it.
-  assert.equal(
-    mark({ status: "confirmed", tx_hash: "0xabc", _display_status: "reconciliation_required" }),
-    "Reconciling/warn/warning/Orphaned by a chain reorg",
-  );
-  assert.equal(
-    mark({ status: "confirmed", tx_hash: "0xabc", _display_status: "operator_attention" }),
-    "Needs an operator/bad/warning/Orphaned by a chain reorg",
-  );
   assert.equal(mark({ status: "quarantined" }), "quarantined/ok/clock/");
 });
 
@@ -492,8 +432,4 @@ test("the payout's dots: done, the step it is at, then to do; a stopped payout e
     "Queued:done Signing:done Sent:done Confirming:done Confirmed:done",
   );
   assert.equal(dots({ status: "failed", failure_code: "signing_failed" }), "Queued:done Failed:now");
-  assert.equal(
-    dots({ status: "confirmed", tx_hash: "0xabc", _display_status: "reconciliation_required" }),
-    "Queued:done Signing:done Sent:done Reconciling:now",
-  );
 });

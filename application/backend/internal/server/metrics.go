@@ -56,6 +56,20 @@ const withdrawalsOverTheFeeLimitSQL = `
 	        WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
 	 GROUP BY payout.blockchain_id, payout.kind`
 
+// Confirmed payouts a reorg took that have not landed again, and failed EVM ones, never sent again: their nonce stays
+// empty, and every later payout waits on it, until something proven takes it. From each network's reverted transactions.
+var payoutsOffChainSQL = `
+	SELECT payout.blockchain_id::text, count(*)
+	  FROM blockchains AS network
+	 CROSS JOIN LATERAL ` + outbound.TakenByReorg("blockchain_id = network.id", "payout") + `
+	 WHERE payout.kind = 'payout' AND ` + outbound.OffChain("payout") + `
+	   AND (payout.status = 'confirmed' OR EXISTS (
+	       SELECT 1 FROM evm_nonce_allocations AS allocation
+	        WHERE allocation.withdrawal_id = payout.id AND allocation.status = 'confirmed'
+	          AND NOT evm_payout_nonce_consumed_elsewhere(
+	              payout.blockchain_id, allocation.address, allocation.nonce, payout.tx_hash)))
+	 GROUP BY payout.blockchain_id`
+
 type metricsSample struct {
 	name   string
 	labels map[string]string
@@ -166,10 +180,11 @@ var metricsStateQueries = []stateCountQuery{
 		sql:    `SELECT status, count(*) FROM outbound_reconciliation_cases GROUP BY status`,
 	},
 	{
-		metric: "fiatless_outbound_reorg_cases",
-		help:   "Outbound canonical reorg cases by status.",
-		label:  "status",
-		sql:    `SELECT status, count(*) FROM outbound_canonical_reorg_cases GROUP BY status`,
+		metric: "fiatless_payouts_off_chain",
+		help: "Payouts a chain reorganisation took out of the chain, by network: confirmed ones that have not landed " +
+			"again, and failed EVM ones whose nonce is still empty.",
+		label: "network_id",
+		sql:   payoutsOffChainSQL,
 	},
 	{
 		metric: "fiatless_history_backfill_jobs",

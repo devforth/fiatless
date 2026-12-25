@@ -39,7 +39,7 @@ type RuledSettlement struct {
 }
 
 // Rules what a refused payout's own transaction did where its effects leave the transfer short or unclear; the payout's
-// lane, or its reorg case, then settles it as ruled. The schema refuses a ruling on anything the chain decides itself.
+// lane then settles it as ruled. The schema refuses a ruling on anything the chain decides itself.
 func RuleSettlement(ctx context.Context, db *gorm.DB, request RuleSettlementRequest) (RuledSettlement, error) {
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
 	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" ||
@@ -68,11 +68,7 @@ func RuleSettlement(ctx context.Context, db *gorm.DB, request RuleSettlementRequ
 			   AND landed.tx_hash IN (
 			       SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = withdrawal.id
 			       UNION SELECT txid FROM bitcoin_transaction_intents WHERE withdrawal_id = withdrawal.id)
-			   -- Confirmed, or back on chain under the payout's open reorg case.
-			   AND (landed.state = 'confirmed' OR (landed.state <> 'reverted' AND EXISTS (
-			       SELECT 1 FROM outbound_canonical_reorg_cases AS reorg
-			        WHERE reorg.withdrawal_id = withdrawal.id AND reorg.chain_transaction_id = landed.id
-			          AND reorg.status <> 'resolved')))
+			   AND landed.state = 'confirmed'
 			   FOR UPDATE OF withdrawal`, request.WithdrawalID).Scan(&landed).Error; err != nil {
 			return fmt.Errorf("find the payout's transaction: %w", err)
 		}

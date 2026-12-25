@@ -9,7 +9,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
-	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -19,138 +19,120 @@ import (
 )
 
 // Scanning, reverting and settling a payout's versions, as the scanner and the lane run them: as fiatless_runtime.
-func TestAReorganisedOutVersionThePayoutDoesNotRecordOpensNoCase(t *testing.T) {
+// Competing blocks take either version: the payout stays broadcast on the one it records and settles by the one that lands.
+func TestAPayoutKeepsItsRecordedVersionWhicheverAReorgTakes(t *testing.T) {
 	t.Parallel()
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-	first, second := f.twoVersions(t)
-
-	if err := f.rewind(t, f.detectedIn(t, 20, first.TxID)); err != nil {
-		t.Fatalf("reverting a version the payout does not record failed, which halts the chain: %v", err)
-	}
-	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" cases= account=active"; got != want {
-		t.Fatalf("after the rewind the payout is %q, want %q", got, want)
-	}
-	f.observeSpend(t, second.TxID, []string{nonPalindromicTxID + ":0"})
-	f.settleAsRuntime(t)
-	if got, want := f.reorgState(t), "confirmed tx="+second.TxID+" cases= account=active"; got != want {
-		t.Fatalf("after the recorded version landed the payout is %q, want %q", got, want)
-	}
-}
-
-// Competing blocks can swap back and forth: the other version reorganised out leaves the recorded one's case as it was.
-func TestAnotherVersionReorganisedOutBesideAnOpenCaseLeavesTheCase(t *testing.T) {
-	t.Parallel()
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-	first, second := f.twoVersions(t)
-
-	if err := f.rewind(t, f.detectedIn(t, 20, second.TxID)); err != nil {
-		t.Fatalf("revert the recorded version: %v", err)
-	}
-	if err := f.rewind(t, f.detectedIn(t, 21, first.TxID)); err != nil {
-		t.Fatalf("reverting the other version beside the open case failed, which halts the chain: %v", err)
-	}
-	if got, want := f.reorgState(t),
-		"broadcast tx="+second.TxID+" cases=open:"+second.TxID+" account=frozen"; got != want {
-		t.Fatalf("after both reorgs the payout is %q, want %q", got, want)
-	}
-}
-
-func TestSettlingByAnotherVersionEndsTheRecordedVersionsReorgCase(t *testing.T) {
-	t.Parallel()
-	f := newOutboundFixture(t)
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
-	first, second := f.twoVersions(t)
-
-	if err := f.rewind(t, f.detectedIn(t, 20, second.TxID)); err != nil {
-		t.Fatalf("revert the recorded version: %v", err)
-	}
-	if got, want := f.reorgState(t),
-		"broadcast tx="+second.TxID+" cases=open:"+second.TxID+" account=frozen"; got != want {
-		t.Fatalf("after the recorded version was reverted the payout is %q, want %q", got, want)
-	}
-	// The other version spends the same coin, so the recorded one can never land.
-	f.observeSpend(t, first.TxID, []string{nonPalindromicTxID + ":0"})
-	f.settleAsRuntime(t)
-	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+
-		" cases=resolved:"+codeOtherVersionConfirmed+":"+second.TxID+" account=active"; got != want {
-		t.Fatalf("after the other version settled the payout is %q, want %q", got, want)
-	}
-	if got := f.scalar(t, `
-		SELECT audit.actor_id || ' ' || audit.action FROM outbound_canonical_reorg_cases AS reorg_case
-		  JOIN audit_events AS audit ON audit.action = 'withdrawal.canonical_reorg_superseded'
-		   AND audit.target_id = reorg_case.withdrawal_id::text AND audit.metadata ->> 'case_id' = reorg_case.id::text
-		 WHERE reorg_case.withdrawal_id = ?`, f.withdrawalID); got != "settler-1 withdrawal.canonical_reorg_superseded" {
-		t.Fatalf("the case was closed by %q, want the settlement's audited supersession", got)
-	}
-	// The merchant sees the payout end by the version that landed.
-	api, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	record, err := api.GetWithdrawal(context.Background(), f.withdrawalID)
-	if err != nil || record.TxHash == nil {
-		t.Fatalf("read the payout as the API does: %+v, %v", record, err)
-	}
-	if got, want := record.EffectiveStatus+" tx="+*record.TxHash, "confirmed tx="+first.TxID; got != want {
-		t.Fatalf("the API shows the payout as %q, want %q", got, want)
-	}
-
-	// Nothing is left frozen: a later payout with its own coin goes out.
-	f.fund(t, nonPalindromicTxID, 1, 400_000)
-	later := f.seedWithdrawal(t, "0.001")
-	worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
-	if err := worker.ProcessNext(context.Background()); err != nil {
-		t.Fatalf("send the later payout: %v", err)
-	}
-	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		later); got != "broadcast/1" {
-		t.Fatalf("a later payout is %s, want broadcast/1", got)
-	}
-}
-
-// The settlement consumes the last version's holds, whichever version landed: a reorg takes either one back into a case.
-func TestAReorgTakesBackAPayoutSettledByEitherVersion(t *testing.T) {
-	t.Parallel()
-	for name, landed := range map[string]int{"the cheaper first": 0, "the dearer second": 1} {
+	for name, reverted := range map[string]int{"the other version": 0, "the recorded version": 1} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newOutboundFixture(t)
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			first, second := f.twoVersions(t)
-			txID := []PreparedTransaction{first, second}[landed].TxID
-			f.observeSpend(t, txID, []string{nonPalindromicTxID + ":0"})
+			versions := []PreparedTransaction{first, second}
+			if err := f.rewind(t, f.detectedIn(t, 20, versions[reverted].TxID)); err != nil {
+				t.Fatalf("reverting it failed, which halts the chain: %v", err)
+			}
+			if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false account=active"; got != want {
+				t.Fatalf("after the reorg the payout is %q, want %q", got, want)
+			}
+			landed := versions[1-reverted].TxID
+			f.observeSpend(t, landed, []string{nonPalindromicTxID + ":0"})
 			f.settleAsRuntime(t)
-			balance := func() string {
-				return f.scalar(t, `SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))::text
-					  FROM ledger_postings`)
+			if got, want := f.reorgState(t), "confirmed tx="+landed+" off_chain=false account=active"; got != want {
+				t.Fatalf("after the other version landed the payout is %q, want %q", got, want)
 			}
-			if err := f.rewind(t, uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`,
-				txID))); err != nil {
-				t.Fatalf("reverting the settled version failed, which halts the chain: %v", err)
+			// The merchant sees the payout end by the version that landed.
+			api, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.blockchainID}, nil, nil)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if got, want := f.reorgState(t)+" ledger="+balance(),
-				"confirmed tx="+txID+" cases=open:"+txID+" account=frozen ledger=1"; got != want {
-				t.Fatalf("after the rewind the payout is %q, want %q", got, want)
+			record, err := api.GetWithdrawal(context.Background(), f.withdrawalID)
+			if err != nil || record.TxHash == nil {
+				t.Fatalf("read the payout as the API does: %+v, %v", record, err)
+			}
+			if got, want := string(record.Status)+" tx="+*record.TxHash, "confirmed tx="+landed; got != want {
+				t.Fatalf("the API shows the payout as %q, want %q", got, want)
 			}
 		})
 	}
 }
 
-// A reorg took the payout's block and another transaction took its coin: each door that ends the payout on that proof ends
-// its reorg case too, lifts the case's freeze and ends the items its lanes set aside.
-func TestEachSpentCoinsDoorEndsTheReorgAndSetAsideCasesOfItsPayout(t *testing.T) {
+// A reorg takes the block of a payout settled by either version: its books stay, its coin stays spent, so no other payout
+// is offered it, and one with its own coin goes out. The other version lands: the payout is on chain again, once settled.
+func TestAReorgLeavesAPayoutSettledByEitherVersion(t *testing.T) {
 	t.Parallel()
-	for name, code := range map[string]string{"failed": ops.SpentPayoutCode, "confirmed": ops.PaidPayoutCode} {
+	for name, landed := range map[string]int{"the cheaper first": 0, "the dearer second": 1} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newOutboundFixture(t)
+			f.fund(t, nonPalindromicTxID, 0, 900_000)
+			first, second := f.twoVersions(t)
+			versions := []PreparedTransaction{first, second}
+			txID, other := versions[landed].TxID, versions[1-landed].TxID
+			f.observeSpend(t, txID, []string{nonPalindromicTxID + ":0"})
+			f.settleAsRuntime(t)
+			postings := func() string {
+				return f.scalar(t, `SELECT string_agg(source_type || ' ' || direction || ' ' || trim_scale(amount), ','
+					ORDER BY source_type, direction, amount) FROM ledger_postings`)
+			}
+			books := postings()
+			if err := f.rewind(t, uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`,
+				txID))); err != nil {
+				t.Fatalf("reverting the settled version failed, which halts the chain: %v", err)
+			}
+			f.ingest(t)
+			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=true account=active"; got != want {
+				t.Fatalf("after the rewind the payout is %q, want %q", got, want)
+			}
+
+			next := f.seedWithdrawal(t, "0.001")
+			worker := f.worker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10})
+			nextState := func() string {
+				t.Helper()
+				if err := worker.ProcessNext(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				return f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`, next)
+			}
+			if got := nextState(); got != "queued/0" {
+				t.Fatalf("a payout behind the reorged one is %s, want it unsigned: the only coin is spent", got)
+			}
+			f.fund(t, nonPalindromicTxID, 1, 400_000)
+			mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, next)
+			if got := nextState(); got != "broadcast/1" {
+				t.Fatalf("a payout with its own coin is %s, want it sent while the first is off chain", got)
+			}
+
+			f.observeSpend(t, other, []string{nonPalindromicTxID + ":0"})
+			if err := f.store.SettleNext(context.Background(), "settler-1"); !errors.Is(err, ErrNothingToSettle) {
+				t.Fatalf("settle the payout once more: %v", err)
+			}
+			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=false account=active"; got != want {
+				t.Fatalf("after the other version landed the payout is %q, want %q", got, want)
+			}
+			if got := postings(); got != books {
+				t.Fatalf("the ledger moved from %s to %s", books, got)
+			}
+			if got := f.scalar(t, `SELECT status FROM bitcoin_utxos WHERE txid = ? AND vout = 0`,
+				nonPalindromicTxID); got != "spent" {
+				t.Fatalf("the payout's coin is %s, want spent", got)
+			}
+		})
+	}
+}
+
+// A reorg took the payout's block and another transaction took its coin: each door that ends the payout on that proof
+// ends the items its lanes set aside.
+func TestEachSpentCoinsDoorEndsTheSetAsideItemsOfAReorgedPayout(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"failed", "confirmed"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newOutboundFixture(t)
 			f.broadcastSigned(t, nonPalindromicTxID)
 			version := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`, f.withdrawalID)
 			if err := f.rewind(t, f.detectedIn(t, 20, version)); err != nil {
 				t.Fatalf("revert the payout's transaction: %v", err)
-			}
-			if got, want := f.reorgState(t), "broadcast tx="+version+" cases=open:"+version+" account=frozen"; got != want {
-				t.Fatalf("after the reorg the payout is %q, want %q", got, want)
 			}
 			spender, door := foreignSpend, func() error { _, err := f.failSpent(t, true); return err }
 			if name == "confirmed" {
@@ -178,7 +160,7 @@ func TestEachSpentCoinsDoorEndsTheReorgAndSetAsideCasesOfItsPayout(t *testing.T)
 				t.Fatalf("end the payout whose coin was taken: %v", err)
 			}
 			want := name + " tx=" + map[bool]string{true: spender, false: version}[name == "confirmed"] +
-				" cases=resolved:" + code + ":" + version + " account=active"
+				" off_chain=false account=active"
 			if got := f.reorgState(t); got != want {
 				t.Fatalf("after the door the payout is %q, want %q", got, want)
 			}
@@ -216,7 +198,7 @@ func (f *outboundFixture) twoVersions(t *testing.T) (first, second PreparedTrans
 			second = prepared
 		}
 	}
-	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" cases= account=active"; got != want ||
+	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false account=active"; got != want ||
 		first.TxID == second.TxID {
 		t.Fatalf("after two sends the payout is %q (versions %s, %s), want %q", got, first.TxID, second.TxID, want)
 	}
@@ -307,9 +289,7 @@ func (f *outboundFixture) reorgState(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `
 		SELECT w.status || ' tx=' || COALESCE(w.tx_hash, '-') ||
-		       ' cases=' || COALESCE((SELECT string_agg(status || COALESCE(':' || superseded_reason_code, '') ||
-		                                               ':' || tx_hash, ',' ORDER BY generation)
-		                               FROM outbound_canonical_reorg_cases WHERE withdrawal_id = w.id), '') ||
+		       ' off_chain=' || `+outbound.OffChain("w")+` ||
 		       ' account=' || (SELECT string_agg(status, ',') FROM ledger_accounts
 		                        WHERE blockchain_id = w.blockchain_id)
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID)

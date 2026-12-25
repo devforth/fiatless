@@ -242,7 +242,7 @@ func TransactionStatus(state models.ChainTransactionState) string {
 	return string(state)
 }
 
-// A page of payouts, the newest first; Status is the status the API shows, reorged included.
+// A page of payouts, the newest first; Status is the status the API shows.
 type WithdrawalListQuery struct {
 	ExternalID  string
 	Status      string
@@ -379,7 +379,6 @@ type WithdrawalRecord struct {
 	RequestedBy        string
 	ExternalID         *string
 	Status             models.WithdrawalStatus
-	EffectiveStatus    string
 	ApprovalReason     *string
 	ChainTransactionID *uuid.UUID
 	TxHash             *string
@@ -751,14 +750,6 @@ func LedgerBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Ex
 			 WHERE hold.blockchain_id = ?
 			 GROUP BY hold.ledger_account_id
 		),
-		unresolved_reorg_fences AS (
-			SELECT DISTINCT fence.ledger_account_id
-			  FROM outbound_canonical_reorg_account_fences fence
-			  JOIN outbound_canonical_reorg_cases reorg_case
-			    ON reorg_case.id = fence.case_id
-			 WHERE fence.blockchain_id = ?
-			   AND reorg_case.status <> 'resolved'
-		),
 		-- XRP and SOL the treasury must keep and can never pay out; NULL is an XRPL reserve not yet observed.
 		treasury_floor AS (
 			SELECT runtime.blockchain_id,
@@ -808,19 +799,17 @@ func LedgerBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Ex
 		       COALESCE(active_hold_totals.held, 0) AS held,
 		       CASE
 			           WHEN canonical_network_health.healthy IS NOT TRUE OR
-			                account.status IS DISTINCT FROM 'active' OR
+			                account.id IS NULL OR
 			                (payable.headroom < 0) IS NOT FALSE OR
-		                unresolved_reorg_fences.ledger_account_id IS NOT NULL OR
-		                claim.refused
+			                recovery.held
 		           THEN 0
 		           ELSE payable.headroom
 		       END AS available,
 		       NOT (
 			           canonical_network_health.healthy IS NOT TRUE OR
-			           account.status IS DISTINCT FROM 'active' OR
+			           account.id IS NULL OR
 			           (payable.headroom < 0) IS NOT FALSE OR
-		           unresolved_reorg_fences.ledger_account_id IS NOT NULL OR
-		           claim.refused
+			           recovery.held
 		       ) AS spendable
 		  FROM balance_assets
 		 CROSS JOIN canonical_network_health
@@ -831,8 +820,6 @@ func LedgerBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Ex
 		    ON posting_totals.ledger_account_id = account.id
 		  LEFT JOIN active_hold_totals
 		    ON active_hold_totals.ledger_account_id = account.id
-		  LEFT JOIN unresolved_reorg_fences
-		    ON unresolved_reorg_fences.ledger_account_id = account.id
 		  LEFT JOIN chain_assets AS asset
 		    ON asset.id = balance_assets.chain_asset_id
 		  LEFT JOIN coins AS coin
@@ -845,16 +832,12 @@ func LedgerBalances(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]Ex
 		              CASE WHEN treasury_floor.blockchain_id IS NULL THEN 0
 		                   ELSE treasury_floor.amount END AS headroom
 		 ) AS payable
-		 -- The payout claim's own fences: a frozen account, the asset's or the network's fee asset's, and a restore's
-		 -- recovery the operator has not accepted.
-		 CROSS JOIN LATERAL (
-		       SELECT `+outbound.AccountFrozen+` OR (SELECT public.recovery_hold_open()) AS refused
-		         FROM (SELECT canonical_network_health.blockchain_id, balance_assets.chain_asset_id) AS candidate
-		 ) AS claim
+		 -- A restore's recovery the operator has not accepted: no payout is claimed.
+		 CROSS JOIN (SELECT public.recovery_hold_open() AS held) AS recovery
 		 ORDER BY balance_assets.chain_asset_id ASC
 	`,
 		networkID, networkID, networkID, networkID, networkID,
-		networkID, networkID, networkID, networkID,
+		networkID, networkID, networkID,
 	).Scan(&records).Error; err != nil {
 		return nil, fmt.Errorf("get ledger balances: %w", err)
 	}
@@ -1290,8 +1273,6 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	  OR (withdrawal.kind <> 'sweep' AND NOT EXISTS (
 	    SELECT 1 FROM chain_assets AS asset WHERE asset.id = withdrawal.chain_asset_id AND asset.withdraw_enabled))
 	THEN 'needs_operator'
-	WHEN EXISTS (SELECT 1 FROM withdrawals AS candidate WHERE candidate.id = withdrawal.id AND ` + outbound.AccountFrozen + `)
-	THEN 'reorg_in_progress'
 	-- An operator recovering the database after a restore, or holding payout sends: none goes out until it ends.
 	WHEN (SELECT public.recovery_hold_open()) OR NOT ` + sqlfrag.NoPayoutSendHold + ` THEN 'network_unavailable'
 	-- The scanner rule, and no step this long: nothing scans the network, such as one left out at startup.
@@ -1317,7 +1298,6 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	     WHERE lane.blockchain_id = withdrawal.blockchain_id)
 	THEN 'treasury_busy'
 	WHEN withdrawal.last_error = ANY(?::text[]) THEN 'network_unavailable'
-	WHEN withdrawal.last_error = '` + outbound.AccountFrozenCode + `' THEN 'reorg_in_progress'
 	WHEN withdrawal.last_error IS NOT NULL AND withdrawal.next_attempt_at > clock_timestamp() THEN 'retry_scheduled'
 END END`
 
@@ -1339,31 +1319,9 @@ func payoutsQuery(db *gorm.DB) *gorm.DB {
 			withdrawal.requested_by,
 			withdrawal.external_id,
 			withdrawal.status,
-			CASE WHEN `+openReorgCase+` THEN 'reorged' ELSE withdrawal.status END AS effective_status,
 			withdrawal.approval_reason,
-			-- A superseded case's transaction is dead: the payout's own columns name what pays it.
-			COALESCE((
-				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.chain_transaction_id END
-				  FROM outbound_canonical_reorg_cases reorg_case
-				 WHERE reorg_case.withdrawal_id = withdrawal.id
-				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
-				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
-				 ORDER BY reorg_case.generation DESC,
-				          reorg_case.created_at DESC,
-				          reorg_case.id DESC
-				 LIMIT 1
-			), withdrawal.chain_transaction_id) AS chain_transaction_id,
-			COALESCE((
-				SELECT CASE WHEN reorg_case.superseded_reason_code IS NULL THEN reorg_case.tx_hash END
-				  FROM outbound_canonical_reorg_cases reorg_case
-				 WHERE reorg_case.withdrawal_id = withdrawal.id
-				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
-				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
-				 ORDER BY reorg_case.generation DESC,
-				          reorg_case.created_at DESC,
-				          reorg_case.id DESC
-				 LIMIT 1
-			), withdrawal.tx_hash) AS tx_hash,
+			withdrawal.chain_transaction_id,
+			withdrawal.tx_hash,
 			withdrawal.failure_code,
 			withdrawal.failure_message,
 			`+withdrawalWaitingReason+` AS waiting_reason,
@@ -1372,15 +1330,6 @@ func payoutsQuery(db *gorm.DB) *gorm.DB {
 			withdrawal.updated_at
 		`, heldBackCodes, backPressureCodes).Where("withdrawal.kind = 'payout'")
 }
-
-// A reorganisation case of the payout (alias withdrawal) still open: the payout reads reorged meanwhile.
-const openReorgCase = `EXISTS (
-				SELECT 1
-				  FROM outbound_canonical_reorg_cases reorg_case
-				 WHERE reorg_case.withdrawal_id = withdrawal.id
-				   AND reorg_case.blockchain_id = withdrawal.blockchain_id
-				   AND reorg_case.chain_asset_id = withdrawal.chain_asset_id
-				   AND reorg_case.status <> 'resolved')`
 
 func (s *SQLExternalAPIStore) GetWithdrawal(ctx context.Context, id uuid.UUID) (*WithdrawalRecord, error) {
 	var records []WithdrawalRecord
@@ -1410,12 +1359,8 @@ func (s *SQLExternalAPIStore) ListWithdrawals(ctx context.Context, query Withdra
 	if query.ExternalID != "" {
 		dbQuery = dbQuery.Where("withdrawal.external_id = ?", query.ExternalID)
 	}
-	switch query.Status {
-	case "":
-	case "reorged":
-		dbQuery = dbQuery.Where(openReorgCase)
-	default:
-		dbQuery = dbQuery.Where("withdrawal.status = ? AND NOT "+openReorgCase, query.Status)
+	if query.Status != "" {
+		dbQuery = dbQuery.Where("withdrawal.status = ?", query.Status)
 	}
 	if query.NetworkID != nil {
 		dbQuery = dbQuery.Where("withdrawal.blockchain_id = ?", *query.NetworkID)
@@ -1448,9 +1393,6 @@ func (s *SQLExternalAPIStore) completeWithdrawals(ctx context.Context, records [
 	linked := make([]uuid.UUID, 0, len(records))
 	for index := range records {
 		record := &records[index]
-		if record.EffectiveStatus == "" {
-			record.EffectiveStatus = string(record.Status)
-		}
 		hydrateWithdrawalFailure(record)
 		if record.ChainTransactionID != nil {
 			linked = append(linked, *record.ChainTransactionID)
@@ -2003,10 +1945,6 @@ func marshalDepositWalletRecord(record DepositWalletRecord) ([]byte, error) {
 }
 
 func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
-	effectiveStatus := record.EffectiveStatus
-	if effectiveStatus == "" {
-		effectiveStatus = string(record.Status)
-	}
 	type destination struct {
 		Address string `json:"address"`
 		Tag     *int64 `json:"tag"`
@@ -2035,7 +1973,7 @@ func marshalWithdrawalRecord(record WithdrawalRecord) ([]byte, error) {
 		ID: record.ID, NetworkID: record.NetworkID, Network: record.Network, AssetID: record.AssetID,
 		Asset: record.Asset, Amount: record.Amount,
 		Destination: destination{Address: record.DestinationAddress, Tag: record.DestinationTag},
-		FeePolicy:   record.ShownFeePolicy(), ExternalID: record.ExternalID, Status: effectiveStatus,
+		FeePolicy:   record.ShownFeePolicy(), ExternalID: record.ExternalID, Status: string(record.Status),
 		WaitingReason: record.WaitingReason, TxHash: record.TxHash,
 		Failure: record.Failure, Transaction: record.Transaction, CompletedAt: record.CompletedAt,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, ApprovalReason: record.ApprovalReason,

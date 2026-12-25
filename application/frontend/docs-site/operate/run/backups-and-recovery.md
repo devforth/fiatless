@@ -245,7 +245,7 @@ is under [A slow recovery command](#slow-recovery-commands).
      (holds, postings, `payout.confirmed` to the merchant) and is never
      sent again, on every network. A refusal says what is left
      ([When recovery-match-payout refuses](#match-refusals)), and a payout
-     settled this way opens no reorg case
+     settled this way is never sent again after a reorg
      ([A matched transfer a deep reorg removes](#matched-transfer-reorged)).
    - **Anything else**: a payout requested after the point, a top-up, a send
      by hand. `recovery-record-outflow -network <uuid> -tx <hash>` records it as
@@ -667,11 +667,9 @@ waits for an operator.
 
 ### A matched transfer a deep reorg removes {#matched-transfer-reorged}
 
-A payout settled by `recovery-match-payout` opens no reorg case: no signing
-record of this database names its transfer. If a reorg deeper than the
-network's confirmation count later removes that transfer, the payout stays
-confirmed and nothing tells you. On the default counts that takes a consensus
-failure; treat a matched transfer that an explorer shows reverted as an
+A payout settled by `recovery-match-payout` has no signed bytes in this database. If a reorg deeper than the network's
+confirmation count later removes its transfer, the payout stays confirmed, [PayoutOffChain](../alerts/payouts.md#payoutoffchain)
+pages, and nothing sends the transfer again. On the default counts that takes a consensus failure; treat it as an
 incident.
 
 ### What recovery-accept waits for {#what-recovery-accept-waits-for}

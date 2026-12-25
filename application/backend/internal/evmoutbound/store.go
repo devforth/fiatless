@@ -135,7 +135,6 @@ func laneAddress(withdrawal string) string {
 	return `lower(COALESCE(` + withdrawal + `.source_address, signer.main_address))`
 }
 
-// A sweep behind a gas top-up waits until the top-up confirmed with no reorg case open, or ended as gas already there.
 var toppedUp = ` AND ` + outbound.ToppedUp("withdrawal")
 
 func (row claimedLeaseRow) lease() Lease {

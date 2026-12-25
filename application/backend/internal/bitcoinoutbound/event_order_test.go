@@ -81,8 +81,8 @@ func (f *outboundFixture) setDepth(t *testing.T, txHash, state string) {
 		 WHERE blockchain_id = ? AND tx_hash = ?`, state, state, state, state, state, f.blockchainID, txHash)
 }
 
-// A reorg takes the block of the version the payout said confirming on: it returns to broadcast, unlinked, keeps its
-// case open, and settles by the version that lands, which ends the case.
+// A reorg takes the block of the version the payout said confirming on: it returns to broadcast, unlinked, with its holds,
+// a payout with its own coin still goes out, and it settles once, by the version that lands.
 func TestABitcoinPayoutAReorgTookAfterItsInclusionSettlesByTheVersionThatLands(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -91,23 +91,31 @@ func TestABitcoinPayoutAReorgTookAfterItsInclusionSettlesByTheVersionThatLands(t
 
 	included := f.detectedIn(t, 20, second.TxID)
 	f.passAsRuntime(t)
-	if got, want := f.reorgState(t), "confirming tx="+second.TxID+" cases= account=active"; got != want {
+	if got, want := f.reorgState(t), "confirming tx="+second.TxID+" off_chain=false account=active"; got != want {
 		t.Fatalf("in a block the payout is %q, want %q", got, want)
 	}
 	if err := f.rewind(t, included); err != nil {
 		t.Fatalf("revert the included version: %v", err)
 	}
 	f.passAsRuntime(t)
-	if got, want := f.reorgState(t),
-		"broadcast tx="+second.TxID+" cases=open:"+second.TxID+" account=frozen"; got != want ||
+	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false account=active"; got != want ||
 		f.scalar(t, `SELECT (chain_transaction_id IS NULL)::text FROM withdrawals WHERE id = ?`, f.withdrawalID) != "true" {
 		t.Fatalf("after the reorg the payout is %q, want %q and unlinked", got, want)
 	}
 
+	f.fund(t, nonPalindromicTxID, 1, 400_000)
+	next := f.seedWithdrawal(t, "0.001")
+	f.asRuntime(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}, func(worker *Worker) { f.cycles(t, worker, 1) })
+	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`, next); got != "broadcast/1" {
+		t.Fatalf("a payout beside the reorged one is %s, want it sent", got)
+	}
+
 	f.observeSpend(t, first.TxID, []string{nonPalindromicTxID + ":0"})
 	f.settleAsRuntime(t)
-	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+
-		" cases=resolved:"+codeOtherVersionConfirmed+":"+second.TxID+" account=active"; got != want {
+	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+" off_chain=false account=active"; got != want {
 		t.Fatalf("after the other version settled the payout is %q, want %q", got, want)
+	}
+	if got := f.scalar(t, `SELECT count(*)::text FROM ledger_postings WHERE withdrawal_id = ?`, f.withdrawalID); got != "2" {
+		t.Fatalf("the payout posted %s times, want its amount and its fee once", got)
 	}
 }

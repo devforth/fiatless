@@ -4,7 +4,6 @@ import type {
   AfterDataSourceResponseFunction,
   BeforeDataSourceRequestFunction,
 } from "adminforth";
-import { displayStatus } from "../../custom/shared/withdrawalState.js";
 import { foreignKeyOf } from "../../custom/shared/addressDisplay.js";
 import { actorColumn, sensitiveColumn } from "../permissions.js";
 import { annotateNetworks } from "./networkFence.js";
@@ -22,17 +21,9 @@ export const payoutsOnly: BeforeDataSourceRequestFunction = async ({ query }) =>
   return { ok: true };
 };
 
-// The open case is picked exactly as repositories/external_api.go GetWithdrawal picks it for effective_status.
+// The block and the fee of each payout's transaction.
 export const EVIDENCE_SQL = `
   SELECT w.id::text AS withdrawal_id,
-         (SELECT reorg_case.status
-            FROM public.outbound_canonical_reorg_cases AS reorg_case
-           WHERE reorg_case.withdrawal_id = w.id
-             AND reorg_case.blockchain_id = w.blockchain_id
-             AND reorg_case.chain_asset_id = w.chain_asset_id
-             AND reorg_case.status <> 'resolved'
-           ORDER BY reorg_case.generation DESC, reorg_case.created_at DESC, reorg_case.id DESC
-           LIMIT 1) AS open_case_status,
          tx.inclusion_position::text AS block,
          tx.fee::text AS fee
     FROM public.withdrawals AS w
@@ -87,7 +78,7 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
   if (rows.length === 0) return { ok: true };
   const client = adminforth.resource("withdrawals").dataConnector.client;
-  // Fails closed: without the case read a reorged payout would read "Confirmed".
+  // Fails closed: without it a payout that paid a fee would read as one that paid none.
   let evidence: Map<string, Record<string, unknown>>;
   try {
     const result = await client.query(EVIDENCE_SQL, [rows.map((row) => String(row.id))]);
@@ -97,12 +88,11 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
         .map((row: Record<string, unknown>) => [row.withdrawal_id as string, row]),
     );
   } catch (error: unknown) {
-    console.error(`payout status overlay failed: ${reasonOf(error)}`);
-    return { ok: false, error: "Payout status is unavailable" };
+    console.error(`payout transaction read failed: ${reasonOf(error)}`);
+    return { ok: false, error: "Payout transactions are unavailable" };
   }
   for (const row of rows) {
     const found = evidence.get(String(row.id));
-    row._display_status = displayStatus(row.status, found?.open_case_status);
     row._block = found?.block ?? null;
     row._fee = found?.fee ?? null;
   }

@@ -420,7 +420,7 @@ func TestADeepReorgCannotLandAPayoutTheConsumedNonceDoorFailed(t *testing.T) {
 // A payout the chain itself failed is linked to its transaction: that transaction confirming again names no landing.
 func TestAPayoutTheChainFailedRaisesNoLandingIncident(t *testing.T) {
 	t.Parallel()
-	payout := settleAnEIP1559PayoutAs(t, true)
+	payout := settleAnEIP1559PayoutAs(t, false)
 	metaID := uuid.New()
 	testutil.SeedCustodyRoot(t, payout.db, metaID, payout.lane.blockchainID, payout.lane.sender)
 	testutil.MustExec(t, payout.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)

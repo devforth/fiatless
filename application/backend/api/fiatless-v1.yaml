@@ -921,11 +921,10 @@ paths:
         payout it does not cover fails with `insufficient_balance`, and nothing
         is sent. One it covers but the treasury cannot fund yet stays `queued`,
         spending no attempt, with `waiting_reason` `treasury_underfunded`,
-        until the treasury can fund it. While `spendable` is `false` because a
-        reorg is being resolved, the payout waits with `reorg_in_progress`;
-        while the network's scanner has stopped (stale, halted or failing) or
-        is at least its confirmation count behind, or a restored database's
-        recovery waits for the operator, with `network_unavailable`.
+        until the treasury can fund it. While `spendable` is `false` because
+        the network's scanner has stopped (stale, halted or failing) or is at
+        least its confirmation count behind, or a restored database's recovery
+        waits for the operator, the payout waits with `network_unavailable`.
         `getPayout` names every other wait.
 
         On native XRP and SOL, a payout that reaches into the treasury's
@@ -2448,8 +2447,7 @@ components:
           type: boolean
           description: >-
             `false` while payouts cannot draw on this balance: before its first
-            confirmed movement; while a reorganisation undoes a payout, or a
-            sweep on any network but Bitcoin; while the network's scanner
+            confirmed movement; while the network's scanner
             has stopped (stale, halted or failing) or is at least its
             confirmation count behind; while a database restore's recovery
             waits for the operator to accept it; or while `confirmed` minus
@@ -2783,10 +2781,9 @@ components:
     PayoutStatus:
       type: string
       description: >-
-        The payout's status. While a reorganisation undoes its transaction it
-        reads `reorged`. A payout the install's approval holds waits as
+        The payout's status. A payout the install's approval holds waits as
         `needs_approval`, before `queued`, until the operator approves or
-        rejects it.
+        rejects it. A reorganisation does not change `confirmed` or `failed`.
       enum:
         - needs_approval
         - queued
@@ -2795,7 +2792,6 @@ components:
         - confirming
         - confirmed
         - failed
-        - reorged
 
     PayoutWaitingReason:
       type: string
@@ -2804,7 +2800,6 @@ components:
         - treasury_busy
         - treasury_nonce_drift
         - network_unavailable
-        - reorg_in_progress
         - needs_operator
         - retry_scheduled
       description: >-
@@ -2828,8 +2823,6 @@ components:
         waits so while its node's validated ledger has not moved since the
         payout was signed. A stop, or a slow database, that cuts the payout's
         signing short also leaves it here until its next attempt.
-        `reorg_in_progress`: a reorg is being resolved on the network, and
-        `spendable` is `false` meanwhile.
         `needs_operator`: the payout failed the same way several times, or
         its last send waits for the operator's ruling, and an operator returns
         it to the line or fails it with `failed_by_operator`. It also waits so
@@ -3141,8 +3134,6 @@ components:
         - payout.confirming
         - payout.confirmed
         - payout.failed
-        - payout.reorg_detected
-        - payout.reorg_resolved
 
     WebhookDeliveryEventType:
       description: An event type an endpoint can choose, or `endpoint.test`, which `sendWebhookTestEvent` sends.

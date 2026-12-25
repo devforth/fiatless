@@ -50,16 +50,14 @@ func TestTheEVMRuntimeItselfProjectsAnOutboundReorg(t *testing.T) {
 
 	runLiveTask(t, bundle.Tasks(), "canonical-evm-live")
 
-	// EVM rebroadcasts rather than re-signs, so one settled withdrawal has one signing generation.
-	confirmationworker.AssertCanonicalOrphan(t, db, lane.withdrawalID, 1,
-		"network_fee,principal", "network_fee,principal")
+	confirmationworker.AssertPayoutStands(t, db, lane.withdrawalID, true)
 
 	assertReverted(t, db, lane.transactionID)
 	lane.node.reappear(t, lane.signedTransaction(t), evmLaneConfirmations)
 	drainLiveAndConfirm(t, bundle.Tasks(), "evm", 4)
 	assertReconfirmed(t, db, lane.transactionID)
 
-	confirmationworker.AssertCanonicalReappearance(t, db, lane.withdrawalID, 2)
+	confirmationworker.AssertPayoutStands(t, db, lane.withdrawalID, false)
 }
 
 const (

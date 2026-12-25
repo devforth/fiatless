@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -78,60 +80,68 @@ func settleSolanaPayoutThatPaid(t *testing.T, paid int64) laneOrphan {
 	return laneOrphan{db: fixture.db, withdrawalID: fixture.withdrawalID, transactionID: transactionID}
 }
 
-// Re-confirms the orphaned payout's surviving events, as the scanner and the confirmation lane would.
-func reincludeAsItWas(t *testing.T, orphan laneOrphan) {
+// The orphaned payout's surviving events land again, as the scanner and the confirmation lane would, with the first
+// inclusion's outcome or, otherwise, the other one.
+func reinclude(t *testing.T, orphan laneOrphan, otherwise bool) {
 	t.Helper()
-	reinclude(t, orphan, false)
-}
-
-// failed: the re-inclusion failed where the first inclusion succeeded.
-func reinclude(t *testing.T, orphan laneOrphan, failed bool) {
-	t.Helper()
-	processor, err := NewProcessor(orphan.db, "reorg-rent")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := orphan.db.Transaction(func(tx *gorm.DB) error {
-		var now time.Time
-		if err := tx.Raw(`SELECT clock_timestamp()`).Row().Scan(&now); err != nil {
-			return err
+	testutil.WithPostgresRole(t, orphan.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		processor, err := NewProcessor(runtime, "reorg-reinclusion")
+		if err != nil {
+			t.Fatal(err)
 		}
-		if err := tx.Exec(`
-			UPDATE chain_events SET status = 'canonical', finality = 'finalized', updated_at = ?
-			 WHERE chain_transaction_id = ? AND status = 'orphaned' AND event_key NOT LIKE '%#superseded:%'`,
-			now, orphan.transactionID).Error; err != nil {
-			return err
+		if err := runtime.Transaction(func(tx *gorm.DB) error {
+			now, err := dbclock.Wall(tx)
+			if err != nil {
+				return err
+			}
+			// Detected first: a receipt's outcome changes only there.
+			var succeeded []bool
+			if err := tx.Raw(`
+				UPDATE chain_transactions AS transaction
+				   SET state = 'detected', reverted_at = NULL, confirmed_at = NULL,
+				       succeeded = transaction.succeeded <> ?::boolean,
+				       inclusion_block_id = inclusion.block_id, inclusion_position = inclusion.block_position,
+				       inclusion_block_hash = inclusion.block_hash, scanner_stale = false, updated_at = ?
+				  FROM (SELECT event.block_id, event.block_position, event.block_hash
+				          FROM chain_events AS event WHERE event.chain_transaction_id = ? LIMIT 1) AS inclusion
+				 WHERE transaction.id = ? AND transaction.state = 'reverted'
+				RETURNING transaction.succeeded`,
+				otherwise, now, orphan.transactionID, orphan.transactionID).Scan(&succeeded).Error; err != nil ||
+				len(succeeded) != 1 {
+				return fmt.Errorf("re-include the transaction: %d rows, %w", len(succeeded), err)
+			}
+			// A failure decodes to its fee alone.
+			if err := tx.Exec(`
+				UPDATE chain_events SET status = 'canonical', finality = 'finalized', updated_at = ?
+				 WHERE chain_transaction_id = ? AND status = 'orphaned' AND event_key NOT LIKE '%#superseded:%'
+				   AND (? OR event_kind LIKE '%fee')`,
+				now, orphan.transactionID, succeeded[0]).Error; err != nil {
+				return err
+			}
+			// A success decodes to its transfer; the failure it replaces recorded none.
+			if otherwise && succeeded[0] {
+				testutil.RecordPayoutTransfer(t, tx, orphan.transactionID)
+			}
+			if err := tx.Exec(`
+				UPDATE chain_transactions
+				   SET state = 'confirmed', confirmed_at = ?,
+				       current_confirmation_count = required_confirmation_count, remaining_confirmation_count = 0,
+				       progress_percent = 100, confirmation_calculated_at = ?, scanner_lag = 0, updated_at = ?
+				 WHERE id = ?`, now, now, now, orphan.transactionID).Error; err != nil {
+				return err
+			}
+			var transaction models.ChainTransaction
+			if err := tx.First(&transaction, "id = ?", orphan.transactionID).Error; err != nil {
+				return err
+			}
+			if err := raisePayoutLandedOtherwise(tx, orphan.transactionID); err != nil {
+				return err
+			}
+			return processor.followSettledPayout(tx, &transaction, now)
+		}); err != nil {
+			t.Fatalf("land the payout again: %v", err)
 		}
-		// Detected first: a receipt's outcome changes only there.
-		included := tx.Exec(`
-			UPDATE chain_transactions AS transaction
-			   SET state = 'detected', reverted_at = NULL, confirmed_at = NULL,
-			       succeeded = transaction.succeeded <> ?::boolean,
-			       inclusion_block_id = inclusion.block_id, inclusion_position = inclusion.block_position,
-			       inclusion_block_hash = inclusion.block_hash, scanner_stale = false, updated_at = ?
-			  FROM (SELECT event.block_id, event.block_position, event.block_hash
-			          FROM chain_events AS event WHERE event.chain_transaction_id = ? LIMIT 1) AS inclusion
-			 WHERE transaction.id = ? AND transaction.state = 'reverted'`,
-			failed, now, orphan.transactionID, orphan.transactionID)
-		if included.Error != nil || included.RowsAffected != 1 {
-			return fmt.Errorf("re-include the transaction: rows=%d err=%v", included.RowsAffected, included.Error)
-		}
-		if err := tx.Exec(`
-			UPDATE chain_transactions
-			   SET state = 'confirmed', confirmed_at = ?,
-			       current_confirmation_count = required_confirmation_count, remaining_confirmation_count = 0,
-			       progress_percent = 100, confirmation_calculated_at = ?, scanner_lag = 0, updated_at = ?
-			 WHERE id = ?`, now, now, now, orphan.transactionID).Error; err != nil {
-			return err
-		}
-		var transaction models.ChainTransaction
-		if err := tx.First(&transaction, "id = ?", orphan.transactionID).Error; err != nil {
-			return err
-		}
-		return processor.resolveOutboundCanonicalReorg(t.Context(), tx, &transaction, now)
-	}); err != nil {
-		t.Fatalf("resolve the re-included payout: %v", err)
-	}
+	})
 }
 
 // What the ledger has the treasury's SOL pay for the payout, net of every reversal: its books' side of custody.
@@ -174,13 +184,13 @@ func TestASolanaReinclusionThatChargedOtherRentPostsWhatItCharged(t *testing.T) 
 			if test.second != test.first {
 				chargeRent(t, orphan.db, orphan.transactionID, test.second)
 			}
-			reincludeAsItWas(t, orphan)
+			reinclude(t, orphan, false)
 			if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != lamports(fee+test.second) {
 				t.Errorf("the re-included payout charges the treasury %s, want its fee and the %s rent it paid",
 					got, lamports(test.second))
 			}
-			if got := flippedPayout(t, orphan.db, orphan.withdrawalID); got != "confirmed/- cases=1/1 frozen=0 confirmed=1 failed=0" {
-				t.Errorf("the re-included payout is %q, want it confirmed with its case resolved", got)
+			if got := payoutState(t, orphan.db, orphan.withdrawalID); got != "confirmed/- off_chain=false confirmed=1 failed=0 incidents=-" {
+				t.Errorf("the re-included payout is %q, want it confirmed as it settled", got)
 			}
 		})
 	}
@@ -237,7 +247,7 @@ func TestASolanaReinclusionThatChargedRentPastItsHoldNamesTheOverrun(t *testing.
 				}
 				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
 				chargeRent(t, orphan.db, orphan.transactionID, rent)
-				reincludeAsItWas(t, orphan)
+				reinclude(t, orphan, false)
 				last = rent
 			}
 			if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != lamports(fee+last) {
@@ -276,7 +286,7 @@ func TestAnUnsettledSolanaPayoutReincludedAtOtherRentSettlesThatRentOnce(t *test
 		transactionID: observeSolanaInclusion(t, fixture, prepared.TxHash, prepared.FeeLamports, true)}
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
 	chargeRent(t, orphan.db, orphan.transactionID, part)
-	reincludeAsItWas(t, orphan)
+	reinclude(t, orphan, false)
 	if err := fixture.store.SettleNext(context.Background(), "solana-settler"); err != nil {
 		t.Fatalf("settle the re-included Solana withdrawal: %v", err)
 	}
@@ -286,7 +296,7 @@ func TestAnUnsettledSolanaPayoutReincludedAtOtherRentSettlesThatRentOnce(t *test
 	}
 }
 
-// A failed re-inclusion charged no rent: the failure takes the settled rent back, and nothing derives it again.
+// A failed re-inclusion charged no rent: the settled rent comes back off.
 func TestASolanaPayoutReincludedAsAFailureKeepsOnlyItsFee(t *testing.T) {
 	t.Parallel()
 	orphan := settleSolanaPayoutThatPaid(t, destinationRentLamports)
@@ -296,8 +306,8 @@ func TestASolanaPayoutReincludedAsAFailureKeepsOnlyItsFee(t *testing.T) {
 	if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != "0.000005" {
 		t.Errorf("the payout that failed on re-inclusion charges the treasury %s, want its fee alone", got)
 	}
-	if got := flippedPayout(t, orphan.db, orphan.withdrawalID); got != "failed/protocol_execution_failed cases=1/1 frozen=0 confirmed=1 failed=1" {
-		t.Errorf("the payout is %q, want it failed with its case resolved", got)
+	if got := payoutState(t, orphan.db, orphan.withdrawalID); got != "confirmed/- off_chain=false confirmed=1 failed=0 incidents=-" {
+		t.Errorf("the payout is %q, want it confirmed as it settled", got)
 	}
 }
 
@@ -308,7 +318,7 @@ func TestASolanaPayoutThatHeldNoRentReincludesAsItSettled(t *testing.T) {
 		orphan := seedSettledSolanaLane(t, spl, 0)
 		settled := nativeCharged(t, orphan.db, orphan.withdrawalID)
 		projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
-		reincludeAsItWas(t, orphan)
+		reinclude(t, orphan, false)
 		if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != settled {
 			t.Errorf("token %t: the re-included payout charges the treasury %s, want the %s it settled", spl, got, settled)
 		}
@@ -322,14 +332,14 @@ func TestASolanaPayoutReincludedTwiceChargesTheRentOfItsLastInclusion(t *testing
 	orphan := settleSolanaPayoutThatPaid(t, destinationRentLamports)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
 	chargeRent(t, orphan.db, orphan.transactionID, part)
-	reincludeAsItWas(t, orphan)
+	reinclude(t, orphan, false)
 	projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
-	reincludeAsItWas(t, orphan)
+	reinclude(t, orphan, false)
 	if got, want := nativeCharged(t, orphan.db, orphan.withdrawalID),
 		decimal.NewFromInt(5_000+part).Shift(-solanaDecimals).String(); got != want {
 		t.Errorf("the payout re-included twice charges the treasury %s, want %s", got, want)
 	}
-	if got := flippedPayout(t, orphan.db, orphan.withdrawalID); got != "confirmed/- cases=2/2 frozen=0 confirmed=1 failed=0" {
-		t.Errorf("the payout re-included twice is %q, want it confirmed with both cases resolved", got)
+	if got := payoutState(t, orphan.db, orphan.withdrawalID); got != "confirmed/- off_chain=false confirmed=1 failed=0 incidents=-" {
+		t.Errorf("the payout re-included twice is %q, want it confirmed as it settled", got)
 	}
 }

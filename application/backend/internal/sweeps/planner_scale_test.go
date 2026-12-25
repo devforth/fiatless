@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,6 +127,8 @@ func TestAPassReadsEachEffectsEventAndTransactionByKey(t *testing.T) {
 	planner := f.planner(t, f.evmFamily(newPlannerEVMNode(f.seed.treasury)))
 	network := plannedNetwork{ID: f.network, profile: mustProfile(t, f.seed.namespace)}
 	byKey := regexp.MustCompile(`^\(id = \w+\.(event_id|chain_transaction_id)\)$`)
+	// addressInFlight's own reads: the network's few reverted transactions, once a pass and never per effect.
+	reorg := []string{"taken", "settled_on", "nearest"}
 	for _, manual := range []bool{false, true} {
 		query, args := planner.enrolQuery(network, plannedAsset{ID: f.native}, plannedBlock{Position: 1}, uuid.Nil,
 			manual)
@@ -145,7 +148,7 @@ func TestAPassReadsEachEffectsEventAndTransactionByKey(t *testing.T) {
 		reads := map[string]int{}
 		var walk func(node planNode)
 		walk = func(node planNode) {
-			if node.Relation == "chain_events" || node.Relation == "chain_transactions" {
+			if (node.Relation == "chain_events" || node.Relation == "chain_transactions") && !slices.Contains(reorg, node.Alias) {
 				if node.Type != "Index Scan" && node.Type != "Index Only Scan" || !byKey.MatchString(node.Cond) {
 					t.Errorf("the pass (manual %t) reads %s by %s %q, not by its key", manual, node.Relation,
 						node.Type, node.Cond)
@@ -167,6 +170,7 @@ func TestAPassReadsEachEffectsEventAndTransactionByKey(t *testing.T) {
 type planNode struct {
 	Type     string     `json:"Node Type"`
 	Relation string     `json:"Relation Name"`
+	Alias    string     `json:"Alias"`
 	Cond     string     `json:"Index Cond"`
 	Plans    []planNode `json:"Plans"`
 }

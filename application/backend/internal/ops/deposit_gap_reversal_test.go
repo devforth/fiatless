@@ -141,11 +141,10 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 				f.network)
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapOrphaned},
-		"a reorg froze the account": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			testutil.MustExec(t, f.db, `UPDATE ledger_accounts SET status = 'frozen', status_reason_code = 'reorg_case',
-				lock_version = lock_version + 1 WHERE blockchain_id = ? AND chain_asset_id = ?`, f.network, f.native)
+		"a payout of the asset is off the chain": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
+			f.payoutOffChain(t)
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
-		}, DepositGapAccountFrozen},
+		}, DepositGapPayoutOffChain},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := seedDepositGap(t)

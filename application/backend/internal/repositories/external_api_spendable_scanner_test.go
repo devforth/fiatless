@@ -255,31 +255,3 @@ func TestABalanceIsNotSpendableWhileARestoresRecoveryIsOpen(t *testing.T) {
 	accept()
 	requireReads(t, true)
 }
-
-// A reorg that freezes the network's native account holds every payout there, a token's included, since its fee is
-// paid in the native asset: the token's balance reads what the payout claim's own freeze reads.
-func TestATokenIsNotSpendableWhileItsNetworksFeeAccountIsFrozen(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedOutboundAssetFixture(t, db)
-	fixture.Credit(t, db, fixture.NativeAssetID, "10")
-	fixture.Credit(t, db, fixture.TokenAssetID, "10")
-	payout := spendGateFixture{db: db, withdrawalID: uuid.New()}
-	testutil.MustExec(t, db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
-		                         destination_type, destination_address, fee_policy, status, max_attempts,
-		                         next_attempt_at, requested_by, external_id)
-		VALUES (?, ?, ?, 1, 'address', 'fee-freeze-destination', 'normal', 'queued', 10,
-		        clock_timestamp(), 'fee-freeze-test', gen_random_uuid()::text)`, payout.withdrawalID, fixture.BlockchainID, fixture.TokenAssetID)
-	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.TokenAssetID], "10", "10", true)
-
-	testutil.MustExec(t, db, `
-		UPDATE ledger_accounts
-		   SET status = 'frozen', status_reason_code = 'canonical_chain_reorg', lock_version = lock_version + 1,
-		       updated_at = clock_timestamp()
-		 WHERE blockchain_id = ? AND chain_asset_id = ?`, fixture.BlockchainID, fixture.NativeAssetID)
-	if got := payout.waitingReason(t); got != "reorg_in_progress" {
-		t.Fatalf("the token payout waits as %q, want reorg_in_progress", got)
-	}
-	requireBalance(t, runtimeBalances(t, db, fixture.BlockchainID)[fixture.TokenAssetID], "10", "0", false)
-}

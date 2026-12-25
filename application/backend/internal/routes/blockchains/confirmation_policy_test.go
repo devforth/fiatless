@@ -100,7 +100,7 @@ func TestTheDoorKeepsABitcoinCountAboveTheReorgDepth(t *testing.T) {
 	if err := set(bitcoin, 8); err != nil || head(bitcoin) != "3/8" {
 		t.Fatalf("count 8 at depth 7 = %v, policy %s; want version 3 at 8", err, head(bitcoin))
 	}
-	// Other families take reorg cases instead: the Bitcoin depth does not bind them.
+	// The Bitcoin depth binds no other family.
 	if err := set(tron, 1); err != nil || head(tron) != "2/1" {
 		t.Fatalf("a Tron count of 1 = %v, policy %s; want version 2 at 1", err, head(tron))
 	}

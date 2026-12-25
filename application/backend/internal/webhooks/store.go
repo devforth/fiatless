@@ -50,7 +50,6 @@ var EventTypes = []string{
 	"wallet.deposit_credited", "wallet.deposit_credit_reversed",
 	DetectedEvent, "transaction.confirmed", "transaction.reverted",
 	"payout.needs_approval", "payout.queued", "payout.broadcast", "payout.confirming", "payout.confirmed", "payout.failed",
-	"payout.reorg_detected", "payout.reorg_resolved",
 }
 
 // Sent to one endpoint on request, whatever it chose; written published, so FanOut never sees it.

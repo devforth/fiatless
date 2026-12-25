@@ -13,7 +13,6 @@ const { theme, page } = useData()
 const rail = computed(() => railFor(theme.value.rails, props.family, props.current, page.value.relativePath))
 const steps = computed(() => rail.value.states.filter((s) => s.kind === 'step'))
 const finals = computed(() => rail.value.states.filter((s) => s.kind === 'final'))
-const overlays = computed(() => rail.value.states.filter((s) => s.kind === 'overlay'))
 const glyph = (s) => (s.kind === 'step' ? '○' : s.settled ? '■' : '✕')
 const list = (names, type = 'conjunction') => new Intl.ListFormat('en', { type }).formatToParts(names)
 // A rail whose columns (in 12px mono characters; names are 14px) cannot share the block's 654px unbroken is listed a state per row.
@@ -51,16 +50,6 @@ const wide = computed(() => {
     </p>
     <p v-for="x in rail.flips" :key="x.from" class="fl-rail-note">
       <code>{{ x.from }}</code> can become <code>{{ x.to }}</code>, and <code>{{ x.from }}</code> again.
-    </p>
-    <p
-      v-for="s in overlays"
-      :key="s.name"
-      class="fl-rail-note"
-      :class="{ current: s.name === current }"
-      :aria-current="s.name === current ? 'step' : undefined"
-    >
-      <template v-if="s.note">{{ s.note }}: </template><span class="fl-rail-glyph" aria-hidden="true">▲</span>
-      <code>{{ s.name }}</code><template v-if="s.events.length">, sent as <template v-for="(p, i) in list(s.events, 'disjunction')" :key="i"><code v-if="p.type === 'element'">{{ p.value }}</code><template v-else>{{ p.value }}</template></template></template>.
     </p>
   </figure>
 </template>
@@ -127,10 +116,6 @@ const wide = computed(() => {
   color: var(--vp-c-success-1);
 }
 
-.fl-rail-note .fl-rail-glyph {
-  color: var(--vp-c-warning-1);
-}
-
 .fl-rail-name {
   grid-area: name;
   color: var(--vp-c-text-1);
@@ -178,12 +163,6 @@ const wide = computed(() => {
 
 .vp-doc .fl-rail ol + .fl-rail-note {
   margin-top: 16px;
-}
-
-.fl-rail-note.current {
-  border-left: 2px solid var(--vp-c-brand-1);
-  padding-left: 8px;
-  background: var(--vp-c-brand-soft);
 }
 
 /* With room, the events sit beside the state, unbroken. */

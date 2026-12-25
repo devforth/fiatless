@@ -10,7 +10,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
-	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
@@ -144,7 +143,7 @@ func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 
 // Fails a Bitcoin payout one of whose coins a confirmed transaction that is none of its versions spent, so none can
 // land, once a person attests that transaction is not this payout. Both holds and its coins still reserved go back;
-// every open case closes, a reorg case too.
+// every open case closes.
 func FailSpentPayout(ctx context.Context, db *gorm.DB, request FailSpentPayoutRequest) (FailedSpentPayout, error) {
 	reason, operator := strings.TrimSpace(request.Reason), strings.TrimSpace(request.Operator)
 	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" {
@@ -386,8 +385,7 @@ func releaseSpentPayoutHolds(tx *gorm.DB, withdrawalID uuid.UUID, code, operator
 	return released, nil
 }
 
-// Cancels the payout's open cases, once what its bytes spend is proven taken: its nonce or a coin. Reorged bytes can so
-// never land: their case ends too, and its freeze lifts.
+// Cancels the payout's open cases, once what its bytes spend is proven taken: its nonce or a coin.
 func endPayoutCases(
 	tx *gorm.DB, withdrawalID uuid.UUID, cases []payoutCase, code, operator string, auditID uuid.UUID, now time.Time,
 ) error {
@@ -398,11 +396,6 @@ func endPayoutCases(
 		 WHERE withdrawal_id = ? AND status IN ('pending','retry','operator_attention')`,
 		code, operator, auditID, now, now, withdrawalID).Error; err != nil {
 		return fmt.Errorf("cancel the payout's cases: %w", err)
-	}
-	if _, err := outbound.SupersedeReorgCase(tx, withdrawalID, outbound.Supersession{
-		ActorType: models.AuditActorTypeAdminUser, Actor: operator, Code: code,
-	}); err != nil {
-		return err
 	}
 	ids := make([]uuid.UUID, 0, len(cases))
 	for _, open := range cases {

@@ -98,6 +98,8 @@ tests:
         values: '1x60'
       - series: 'fiatless_treasury_incidents_unacknowledged{kind="transfer_shortfall", job="fiatless", instance="api-1"}'
         values: '1x60'
+      - series: 'fiatless_treasury_incidents_unacknowledged{kind="confirmed_payout_failed", job="fiatless", instance="api-1"}'
+        values: '1x60'
       - series: 'fiatless_treasury_incidents_unacknowledged{kind="failed_payout_landed", job="fiatless", instance="api-1"}'
         values: '1x60'
     alert_rule_test:
@@ -117,6 +119,10 @@ tests:
       - eval_time: 45m
         alertname: TreasuryIncidentsUnacknowledged
         exp_alerts:
+          - exp_labels: {kind: confirmed_payout_failed, severity: ticket}
+            exp_annotations:
+              summary: "A treasury incident (confirmed_payout_failed) waits for an operator to acknowledge it."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryincidentsunacknowledged
           - exp_labels: {kind: fee_hold_overrun, severity: ticket}
             exp_annotations:
               summary: "A treasury incident (fee_hold_overrun) waits for an operator to acknowledge it."

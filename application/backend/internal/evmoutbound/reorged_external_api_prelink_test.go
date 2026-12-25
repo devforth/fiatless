@@ -4,14 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
 )
 
-func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *testing.T) {
+// A reorg takes the block before the payout's lane linked it: the payout reads as broadcast under its own hash, and the
+// confirmation of the next landing links it.
+func TestAPayoutReorgedBeforeItsLinkIsLinkedOnceItLandsAgain(t *testing.T) {
 	t.Parallel()
 	fixture := seedCanonicalSettlementFixture(
 		t, models.ChainTransactionStateDetected, true, true, true, testSignerAddress,
@@ -43,41 +44,22 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if withdrawal.Status != models.WithdrawalStatusBroadcast ||
-		withdrawal.EffectiveStatus != "reorged" ||
-		withdrawal.ChainTransactionID == nil || *withdrawal.ChainTransactionID != fixture.transaction.ID ||
-		withdrawal.TxHash == nil || *withdrawal.TxHash != fixture.transaction.TxHash ||
-		withdrawal.Transaction == nil || withdrawal.Transaction.ID != fixture.transaction.ID {
+	if withdrawal.Status != models.WithdrawalStatusBroadcast || withdrawal.ChainTransactionID != nil ||
+		withdrawal.TxHash == nil || *withdrawal.TxHash != fixture.transaction.TxHash {
 		t.Fatalf("prelink external reorg withdrawal = %#v", withdrawal)
 	}
 
-	reincluded := reincludeCanonicalOutbound(
+	reincludeCanonicalOutbound(
 		t, fixture, checkpointID, fixture.block.Position+1, "0x"+strings.Repeat("7", 64),
 	)
-	processor, err := confirmationworker.NewProcessor(fixture.broadcast.db, "prelink-api-reappearance")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := processor.ProcessNext(t.Context(), networkID, canonicalReorgStream); err != nil {
-		t.Fatalf("confirm prelink exact reappearance: %v", err)
-	}
-	var resolved models.OutboundCanonicalReorgCase
-	if err := fixture.broadcast.db.First(
-		&resolved, "withdrawal_id = ? AND generation = 1", persisted.ID,
-	).Error; err != nil {
-		t.Fatal(err)
-	}
-	if resolved.Status != models.OutboundCanonicalReorgStatusResolved ||
-		resolved.ReappearedAt == nil || resolved.ResolvedAt == nil || reincluded.BlockHash == nil {
-		t.Fatalf("resolved prelink canonical reorg = %#v", resolved)
-	}
+	confirmReincluded(t, fixture)
 	if err := fixture.broadcast.db.First(&persisted, "id = ?", persisted.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	// The confirmation that resolved the case links the payout in the same step, as its lane would.
+	// The confirmation links the payout in the same step, as its lane would.
 	if persisted.Status != models.WithdrawalStatusConfirming || persisted.ChainTransactionID == nil ||
 		*persisted.ChainTransactionID != fixture.transaction.ID {
-		t.Fatalf("resolved prelink persisted withdrawal = status:%s transaction:%v", persisted.Status, persisted.ChainTransactionID)
+		t.Fatalf("the payout that landed again = status:%s transaction:%v", persisted.Status, persisted.ChainTransactionID)
 	}
 	// A payout's transaction pays no customer: its payout.* events say what it did, and no transaction.* event.
 	var announced int64
@@ -90,11 +72,11 @@ func TestCanonicalReorgExternalAPIExposesCaseTransactionBeforeWithdrawalLink(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if withdrawal.EffectiveStatus != string(models.WithdrawalStatusConfirming) ||
+	if withdrawal.Status != models.WithdrawalStatusConfirming ||
 		withdrawal.ChainTransactionID == nil || *withdrawal.ChainTransactionID != fixture.transaction.ID ||
 		withdrawal.TxHash == nil || *withdrawal.TxHash != fixture.transaction.TxHash ||
 		withdrawal.Transaction == nil || withdrawal.Transaction.ID != fixture.transaction.ID {
-		t.Fatalf("resolved prelink external reorg withdrawal = %#v", withdrawal)
+		t.Fatalf("the payout that landed again reads = %#v", withdrawal)
 	}
 	if amounts := withdrawal.Transaction.Amounts; len(amounts) != 1 || amounts[0].ChainAssetID != persisted.ChainAssetID ||
 		amounts[0].Amount.String() != "-"+persisted.Amount.String() {

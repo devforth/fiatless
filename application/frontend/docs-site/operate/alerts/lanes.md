@@ -183,9 +183,7 @@ fiatless settle-payout -withdrawal <id> -as delivered|failed -operator <name> -r
 The payout's lane settles it as ruled on its next cycle. Delivered posts the
 principal and the fee. Failed releases the principal, posts the fee and sends
 `payout.failed`. The database takes a ruling only for a refused payout's own
-confirmed transaction whose transfer is short or unclear, or for a failed
-payout's own transaction its open reorg case brought back (see
-[OutboundReorgCasesOpen](payouts.md#outboundreorgcasesopen)), records it beside its audit event, and keeps it.
+confirmed transaction whose transfer is short or unclear, records it beside its audit event, and keeps it.
 A shortfall the treasury has no `wallets` row to name
 (`a payout's shortfall has no treasury wallet to name it at`) also settles on a
 delivered ruling. A ruling on a payout that was set aside also ends its

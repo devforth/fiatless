@@ -20,15 +20,9 @@ BEGIN
            AND audit.target_id = withdrawal.id::text
          WHERE withdrawal.id = NEW.withdrawal_id
            AND withdrawal.blockchain_id = NEW.blockchain_id
-           AND ((withdrawal.status IN ('broadcast', 'confirming') AND
-                 withdrawal.last_error = 'settlement_refused' AND
-                 landed.state = 'confirmed') OR
-                (withdrawal.status = 'failed' AND landed.state <> 'reverted' AND EXISTS (
-                    SELECT 1
-                      FROM public.outbound_canonical_reorg_cases AS reorg
-                     WHERE reorg.withdrawal_id = withdrawal.id
-                       AND reorg.chain_transaction_id = landed.id
-                       AND reorg.status <> 'resolved')))
+           AND withdrawal.status IN ('broadcast', 'confirming')
+           AND withdrawal.last_error = 'settlement_refused'
+           AND landed.state = 'confirmed'
            AND (EXISTS (
                     SELECT 1
                       FROM public.signed_transaction_intents AS signed

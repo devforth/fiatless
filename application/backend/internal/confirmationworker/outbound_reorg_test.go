@@ -54,168 +54,35 @@ func (s *tronReorgSigner) Sign(digest []byte) ([]byte, error) {
 	return crypto.Sign(digest, s.key)
 }
 
-func TestOutboundReorgOpensACaseOnANonEVMWithdrawal(t *testing.T) {
+// Every generic lane: a reorg of a settled payout's block changes none of its books, freezes nothing and tells its
+// merchant nothing, once and again, and the payout is off chain until its transaction lands.
+func TestAReorgLeavesASettledPayoutsBooks(t *testing.T) {
 	t.Parallel()
-	fixture := seedSettledTronWithdrawal(t)
-
-	reverseTronOutbound(t, fixture, "tron-reorg-projector")
-
-	var caseRow struct {
-		ID                     uuid.UUID  `gorm:"column:id"`
-		Status                 string     `gorm:"column:status"`
-		TxHash                 string     `gorm:"column:tx_hash"`
-		FormerWithdrawalStatus string     `gorm:"column:former_withdrawal_status"`
-		FormerTransactionState string     `gorm:"column:former_transaction_state"`
-		Generation             int64      `gorm:"column:generation"`
-		NonceAllocationID      *uuid.UUID `gorm:"column:evm_nonce_allocation_id"`
+	for _, lane := range []struct {
+		name    string
+		settle  func(t *testing.T) laneOrphan
+		settled string
+	}{
+		{"tron", func(t *testing.T) laneOrphan { return seedSettledTronLane(t, false) }, "network_fee=0.42 principal=2.5"},
+		{"solana spl with account rent",
+			func(t *testing.T) laneOrphan { return settleSolanaLane(t, true, true, destinationRentLamports) },
+			"network_fee=0.000005 principal=2.5 rent=0.00203928"},
+		{"xrpl", func(t *testing.T) laneOrphan { return settleXRPLLane(t, false, true) },
+			"network_fee=0.000012 principal=12.5"},
+	} {
+		t.Run(lane.name, func(t *testing.T) {
+			orphan := lane.settle(t)
+			for range 2 {
+				projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+				assertPayoutStands(t, orphan.db, orphan.withdrawalID, true)
+				reinclude(t, orphan, false)
+				assertPayoutStands(t, orphan.db, orphan.withdrawalID, false)
+			}
+			if got := settledByRole(t, orphan.db, orphan.withdrawalID); got != lane.settled {
+				t.Fatalf("the settlement charges %q, want %q", got, lane.settled)
+			}
+		})
 	}
-	if err := fixture.db.Raw(`
-		SELECT c.id, c.status, c.tx_hash, c.former_withdrawal_status,
-		       c.former_transaction_state, c.generation, intent.evm_nonce_allocation_id
-		  FROM outbound_canonical_reorg_cases AS c
-		  JOIN signed_transaction_intents AS intent ON intent.id = c.signed_transaction_intent_id
-		 WHERE c.withdrawal_id = ?
-	`, fixture.withdrawalID).Scan(&caseRow).Error; err != nil {
-		t.Fatalf("read the reorg case: %v", err)
-	}
-	if caseRow.ID == uuid.Nil {
-		t.Fatal("an orphaned confirmed Tron withdrawal opened no reorg case")
-	}
-	if caseRow.Status != "open" || caseRow.Generation != 1 ||
-		caseRow.TxHash != fixture.txHash ||
-		caseRow.FormerWithdrawalStatus != "confirmed" ||
-		caseRow.FormerTransactionState != "confirmed" {
-		t.Fatalf("reorg case = %+v", caseRow)
-	}
-	if caseRow.NonceAllocationID != nil {
-		t.Fatalf("Tron reorg case carries nonce allocation %v, want NULL", *caseRow.NonceAllocationID)
-	}
-
-	type reversalPair struct {
-		Role              string          `gorm:"column:role"`
-		DebitAmount       decimal.Decimal `gorm:"column:debit_amount"`
-		CreditAmount      decimal.Decimal `gorm:"column:credit_amount"`
-		CreditDirection   string          `gorm:"column:credit_direction"`
-		CreditSource      string          `gorm:"column:credit_source"`
-		SameAccount       bool            `gorm:"column:same_account"`
-		LinkedToThisCase  bool            `gorm:"column:linked_to_this_case"`
-		ReversalsOfDebit  int64           `gorm:"column:reversals_of_debit"`
-		CreditIsReversal  bool            `gorm:"column:credit_is_reversal"`
-		CreditAuditEvents int64           `gorm:"column:credit_audit_events"`
-	}
-	var pairs []reversalPair
-	if err := fixture.db.Raw(`
-		SELECT debit.role,
-		       debit.amount AS debit_amount,
-		       credit.amount AS credit_amount,
-		       credit.direction AS credit_direction,
-		       credit.source_type AS credit_source,
-		       credit.ledger_account_id = debit.ledger_account_id
-		           AS same_account,
-		       EXISTS (
-		           SELECT 1 FROM outbound_canonical_reorg_posting_links link
-		            WHERE link.case_id = ? AND link.posting_id = credit.id
-		              AND link.role = 'orphan_reversal'
-		       ) AS linked_to_this_case,
-		       (SELECT count(*) FROM ledger_postings child
-		         WHERE child.reverses_posting_id = debit.id) AS reversals_of_debit,
-		       credit.role = 'reversal' AS credit_is_reversal,
-		       (SELECT count(*) FROM audit_events audit
-		         WHERE audit.id = credit.audit_event_id) AS credit_audit_events
-		  FROM ledger_postings debit
-		  JOIN ledger_postings credit
-		    ON credit.reverses_posting_id = debit.id
-		 WHERE debit.withdrawal_id = ?
-		   AND debit.source_type = 'withdrawal_settlement'
-		 ORDER BY debit.role
-	`, caseRow.ID, fixture.withdrawalID).Scan(&pairs).Error; err != nil {
-		t.Fatalf("read the reversal pairs: %v", err)
-	}
-	if len(pairs) != 2 {
-		t.Fatalf("reversed settlement postings = %d, want the principal and the network fee", len(pairs))
-	}
-	for _, pair := range pairs {
-		if !pair.CreditAmount.Equal(pair.DebitAmount) || pair.CreditDirection != "credit" ||
-			pair.CreditSource != "reversal" || !pair.CreditIsReversal ||
-			!pair.SameAccount || !pair.LinkedToThisCase ||
-			pair.ReversalsOfDebit != 1 || pair.CreditAuditEvents != 1 {
-			t.Fatalf("%s reversal = %+v", pair.Role, pair)
-		}
-	}
-	if pairs[0].DebitAmount.Equal(pairs[1].DebitAmount) {
-		t.Fatalf("the fixture's principal and fee are both %s, so a swapped "+
-			"reversal would pass", pairs[0].DebitAmount)
-	}
-
-	var account struct {
-		Status     string  `gorm:"column:status"`
-		ReasonCode *string `gorm:"column:status_reason_code"`
-		Fences     int64   `gorm:"column:fences"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT account.status, account.status_reason_code,
-		       (SELECT count(*) FROM outbound_canonical_reorg_account_fences fence
-		         WHERE fence.case_id = ?
-		           AND fence.ledger_account_id = account.id) AS fences
-		  FROM ledger_accounts account
-		 WHERE account.id = ?
-	`, caseRow.ID, fixture.accountID).Scan(&account).Error; err != nil {
-		t.Fatalf("read the fenced account: %v", err)
-	}
-	if account.Status != "frozen" || account.ReasonCode == nil ||
-		*account.ReasonCode != outboundCanonicalReorgAccountReason ||
-		account.Fences != 2 {
-		t.Fatalf("funding account = %+v, want frozen by this lane with a principal "+
-			"and a network-fee fence", account)
-	}
-
-	var events int64
-	if err := fixture.db.Raw(`
-		SELECT count(*) FROM outbox_events AS event
-		  JOIN withdrawals AS withdrawal ON withdrawal.id::text = event.aggregate_id
-		 WHERE event.aggregate_id = ? AND event.event_type = 'payout.reorg_detected'
-		   AND event.payload ->> 'status' = 'reorged'
-		   AND event.payload ->> 'asset_id' = withdrawal.chain_asset_id::text
-		   AND event.payload ->> 'amount' = withdrawal.amount::text
-	`, fixture.withdrawalID.String()).Scan(&events).Error; err != nil {
-		t.Fatalf("read the outbox: %v", err)
-	}
-	if events != 1 {
-		t.Fatalf("reorg_detected events carrying their amount = %d, want exactly one", events)
-	}
-}
-
-// A reorg case shares only another reorg case's freeze: one another owner put on the payout's account is refused,
-// never adopted, so the case's end cannot thaw it.
-func TestOutboundReorgRefusesAnAccountAnotherOwnerFroze(t *testing.T) {
-	t.Parallel()
-	fixture := seedSettledTronWithdrawal(t)
-	mustExec(t, fixture.db, `
-		UPDATE ledger_accounts
-		   SET status = 'frozen', status_reason_code = 'operator_frozen', lock_version = lock_version + 1,
-		       updated_at = now()
-		 WHERE id = ?`, fixture.accountID)
-
-	err := orphanCanonically(t, fixture.db, fixture.transactionID, "tron-reorg-projector")
-	if err == nil || !strings.Contains(err.Error(), "frozen by another safety owner") {
-		t.Fatalf("the reorg over an account the operator froze = %v, want it refused as another owner's", err)
-	}
-	var state string
-	if err := fixture.db.Raw(`
-		SELECT account.status || '/' || account.status_reason_code || '/' ||
-		       (SELECT count(*) FROM outbound_canonical_reorg_cases WHERE withdrawal_id = ?)
-		  FROM ledger_accounts AS account WHERE account.id = ?`,
-		fixture.withdrawalID, fixture.accountID).Row().Scan(&state); err != nil {
-		t.Fatal(err)
-	}
-	if state != "frozen/operator_frozen/0" {
-		t.Fatalf("account/case after the refusal = %s, want the operator's freeze and no case", state)
-	}
-}
-
-func reverseTronOutbound(t *testing.T, fixture tronReorgFixture, workerID string) {
-	t.Helper()
-	projectCanonicalOrphan(t, fixture.db, fixture.transactionID, workerID)
 }
 
 func seedSettledTronWithdrawal(t *testing.T) tronReorgFixture {

@@ -56,7 +56,7 @@ func FailExhausted(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, owner strin
 	if failed.RowsAffected != 1 {
 		return ErrStateConflict
 	}
-	return SupersedeByProof(tx, withdrawalID, owner, AttemptsExhaustedCode)
+	return nil
 }
 
 // Needs the chain's proof that nothing it signed can pay anyone; the caller releases the holds.
@@ -80,7 +80,7 @@ func RequeueSigning(
 	if requeued.RowsAffected != 1 {
 		return ErrStateConflict
 	}
-	return SupersedeByProof(tx, withdrawalID, owner, reason)
+	return nil
 }
 
 // Recover may be nil: Bitcoin recovers inside its own sign-and-send.

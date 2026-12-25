@@ -34,23 +34,9 @@ func SolanaRents(resign bool, rent int64) []int64 { return solanaRents(resign, r
 
 const DestinationRentLamports = destinationRentLamports
 
-func AssertCanonicalOrphan(
-	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID,
-	signingGeneration int64, fencePurposes, settlementRoles string,
-) {
+func AssertPayoutStands(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, offChain bool) {
 	t.Helper()
-	assertCanonicalOrphan(t, db, withdrawalID, orphanShape{
-		signingGeneration: signingGeneration,
-		fencePurposes:     fencePurposes,
-		settlementRoles:   settlementRoles,
-	})
-}
-
-func AssertCanonicalReappearance(
-	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, compensations int,
-) {
-	t.Helper()
-	assertCanonicalReappearance(t, db, withdrawalID, compensations)
+	assertPayoutStands(t, db, withdrawalID, offChain)
 }
 
 func MustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
@@ -82,12 +68,12 @@ func PayoutCharged(t *testing.T, db *gorm.DB, withdrawalID, transactionID uuid.U
 	return payoutCharged(t, db, withdrawalID, transactionID)
 }
 
-func AssertPayoutReorgsResolved(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, cases int64) {
+func PayoutState(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	t.Helper()
-	assertPayoutReorgsResolved(t, db, withdrawalID, cases)
+	return payoutState(t, db, withdrawalID)
 }
 
-func FlippedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
+func SeedTreasuryWalletOf(t *testing.T, db *gorm.DB, transactionID uuid.UUID, derivationPath string) {
 	t.Helper()
-	return flippedPayout(t, db, withdrawalID)
+	seedTreasuryWalletOf(t, db, transactionID, derivationPath)
 }

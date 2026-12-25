@@ -50,26 +50,6 @@ func payoutCharged(t *testing.T, db *gorm.DB, withdrawalID, transactionID uuid.U
 	return charged
 }
 
-// Every case resolved and no account left frozen: nothing stays fenced after the last reappearance.
-func assertPayoutReorgsResolved(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, cases int64) {
-	t.Helper()
-	var row struct {
-		Resolved int64 `gorm:"column:resolved"`
-		Total    int64 `gorm:"column:total"`
-		Frozen   int64 `gorm:"column:frozen"`
-	}
-	if err := db.Raw(`
-		SELECT count(*) FILTER (WHERE reorg.status = 'resolved') AS resolved, count(*) AS total,
-		       (SELECT count(*) FROM ledger_accounts WHERE status <> 'active') AS frozen
-		  FROM outbound_canonical_reorg_cases reorg WHERE reorg.withdrawal_id = ?`, withdrawalID).
-		Scan(&row).Error; err != nil {
-		t.Fatal(err)
-	}
-	if row.Resolved != cases || row.Total != cases || row.Frozen != 0 {
-		t.Fatalf("reorg cases = %+v, want %d resolved and no frozen account", row, cases)
-	}
-}
-
 // The observation at a new canonical block, through the real EVM decoder.
 func (f evmCustomers) observedAt(
 	t *testing.T, position int64, blockHash string, observation chainevm.Observation,
@@ -691,8 +671,8 @@ func (f tronReorgFixture) confirmAt(t *testing.T, position int64) {
 	})
 }
 
-// Tron burns what bandwidth and energy do not cover at that block, so a re-inclusion costs its own fee; a free
-// payout settles with no fee posting at all, and its reorg must still be projected.
+// Tron burns what bandwidth and energy do not cover at that block, so a re-inclusion costs its own fee; a free payout
+// settles with no fee posting at all.
 func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -731,27 +711,8 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 			}
 
 			f.rewind(t, first.Block)
-			var opened struct {
-				Status    string `gorm:"column:status"`
-				Reversals int64  `gorm:"column:reversals"`
-				Roots     int64  `gorm:"column:roots"`
-			}
-			if err := f.db.Raw(`
-				SELECT reorg.status,
-				       (SELECT count(*) FROM outbound_canonical_reorg_posting_links link
-				         WHERE link.case_id = reorg.id AND link.role = 'orphan_reversal') AS reversals,
-				       (SELECT count(*) FROM ledger_postings root
-				         WHERE root.withdrawal_id = reorg.withdrawal_id
-				           AND root.source_type = 'withdrawal_settlement') AS roots
-				  FROM outbound_canonical_reorg_cases reorg WHERE reorg.withdrawal_id = ?`, f.withdrawalID).
-				Scan(&opened).Error; err != nil {
-				t.Fatal(err)
-			}
-			if opened.Status != "open" || opened.Reversals != opened.Roots || opened.Roots == 0 {
-				t.Fatalf("the reorg's case = %+v, want it open with every settled root reversed", opened)
-			}
-			if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != "0" {
-				t.Fatalf("the reverted payout still charges %s, want 0", charged)
+			if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != test.settled {
+				t.Fatalf("off chain the payout charges %s, want the %s it settled", charged, test.settled)
 			}
 
 			again := f.payoutAt(t, 70, test.again, !test.failed)
@@ -772,7 +733,6 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 				t.Fatalf("the re-included payout charges %s, want %s: what it moved, and the fee its block burned",
 					charged, test.charged)
 			}
-			assertPayoutReorgsResolved(t, f.db, f.withdrawalID, 1)
 		})
 	}
 }
@@ -799,7 +759,6 @@ func TestATronPayoutReincludedPastItsFeeHoldNamesTheOverrun(t *testing.T) {
 	if got := transactionIncidents(t, f.db, f.transactionID); got != "fee_hold_overrun:-0.4" {
 		t.Errorf("incidents %s, want the 0.4 TRX past the fee hold named", got)
 	}
-	assertPayoutReorgsResolved(t, f.db, f.withdrawalID, 1)
 }
 
 // Reorganised out before it settled, the payout settles once, at the fee its re-inclusion burned.
@@ -810,10 +769,8 @@ func TestAnUnsettledTronPayoutReincludedAtAnotherFeeSettlesThatFeeOnce(t *testin
 	first := f.payoutAt(t, 42, 420_000, true)
 	f.transactionID = writeAsScanner(t, f.db, f.blockchainID, first)
 	f.rewind(t, first.Block)
-	var former string
-	if err := f.db.Raw(`SELECT former_withdrawal_status FROM outbound_canonical_reorg_cases WHERE withdrawal_id = ?`,
-		f.withdrawalID).Row().Scan(&former); err != nil || former != string(models.WithdrawalStatusBroadcast) {
-		t.Fatalf("premise: the reorg's case was opened for a withdrawal %q (%v), want broadcast", former, err)
+	if got := payoutState(t, f.db, f.withdrawalID); !strings.HasPrefix(got, "broadcast/-") {
+		t.Fatalf("premise: after the reorg the payout is %q, want broadcast", got)
 	}
 
 	writeAsScanner(t, f.db, f.blockchainID, f.payoutAt(t, 70, 765_000, true))
@@ -825,5 +782,4 @@ func TestAnUnsettledTronPayoutReincludedAtAnotherFeeSettlesThatFeeOnce(t *testin
 	if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != "3.265" {
 		t.Fatalf("the payout charges %s, want 3.265: the principal and the re-inclusion's fee, once", charged)
 	}
-	assertPayoutReorgsResolved(t, f.db, f.withdrawalID, 1)
 }

@@ -12,16 +12,14 @@ import (
 // A gas top-up whose deposit already holds its sweep's fee cap ends unsigned under this code; the sweep goes on.
 const GasAlreadyThereCode = "gas_already_there"
 
-// A sweep behind a gas top-up (alias withdrawal) waits until the top-up confirmed with no reorg case open on it, or
-// ended unsent because the deposit already held the gas.
+// A sweep behind a gas top-up (alias withdrawal) waits until the top-up confirmed, and landed again if a reorg took it,
+// or ended unsent because the deposit already held the gas.
 func ToppedUp(withdrawal string) string {
 	return `(` + withdrawal + `.after_withdrawal_id IS NULL OR EXISTS (
 	     SELECT 1 FROM withdrawals AS top_up
 	      WHERE top_up.id = ` + withdrawal + `.after_withdrawal_id
 	        AND (top_up.status = 'failed' AND top_up.failure_code = '` + GasAlreadyThereCode + `'
-	             OR top_up.status = 'confirmed' AND NOT EXISTS (
-	                SELECT 1 FROM outbound_canonical_reorg_cases AS reorg
-	                 WHERE reorg.withdrawal_id = top_up.id AND reorg.status <> 'resolved'))))`
+	             OR top_up.status = 'confirmed' AND NOT ` + MoveMayLandAgain("top_up") + `)))`
 }
 
 // The deposit key a gas top-up's destination must derive from, by the sweep that waits on the top-up, and that sweep's

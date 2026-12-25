@@ -143,8 +143,9 @@ func settleAnEIP1559PayoutAs(t *testing.T, succeeded bool) evmPayoutReinclusion 
 	return evmPayoutReinclusion{db: db, node: node, bundle: bundle, lane: lane, signed: signed}
 }
 
-// A reorg drops the payout's block; the node forks from there with a salt of its own.
-func (p evmPayoutReinclusion) reorg(t *testing.T, salt uint64) {
+// A reorg drops the payout's block; the node forks from there with a salt of its own. What the payout settled stays
+// charged; a fee that followed a later landing was that block's own effect and goes with it.
+func (p evmPayoutReinclusion) reorg(t *testing.T, salt uint64) string {
 	t.Helper()
 	position := readInclusion(t, p.db, p.lane.transactionID).Position
 	p.node.mutex.Lock()
@@ -153,9 +154,7 @@ func (p evmPayoutReinclusion) reorg(t *testing.T, salt uint64) {
 	p.node.mutex.Unlock()
 	runLiveTask(t, p.bundle.Tasks(), "canonical-evm-live")
 	assertReverted(t, p.db, p.lane.transactionID)
-	if charged := confirmationworker.PayoutCharged(t, p.db, p.lane.withdrawalID, p.lane.transactionID); charged != "0" {
-		t.Fatalf("the reverted payout still charges %s, want 0", charged)
-	}
+	return confirmationworker.PayoutCharged(t, p.db, p.lane.withdrawalID, p.lane.transactionID)
 }
 
 // The node re-mines the same bytes above the head, where base fee plus tip is price.
@@ -200,20 +199,20 @@ func TestAnEIP1559PayoutReincludedAtAnotherBaseFeeReconfirms(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			payout := settleAnEIP1559Payout(t)
-			payout.reorg(t, 1)
+			if charged := payout.reorg(t, 1); charged != "2.500021" {
+				t.Fatalf("off chain the payout charges %s, want the 2.500021 it settled", charged)
+			}
 			outcome := payout.reappear(t, test.price)
 			fee, charged := evmFee(test.price)
 			if len(outcome.liveErrors) != 0 || outcome.halted || outcome.state != "confirmed" ||
 				outcome.rawFee != fee || outcome.liveFee != "-"+fee || outcome.charged != charged {
 				t.Fatalf("re-mined payout: %s; want it reconfirmed with fee %s, charging %s", outcome, fee, charged)
 			}
-			confirmationworker.AssertPayoutReorgsResolved(t, payout.db, payout.lane.withdrawalID, 1)
 		})
 	}
 }
 
-// Reorged again after its fee changed: the settled fee's chain already ends credited, so that credit is the second
-// case's reversal, and the third inclusion's fee is what the ledger charges.
+// Reorged again after its fee changed: whichever block holds the payout last, the ledger charges that block's fee once.
 func TestAPayoutReorgedAgainAfterItsFeeChangedStaysExact(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -230,14 +229,15 @@ func TestAPayoutReorgedAgainAfterItsFeeChangedStaysExact(t *testing.T) {
 			if outcome := payout.reappear(t, 1_250_000_000); outcome.charged != "2.50002625" {
 				t.Fatalf("premise: the first re-inclusion: %s", outcome)
 			}
-			payout.reorg(t, 3)
+			if charged := payout.reorg(t, 3); charged != "2.5" {
+				t.Fatalf("off chain again the payout charges %s, want its 2.5 and no fee of a block that is gone", charged)
+			}
 			outcome := payout.reappear(t, test.price)
 			fee, charged := evmFee(test.price)
 			if len(outcome.liveErrors) != 0 || outcome.halted || outcome.state != "confirmed" ||
 				outcome.rawFee != fee || outcome.charged != charged {
 				t.Fatalf("re-mined twice: %s; want fee %s, charging %s", outcome, fee, charged)
 			}
-			confirmationworker.AssertPayoutReorgsResolved(t, payout.db, payout.lane.withdrawalID, 2)
 		})
 	}
 }
@@ -282,5 +282,8 @@ func TestATronPayoutReincludedAtAnotherFeeReconfirms(t *testing.T) {
 		t.Fatalf("re-mined Tron payout: %s; want fee %s and %s more charged than the settled %s",
 			outcome, fee, big.NewRat(extraSun, 1_000_000).FloatString(6), settled)
 	}
-	confirmationworker.AssertCanonicalReappearance(t, db, orphan.WithdrawalID(), 2)
+	if got := confirmationworker.PayoutState(t, db, orphan.WithdrawalID()); got !=
+		"confirmed/- off_chain=false confirmed=1 failed=0 incidents=-" {
+		t.Fatalf("the re-mined Tron payout is %q, want it confirmed as it settled", got)
+	}
 }

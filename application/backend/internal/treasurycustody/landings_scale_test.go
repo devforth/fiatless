@@ -75,22 +75,42 @@ func TestTheEvaluationReadsOnlyTheLandingsStillWaiting(t *testing.T) {
 		if state.sql != "" {
 			testutil.MustExec(t, db, state.sql)
 		}
-		var reason string
-		var read int64
+		var reason, taken string
+		var read, readTaken int64
 		started := time.Now()
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			testutil.MustExec(t, tx, `SET LOCAL statement_timeout = '20s'`)
 			before := testutil.RowsRead(t, tx, tables...)
 			evaluation, err := Evaluate(tx, quietPaths, n.network, n.native, 40, "")
 			reason, read = evaluation.Reason, testutil.RowsRead(t, tx, tables...)-before
-			return err
+			if err != nil {
+				return err
+			}
+			// A reorg takes one of the settled payouts, for this evaluation only.
+			testutil.MustExec(t, tx, `SAVEPOINT settled`)
+			testutil.MustExec(t, tx, `
+				UPDATE chain_transactions SET state = 'reverted', reverted_at = now(), required_position = NULL,
+				       inclusion_block_id = NULL, inclusion_position = NULL, inclusion_block_hash = NULL,
+				       current_confirmation_count = 0, remaining_confirmation_count = 1, progress_percent = 0
+				 WHERE id = md5('landings-scale-t1')::uuid`)
+			before = testutil.RowsRead(t, tx, tables...)
+			evaluation, err = Evaluate(tx, quietPaths, n.network, n.native, 40, "")
+			taken, readTaken = evaluation.Reason, testutil.RowsRead(t, tx, tables...)-before
+			if err != nil {
+				return err
+			}
+			return tx.Exec(`ROLLBACK TO SAVEPOINT settled`).Error
 		}); err != nil {
 			t.Fatalf("%s: evaluate: %v", state.label, err)
 		}
-		t.Logf("%s: the evaluation took %s, reading %d rows of the payouts' tables", state.label,
-			time.Since(started).Round(time.Millisecond), read)
+		t.Logf("%s: both evaluations took %s, reading %d rows of the payouts' tables, then %d", state.label,
+			time.Since(started).Round(time.Millisecond), read, readTaken)
 		if reason != ReasonPayoutUnsettled {
 			t.Fatalf("%s: reason %q, want %q for payout %s", state.label, reason, ReasonPayoutUnsettled, waiting)
+		}
+		if taken != ReasonPayoutOffChain || readTaken > 40 {
+			t.Fatalf("%s: reason %q after %d rows with one settled payout off chain, want %q beside %d settled",
+				state.label, taken, readTaken, ReasonPayoutOffChain, settledPayouts)
 		}
 		if read > 20 {
 			t.Fatalf("%s: the evaluation read %d rows of the payouts' tables for the one payout waiting, beside %d "+

@@ -159,9 +159,6 @@ const STATUSES: Record<string, { label: string; tone: ConsoleTone }> = {
   confirming: { label: "Confirming", tone: "warning" },
   confirmed: { label: "Confirmed", tone: "positive" },
   failed: { label: "Failed", tone: "negative" },
-  // Only ever from displayStatus: the withdrawals column cannot hold these.
-  reconciliation_required: { label: "Reconciling", tone: "warning" },
-  operator_attention: { label: "Needs an operator", tone: "negative" },
 };
 
 const IN_FLIGHT = new Set(["needs_approval", "queued", "signing", "broadcast", "confirming"]);
@@ -170,13 +167,6 @@ const IN_FLIGHT = new Set(["needs_approval", "queued", "signing", "broadcast", "
 const APPROVAL_WHY =
   "The install holds a payout over its limits, or one that needs a fresh USD price and has none, until an " +
   "operator approves it. Nothing is reserved or sent until then; a rejection fails it and tells the merchant.";
-
-// The merchant API's effective_status (repositories/external_api.go GetWithdrawal): an open reorg case overrides the column.
-export function displayStatus(status: unknown, openCaseStatus: unknown): string {
-  const own = typeof status === "string" ? status : "";
-  if (typeof openCaseStatus !== "string" || openCaseStatus === "" || openCaseStatus === "resolved") return own;
-  return openCaseStatus === "operator_attention" ? "operator_attention" : "reconciliation_required";
-}
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -205,10 +195,6 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   treasury_funds_insufficient: {
     reason: TREASURY_WAIT,
     why: "The treasury cannot fund it yet. It goes out once the treasury holds enough.",
-  },
-  ledger_account_frozen: {
-    reason: "Waiting for a reorg to resolve",
-    why: "A reorg froze the account this payout draws on. Nothing was sent. It continues once the reorg is resolved.",
   },
   treasury_nonce_drift: {
     reason: "Waiting for the treasury's nonce",
@@ -280,10 +266,6 @@ const WAITING_REASONS: Record<string, { reason: string; why: string }> = {
     reason: "Waiting for the network",
     why: "The network cannot be used now: its scanner is behind or stopped, its node did not answer, its fee is above the limit, a restored database waits for its recovery, or payout sends are on hold. It goes out once that ends.",
   },
-  reorg_in_progress: {
-    reason: "Waiting for a reorg to resolve",
-    why: "A reorganisation is being resolved on the network. Nothing was sent. It continues once the reorg is resolved.",
-  },
   needs_operator: {
     reason: "Waiting for an operator",
     why: "A transaction sent outside Fiatless already paid this amount to this address, the payout failed the same way several times, its last send waits for a ruling, or its asset's payouts are turned off. An operator fails it, so it is not paid twice, or sends it on once that is checked.",
@@ -305,9 +287,8 @@ const SENDS_HELD = {
 
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
   const status = text(record?.status);
-  const shown = text(record?._display_status) || status;
   const code = text(record?.failure_code);
-  const known = STATUSES[shown];
+  const known = STATUSES[status];
   const tone: ConsoleTone = known?.tone ?? "neutral";
   const failure = code ? FAILURES[code] : undefined;
   // A hash exists before any node accepts it; only confirming or confirmed prove inclusion.
@@ -347,10 +328,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
     reason = code;
     why = `No description for '${code}'.`;
   }
-  if (shown !== status) {
-    reason = "Orphaned by a chain reorg";
-    why = "An open reorg case overrides this payout's status until it is resolved.";
-  } else if (status === "needs_approval") {
+  if (status === "needs_approval") {
     const held = text(record?.approval_reason);
     reason = held ? `Waiting for approval: ${held}` : "Waiting for approval";
     why = APPROVAL_WHY;
@@ -364,7 +342,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   }
 
   return {
-    label: known?.label ?? (shown || "—"),
+    label: known?.label ?? (status || "—"),
     tone,
     pill: TONES[tone].pill,
     dot: TONES[tone].dot,
@@ -380,16 +358,15 @@ export type PayoutStep = { label: string; state: "done" | "current" | "todo" | "
 const STEPS = ["Queued", "Signing", "Sent", "Confirming", "Confirmed"];
 const REACHED: Record<string, number> = { queued: 0, signing: 1, broadcast: 2, confirming: 3, confirmed: 4 };
 
-// Failed, reorged or unknown: the steps the record proves, then where it stopped.
+// Failed or unknown: the steps the record proves, then where it stopped.
 export function payoutSteps(record: Record<string, unknown>): PayoutStep[] {
   const status = text(record?.status);
-  const shown = text(record?._display_status) || status;
   // Before the queue: an operator's approval is the step it is at.
   if (status === "needs_approval") {
     return [{ label: "Approval", state: "current" }, ...STEPS.map((label) => ({ label, state: "todo" as const }))];
   }
   const reached = REACHED[status];
-  if (shown === status && reached !== undefined) {
+  if (reached !== undefined) {
     return STEPS.map((label, index) => ({
       label,
       state: index < reached || status === "confirmed" ? "done" : index === reached ? "current" : "todo",
@@ -413,14 +390,6 @@ export type PayoutMark = {
 export function payoutMark(record: Record<string, unknown>): PayoutMark {
   const view = withdrawalView(record);
   const status = text(record?.status);
-  const shown = text(record?._display_status) || status;
-  if (shown !== status)
-    return {
-      word: view.label,
-      tone: shown === "operator_attention" ? "bad" : "warn",
-      icon: "warning",
-      reason: view.reason,
-    };
   if (status === "confirmed") return { word: view.label, tone: "good", icon: "check", reason: "" };
   if (status === "failed") return { word: view.label, tone: "bad", icon: "cross", reason: view.reason };
   if (IN_FLIGHT.has(status) && view.reason)
