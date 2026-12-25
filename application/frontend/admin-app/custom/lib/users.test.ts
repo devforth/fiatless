@@ -64,14 +64,18 @@ test("the last account that can edit roles is the last administrator; a second o
 });
 
 test("a role outranks a viewer holding fewer keys; the wildcard outranks nobody and nobody outranks it", () => {
-  assert.equal(outranks({ permissions: ["*"] }, roleOf("security_admin")), false);
-  assert.equal(outranks({ permissions: ["*"] }, roleOf("operator")), false);
-  assert.equal(outranks({ permissions: ["audit_events:list"] }, roleOf("operator")), true);
-  assert.equal(
-    outranks({ permissions: ["audit_events:list", "custom:sweeps.run", "admin_users:list"] }, roleOf("operator")),
-    false,
-  );
-  assert.equal(outranks({ permissions: ["admin_users:edit"] }, roleOf("security_admin")), true);
+  const catalog = ["audit_events:list", "custom:sweeps.run", "admin_users:list"];
+  const over = (permissions: string[], role: (typeof roles)[number] | undefined) =>
+    outranks({ permissions }, role, catalog);
+  assert.equal(over(["*"], roleOf("security_admin")), false);
+  assert.equal(over(["*"], roleOf("operator")), false);
+  assert.equal(over(["audit_events:list"], roleOf("operator")), true);
+  assert.equal(over(catalog, roleOf("operator")), false);
+  assert.equal(over(catalog, roleOf("security_admin")), true);
+  // A removed permission's key stays in a stored role and grants nothing.
+  const older = { name: "older", label: "Older", permissions: ["audit_events:list", "removed_cases:list"] };
+  assert.equal(over(["audit_events:list"], older), false);
+  assert.equal(over(["admin_users:list"], older), true);
 });
 
 test("permissions read All for the wildcard, else how many of the catalog's keys the role holds", () => {

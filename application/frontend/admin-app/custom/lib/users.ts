@@ -43,10 +43,12 @@ export function lastAdministrator<T extends Account>(
   return administers(roleOf(account)) && accounts.filter((other) => administers(roleOf(other))).length === 1;
 }
 
-/** The role holds a key the viewer lacks: editing, resetting or deleting such an account is refused (refuseIfAmplifying). */
-export function outranks(viewer: unknown, role: RoleRow | undefined): boolean {
+/** The role grants what the viewer lacks: editing, resetting or deleting such an account is refused (refuseIfAmplifying). */
+export function outranks(viewer: unknown, role: RoleRow | undefined, catalog: readonly string[]): boolean {
   const mine = permissionsOf(viewer);
-  return !mine.has(WILDCARD) && keysFrom(role?.permissions).some((key) => !mine.has(key));
+  if (mine.has(WILDCARD)) return false;
+  const keys = keysFrom(role?.permissions);
+  return keys.includes(WILDCARD) || [...selectionFrom(keys, catalog)].some((key) => !mine.has(key));
 }
 
 export function grantsText(role: RoleRow | undefined, catalog: readonly string[]): string {
