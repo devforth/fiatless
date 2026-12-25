@@ -328,7 +328,7 @@ func TestTheCountIsBoundToItsConsoleAuditRow(t *testing.T) {
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
 		VALUES (?, 'admin_user', 'another@example.test', 'admin_console.sweeps.run', 'blockchain', ?,
 		        clock_timestamp() - interval '30 days')`, monthOld, f.blockchainID.String())
-	const notACount, another, stale = "is not a console operator's count", "records another count", "not from the last few minutes"
+	const notACount, another, stale = "is not a console operator's count", "records another decision", "not from the last few minutes"
 	for _, test := range []struct {
 		name, refusal string
 		audit         uuid.UUID
