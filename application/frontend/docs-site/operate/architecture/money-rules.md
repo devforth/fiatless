@@ -12,8 +12,8 @@ Fiatless is a payment gateway that signs transactions. A wrong row can become a 
 cannot be recalled.
 
 The database has many writers: the merchant API, the background lanes, the command line, the operator console with a
-database role of its own, and an operator's SQL during an incident. During a deploy, two releases of the binary write
-at once. A rule that lives in one writer is absent from the others.
+database role of its own, and an operator's SQL during an incident. A rule that lives in one writer is absent from the
+others.
 
 ## Decision {#decision}
 

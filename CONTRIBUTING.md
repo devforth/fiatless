@@ -133,14 +133,13 @@ the verbs a function's name starts with, the planner settings some functions car
 design debt; `internal/guards` fails on another search path or an unqualified name.
 
 Put a rule in a trigger only where Go cannot hold it: against a race between writers, or against a second writer,
-such as the console, psql or the previous release's binary running beside the new schema during a deploy.
+such as the console or psql.
 Everything else is Go, with a test.
 
 To change a function, view or trigger, edit its file; a trigger's is its function's, and deleting a trigger there
-drops it. The previous release's binary runs beside the new schema until the deploy ends, so a changed definition
-must still serve it: a column lands in a migration before a definition reads it, and a function whose signature
-changes drops its old signature in its own file, since `CREATE OR REPLACE` with new arguments makes a second
-function.
+drops it. An upgrade stops the previous release before it migrates, so a changed definition need not serve that
+binary. A column lands in a migration before a definition reads it, and a function whose signature changes drops its
+old signature in its own file, since `CREATE OR REPLACE` with new arguments makes a second function.
 
 Answer a question about the schema from `pg_catalog` on a database `fiatless migrate` built, never from the files.
 

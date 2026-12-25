@@ -140,14 +140,20 @@ cd application/deploy/production
 docker compose --env-file /path/to/operator.env -f compose.yml config --quiet
 docker compose --env-file /path/to/operator.env -f compose.yml config --images
 
-# 2. Note the recovery point BEFORE the schema changes: the time now, inside
-#    your point-in-time recovery window, or an on-demand snapshot or dump. It
-#    is the state to go back to if step 3 goes wrong.
+# 2. Stop the running release, on every host that runs one: an older release
+#    must never write to a newer schema. The API and the console do not answer
+#    until step 5; payments that arrive meanwhile are read then. A first
+#    install has nothing to stop.
+docker compose --env-file /path/to/operator.env -f compose.yml stop api admin
 
-# 3. Apply the schema change as a job and read its output.
+# 3. Note the recovery point BEFORE the schema changes: the time now, inside
+#    your point-in-time recovery window, or an on-demand snapshot or dump. It
+#    is the state to go back to if step 4 goes wrong.
+
+# 4. Apply the schema change as a job and read its output.
 docker compose --env-file /path/to/operator.env -f compose.yml up migrate
 
-# 4. Start the applications. They do not start if step 3 did not succeed.
+# 5. Start the applications. They do not start if step 4 did not succeed.
 docker compose --env-file /path/to/operator.env -f compose.yml up -d api admin
 ```
 
@@ -245,7 +251,7 @@ Read the release's notes first ([Releases](../run/releases.md)).
 - **The one image.** Stop the container and keep a copy of the volume
   ([Backups and recovery](../run/backups-and-recovery.md)). Then run the new image on the same volume with the same line.
 - **The production composition.** Follow the [deploy steps](#deploy-steps) with the release's own `compose.yml` and image
-  digest, and in step 4 recreate both parts:
+  digest, and in step 5 recreate both parts:
 
   ```sh
   docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api admin
@@ -264,7 +270,7 @@ When the releases share the schema's version, run the previous image:
 
 - **The one image.** Remove the container and run the previous image on the same volume.
 - **The production composition.** Check out `application/deploy/production` at the previous release's tag, set
-  `FIATLESS_IMAGE` in the operator file to the previous digest, and follow the deploy steps, step 4 as in
+  `FIATLESS_IMAGE` in the operator file to the previous digest, and follow the deploy steps, step 5 as in
   [Upgrades](#upgrades).
 
 An image older than the schema answers `/readyz` 503 with `ahead of the version`: that is the case above, which needs the

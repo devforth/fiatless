@@ -654,10 +654,10 @@ treasury transaction pending since the recovery opened that has not landed
 (`TreasuryNonceDrift`, step 4), or while the database changed and no recovery
 is open yet (an api start or `recovery-begin` opens one).
 
-These checks are the image's. With a recovery open, finish a rolling update, or
-roll forward, before you fail a restored payout: the console's Fail payout
+These checks are the image's. With a recovery open, leave no `api` of an older
+release running before you fail a restored payout: the console's Fail payout
 reaches whichever `api` replica answers
-([Rollback](../install/deploy.md#rollback)). No lane fails one as unsent while
+([Upgrades](../install/deploy.md#upgrades)). No lane fails one as unsent while
 the recovery is open, so one whose last attempt was paid after the point is
 still matched; the database refuses such a failure too (`withdrawal <id> keeps
 its last attempt while a point-in-time recovery is open`). One marked `every

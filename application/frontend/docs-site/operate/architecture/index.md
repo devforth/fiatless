@@ -66,8 +66,8 @@ treasury. After a database restore, a recovery holds payouts, sweeps and new add
 The api decides what to do next; PostgreSQL refuses what must never happen, whoever writes. A payment is credited at
 most once, nothing is reserved past the posted balance, a signed transaction is never edited, and no nonce or sequence
 is allocated twice. Unique keys, row locks and triggers hold these against every writer: the console, the command
-line, a person in `psql`, and an older release running beside a newer one during a deploy. Each function, view and
-trigger names the rule it holds in its header and in its catalog comment, so `\df+` in `psql` shows it.
+line, a person in `psql`, and an older release left running by mistake. Each function, view and trigger names the rule
+it holds in its header and in its catalog comment, so `\df+` in `psql` shows it.
 
 ## Glossary {#glossary}
 
