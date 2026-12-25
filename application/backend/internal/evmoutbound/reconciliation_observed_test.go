@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) {
@@ -67,6 +69,30 @@ func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) 
 		strings.Contains(event.Payload, "signed_transaction_bytes") ||
 		strings.Contains(event.Payload, string(originalWire)) || strings.Contains(event.Payload, unsafeOwner) {
 		t.Fatalf("the payout's broadcast event is %+v", event)
+	}
+}
+
+// A second replica waits for the first one's outcome at the case and then reads it as done.
+func TestResolveObservedReconciliationWaitsForAnotherReplicasOutcome(t *testing.T) {
+	t.Parallel()
+	fixture, lease := claimObservedReconciliationFixture(t, "observed-replica-worker", time.Minute)
+	first := fixture.db.Begin()
+	defer first.Rollback()
+	store, err := NewStore(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ResolveObservedReconciliation(t.Context(), lease); err != nil {
+		t.Fatalf("the first replica's resolution: %v", err)
+	}
+	second := make(chan error, 1)
+	go func() { second <- fixture.store.ResolveObservedReconciliation(t.Context(), lease) }()
+	testutil.WaitForLockWait(t, fixture.db, "FROM outbound_reconciliation_cases")
+	if err := first.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-second; err != nil {
+		t.Fatalf("the second replica's resolution = %v, want the finished one read back", err)
 	}
 }
 

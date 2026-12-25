@@ -83,7 +83,7 @@ func TestTheSweepInstanceLeavesGapFillsToTheTreasury(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker, err := NewWorkerWithConfig(fixture.store, WorkerConfig{
-		Owner: "evm-sweep-worker", LeaseDuration: 2 * time.Minute, ObservationTimeout: time.Minute,
+		Owner: "evm-sweep-worker-09", LeaseDuration: 2 * time.Minute, ObservationTimeout: time.Minute,
 		BroadcastTimeout: defaultOutboundBroadcastTimeout, RetryDelay: time.Microsecond, ReorgDepth: testReorgDepth,
 		Sweeps: true,
 	}, map[uuid.UUID]Network{fixture.blockchainID: {

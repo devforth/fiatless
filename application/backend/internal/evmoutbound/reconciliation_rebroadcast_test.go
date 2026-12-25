@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 func TestPrepareReconciliationRebroadcastIsExactIdempotentAndReplicaSafe(t *testing.T) {
@@ -161,6 +163,32 @@ func TestAcceptReconciliationRebroadcastSettlesExactHashAndReplays(t *testing.T)
 		"count.fenced_holds": "2", "count.broadcast_events": "1",
 		"intent.signed_transaction_bytes": storedBytes(fixture.prepared.SignedTransactionBytes()),
 	})
+}
+
+// Two replicas record one resend: the ambiguous outcome waits for the accepted one and is refused as a conflict.
+func TestAnAmbiguousRebroadcastWaitsForItsAcceptance(t *testing.T) {
+	t.Parallel()
+	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "two-outcomes-worker")
+	accepting := fixture.db.Begin()
+	defer accepting.Rollback()
+	store, err := NewStore(accepting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AcceptReconciliationRebroadcast(t.Context(), prepared, prepared.TxHash); err != nil {
+		t.Fatalf("accept the resend: %v", err)
+	}
+	ambiguous := make(chan error, 1)
+	go func() {
+		ambiguous <- fixture.store.MarkReconciliationRebroadcastAmbiguous(t.Context(), prepared, 0, "late_timeout")
+	}()
+	testutil.WaitForLockWait(t, fixture.db, "FOR UPDATE")
+	if err := accepting.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ambiguous; !errors.Is(err, ErrReconciliationRebroadcastConflict) {
+		t.Fatalf("ambiguous beside the acceptance = %v, want conflict", err)
+	}
 }
 
 func TestMarkReconciliationRebroadcastAmbiguousRetriesWithoutEvidenceLoss(t *testing.T) {
