@@ -44,8 +44,8 @@ isolation admin flags console_words
 echo "the console runs with: ${flags[*]}"
 
 # A namespace whose only interface is loopback: the console joins it, so it reaches the database and nothing else.
-docker run -d --name "$run-pg" --network none -e POSTGRES_USER=bootstrap -e POSTGRES_PASSWORD="$password" \
-    -e POSTGRES_DB=postgres "$postgres" >/dev/null
+docker run -d --name "$run-pg" --network none --tmpfs /var/lib/postgresql:rw -e POSTGRES_USER=bootstrap \
+    -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=postgres "$postgres" >/dev/null
 for _ in $(seq 60); do
     docker exec "$run-pg" pg_isready -q -h 127.0.0.1 -U bootstrap -d postgres 2>/dev/null && break
     sleep 1
@@ -58,11 +58,12 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=offline start CA" \
 openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" -keyout "$work/server.key" -out "$work/server.csr" 2>/dev/null
 openssl x509 -req -in "$work/server.csr" -CA "$work/ca.pem" -CAkey "$work/ca.key" -CAcreateserial -days 1 \
     -extfile <(printf 'subjectAltName=DNS:localhost\n') -out "$work/server.crt" 2>/dev/null
-docker cp "$work/server.crt" "$run-pg:/var/lib/postgresql/server.crt" >/dev/null
-docker cp "$work/server.key" "$run-pg:/var/lib/postgresql/server.key" >/dev/null
-docker exec "$run-pg" sh -c 'chown postgres:postgres /var/lib/postgresql/server.* && chmod 0600 /var/lib/postgresql/server.key'
-psql -d postgres -c "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt'" \
-    -c "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key'" -c "ALTER SYSTEM SET ssl = on" \
+# Not under the data's tmpfs, where docker cp writes nothing.
+docker cp "$work/server.crt" "$run-pg:/server.crt" >/dev/null
+docker cp "$work/server.key" "$run-pg:/server.key" >/dev/null
+docker exec "$run-pg" sh -c 'chown postgres:postgres /server.* && chmod 0600 /server.key'
+psql -d postgres -c "ALTER SYSTEM SET ssl_cert_file = '/server.crt'" \
+    -c "ALTER SYSTEM SET ssl_key_file = '/server.key'" -c "ALTER SYSTEM SET ssl = on" \
     -c "SELECT pg_reload_conf()" >/dev/null
 mkdir -m 0755 "$work/secrets"
 cp "$work/ca.pem" "$work/secrets/database-ca.pem"

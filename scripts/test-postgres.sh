@@ -38,10 +38,10 @@ start)
     if ! running; then
         # A stopped leftover only: a running server is never removed here.
         docker rm -v "$NAME" >/dev/null 2>&1 || true
-        # The harness's settings, with connections for several suites at -p 4. A concurrent start may win the
-        # name; readiness below decides.
+        # The harness's settings, with connections for several suites at -p 4. Equal limits: it never swaps, which would
+        # put its in-memory data on the disk. A concurrent start may win the name; readiness below decides.
         failed=$(docker run -d --rm --name "$NAME" -p "127.0.0.1:$PORT:5432" --shm-size=1g \
-            --tmpfs /var/lib/postgresql:rw \
+            --tmpfs /var/lib/postgresql:rw --memory 24g --memory-swap 24g \
             -e POSTGRES_USER=fiatless -e POSTGRES_PASSWORD=fiatless -e POSTGRES_DB=fiatless \
             "$IMAGE" -c full_page_writes=off -c max_wal_size=64MB -c max_connections=1000 2>&1 >/dev/null) || true
     fi
