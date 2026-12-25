@@ -240,7 +240,7 @@ func TestTheConsoleSumsANetworksMoneyInAndOutPerUTCDayAsItsOwnRole(t *testing.T)
 
 // Every "What to do" link names a section of the docs site's alert pages, on the page the console links, and every
 // incident and gap kind has a line, so a section a page change moves or a kind a migration adds fails here until the
-// map follows.
+// map follows. The section a treasury incident opens names its kind, so advice that moves takes its link along.
 func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 	source, err := os.ReadFile("../../../frontend/admin-app/custom/shared/runbooks.ts")
 	if err != nil {
@@ -259,23 +259,26 @@ func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 	}
 	sections, pages := read("RUNBOOK_SECTIONS", `[a-z_]+`), read("RUNBOOK_PAGES", `[A-Za-z]+`)
 	// The site anchors a section at its heading's {#id}: the heading in lower case.
-	headings := map[string]bool{}
+	sectionText := map[string]string{}
 	for _, page := range []string{"payouts", "deposits", "history"} {
 		text, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "docs-site", "operate", "alerts", page+".md"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, heading := range regexp.MustCompile(`(?m)^#{2,4} (\S+) \{#([a-z]+)\}$`).FindAllSubmatch(text, -1) {
-			if strings.ToLower(string(heading[1])) == string(heading[2]) {
-				headings[page+"#"+string(heading[1])] = true
+		// A section's own text ends at the next heading of any level.
+		for _, section := range regexp.MustCompile(`(?m)^#{2,4} `).Split(string(text), -1) {
+			first, body, _ := strings.Cut(section, "\n")
+			heading := regexp.MustCompile(`^(\S+) \{#([a-z]+)\}$`).FindStringSubmatch(first)
+			if heading != nil && strings.ToLower(heading[1]) == heading[2] {
+				sectionText[page+"#"+heading[1]] = body
 			}
 		}
 	}
-	if len(sections) < 10 || len(pages) < 5 || len(headings) < 20 {
-		t.Fatalf("premise: read %d links, %d pages and %d headings", len(sections), len(pages), len(headings))
+	if len(sections) < 10 || len(pages) < 5 || len(sectionText) < 20 {
+		t.Fatalf("premise: read %d links, %d pages and %d headings", len(sections), len(pages), len(sectionText))
 	}
 	for kind, heading := range sections {
-		if !headings[pages[heading]+"#"+heading] {
+		if _, found := sectionText[pages[heading]+"#"+heading]; !found {
 			t.Errorf("the %s link names %q on the %q alert page, which has no section anchored #%s", kind, heading,
 				pages[heading], strings.ToLower(heading))
 		}
@@ -294,6 +297,9 @@ func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 		for _, kind := range kinds {
 			if sections[kind[1]] == "" {
 				t.Errorf("%s allows %q, which custom/shared/runbooks.ts links to no runbook section", check, kind[1])
+			} else if opened := pages[sections[kind[1]]] + "#" + sections[kind[1]]; check == "ck_treasury_incidents_kind" &&
+				!regexp.MustCompile(`\b`+kind[1]+`\b`).MatchString(sectionText[opened]) {
+				t.Errorf("the incident kind %s opens %s, which does not name it", kind[1], opened)
 			}
 		}
 	}

@@ -1,5 +1,5 @@
 // "What to do" for each case, keyed by the kind its row carries: a section of the docs site's alert pages. A Go test
-// checks every section is on its page and every treasury incident kind has a line.
+// checks every section is on its page, and every treasury incident kind has a line and is named in its section.
 // The console's one docs base, where docs.yml publishes the site; CONSOLE_DOCS_URL sets another.
 export const DEFAULT_DOCS_URL = "https://fiatless.devforth.io";
 
@@ -22,8 +22,8 @@ export const RUNBOOK_SECTIONS = {
   // Payouts, a sweep's case among them: outbound_reconciliation_cases rows.
   outbound_reconciliation: "OutboundReconciliationNeedsAnOperator",
   // Treasury: treasury_incidents.kind.
-  outside_outflow: "TreasuryIncidentsUnacknowledged",
-  reserved_input_spent: "TreasuryIncidentsUnacknowledged",
+  outside_outflow: "TreasuryOutflowNotByTheGateway",
+  reserved_input_spent: "TreasuryOutflowNotByTheGateway",
   fee_hold_overrun: "TreasuryIncidentsUnacknowledged",
   transfer_shortfall: "TreasuryIncidentsUnacknowledged",
   rent_hold_overrun: "TreasuryIncidentsUnacknowledged",
@@ -44,6 +44,7 @@ export type RunbookCase = keyof typeof RUNBOOK_SECTIONS;
 // The alert page that holds each section (docs-site/operate/alerts/<page>.md).
 export const RUNBOOK_PAGES: Record<(typeof RUNBOOK_SECTIONS)[RunbookCase], string> = {
   OutboundReconciliationNeedsAnOperator: "payouts",
+  TreasuryOutflowNotByTheGateway: "payouts",
   TreasuryIncidentsUnacknowledged: "payouts",
   FailedPayoutLanded: "payouts",
   DepositGapsOpen: "deposits",

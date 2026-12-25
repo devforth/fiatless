@@ -40,6 +40,7 @@ test("the sections the plan names are all linked", () => {
   const linked = new Set(Object.values(RUNBOOK_SECTIONS));
   for (const heading of [
     "LedgerAboveChain",
+    "TreasuryOutflowNotByTheGateway",
     "TreasuryIncidentsUnacknowledged",
     "DepositGapsOpen",
     "OutboundReconciliationNeedsAnOperator",

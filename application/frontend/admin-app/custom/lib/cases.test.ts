@@ -259,7 +259,7 @@ test("a treasury spend from outside is Spent outside Fiatless: its transaction, 
   assert.deepEqual(row.action, { door: "ack" });
   assert.deepEqual(facts(row), { Transaction: "0x9c41…f00d", Block: "9,412,143" });
   assert.equal(row.facts[0].copy, incident.tx_hash);
-  assert.equal(row.link?.href, `${RUNBOOK_BASE}/payouts#treasuryincidentsunacknowledged`);
+  assert.equal(row.link?.href, `${RUNBOOK_BASE}/payouts#treasuryoutflownotbythegateway`);
 
   const [observed] = incidentRows({ incidents: [incident], networks: new Map(), viewer: OBSERVER, now: NOW });
   assert.equal(observed.action, null);
