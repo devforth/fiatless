@@ -52,7 +52,7 @@ var (
 		"internal/confirmationworker/processor.go":          1, // what paid a payout we did not sign
 		"internal/confirmationworker/treasury.go":           1,
 		"internal/evmoutbound/nonce_drift.go":               1,
-		"internal/evmoutbound/store.go":                     8,
+		"internal/evmoutbound/store.go":                     7,
 		"internal/evmoutbound/sweep.go":                     3,
 		"internal/evmoutbound/treasury.go":                  4,
 		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
