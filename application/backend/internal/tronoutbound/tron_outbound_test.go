@@ -240,45 +240,6 @@ func (f tronOutboundFixture) scalar(t *testing.T, query string, args ...any) int
 	return count
 }
 
-// Tron has no nonce: nothing on chain stops two signed transactions from both landing.
-func TestTronRefusesASecondLiveSigning(t *testing.T) {
-	t.Parallel()
-	fixture := seedTronOutboundFixture(t)
-	execution := fixture.claim(t)
-	if _, err := fixture.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, fixture.signer,
-		fixture.signingRequest()); err != nil {
-		t.Fatalf("first signing: %v", err)
-	}
-
-	err := fixture.db.Exec(`
-		INSERT INTO signed_transaction_intents (
-			id, withdrawal_id, blockchain_id, chain_asset_id,
-			signing_generation, withdrawal_fencing_token, protocol,
-			protocol_identity, tx_hash, signed_transaction_bytes,
-			signed_transaction_sha256, signer_key_reference,
-			signed_by, signed_at, tron_expiration
-		) VALUES (?, ?, ?, ?, ?, ?, 'tron', '{}'::jsonb, ?, ?, ?,
-			?, ?, now(), now() + interval '1 minute')
-	`, uuid.New(), fixture.withdrawalID,
-		fixture.blockchainID, fixture.assetID, execution.Lease.AttemptCount+1,
-		execution.Lease.FencingToken, strings.Repeat("b", 64),
-		[]byte("second-signed-bytes"), make([]byte, 32),
-		"local-chain-signer-binding-v1:"+fixture.blockchainID.String(),
-		execution.Lease.Owner).Error
-	if err == nil {
-		t.Fatal("a second Tron transaction was accepted while the first was still live")
-	}
-	if !strings.Contains(err.Error(), "can still be included") {
-		t.Fatalf("second signing error = %v", err)
-	}
-	if got := fixture.scalar(t, `
-		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
-	`, fixture.withdrawalID); got != 1 {
-		t.Fatalf("Tron intents = %d, want exactly 1", got)
-	}
-}
-
 func TestTronExpiredTransactionBecomesAProvenNonSend(t *testing.T) {
 	t.Parallel()
 	fixture := seedTronOutboundFixture(t)

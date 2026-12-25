@@ -36,7 +36,7 @@ const (
 	// while the scanner is fewer behind, and at one it had to sit at the head.
 	RequiredConfirmations = int64(8)
 
-	// The rewind solana_signed_send_is_provably_absent waits out past a blockhash's expiry.
+	// The rewind signed_sends_are_provably_absent waits out past a blockhash's expiry.
 	MaxReorgDepthCeiling = 32
 )
 

@@ -72,16 +72,11 @@ type FailedPayout struct {
 	FailedAt            time.Time `json:"at"`
 }
 
-// What a payout's signed send can still do: each family's absence proof, as the requeue arm of the lifecycle trigger
-// reads them. Bitcoin and EVM have none here: their bytes stay with the payout's own case.
+// Whether a payout signed anything that can still land. A Bitcoin or EVM send always can: it stays with the payout's
+// own case.
 const signedSendMayLand = `EXISTS (
 	SELECT 1 FROM signed_transaction_intents AS intent
-	 WHERE intent.withdrawal_id = withdrawal.id
-	   AND NOT CASE intent.protocol
-	       WHEN 'xrpl' THEN xrpl_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
-	       WHEN 'solana' THEN solana_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
-	       WHEN 'tron' THEN tron_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
-	       ELSE FALSE END)`
+	 WHERE intent.withdrawal_id = withdrawal.id AND signed_intent_may_land(intent))`
 
 // Fails a queued payout that can never be paid: one its lane set aside, or one requested over PayoutOverdueAfter ago.
 // Its holds go back to the ledger and payout.failed is sent. Refused while anything it signed can still land, and

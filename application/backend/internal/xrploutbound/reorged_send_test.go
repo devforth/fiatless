@@ -9,6 +9,7 @@ import (
 	"time"
 
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 
 	"github.com/google/uuid"
 )
@@ -115,7 +116,7 @@ func closedAfter(lastLedger int64) int64 { return lastLedger + rewindDepth }
 
 func (f *fixture) provablyAbsent(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT xrpl_signed_send_is_provably_absent(?, ?)::text`,
+	return f.scalar(t, `SELECT signed_sends_are_provably_absent(?, ?)::text`,
 		f.withdrawalID, f.blockchainID)
 }
 
@@ -299,4 +300,42 @@ func TestAPayoutRewoundAtItsWindowsLastLedgerIsNeverSignedTwice(t *testing.T) {
 		 WHERE withdrawal_id = ? AND role = 'principal' AND amount = 12.5`, f.withdrawalID); got != "1" {
 		t.Fatalf("principal postings = %s, want the one payment", got)
 	}
+}
+
+// A settled XRPL payout stands on a validated ledger: out of the chain, it is an operator's case, and neither the reorg
+// door nor the schema gives its money back, though its window is closed and its charge reversed.
+func TestASettledXRPLPayoutOffTheChainIsNotFailedOnItsClosedWindow(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	prepared := f.broadcastAccepted(t)
+	f.observeOutcomeAt(t, prepared.TxHash, 12, true, 1008)
+	f.drainSettlement(t)
+	f.revert(t, prepared.TxHash)
+	f.ingestThrough(t, closedAfter(1020))
+	if got := f.status(t) + " absent=" + f.provablyAbsent(t); got != "confirmed absent=true" {
+		t.Fatalf("setup: the payout is %s, want confirmed and proven absent", got)
+	}
+
+	if _, err := ops.FailReorgedPayout(t.Context(), f.db, ops.FailReorgedPayoutRequest{
+		WithdrawalID: f.withdrawalID, Operator: "owner@example.test", Reason: "checked on an explorer",
+	}); !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
+		t.Fatalf("the door = %v, want ErrReorgedPayoutMayLand", err)
+	}
+	audit := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'system', 'by hand', 'withdrawal.failed_after_reorg', 'withdrawal', ?, clock_timestamp())`,
+		audit, f.withdrawalID.String())
+	mustExec(t, f.db, `
+		INSERT INTO ledger_postings (
+			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type, audit_event_id,
+			reverses_posting_id, created_by, effective_at
+		) SELECT gen_random_uuid(), ledger_account_id, blockchain_id, chain_asset_id, 'credit', amount, 'reversal',
+		         'reversal', ?, id, 'by hand', clock_timestamp()
+		    FROM ledger_postings WHERE withdrawal_id = ? AND direction = 'debit'`, audit, f.withdrawalID)
+	assertPostgresRefusal(t, f.db.Exec(`
+		UPDATE withdrawals
+		   SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'by hand',
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ?`, f.withdrawalID).Error, "55000", "terminal withdrawal is immutable")
 }

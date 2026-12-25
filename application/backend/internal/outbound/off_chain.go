@@ -47,13 +47,11 @@ func OffChain(withdrawal string) string {
 	      WHERE ` + OnChain("own.blockchain_id", "own.tx_hash") + `))`
 }
 
-// MayLandAgain says a settled withdrawal (alias) is off chain and nothing proves its bytes dead: no absence proof of its
-// family, and on EVM no other transaction proven to hold its nonce.
+// MayLandAgain says a settled withdrawal (alias) is off chain and nothing proves its bytes dead: no absence proof, and on
+// EVM no other transaction proven to hold its nonce.
 func MayLandAgain(withdrawal string) string {
 	return `(` + OffChain(withdrawal) + `
-	 AND NOT public.tron_signed_send_is_provably_absent(` + withdrawal + `.id, ` + withdrawal + `.blockchain_id)
-	 AND NOT public.solana_signed_send_is_provably_absent(` + withdrawal + `.id, ` + withdrawal + `.blockchain_id)
-	 AND NOT public.xrpl_signed_send_is_provably_absent(` + withdrawal + `.id, ` + withdrawal + `.blockchain_id)
+	 AND NOT public.signed_sends_are_provably_absent(` + withdrawal + `.id, ` + withdrawal + `.blockchain_id)
 	 AND NOT EXISTS (
 	     SELECT 1 FROM evm_nonce_allocations AS allocation
 	      WHERE allocation.withdrawal_id = ` + withdrawal + `.id

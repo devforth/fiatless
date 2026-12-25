@@ -145,60 +145,6 @@ func TestASolanaIntentsFeePayerIsTheTreasury(t *testing.T) {
 	}
 }
 
-func (f *solanaIntentFixture) count(t *testing.T) int64 {
-	t.Helper()
-	var total int64
-	if err := f.db.Raw(`
-		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
-	`, f.withdrawalID).Row().Scan(&total); err != nil {
-		t.Fatalf("count intents: %v", err)
-	}
-	return total
-}
-
-// Solana has no nonce: two signings with different blockhashes can both land, paying twice.
-func TestASecondSolanaSigningIsRefusedWhileTheBlockhashIsValid(t *testing.T) {
-	t.Parallel()
-	f := seedSolanaIntentFixture(t)
-	if err := f.sign(t, solanaIntent{
-		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,
-	}); err != nil {
-		t.Fatalf("first signing: %v", err)
-	}
-	err := f.sign(t, solanaIntent{
-		signedAtHeight: 100_050, lastValid: 100_150, seed: 2,
-	})
-	if err == nil {
-		t.Fatal("a second Solana transaction was accepted while the first could still land")
-	}
-	if !strings.Contains(err.Error(), "still valid") {
-		t.Fatalf("refused for the wrong reason: %v", err)
-	}
-	if got := f.count(t); got != 1 {
-		t.Fatalf("intents = %d, want only the first", got)
-	}
-}
-
-// Past last_valid_block_height, and the 32 blocks the scanner may rewind above the block after it, the old tx can
-// never land, so re-signing is safe.
-func TestASolanaBlockhashThatAgedOutPermitsAReSign(t *testing.T) {
-	t.Parallel()
-	f := seedSolanaIntentFixture(t)
-	if err := f.sign(t, solanaIntent{
-		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,
-	}); err != nil {
-		t.Fatalf("first signing: %v", err)
-	}
-	if err := f.sign(t, solanaIntent{
-		signedAtHeight: 100_101 + 32, lastValid: 100_200, seed: 2,
-	}); err != nil {
-		t.Fatalf("re-signing after the blockhash aged out must be allowed: %v", err)
-	}
-	if got := f.count(t); got != 2 {
-		t.Fatalf("intents = %d, want both", got)
-	}
-}
-
 // Solana expires a blockhash after 150 blocks; a longer stored window would call a dead tx live.
 func TestTheSolanaWindowCannotExceedTheProtocolsOwn(t *testing.T) {
 	t.Parallel()

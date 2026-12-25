@@ -395,17 +395,21 @@ func CheckLedger(tx *gorm.DB, withdrawalID uuid.UUID, feeAtomic *big.Int) error 
 // What a claim released over the reservation guard's refusal records; the schema refunds its attempt.
 const CheckpointUnavailableCode = "canonical_checkpoint_unavailable"
 
-// The names the reservation guards refuse with: the contract with the schema, where the message is only for people.
+// The names the reservation and signing guards refuse with: the contract with the schema, where the message is only for
+// people.
 const (
 	healthyCheckpointConstraint = "reservation_needs_healthy_checkpoint"
+	earlierSendConstraint       = "earlier_send_may_land"
 	PostedBalanceConstraint     = "reservation_within_posted_balance"
 )
 
-// The reservation guard re-reads the checkpoint the lane's gate saw healthy: a scanner fallen behind since is back-pressure.
+// The hold and signing guards re-read the checkpoint the lane saw healthy, and what the scanner proved of an earlier
+// send: a scanner fallen behind, halted or rewound since is back-pressure. Nothing was signed.
 func IsCheckpointUnavailable(err error) bool {
 	var databaseError *pgconn.PgError
 	return errors.As(err, &databaseError) && databaseError.Code == "55000" &&
-		databaseError.ConstraintName == healthyCheckpointConstraint
+		(databaseError.ConstraintName == healthyCheckpointConstraint ||
+			databaseError.ConstraintName == earlierSendConstraint)
 }
 
 // A precondition, not a failed delivery: retrying it only burns the attempt budget into attempts_exhausted.

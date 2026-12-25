@@ -174,7 +174,7 @@ func deadSource(selector string) string {
 		   -- The holds are its fence's: a re-claim that has not signed yet has none, and is RequeueStrandedClaims'.
 		   AND (withdrawal.status = 'queued' OR
 		        intent.withdrawal_fencing_token = withdrawal.lease_fencing_token)
-		   AND tron_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
+		   AND signed_sends_are_provably_absent(withdrawal.id, withdrawal.blockchain_id)
 		   AND NOT EXISTS (
 		       SELECT 1
 		         FROM outbound_broadcast_attempts AS attempt

@@ -13,26 +13,22 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Runtime must be able to call each proof, and it must answer false for a withdrawal with no intent.
-func TestTheAbsenceProofsAreCallableByRuntimeAndNotVacuous(t *testing.T) {
+// Runtime must be able to call the proof, and it must answer false for a withdrawal with no intent.
+func TestTheAbsenceProofIsCallableByRuntimeAndNotVacuous(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtimeDB *gorm.DB) {
-		// The lifecycle trigger runs all three as the updating role.
-		for _, family := range []string{"xrpl", "solana", "tron"} {
-			var provablyAbsent bool
-			if err := runtimeDB.Raw(`
-				SELECT public.` + family + `_signed_send_is_provably_absent(
-					'00000000-0000-0000-0000-0000000000ff'::uuid,
-					'00000000-0000-0000-0000-0000000000fe'::uuid)`).
-				Scan(&provablyAbsent).Error; err != nil {
-				t.Fatalf("runtime call of %s_signed_send_is_provably_absent: %v", family, err)
-			}
-			if provablyAbsent {
-				t.Errorf("%s_signed_send_is_provably_absent returned true for a "+
-					"withdrawal with no intent; that vacuous true would let an "+
-					"unrelated withdrawal be re-signed", family)
-			}
+		var provablyAbsent bool
+		if err := runtimeDB.Raw(`
+			SELECT public.signed_sends_are_provably_absent(
+				'00000000-0000-0000-0000-0000000000ff'::uuid,
+				'00000000-0000-0000-0000-0000000000fe'::uuid)`).
+			Scan(&provablyAbsent).Error; err != nil {
+			t.Fatalf("runtime call of signed_sends_are_provably_absent: %v", err)
+		}
+		if provablyAbsent {
+			t.Error("signed_sends_are_provably_absent returned true for a withdrawal with no intent; that vacuous " +
+				"true would let an unrelated withdrawal be re-signed")
 		}
 	})
 

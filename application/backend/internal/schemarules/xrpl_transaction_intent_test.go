@@ -122,36 +122,6 @@ func (f *xrplIntentFixture) sign(t *testing.T, intent xrplIntent) error {
 		intent.sequence, intent.lastLedger, source, destination}, amount...)...).Error
 }
 
-func (f *xrplIntentFixture) count(t *testing.T) int64 {
-	t.Helper()
-	var total int64
-	if err := f.db.Raw(`
-		SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = ?
-	`, f.withdrawalID).Row().Scan(&total); err != nil {
-		t.Fatalf("count intents: %v", err)
-	}
-	return total
-}
-
-// XRPL includes at most one transaction per sequence, so a re-sign at the same one cannot pay twice.
-func TestReSigningAtTheSameSequenceIsAllowed(t *testing.T) {
-	t.Parallel()
-	f := seedXRPLIntentFixture(t)
-	if err := f.sign(t, xrplIntent{
-		sequence: 42, lastLedger: 1020, seed: 1,
-	}); err != nil {
-		t.Fatalf("first signing: %v", err)
-	}
-	if err := f.sign(t, xrplIntent{
-		sequence: 42, lastLedger: 1030, seed: 2,
-	}); err != nil {
-		t.Fatalf("re-signing at the same sequence must be allowed: %v", err)
-	}
-	if got := f.count(t); got != 2 {
-		t.Fatalf("intents = %d, want both signings recorded", got)
-	}
-}
-
 // XRPL pays XRP only: a payout of any other asset, or one that signs a token's amount, stores no signed transaction.
 func TestAnXRPLIntentPaysXRPOnly(t *testing.T) {
 	t.Parallel()
@@ -181,51 +151,6 @@ func TestAnXRPLIntentPaysXRPOnly(t *testing.T) {
 
 	if err := f.sign(t, xrplIntent{sequence: 42, lastLedger: 1020, seed: 3}); err != nil {
 		t.Fatalf("control: an XRP payout signed in drops was refused: %v", err)
-	}
-}
-
-// Two sequences are two includable transactions: XRPL would accept both and pay twice.
-func TestADifferentSequenceIsRefusedWhileTheWindowIsOpen(t *testing.T) {
-	t.Parallel()
-	f := seedXRPLIntentFixture(t)
-	if err := f.sign(t, xrplIntent{
-		sequence: 42, lastLedger: 1020, seed: 1,
-	}); err != nil {
-		t.Fatalf("first signing: %v", err)
-	}
-	err := f.sign(t, xrplIntent{
-		sequence: 43, lastLedger: 1030, seed: 2,
-	})
-	if err == nil {
-		t.Fatal("a second sequence was accepted while the first could still be included")
-	}
-	if !strings.Contains(err.Error(), "still open") {
-		t.Fatalf("refused for the wrong reason: %v", err)
-	}
-	if got := f.count(t); got != 1 {
-		t.Fatalf("intents = %d, want only the first", got)
-	}
-}
-
-// Past LastLedgerSequence the first transaction can never be included, and ledger indexes do not drift.
-func TestADifferentSequenceIsAllowedOnceTheLedgerHasPassed(t *testing.T) {
-	t.Parallel()
-	f := seedXRPLIntentFixture(t)
-	if err := f.sign(t, xrplIntent{
-		sequence: 42, lastLedger: 1020, seed: 1,
-	}); err != nil {
-		t.Fatalf("first signing: %v", err)
-	}
-	// This deployment must also have read past the window, not just a node.
-	f.ingestThrough(t, 1021)
-
-	if err := f.sign(t, xrplIntent{
-		sequence: 43, lastLedger: 1040, seed: 2,
-	}); err != nil {
-		t.Fatalf("a new sequence after the window closed must be allowed: %v", err)
-	}
-	if got := f.count(t); got != 2 {
-		t.Fatalf("intents = %d, want both", got)
 	}
 }
 
@@ -279,47 +204,6 @@ func TestAPaymentToItselfIsRefused(t *testing.T) {
 	// The address half of this compound CHECK holds by construction, so only source <> destination can fail.
 	if got := testutil.PostgresConstraint(err); got != "ck_signed_transaction_intents_xrpl_destination" {
 		t.Fatalf("self-payment was refused by %q, want ck_signed_transaction_intents_xrpl_destination: %v", got, err)
-	}
-}
-
-func (f *xrplIntentFixture) ingestThrough(t *testing.T, ledger int64) {
-	t.Helper()
-	if err := f.db.Exec(`
-		INSERT INTO chain_sync_checkpoints (
-			id, blockchain_id, stream, allowlist_revision, version,
-			next_position, scanner_stale, created_at, updated_at
-		) VALUES (gen_random_uuid(), ?, 'live:xrpl:canonical:v1', 1, 1, ?,
-			false, now(), now())
-		ON CONFLICT (blockchain_id, stream) DO UPDATE
-		   SET next_position = GREATEST(chain_sync_checkpoints.next_position, EXCLUDED.next_position),
-		       updated_at = clock_timestamp()
-	`, f.blockchainID, ledger+1).Error; err != nil {
-		t.Fatalf("record ingestion through ledger %d: %v", ledger, err)
-	}
-}
-
-// A load-balanced node can be ahead of what this deployment has read; signing on its word could pay twice.
-func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadThatFar(t *testing.T) {
-	t.Parallel()
-	f := seedXRPLIntentFixture(t)
-	if err := f.sign(t, xrplIntent{
-		sequence: 42, lastLedger: 1020, seed: 1,
-	}); err != nil {
-		t.Fatalf("first signing: %v", err)
-	}
-	f.ingestThrough(t, 1005)
-
-	err := f.sign(t, xrplIntent{
-		sequence: 43, lastLedger: 1040, seed: 2,
-	})
-	if err == nil {
-		t.Fatal("a second sequence was admitted on a node's word alone")
-	}
-	if !strings.Contains(err.Error(), "still open as far as this deployment has ingested") {
-		t.Fatalf("refused for the wrong reason: %v", err)
-	}
-	if got := f.count(t); got != 1 {
-		t.Fatalf("intents = %d, want only the first", got)
 	}
 }
 

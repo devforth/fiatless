@@ -288,7 +288,7 @@ func allocateAccountSequence(
 		             WHERE signed.withdrawal_id = @withdrawal
 		               AND signed.blockchain_id = @blockchain
 		               AND signed.protocol = 'xrpl')
-		        AND NOT xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
+		        AND NOT signed_sends_are_provably_absent(@withdrawal, @blockchain)
 		      ORDER BY mine.signing_generation DESC
 		      LIMIT 1),
 		    (SELECT min(candidate.sequence)
@@ -359,7 +359,7 @@ func checkUsedSequences(
 		  FROM signed_transaction_intents AS mine
 		 WHERE mine.withdrawal_id = @withdrawal
 		   AND mine.blockchain_id = @blockchain
-		   AND xrpl_signed_send_is_provably_absent(@withdrawal, @blockchain)
+		   AND signed_sends_are_provably_absent(@withdrawal, @blockchain)
 		   -- no other payout's send that landed used it
 		   AND NOT EXISTS (
 		       SELECT 1

@@ -100,28 +100,3 @@ func TestASignedIntentCarriesItsOwnProtocolsTermsAndHashAlone(t *testing.T) {
 		})
 	}
 }
-
-// Each absence proof reads its own family's intents alone, though one table now holds every family's: a payout with any
-// other intent has proven nothing, or a broadcast EVM or Bitcoin payout could be queued and paid again.
-func TestAnAbsenceProofReadsItsOwnFamilysIntentsAlone(t *testing.T) {
-	t.Parallel()
-	f := seedLiveFixture(t)
-	withdrawal := f.signingWithdrawal(t, "terms-test")
-	mustExec(t, f.db, `ALTER TABLE signed_transaction_intents DROP CONSTRAINT fk_signed_transaction_intents_evm_nonce`)
-	for protocol := range signedAs {
-		testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
-			mustExec(t, tx, `SAVEPOINT stored`)
-			if err := storeIntent(t, f, tx, withdrawal, protocol, nil); err != nil {
-				t.Fatalf("store the %s intent: %v", protocol, err)
-			}
-			for _, proof := range []string{"tron", "xrpl", "solana"} {
-				var absent bool
-				if err := tx.Raw(`SELECT `+proof+`_signed_send_is_provably_absent(?, ?)`, withdrawal, f.blockchainID).
-					Scan(&absent).Error; err != nil || absent && proof != protocol {
-					t.Errorf("the %s proof calls a payout with a %s intent alone absent: %v (%v)", proof, protocol, absent, err)
-				}
-			}
-			mustExec(t, tx, `ROLLBACK TO SAVEPOINT stored`)
-		})
-	}
-}

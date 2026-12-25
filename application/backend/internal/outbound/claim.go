@@ -420,13 +420,6 @@ func (s *Store) signedUnderFence(tx *gorm.DB, lease Lease) (bool, error) {
 	return intents > 0, nil
 }
 
-// Each family's proof that nothing a withdrawal signed can land; Bitcoin has none, so its holds wait for an operator.
-var absenceProofs = map[string]string{
-	"xrpl":   "xrpl_signed_send_is_provably_absent",
-	"solana": "solana_signed_send_is_provably_absent",
-	"tron":   "tron_signed_send_is_provably_absent",
-}
-
 // Waits out a send an earlier fence signed; retrying sooner only spends attempts.
 const unprovenSendRetryDelay = time.Minute
 
@@ -457,10 +450,7 @@ func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bo
 	} else if signed {
 		return false, ErrClaimSigned
 	}
-	proof := "false"
-	if function, ok := absenceProofs[s.lane.Protocol]; ok {
-		proof = function + "(withdrawal.id, withdrawal.blockchain_id)"
-	}
+	// Never absent once an EVM or Bitcoin send is signed: its holds wait for an operator.
 	var held struct {
 		Holding bool `gorm:"column:holding"`
 		Absent  bool `gorm:"column:absent"`
@@ -468,7 +458,7 @@ func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bo
 	if err := tx.Raw(`
 		SELECT EXISTS (SELECT 1 FROM withdrawal_reservations AS hold
 		                WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active') AS holding,
-		       `+proof+` AS absent
+		       signed_sends_are_provably_absent(withdrawal.id, withdrawal.blockchain_id) AS absent
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
 	`, lease.WithdrawalID).Scan(&held).Error; err != nil {
 		return false, fmt.Errorf("read the %s withdrawal's earlier sends: %w", s.lane.Name, err)

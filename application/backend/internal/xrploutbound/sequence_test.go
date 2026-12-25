@@ -2,50 +2,12 @@ package xrploutbound
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
-
-// Bypasses the allocator to write an intent at a chosen sequence, so the trigger's own rule is tested.
-func (f *fixture) signIntentAt(
-	t *testing.T, lease Lease, sequence, observedLedger uint32,
-) error {
-	t.Helper()
-	return f.db.Transaction(func(tx *gorm.DB) error {
-		execution, err := loadExecution(tx, lease)
-		if err != nil {
-			return err
-		}
-		raw, err := hex.DecodeString("120000ff")
-		if err != nil {
-			return err
-		}
-		digest := sha256.Sum256(raw)
-		return tx.Exec(`
-			INSERT INTO signed_transaction_intents (
-				id, withdrawal_id, blockchain_id, chain_asset_id,
-				signing_generation, withdrawal_fencing_token, protocol,
-				protocol_identity, tx_hash, signed_transaction_bytes,
-				signed_transaction_sha256, signer_key_reference, signed_by, signed_at,
-				xrpl_account_sequence, xrpl_last_ledger_sequence, xrpl_source_address, xrpl_destination_address,
-				xrpl_amount_drops, xrpl_fee_drops
-			) VALUES (?, ?, ?, ?, ?, ?, 'xrpl', '{"kind": "xrpl_payment"}',
-				?, ?, ?, ?, ?, clock_timestamp(), ?, ?, ?, ?, ?, 12)
-		`, uuid.New(), lease.WithdrawalID, lease.BlockchainID,
-			lease.ChainAssetID, lease.AttemptCount, lease.FencingToken,
-			NormalizeHash(fmt.Sprintf("%064x", sequence+900)), raw, digest[:],
-			"local-chain-signer-binding-v1:"+lease.BlockchainID.String(), lease.Owner,
-			sequence, observedLedger+20, execution.SourceAddress, execution.DestinationAddress, execution.AmountDrops,
-		).Error
-	})
-}
 
 // Requeues without proof, as a rejected send does.
 func (f *fixture) requeue(t *testing.T) {
@@ -66,46 +28,6 @@ func (f *fixture) sequences(t *testing.T, withdrawalID uuid.UUID) []int64 {
 		t.Fatalf("read the allocated sequences: %v", err)
 	}
 	return found
-}
-
-func TestADifferentSequenceIsRefusedWhileTheOldWindowIsOpen(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	execution := f.claim(t)
-	if _, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
-		t.Fatalf("first prepare: %v", err)
-	}
-	f.requeue(t)
-
-	retry := f.claim(t)
-	// Ledger 1010 is inside the first intent's window, which closes at 1020.
-	err := f.signIntentAt(t, retry.Lease, 8, 1010)
-	if err == nil {
-		t.Fatal("a second sequence was accepted while the first could still be included")
-	}
-	assertPostgresRefusal(t, err, "55000", "still open")
-}
-
-// A load-balanced rippled pool can report a ledger this deployment has not ingested yet.
-func TestADifferentSequenceIsRefusedUntilThisDeploymentHasReadPastTheWindow(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	execution := f.claim(t)
-	if _, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
-		t.Fatalf("first prepare: %v", err)
-	}
-	f.requeue(t)
-
-	retry := f.claim(t)
-	// The node claims 1030, past the window (1020), while ingestion has read nothing near it.
-	err := f.signIntentAt(t, retry.Lease, 8, 1030)
-	if err == nil {
-		t.Fatal("a second sequence was admitted on a node's word alone")
-	}
-	assertPostgresRefusal(t, err, "55000",
-		"still open as far as this deployment has ingested")
 }
 
 func TestARetryReusesItsOwnLiveSequenceWhateverTheNodeSays(t *testing.T) {
@@ -268,29 +190,6 @@ func TestAnAllocationHoldsALandedNeighbourTheNodeHasNotCaughtUpTo(t *testing.T) 
 		t.Fatalf("signed sequence %d, want 8 — sequence 7 is on chain, however "+
 			"far behind the node is", prepared.AccountSequence)
 	}
-}
-
-// Deliberately no Go-side refusal: the trigger names the reason, and a second copy would drift.
-func TestALandedTransactionLeavesTheRefusalToTheDatabase(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000))
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
-	f.requeue(t)
-	f.ingestThrough(t, 1021)
-
-	retry := f.claim(t)
-	_, err = f.store.PrepareSignedTransaction(
-		context.Background(), retry.Lease, f.signer, f.request(8, 1021))
-	if err == nil {
-		t.Fatal("a second signing was admitted over a transaction already on chain")
-	}
-	assertPostgresRefusal(t, err, "55000", "is on chain")
 }
 
 func TestTheSequenceLaneKeyNeverChanges(t *testing.T) {

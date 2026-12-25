@@ -48,7 +48,12 @@ BEGIN
                AND CASE settled_on.state
                    WHEN 'confirmed' THEN NOT public.withdrawal_transaction_outcome(OLD.id, settled_on.id)
                    WHEN 'reverted' THEN
-                       public.tron_signed_send_is_provably_absent(OLD.id, OLD.blockchain_id) OR EXISTS (
+                       -- Tron alone: Solana and XRPL settle only what is final, so their case is an operator's.
+                       (public.signed_sends_are_provably_absent(OLD.id, OLD.blockchain_id) AND EXISTS (
+                           SELECT 1
+                             FROM public.signed_transaction_intents AS signed
+                            WHERE signed.withdrawal_id = OLD.id
+                              AND signed.protocol = 'tron')) OR EXISTS (
                            SELECT 1
                              FROM public.evm_nonce_allocations AS allocation
                             WHERE allocation.withdrawal_id = OLD.id
@@ -100,13 +105,9 @@ BEGIN
               WHERE reverted.id = OLD.chain_transaction_id
                 AND reverted.blockchain_id = OLD.blockchain_id
                 AND reverted.state = 'reverted')) OR
-        -- Every account-model family proves its own absence. The
-        -- three read different sidecars and are exclusive by construction, each
-        -- requiring an intent of its own family.
-        (OLD.status = 'broadcast' AND NEW.status = 'queued' AND (
-         public.xrpl_signed_send_is_provably_absent(OLD.id, OLD.blockchain_id) OR
-         public.solana_signed_send_is_provably_absent(OLD.id, OLD.blockchain_id) OR
-         public.tron_signed_send_is_provably_absent(OLD.id, OLD.blockchain_id))) OR
+        -- Tron, Solana and XRPL can prove it; an EVM or Bitcoin send never expires.
+        (OLD.status = 'broadcast' AND NEW.status = 'queued' AND
+         public.signed_sends_are_provably_absent(OLD.id, OLD.blockchain_id)) OR
         -- A queued XRPL withdrawal may follow its own transaction onto the
         -- chain, and only the exact hash it signed.
         (OLD.status = 'queued' AND NEW.status = 'broadcast' AND EXISTS (

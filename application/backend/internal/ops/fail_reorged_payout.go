@@ -78,7 +78,10 @@ func FailReorgedPayout(
 		if err := tx.Raw(`
 			SELECT payout.blockchain_id, settled_on.tx_hash, settled_on.state = 'reverted' AS reverted,
 			       settled_on.state = 'reverted' AND (
-			           tron_signed_send_is_provably_absent(payout.id, payout.blockchain_id) OR EXISTS (
+			           (signed_sends_are_provably_absent(payout.id, payout.blockchain_id) AND EXISTS (
+			               -- Tron alone, as the lifecycle trigger
+			               SELECT 1 FROM signed_transaction_intents AS signed
+			                WHERE signed.withdrawal_id = payout.id AND signed.protocol = 'tron')) OR EXISTS (
 			               SELECT 1 FROM evm_nonce_allocations AS allocation
 			                WHERE allocation.withdrawal_id = payout.id AND allocation.status = 'confirmed'
 			                  AND evm_payout_nonce_consumed_elsewhere(payout.blockchain_id, allocation.address,

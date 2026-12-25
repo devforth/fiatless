@@ -77,21 +77,34 @@ var UnhealthyCheckpoints = []struct{ Name, Set string }{
 }
 
 // FallBehindAtReservation puts the scanner past any count inside each payout reservation, after the lane's own gate
-// and before the reservation guard re-reads the checkpoint. It sorts before that guard: triggers fire in name order.
+// and before the reservation guard re-reads the checkpoint.
 func FallBehindAtReservation(t *testing.T, db *gorm.DB) (stop func()) {
 	t.Helper()
+	return setCheckpointBefore(t, db, "withdrawal_reservations", "scanner_lag = 1000000")
+}
+
+// GoStaleAtSigning makes the scanner stale inside each signature's insert, after the holds and before the signing guard
+// asks whether an earlier send may land.
+func GoStaleAtSigning(t *testing.T, db *gorm.DB) (stop func()) {
+	t.Helper()
+	return setCheckpointBefore(t, db, "signed_transaction_intents", "scanner_stale = true")
+}
+
+// Sets the network's checkpoints before each insert into the table and its guards: triggers fire in name order.
+func setCheckpointBefore(t *testing.T, db *gorm.DB, table, set string) (stop func()) {
+	t.Helper()
 	MustExec(t, db, `
-		CREATE FUNCTION test_fall_behind_at_reservation() RETURNS trigger
+		CREATE FUNCTION test_set_checkpoint() RETURNS trigger
 		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 		BEGIN
-			UPDATE chain_sync_checkpoints SET scanner_lag = 1000000, updated_at = clock_timestamp()
+			UPDATE chain_sync_checkpoints SET `+set+`, updated_at = clock_timestamp()
 			 WHERE blockchain_id = NEW.blockchain_id;
 			RETURN NEW;
 		END $$`)
 	MustExec(t, db, `
-		CREATE TRIGGER a_test_fall_behind_at_reservation BEFORE INSERT ON withdrawal_reservations
-		FOR EACH ROW EXECUTE FUNCTION test_fall_behind_at_reservation()`)
-	return func() { MustExec(t, db, `DROP TRIGGER a_test_fall_behind_at_reservation ON withdrawal_reservations`) }
+		CREATE TRIGGER a_test_set_checkpoint BEFORE INSERT ON `+table+`
+		FOR EACH ROW EXECUTE FUNCTION test_set_checkpoint()`)
+	return func() { MustExec(t, db, `DROP TRIGGER a_test_set_checkpoint ON `+table) }
 }
 
 func SetCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream, set string) {

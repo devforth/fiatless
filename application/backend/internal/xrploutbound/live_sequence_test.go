@@ -7,74 +7,8 @@ import (
 	"testing"
 	"time"
 
-	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
-	"github.com/devforth/fiatless/application/backend/internal/testutil"
-
 	"github.com/google/uuid"
 )
-
-// Each signing's window is past only on a healthy scanner's word, as the payout's proof of absence reads it.
-func TestAnotherSequenceWaitsForAHealthyScannerPastTheOldWindow(t *testing.T) {
-	t.Parallel()
-	for _, state := range testutil.UnhealthyCheckpoints {
-		t.Run(state.Name, func(t *testing.T) {
-			f := newFixture(t)
-			execution := f.claim(t)
-			if _, err := f.store.PrepareSignedTransaction(
-				context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
-				t.Fatalf("first prepare: %v", err)
-			}
-			f.requeue(t)
-			retry := f.claim(t)
-			f.ingestThrough(t, 1030)
-			testutil.SetCheckpoint(t, f.db, f.blockchainID, chainxrpl.Stream, state.Set)
-			assertPostgresRefusal(t, f.signIntentAt(t, retry.Lease, 8, 1030), "55000", "still open")
-
-			// The control: the same ledgers on a healthy scanner prove the first window past.
-			f.ingestThrough(t, 1030)
-			if err := f.signIntentAt(t, retry.Lease, 8, 1030); err != nil {
-				t.Fatalf("a healthy scanner past the window still refuses: %v", err)
-			}
-		})
-	}
-}
-
-// The ledger right after the window is not yet past it: the scanner may still rewind that one.
-func TestAnotherSequenceWaitsOneLedgerPastTheOldWindow(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	execution := f.claim(t)
-	if _, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000)); err != nil {
-		t.Fatalf("first prepare: %v", err)
-	}
-	f.requeue(t)
-	retry := f.claim(t)
-	// The window closes at 1020; the scanner's next ledger is 1021.
-	f.ingestThrough(t, 1020)
-	assertPostgresRefusal(t, f.signIntentAt(t, retry.Lease, 8, 1021), "55000", "still open")
-	f.ingestThrough(t, 1021)
-	if err := f.signIntentAt(t, retry.Lease, 8, 1022); err != nil {
-		t.Fatalf("two ledgers past the window still refuses: %v", err)
-	}
-}
-
-// A landed signing consumed its sequence and paid; past its window, another sequence would pay twice.
-func TestALandedSigningRefusesAnotherSequencePastItsWindow(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	execution := f.claim(t)
-	prepared, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(7, 1000))
-	if err != nil {
-		t.Fatalf("prepare: %v", err)
-	}
-	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
-	f.requeue(t)
-	retry := f.claim(t)
-	f.ingestThrough(t, 1030)
-	assertPostgresRefusal(t, f.signIntentAt(t, retry.Lease, 8, 1030), "55000", "is on chain")
-}
 
 // rippled with scripted answers per submit ("drop" or an engine result), then its sequence rule.
 type scriptedNode struct {

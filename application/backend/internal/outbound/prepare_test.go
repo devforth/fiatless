@@ -18,6 +18,8 @@ func TestTheReservationRefusalsAreReadByTheirNames(t *testing.T) {
 	}{
 		{"the checkpoint guard by name", &pgconn.PgError{
 			Code: "55000", Message: "reworded", ConstraintName: healthyCheckpointConstraint}, true, false},
+		{"the signing guard by name", &pgconn.PgError{
+			Code: "55000", Message: "reworded", ConstraintName: earlierSendConstraint}, true, false},
 		{"the balance guard by name", &pgconn.PgError{
 			Code: "23514", Message: "reworded", ConstraintName: PostedBalanceConstraint}, false, true},
 		{"the checkpoint message without the name", &pgconn.PgError{

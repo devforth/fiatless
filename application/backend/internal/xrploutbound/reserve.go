@@ -73,7 +73,7 @@ func (s *Store) RecordReserve(ctx context.Context, observation ReserveObservatio
 
 // A rejected send requeues with its holds; provably absent, they never spend.
 const spendingHolder = `NOT (holder.status = 'queued' AND
-	                     xrpl_signed_send_is_provably_absent(holder.id, holder.blockchain_id))`
+	                     signed_sends_are_provably_absent(holder.id, holder.blockchain_id))`
 
 // A sweep's fee is its deposit address's to pay.
 var xrpHolds = outbound.Holds{

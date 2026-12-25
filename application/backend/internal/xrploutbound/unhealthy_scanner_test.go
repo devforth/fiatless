@@ -65,3 +65,44 @@ func (f *fixture) recoverAsRuntime(t *testing.T) error {
 	})
 	return err
 }
+
+// The payout's first send is proven dead and the scanner goes stale before the second is signed: the claim waits, its
+// attempt refunded, and signs once the scanner proves it again.
+func TestAnXRPLPayoutTheSigningGuardRefusesSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	execution := f.claim(t)
+	// At 8, so the second at the node's own 7 is another transaction the ledger takes.
+	prepared, err := f.store.PrepareSignedTransaction(
+		context.Background(), execution.Lease, f.signer, f.request(8, 1000))
+	if err != nil {
+		t.Fatalf("the first signature: %v", err)
+	}
+	if _, err := f.store.Broadcast(context.Background(), prepared, 0,
+		func(context.Context, string) (SendOutcome, string, error) {
+			return SendRejected, "", errors.New("tefBAD_AUTH")
+		}); err != nil {
+		t.Fatalf("broadcast: %v", err)
+	}
+	f.ingestThrough(t, 1040)
+	stop := testutil.GoStaleAtSigning(t, f.db)
+	// The node's ledger, 900 and this, is past the first send's window and inside what the scanner read.
+	node := &reserveNode{balance: 50_000_000, ledger: 122}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := range 2 {
+			// The deferral reports the refusal; the row is what must say it waits.
+			_ = worker.ProcessNext(context.Background())
+			if got := f.outcome(t, f.withdrawalID); got != "queued/1/-/canonical_checkpoint_unavailable/2/1" {
+				t.Fatalf("cycle %d = %s, want queued/1/-/canonical_checkpoint_unavailable/2/1", cycle, got)
+			}
+			f.due(t, f.withdrawalID)
+		}
+		stop()
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("on a healthy scanner: %v", err)
+		}
+	})
+	if got := f.outcome(t, f.withdrawalID); got != "broadcast/2/-/canonical_checkpoint_unavailable/2/2" || node.submitted != 1 {
+		t.Fatalf("on a healthy scanner = %s after %d submits, want it broadcast by a second signature and one submit", got, node.submitted)
+	}
+}

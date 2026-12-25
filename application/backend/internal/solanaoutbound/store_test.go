@@ -535,40 +535,6 @@ func TestRecoveryNeverRequeuesALandedTransaction(t *testing.T) {
 	}
 }
 
-// Bypasses every lane guard, so only the database can stop a second signing.
-func (f *fixture) requeueBehindTheGuards(t *testing.T) {
-	t.Helper()
-	mustExec(t, f.db, `
-		UPDATE withdrawals
-		   SET status = 'queued', next_attempt_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       updated_at = clock_timestamp()
-		 WHERE id = ?`, f.withdrawalID)
-}
-
-func TestTheDatabaseRefusesASecondLiveSolanaIntent(t *testing.T) {
-	f := newFixture(t)
-	f.held(t, 100_000, 100_100)
-	f.requeueBehindTheGuards(t)
-
-	execution := f.claim(t)
-	_, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(100_050, 100_150))
-	assertPostgresRefusal(t, err, "55000", "whose blockhash is still valid")
-}
-
-func TestTheDatabaseRefusesASecondIntentAfterOneLanded(t *testing.T) {
-	f := newFixture(t)
-	prepared := f.held(t, 100_000, 100_100)
-	f.observeInclusion(t, prepared.TxHash, prepared.FeeLamports)
-	f.requeueBehindTheGuards(t)
-
-	execution := f.claim(t)
-	_, err := f.store.PrepareSignedTransaction(
-		context.Background(), execution.Lease, f.signer, f.request(100_200, 100_300))
-	assertPostgresRefusal(t, err, "55000", "on chain")
-}
-
 func assertPostgresRefusal(t *testing.T, err error, code, message string) {
 	t.Helper()
 	var postgresError *pgconn.PgError

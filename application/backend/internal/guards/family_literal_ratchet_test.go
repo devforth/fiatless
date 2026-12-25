@@ -45,11 +45,10 @@ var (
 		"internal/models/chain_events.go":               5,
 		"internal/ops/cli.go":                           3, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
-		"internal/ops/fail_payout.go":                   3,
+		"internal/ops/fail_reorged_payout.go":           1, // the reorg door takes Tron's proof alone
 		"internal/ops/reanchor.go":                      1,
 		"internal/ops/recovery.go":                      6, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), the coin check
 		"internal/ops/spent_payout.go":                  1,
-		"internal/outbound/claim.go":                    3,
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
 		"internal/sqlfrag/sqlfrag.go":                   1,
@@ -85,12 +84,15 @@ var (
 		"acquire_address_lane_lock(uuid,text)":        5, // each account family's address rule, and the lock key's old name
 		"effect_address_spelling(text,text)":          1, // the console views' address spelling, kept in the movements
 		"name_requested_effect_at_insert()":           2,
-		"protect_withdrawal_identity_and_lifecycle()": 1,
+		"protect_withdrawal_identity_and_lifecycle()": 2,
 		"protect_withdrawal_lease_fence()":            1,
 		"queue_late_work_of_gate()":                   1,
-		"treasury_takes_root(text,uuid)":              1, // treasurycustody's treasury spelling, kept in the total
-		"validate_new_outbound_broadcast_attempt()":   1,
-		"validate_signed_transaction_intent()":        1,
+		"reject_second_live_send()":                   1, // Tron's send still unanswered
+		// each expiring family's window, with its scanner's stream: the one place it is read
+		"signed_intent_may_land(signed_transaction_intents)": 5,
+		"treasury_takes_root(text,uuid)":                     1, // treasurycustody's treasury spelling, kept in the total
+		"validate_new_outbound_broadcast_attempt()":          1,
+		"validate_signed_transaction_intent()":               1,
 		// each family's sender proof and fee effect, by namespace: the fee posting's one dispatch point
 		"validate_withdrawal_fee_posting(ledger_postings,text,text,uuid,numeric,text,text,text,text)": 5,
 		// EVM's bound-signer arm, and each family's name in the paired-transfer refusal

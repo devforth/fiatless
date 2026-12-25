@@ -174,7 +174,7 @@ A database refusal that Go branches on carries a name:
 `RAISE EXCEPTION '...' USING ERRCODE = '...', CONSTRAINT = '<name>'`, and Go matches `pgconn.PgError.ConstraintName`
 with the SQLSTATE, never the message. Messages are for people and may be reworded; names are the contract, so a
 rename or a squash keeps them. The reservation guards raise `reservation_needs_healthy_checkpoint` and
-`reservation_within_posted_balance`.
+`reservation_within_posted_balance`, and the signing guard `earlier_send_may_land`.
 
 ## Go
 

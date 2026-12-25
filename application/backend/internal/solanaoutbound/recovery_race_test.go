@@ -18,13 +18,13 @@ const proofPauseKey = 7_774_201
 // The wrapper keeps the original's body and snapshot; it stands in for a slow statement.
 func (f *fixture) pauseTheAbsenceProof(t *testing.T) (release func()) {
 	t.Helper()
-	mustExec(t, f.db, `ALTER FUNCTION solana_signed_send_is_provably_absent(uuid, uuid)
-		RENAME TO paused_solana_signed_send_is_provably_absent`)
+	mustExec(t, f.db, `ALTER FUNCTION signed_sends_are_provably_absent(uuid, uuid)
+		RENAME TO paused_signed_sends_are_provably_absent`)
 	mustExec(t, f.db, `
-		CREATE FUNCTION solana_signed_send_is_provably_absent(checked_withdrawal_id uuid, checked_blockchain_id uuid)
+		CREATE FUNCTION signed_sends_are_provably_absent(checked_withdrawal_id uuid, checked_blockchain_id uuid)
 		RETURNS boolean LANGUAGE sql STABLE SET search_path TO 'pg_catalog', 'public' AS $$
 			SELECT pg_advisory_xact_lock_shared(7774201);
-			SELECT public.paused_solana_signed_send_is_provably_absent(checked_withdrawal_id, checked_blockchain_id);
+			SELECT public.paused_signed_sends_are_provably_absent(checked_withdrawal_id, checked_blockchain_id);
 		$$`)
 	pool, err := f.db.DB()
 	if err != nil {

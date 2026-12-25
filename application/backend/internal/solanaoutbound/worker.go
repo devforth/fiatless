@@ -177,7 +177,7 @@ func (s *Store) AdoptLanded(ctx context.Context, networkIDs []uuid.UUID) error {
 }
 
 // Absence proves nothing until a healthy ingestion has read past the expiry height; the horizon is
-// measured on the same checkpoint block solana_signed_send_is_provably_absent reads.
+// measured on the same checkpoint block signed_sends_are_provably_absent reads.
 func (s *Store) RecoverExpired(
 	ctx context.Context, owner string, networkIDs []uuid.UUID,
 	currentHeight uint64, ingested IngestionHorizon, retryDelay time.Duration,
@@ -252,7 +252,7 @@ func (s *Store) RecoverExpired(
 			          AND block.position >= ?
 			   )
 			   -- The schema's proof: its trigger checks broadcast -> queued, never signing -> queued.
-			   AND solana_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
+			   AND signed_sends_are_provably_absent(withdrawal.id, withdrawal.blockchain_id)
 			   -- A queued row is left to its own lane unless it has no attempts
 			   -- left: requeueing an already queued row every cycle is a busy
 			   -- loop, not a recovery.

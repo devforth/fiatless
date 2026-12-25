@@ -2,6 +2,7 @@ package tronoutbound
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,4 +88,28 @@ func TestAnUnhealthyTronScannerProvesNoPayoutAbsent(t *testing.T) {
 	// The control: the scanner's next successful step makes the same chain a proof.
 	fixture.buryChain(t, 1)
 	fixture.requireRequeued(t)
+}
+
+// The payout's first send is proven dead and the scanner goes stale before the second is signed: the claim waits, its
+// attempt refunded, and signs once the scanner proves it again.
+func TestATronPayoutTheSigningGuardRefusesSpendsNoAttempt(t *testing.T) {
+	f := newAdoptionFixture(t)
+	f.waitForExpiry(t, f.signAccepted(t, 2*time.Second).Expiration)
+	f.requireRequeued(t)
+	stop := testutil.GoStaleAtSigning(t, f.db)
+	node := &treasuryNode{trx: plentySun}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := range 2 {
+			// The deferral reports the refusal; the row is what must say it waits.
+			_ = worker.ProcessNext(context.Background())
+			if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/1/-/canonical_checkpoint_unavailable/0" {
+				t.Fatalf("cycle %d = %s, want queued/1/-/canonical_checkpoint_unavailable/0", cycle, got)
+			}
+		}
+		stop()
+		f.cycle(t, worker, 1)
+	})
+	if got := f.text(t, payoutRow, f.withdrawalID); !strings.HasPrefix(got, "broadcast/2/") || node.sent != 1 {
+		t.Fatalf("on a healthy scanner = %s after %d sends, want broadcast/2 and one", got, node.sent)
+	}
 }

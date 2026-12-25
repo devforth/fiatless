@@ -206,7 +206,7 @@ func TestASecondSequenceIsRefusedWhileTheFirstIsOnChain(t *testing.T) {
 	if err == nil {
 		t.Fatal("a second sequence was accepted while the first transaction is on chain")
 	}
-	assertPostgresRefusal(t, err, "55000", "is on chain")
+	testutil.RequireRefusal(t, err, "55000", "earlier_send_may_land", "a second sequence over a landed send")
 	if got := f.scalar(t, `
 		SELECT count(*)::text FROM signed_transaction_intents WHERE withdrawal_id = ?
 	`, f.withdrawalID); got != "1" {

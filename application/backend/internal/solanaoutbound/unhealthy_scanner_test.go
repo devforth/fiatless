@@ -29,7 +29,7 @@ func TestAnUnhealthySolanaScannerProvesNoPayoutAbsent(t *testing.T) {
 				f.recordIngestedHeight(t, pastExpiry)
 				testutil.SetCheckpoint(t, f.db, f.blockchainID, chainsolana.Stream, state.Set)
 
-				if got := f.scalar(t, `SELECT solana_signed_send_is_provably_absent(?, ?)::text`,
+				if got := f.scalar(t, `SELECT signed_sends_are_provably_absent(?, ?)::text`,
 					f.withdrawalID, f.blockchainID); got != "false" {
 					t.Fatalf("absence proven on an unhealthy checkpoint: %s", got)
 				}
@@ -66,4 +66,33 @@ func (f *fixture) recoverAsRuntime(t *testing.T, height uint64) error {
 			[]uuid.UUID{f.blockchainID}, height, f.ingestion(height), time.Second)
 	})
 	return err
+}
+
+// The payout's first send is proven dead and the scanner goes stale before the second is signed: the claim waits, its
+// attempt refunded, and signs once the scanner proves it again.
+func TestASolanaPayoutTheSigningGuardRefusesSpendsNoAttempt(t *testing.T) {
+	f := newFixture(t)
+	f.accepted(t, 100_000, 100_100)
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
+		t.Fatalf("requeue the dead send: %v", err)
+	}
+	f.makeClaimable(t)
+	stop := testutil.GoStaleAtSigning(t, f.db)
+	node := &treasuryNode{treasury: fundedTreasury}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := range 2 {
+			// The deferral reports the refusal; the row is what must say it waits.
+			_ = worker.ProcessNext(context.Background())
+			if got := f.outcome(t, f.withdrawalID); got != "queued/1/-/canonical_checkpoint_unavailable/0/1" {
+				t.Fatalf("cycle %d = %s, want queued/1/-/canonical_checkpoint_unavailable/0/1", cycle, got)
+			}
+		}
+		stop()
+		if err := worker.ProcessNext(context.Background()); err != nil {
+			t.Fatalf("on a healthy scanner: %v", err)
+		}
+	})
+	if got := f.outcome(t, f.withdrawalID); got != "broadcast/2/-/canonical_checkpoint_unavailable/2/2" || node.sent != 1 {
+		t.Fatalf("on a healthy scanner = %s after %d sends, want it broadcast by a second signature and one send", got, node.sent)
+	}
 }

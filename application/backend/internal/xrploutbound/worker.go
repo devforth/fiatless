@@ -171,7 +171,7 @@ func (s *Store) recover(
 			       -- proven absence. A queued row is left to its own lane unless
 			       -- it has no attempts left, because requeueing an already
 			       -- queued row every cycle is a busy loop, not a recovery.
-			    OR (xrpl_signed_send_is_provably_absent(
+			    OR (signed_sends_are_provably_absent(
 			            withdrawal.id, withdrawal.blockchain_id)
 			        AND (withdrawal.status <> 'queued' OR `+sqlfrag.WithdrawalExhausted+`))
 			   )
@@ -236,7 +236,7 @@ func stillStranded(tx *gorm.DB, withdrawalID uuid.UUID) (bool, error) {
 		           SELECT 1 FROM signed_transaction_intents AS intent
 		            WHERE intent.withdrawal_id = withdrawal.id
 		              AND intent.blockchain_id = withdrawal.blockchain_id)
-		    OR xrpl_signed_send_is_provably_absent(withdrawal.id, withdrawal.blockchain_id)
+		    OR signed_sends_are_provably_absent(withdrawal.id, withdrawal.blockchain_id)
 		  FROM withdrawals AS withdrawal
 		 WHERE withdrawal.id = ?`, withdrawalID).Row().Scan(&stranded); err != nil {
 		return false, fmt.Errorf("re-read the stranded XRPL withdrawal: %w", err)
