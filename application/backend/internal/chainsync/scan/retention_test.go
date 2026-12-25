@@ -936,8 +936,8 @@ const clearRetentionStatistics = `
 // alone). The walk before them reads every block once, from the oldest.
 func TestAPruneBesideAMillionKeptBlocks(t *testing.T) {
 	testutil.Budget(t)
-	// 1.1 million blocks and a million addresses: a server of its own on disk, never a server's memory.
-	testutil.StartOwnDiskPostgres(t)
+	// 1.1 million blocks and a million addresses: a server of its own.
+	testutil.StartOwnPostgres(t)
 	fixture := newScannerFixture(t, 4, nil)
 	db, network := fixture.db, fixture.blockchainID
 	// Statistics from before the blocks: the fixture analyzed, nothing since.

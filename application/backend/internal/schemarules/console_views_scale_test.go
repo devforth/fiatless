@@ -63,8 +63,8 @@ const clearStatistics = `
 // payments read reads an effect.
 func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testing.T) {
 	testutil.Budget(t)
-	// 2.2 million rows: a server of its own on disk, never a server's memory.
-	testutil.StartOwnDiskPostgres(t)
+	// 2.2 million rows: a server of its own.
+	testutil.StartOwnPostgres(t)
 	const customers, airdrops, history = 10000, 20, 1000000
 	f, payment, pending, deposit := seedAirdrops(t, customers, airdrops, airdrops, history)
 

@@ -125,8 +125,8 @@ func StartOwnPostgres(t *testing.T) {
 	useOwnPostgres(t, true)
 }
 
-// For a test above about 500,000 rows, in either mode: a server of its own whose data sits on the container's volume,
-// not in memory; Terminate removes both. Not from a parallel test.
+// For a test whose data is too big for a server in memory, above about 4 GB: a server of its own whose data sits on the
+// container's volume; Terminate removes both. Not from a parallel test.
 func StartOwnDiskPostgres(t *testing.T) {
 	t.Helper()
 	NeedsPostgres(t)

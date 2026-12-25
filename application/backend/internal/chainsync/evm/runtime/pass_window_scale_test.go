@@ -32,8 +32,8 @@ func TestTheUntraceablePassReadTouchesItsWindowAloneBesideMillionsOfBlocks(t *te
 			t.Fatalf("FIATLESS_PASS_WINDOW_BLOCKS=%q is not a count", value)
 		}
 	}
-	// Millions of rows: a server of its own on disk, never a server's memory.
-	testutil.StartOwnDiskPostgres(t)
+	// Millions of rows: a server of its own.
+	testutil.StartOwnPostgres(t)
 	bundle, node, blockchainID, db, block, holder := untraceableRuntime(t, func(context.Context) error {
 		return errors.New("execution timeout")
 	}, 0)

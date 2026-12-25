@@ -19,8 +19,8 @@ import (
 // on none, a pass writes at most its batch inside its budget; all priced, on none and on fresh ones, it writes none.
 func TestALateUSDRatePassOverTwentyAirdropsFitsItsBudget(t *testing.T) {
 	testutil.Budget(t)
-	// 2.2 million rows: a server of its own on disk, never a server's memory.
-	testutil.StartOwnDiskPostgres(t)
+	// 2.2 million rows: a server of its own.
+	testutil.StartOwnPostgres(t)
 	f, _, _, _ := seedAirdrops(t, 10000, 20, 20, 1000000)
 	for _, state := range []struct{ label, sql string }{
 		{"statistics from before the airdrops", ""}, {"no statistics", clearStatistics},

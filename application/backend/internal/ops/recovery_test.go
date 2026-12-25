@@ -1175,8 +1175,8 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	if raceDetector {
 		t.Skip("writes 4 million rows")
 	}
-	// Millions of rows: a server of its own on disk, never a server's memory.
-	testutil.StartOwnDiskPostgres(t)
+	// Millions of rows: a server of its own.
+	testutil.StartOwnPostgres(t)
 	const transfers, batch, bound = 1_000_000, 250_000, 90 * time.Second
 	f := newRecoveryFixture(t)
 	ctx := context.Background()

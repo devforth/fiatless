@@ -304,7 +304,7 @@ func TestTheTransactionsListAnswersEveryPairOfFilters(t *testing.T) {
 // long ago, or a busy customer's payouts, still walk it: 15 s, the merchant API's deadline for a read.
 func TestTheTransactionsListAnswersEveryPairOfFiltersAtScale(t *testing.T) {
 	testutil.Budget(t)
-	testutil.StartOwnDiskPostgres(t)
+	testutil.StartOwnPostgres(t)
 	db := testutil.NewPostgresDB(t)
 	list := newTransactionList(t, db, 1_000_000, 100_000)
 	newest := time.Now().UTC().Truncate(time.Second)

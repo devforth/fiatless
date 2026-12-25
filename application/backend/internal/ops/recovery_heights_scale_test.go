@@ -21,8 +21,8 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 	if testing.Short() || raceDetector {
 		t.Skip("writes a million blocks")
 	}
-	// A million rows: a server of its own on disk.
-	testutil.StartOwnDiskPostgres(t)
+	// A million rows: a server of its own.
+	testutil.StartOwnPostgres(t)
 	const blocks, budget = 1_000_000, 2 * time.Second
 	db := testutilDB(t)
 	ctx := context.Background()
