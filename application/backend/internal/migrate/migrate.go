@@ -5,8 +5,7 @@
 // or one of its triggers is gone, functions first and a new one before the changed ones that may call it, each in its
 // own transaction recorded in schema_definitions; a view that reads a view not made yet waits for it. A function or view
 // loses the comments and grants an earlier file gave it, a function's file replaces its triggers in place and drops one
-// that runs it and no file makes, and one no longer shipped is dropped, its triggers with it. A changed definition must
-// still serve the previous release's binary, which runs beside it until the deploy ends.
+// that runs it and no file makes, and one no longer shipped is dropped, its triggers with it.
 package migrate
 
 import (
