@@ -341,7 +341,8 @@ export function incidentRows(input: {
         "acknowledged",
       );
     }
-    const kind = Object.hasOwn(RUNBOOK_SECTIONS, incident.kind) ? (incident.kind as RunbookCase) : "outside_outflow";
+    // A kind this console does not know opens the general incidents section, as fee_hold_overrun does.
+    const kind = Object.hasOwn(RUNBOOK_SECTIONS, incident.kind) ? (incident.kind as RunbookCase) : "fee_hold_overrun";
     return row(
       {
         ...base,

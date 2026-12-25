@@ -285,6 +285,17 @@ test("a treasury spend from outside is Spent outside Fiatless: its transaction, 
   );
 });
 
+test("an incident of a kind this console does not know opens the general incidents section, not the leaked-seed steps", () => {
+  const [row] = incidentRows({
+    incidents: [{ ...incident, kind: "a_later_kind" }],
+    networks: new Map(),
+    viewer: OBSERVER,
+    now: NOW,
+  });
+  assert.equal(row.title, "Treasury incident: a later kind");
+  assert.equal(row.link?.href, `${RUNBOOK_BASE}/payouts#treasuryincidentsunacknowledged`);
+});
+
 const gap = {
   id: "g1",
   kind: "deposit_gap",
