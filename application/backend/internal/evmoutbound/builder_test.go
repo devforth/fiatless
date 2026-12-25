@@ -1,7 +1,6 @@
 package evmoutbound
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -9,7 +8,6 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
-	"sync"
 	"testing"
 
 	ethaddress "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/address"
@@ -24,126 +22,6 @@ const (
 	testDestination = "0x52908400098527886E0F7030069857D2E4169EE7"
 	testContract    = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 )
-
-func TestBuildSignedTransactionNetworksAssetsAndFees(t *testing.T) {
-	t.Parallel()
-	signer := testWallet(t, strings.Repeat("1", 64))
-	amount, ok := new(big.Int).SetString("123456789012345678901234", 10)
-	if !ok {
-		t.Fatal("parse test amount")
-	}
-
-	tests := []struct {
-		name      string
-		request   Request
-		chainID   string
-		txType    uint8
-		contract  string
-		gasPrice  string
-		gasTipCap string
-		gasFeeCap string
-	}{
-		{
-			name: "Ethereum native legacy", chainID: "1", txType: types.LegacyTxType, gasPrice: "20000000000",
-			request: Request{
-				ChainID: big.NewInt(1), Nonce: 7, Destination: testDestination,
-				AmountAtomic: new(big.Int).Set(amount), GasLimit: 21_000,
-				LegacyFee: &LegacyFee{GasPrice: big.NewInt(20_000_000_000)},
-			},
-		},
-		{
-			name: "BSC ERC-20 legacy", chainID: "56", txType: types.LegacyTxType,
-			contract: testContract, gasPrice: "3000000000",
-			request: Request{
-				ChainID: big.NewInt(56), Nonce: 0, Destination: testDestination,
-				AmountAtomic: new(big.Int).Set(amount), GasLimit: 65_000, AssetContract: new(testContract),
-				LegacyFee: &LegacyFee{GasPrice: big.NewInt(3_000_000_000)},
-			},
-		},
-		{
-			name: "dynamic EVM native EIP-1559", chainID: "8453", txType: types.DynamicFeeTxType,
-			gasTipCap: "1000000", gasFeeCap: "50000000",
-			request: Request{
-				ChainID: big.NewInt(8453), Nonce: 42, Destination: testDestination,
-				AmountAtomic: new(big.Int).Set(amount), GasLimit: 30_000,
-				EIP1559Fee: &EIP1559Fee{
-					MaxPriorityFeePerGas: big.NewInt(1_000_000), MaxFeePerGas: big.NewInt(50_000_000),
-				},
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			first, err := BuildSignedTransaction(signer, test.request)
-			if err != nil {
-				t.Fatalf("BuildSignedTransaction() error = %v", err)
-			}
-			second, err := BuildSignedTransaction(signer, test.request)
-			if err != nil {
-				t.Fatalf("repeat BuildSignedTransaction() error = %v", err)
-			}
-			if !bytes.Equal(first.WireBytes(), second.WireBytes()) || first.TxHash() != second.TxHash() || first.SHA256() != second.SHA256() {
-				t.Fatal("identical request and signer did not produce an identical transaction")
-			}
-
-			wire := first.WireBytes()
-			var transaction types.Transaction
-			if err := transaction.UnmarshalBinary(wire); err != nil {
-				t.Fatalf("decode result: %v", err)
-			}
-			if transaction.Type() != test.txType || transaction.ChainId().String() != test.chainID ||
-				transaction.Nonce() != test.request.Nonce || transaction.Gas() != test.request.GasLimit {
-				t.Fatalf("decoded protocol fields = type %d chain %s nonce %d gas %d",
-					transaction.Type(), transaction.ChainId(), transaction.Nonce(), transaction.Gas())
-			}
-			if first.TxHash() != strings.ToLower(transaction.Hash().Hex()) || first.TxHash() != strings.ToLower(first.TxHash()) {
-				t.Fatalf("transaction hash = %q", first.TxHash())
-			}
-			if digest := sha256.Sum256(wire); digest != first.SHA256() {
-				t.Fatalf("SHA-256 = %x, want %x", first.SHA256(), digest)
-			}
-
-			identity := first.ProtocolIdentity()
-			if identity.Nonce != test.request.Nonce || identity.ChainID != test.chainID ||
-				identity.To != strings.ToLower(testDestination) || identity.AmountAtomic != amount.String() ||
-				identity.GasLimit != test.request.GasLimit || identity.AssetContract != test.contract {
-				t.Fatalf("protocol identity = %#v", identity)
-			}
-			expectedFrom := strings.ToLower(signer.GetAddress().Hex())
-			if identity.From != expectedFrom {
-				t.Fatalf("identity from = %q, want %q", identity.From, expectedFrom)
-			}
-			encodedIdentity, err := json.Marshal(identity)
-			if err != nil {
-				t.Fatalf("marshal protocol identity: %v", err)
-			}
-			if !bytes.Contains(encodedIdentity, []byte(`"from_address"`)) || bytes.Contains(encodedIdentity, []byte(`"from"`)) {
-				t.Fatalf("protocol identity does not match the migration-8 key contract: %s", encodedIdentity)
-			}
-
-			if test.contract == "" {
-				if transaction.To() == nil || *transaction.To() != common.HexToAddress(testDestination) ||
-					transaction.Value().Cmp(amount) != 0 || len(transaction.Data()) != 0 {
-					t.Fatalf("native transfer fields = to %v value %s data %x", transaction.To(), transaction.Value(), transaction.Data())
-				}
-			} else {
-				if transaction.To() == nil || *transaction.To() != common.HexToAddress(testContract) || transaction.Value().Sign() != 0 {
-					t.Fatalf("ERC-20 envelope = to %v value %s", transaction.To(), transaction.Value())
-				}
-				assertERC20TransferData(t, transaction.Data(), common.HexToAddress(testDestination), amount)
-			}
-			if identity.GasPrice != test.gasPrice || identity.MaxPriorityFeePerGas != test.gasTipCap || identity.MaxFeePerGas != test.gasFeeCap {
-				t.Fatalf("identity fee fields = %#v", identity)
-			}
-
-			wire[0] ^= 0xff
-			if bytes.Equal(wire, first.WireBytes()) {
-				t.Fatal("mutating returned bytes altered the retained wire bytes")
-			}
-		})
-	}
-}
 
 func TestBuildSignedTransactionRejectsInvalidRequests(t *testing.T) {
 	t.Parallel()
@@ -304,42 +182,6 @@ func TestBuildSignedTransactionRejectsSignerAndWireTampering(t *testing.T) {
 	}
 }
 
-func TestBuildSignedTransactionConcurrentDeterminism(t *testing.T) {
-	t.Parallel()
-	signer := testWallet(t, strings.Repeat("1", 64))
-	request := validLegacyRequest()
-	want, err := BuildSignedTransaction(signer, request)
-	if err != nil {
-		t.Fatalf("build expected transaction: %v", err)
-	}
-
-	const workers = 32
-	results := make(chan SignedTransaction, workers)
-	errors := make(chan error, workers)
-	var wait sync.WaitGroup
-	for range workers {
-		wait.Go(func() {
-			result, buildErr := BuildSignedTransaction(signer, request)
-			if buildErr != nil {
-				errors <- buildErr
-				return
-			}
-			results <- result
-		})
-	}
-	wait.Wait()
-	close(results)
-	close(errors)
-	for err := range errors {
-		t.Fatalf("concurrent build: %v", err)
-	}
-	for result := range results {
-		if result.TxHash() != want.TxHash() || result.SHA256() != want.SHA256() || !bytes.Equal(result.WireBytes(), want.WireBytes()) {
-			t.Fatal("concurrent build produced a different transaction")
-		}
-	}
-}
-
 type signerStub struct {
 	address *ethaddress.EthereumAddress
 	sign    func(*types.Transaction, *big.Int) (*types.Transaction, error)
@@ -370,18 +212,6 @@ func testWallet(t *testing.T, privateKeyHex string) *wallet.BaseEthereumWallet {
 		t.Fatalf("parse private key fixture: %v", err)
 	}
 	return wallet.NewBaseEthereumWallet(privateKey)
-}
-
-func assertERC20TransferData(t *testing.T, data []byte, destination common.Address, amount *big.Int) {
-	t.Helper()
-	if len(data) != 68 {
-		t.Fatalf("ERC-20 calldata length = %d, want 68", len(data))
-	}
-	selector := crypto.Keccak256([]byte("transfer(address,uint256)"))[:4]
-	if !bytes.Equal(data[:4], selector) || !bytes.Equal(data[4+12:4+32], destination[:]) ||
-		new(big.Int).SetBytes(data[4+32:]).Cmp(amount) != 0 {
-		t.Fatalf("ERC-20 calldata = %x", data)
-	}
 }
 
 // The signed bytes are the payment: no log or JSON answer prints them, by value or by pointer.

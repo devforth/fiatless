@@ -19,6 +19,8 @@ import (
 	"github.com/google/uuid"
 )
 
+const bscPayoutRetry = 15 * time.Second // evmOutboundRetryDelay
+
 // The payout lane estimates with EstimateGas, which the drain world fires no hook for: this one runs once, there.
 type estimateHookNode struct {
 	*drainWorld
@@ -103,7 +105,7 @@ const fallBehindSQL = `
 
 func runPayoutGuardWait(t *testing.T, heal, retry time.Duration) {
 	budget := min(retry/3, evmoutbound.MaxScannerWait)
-	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+	f := newDrainFixture(t)
 	node := &estimateHookNode{drainWorld: f.world}
 	worker := f.payoutWorkerOver(t, node, retry)
 	payout := f.queuePayout(t, "0.05")

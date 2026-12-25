@@ -340,12 +340,12 @@ func TestStoreClaimReconciliationEscalatesMalformedImmutableEvidence(t *testing.
 	fixture, prepared := seedPreparedReconciliationBase(t)
 	originalWire := prepared.SignedTransactionBytes()
 	now := databaseTime(t, fixture.db)
-	row := OutboundReconciliationCase{
+	row := testutil.OutboundReconciliationCase{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID,
 		WithdrawalID:              prepared.WithdrawalID,
 		SignedTransactionIntentID: prepared.SignedTransactionIntentID,
 		Generation:                1, ReasonCode: "malformed_test_fixture",
-		Status:      OutboundReconciliationStatusPending,
+		Status:      testutil.OutboundReconciliationStatusPending,
 		MaxAttempts: 20, NextAttemptAt: &now,
 		SafeContext: datatypes.JSON([]byte(`{"redacted":true}`)),
 		CreatedBy:   "malformed-reconciler", CreatedAt: now, UpdatedAt: now,
@@ -464,7 +464,7 @@ func assertReconciliationEvidenceAndHoldsUnchanged(
 		t.Fatal("operator attention changed immutable signed bytes")
 	}
 	var activeHolds int64
-	if err := fixture.db.Model(&WithdrawalReservation{}).
+	if err := fixture.db.Model(&testutil.WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'active'", fixture.prepared.WithdrawalID).
 		Count(&activeHolds).Error; err != nil {
 		t.Fatalf("count active holds after attention: %v", err)

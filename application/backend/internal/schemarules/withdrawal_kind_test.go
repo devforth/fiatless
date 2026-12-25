@@ -331,19 +331,19 @@ func TestAPayoutAllocatesOnlyFromItsOwnAddresssNonceState(t *testing.T) {
 	const owner = "nonce-identity-test"
 	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
 	fence := testutil.ClaimOutboundWithdrawal(t, db, withdrawal.ID, owner)
-	state := EVMAccountNonceState{
+	state := testutil.EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID, Address: "0x" + strings.Repeat("aa", 20),
 		NextNonce: testutil.MustParseExactAmount("7"),
 	}
 	if err := db.Omit(clause.Associations).Create(&state).Error; err != nil {
 		t.Fatal(err)
 	}
-	allocation := func(address string) *EVMNonceAllocation {
-		return &EVMNonceAllocation{
+	allocation := func(address string) *testutil.EVMNonceAllocation {
+		return &testutil.EVMNonceAllocation{
 			ID: uuid.New(), NonceStateID: state.ID, BlockchainID: fixture.BlockchainID, Address: address,
 			WithdrawalID: withdrawal.ID, Generation: 1, Nonce: testutil.MustParseExactAmount("0"),
 			AllocationFencingToken: 1, WithdrawalFencingToken: fence, AllocatedBy: owner,
-			Status: EVMNonceAllocationStatusAllocated,
+			Status: testutil.EVMNonceAllocationStatusAllocated,
 		}
 	}
 	// The code alone: the allocator's lookup and the state's foreign key each hold the identity.

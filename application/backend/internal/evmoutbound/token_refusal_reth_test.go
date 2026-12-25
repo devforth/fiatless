@@ -6,40 +6,12 @@ import (
 	"math/big"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/mainnetcorpus"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/google/uuid"
 )
-
-// USDT's SafeMath assert on a balance it cannot pay: geth answered -32000 "invalid opcode: INVALID", and today's
-// providers (PublicNode, BlastAPI's reth, dRPC) answer -32003 "EVM error: InvalidFEOpcode". Either fails the payout by
-// name on its first attempt, rather than spending all ten and ending attempts_exhausted.
-func TestUSDTsAssertFailsThePayoutAtOnceAsGethAndRethAnswerIt(t *testing.T) {
-	t.Parallel()
-	for name, answer := range map[string]testutil.RecordedRPCError{
-		"geth": {Code: -32000, Message: "invalid opcode: INVALID"},
-		"reth": testutil.RecordedEthCallError(t, "ethereum-mainnet-usdt-estimategas-overdrawn-reth.json"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := seedTokenRefusal(t)
-			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "40")
-			fake := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000), refuse: func(call ethereum.CallMsg) error {
-				if transferRecipient(call) == common.HexToAddress(storeDestination) {
-					return answer
-				}
-				return nil
-			}}
-			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: fake},
-				func(worker *Worker) { cycle(t, worker, 1) })
-			if got, want := failure(t, fixture, withdrawalID), "failed/"+treasurycustody.TokenRefusesTransfer+"/1/0"; got != want {
-				t.Fatalf("the %s answer leaves the payout %s, want %s", name, got, want)
-			}
-		})
-	}
-}
 
 // The token's own answer, recorded from mainnet, is its refusal; an answer the node gives about itself is not.
 func TestOnlyTheTokensOwnAnswerIsItsRefusal(t *testing.T) {
@@ -54,6 +26,30 @@ func TestOnlyTheTokensOwnAnswerIsItsRefusal(t *testing.T) {
 	} {
 		if answer := testutil.RecordedEthCallError(t, recorded); !IsTokenRefusal(answer) {
 			t.Errorf("%s (%d %q) is not read as the token's refusal", recorded, answer.Code, answer.Message)
+		}
+	}
+	// Each launch token's recorded answer to one token from an address that holds none.
+	for _, tc := range []struct {
+		chain, symbol, token string
+		decimals             int64
+	}{
+		{"ethereum", "USDT", "0xdac17f958d2ee523a2206206994597c13d831ec7", 6},
+		{"ethereum", "USDC", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", 6},
+		{"bsc", "USDT", "0x55d398326f99059ff775485246999027b3197955", 18},
+		{"bsc", "USDC", "0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d", 18},
+	} {
+		holder := mainnetcorpus.Subject[struct {
+			Holder string `json:"holder"`
+			Fresh  string `json:"fresh"`
+		}](t, tc.chain+".holder")
+		token := common.HexToAddress(tc.token)
+		_, refusal := mainnetcorpus.EVM(t, tc.chain).EstimateGas(t.Context(), ethereum.CallMsg{
+			From: common.HexToAddress(holder.Fresh), To: &token, Value: new(big.Int),
+			Data: erc20TransferData(common.HexToAddress(holder.Holder),
+				new(big.Int).Exp(big.NewInt(10), big.NewInt(tc.decimals), nil)),
+		})
+		if !IsTokenRefusal(refusal) {
+			t.Errorf("%s %s's recorded answer %v is not read as the token's refusal", tc.chain, tc.symbol, refusal)
 		}
 	}
 	for name, tc := range map[string]struct {

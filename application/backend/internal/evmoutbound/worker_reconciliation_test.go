@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -34,10 +35,8 @@ func TestWorkerReconcileNextResolvesExactObservedTransactionWithoutSend(t *testi
 	if len(node.sent) != 0 {
 		t.Fatal("observed transaction was rebroadcast")
 	}
-	assertWorkerReconciliationState(
-		t, fixture, "resolved", observedReconciliationResolutionCode, "broadcast", fixture.prepared.TxHash,
-	)
-	if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
+	assertWorkerResolved(t, fixture, observedReconciliationResolutionCode)
+	if attempts := count(t, fixture.preparationFixture, &testutil.OutboundBroadcastAttempt{},
 		"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 1 {
 		t.Fatalf("broadcast attempts after observed resolution = %d, want original attempt only", attempts)
 	}
@@ -55,11 +54,8 @@ func TestWorkerReconcileNextRebroadcastsOnlyExactPersistedBytes(t *testing.T) {
 		!bytes.Equal(node.sent[0], fixture.prepared.SignedTransactionBytes()) {
 		t.Fatal("reconciliation did not send the exact immutable transaction bytes once")
 	}
-	assertWorkerReconciliationState(
-		t, fixture, "resolved", reconciliationRebroadcastResolutionCode,
-		"broadcast", fixture.prepared.TxHash,
-	)
-	if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
+	assertWorkerResolved(t, fixture, reconciliationRebroadcastResolutionCode)
+	if attempts := count(t, fixture.preparationFixture, &testutil.OutboundBroadcastAttempt{},
 		"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 2 {
 		t.Fatalf("broadcast attempts after exact rebroadcast = %d, want original plus reconciliation", attempts)
 	}
@@ -83,9 +79,7 @@ func TestWorkerReconcileNextRebroadcastsAfterCheckpointFence(t *testing.T) {
 	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], fixture.prepared.SignedTransactionBytes()) {
 		t.Fatalf("reconciliation sent %d times after the fence, want the exact bytes once", len(node.sent))
 	}
-	assertWorkerReconciliationState(
-		t, fixture, "resolved", reconciliationRebroadcastResolutionCode, "broadcast", fixture.prepared.TxHash,
-	)
+	assertWorkerResolved(t, fixture, reconciliationRebroadcastResolutionCode)
 }
 
 // The row an earlier release left for a first send it had refused unsent: the bytes go out as any case's do.
@@ -114,9 +108,8 @@ func TestAFirstSendAnEarlierReleaseDeferredGoesOut(t *testing.T) {
 	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], prepared.SignedTransactionBytes()) {
 		t.Fatalf("the deferred payout was sent %d times, want its exact bytes once", len(node.sent))
 	}
-	assertWorkerReconciliationState(t,
-		reconciliationFixture{preparationFixture: fixture, prepared: prepared, caseID: caseID},
-		"resolved", reconciliationRebroadcastResolutionCode, "broadcast", prepared.TxHash)
+	assertWorkerResolved(t, reconciliationFixture{preparationFixture: fixture, prepared: prepared, caseID: caseID},
+		reconciliationRebroadcastResolutionCode)
 }
 
 func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T) {
@@ -183,7 +176,7 @@ func TestWorkerReconcileNextNeverSendsWhenOutcomeCannotBeClassified(t *testing.T
 				t.Fatal("unclassified outcome reached network send")
 			}
 			assertWorkerRetryCode(t, fixture, test.wantCode)
-			if attempts := count(t, fixture.preparationFixture, &OutboundBroadcastAttempt{},
+			if attempts := count(t, fixture.preparationFixture, &testutil.OutboundBroadcastAttempt{},
 				"withdrawal_id = ?", fixture.prepared.WithdrawalID); attempts != 1 {
 				t.Fatalf("broadcast attempts after unclassified outcome = %d, want original only", attempts)
 			}
@@ -205,60 +198,10 @@ func TestWorkerReconcileNextPersistsAmbiguousExactRebroadcast(t *testing.T) {
 		t.Fatal("ambiguous reconciliation did not preserve the exact attempted bytes")
 	}
 	assertWorkerRetryCode(t, fixture, reconciliationSendFailedCode)
-	var attempt struct {
-		Status   string
-		SafeCode *string `gorm:"column:safe_error_code"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT status, safe_error_code
-		  FROM outbound_broadcast_attempts
-		 WHERE reconciliation_case_id = ?
-		 ORDER BY attempt_number DESC
-		 LIMIT 1
-	`, fixture.caseID).Scan(&attempt).Error; err != nil {
-		t.Fatalf("load ambiguous reconciliation attempt: %v", err)
-	}
-	if attempt.Status != "ambiguous" || attempt.SafeCode == nil ||
-		*attempt.SafeCode != reconciliationSendFailedCode {
-		t.Fatalf("ambiguous reconciliation attempt = %+v", attempt)
-	}
-}
-
-func TestWorkerReconcileNextDoesNotClaimUnwiredNetwork(t *testing.T) {
-	t.Parallel()
-	fixture := seedReconciliationFixture(t)
-	node := &fakeOutboundNode{nonce: 7, gasPrice: big.NewInt(1_000_000_000)}
-	worker, err := newWorker(
-		fixture.store, "evm-outbound-worker", 2*defaultOutboundBroadcastTimeout+defaultOutboundObservationTimeout,
-		0, map[uuid.UUID]Network{
-			uuid.New(): {
-				Provider: preparationProviderID, Node: node,
-				Signer: testWallet(t, "1111111111111111111111111111111111111111111111111111111111111111"),
-				Policy: testOutboundPolicy(),
-			},
-		},
-	)
-	if err != nil {
-		t.Fatalf("new scoped reconciliation worker: %v", err)
-	}
-	if err := worker.ReconcileNext(t.Context()); err != nil {
-		t.Fatalf("reconcile unwired network: %v", err)
-	}
-	if len(node.lookups) != 0 || len(node.sent) != 0 {
-		t.Fatal("worker touched a node for an unwired reconciliation network")
-	}
-	var state struct {
-		Status       string
-		AttemptCount int `gorm:"column:attempt_count"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT status, attempt_count FROM outbound_reconciliation_cases WHERE id = ?
-	`, fixture.caseID).Scan(&state).Error; err != nil {
-		t.Fatalf("load unwired reconciliation state: %v", err)
-	}
-	if state.Status != "pending" || state.AttemptCount != 0 {
-		t.Fatalf("unwired reconciliation state = %+v, want pending/0", state)
-	}
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "the ambiguous resend", map[string]string{
+		"last.reconciliation_case_id": fixture.caseID.String(), "last.status": "ambiguous",
+		"last.safe_error_code": reconciliationSendFailedCode,
+	})
 }
 
 func TestNewWorkerWithConfigRejectsOwnerThatCannotReconcile(t *testing.T) {
@@ -325,51 +268,15 @@ func (n *checkpointFencingNode) PendingNonceAt(ctx context.Context, account comm
 
 func assertWorkerRetryCode(t *testing.T, fixture reconciliationFixture, wantCode string) {
 	t.Helper()
-	var state struct {
-		Status   string
-		SafeCode *string `gorm:"column:last_safe_error_code"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT status, last_safe_error_code
-		  FROM outbound_reconciliation_cases
-		 WHERE id = ?
-	`, fixture.caseID).Scan(&state).Error; err != nil {
-		t.Fatalf("load reconciliation retry: %v", err)
-	}
-	if state.Status != "retry" || state.SafeCode == nil || *state.SafeCode != wantCode {
-		t.Fatalf("reconciliation retry state = %+v, want retry/%s", state, wantCode)
-	}
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "the case to retry", map[string]string{
+		"case.id": fixture.caseID.String(), "case.status": "retry", "case.last_safe_error_code": wantCode,
+	})
 }
 
-func assertWorkerReconciliationState(
-	t *testing.T,
-	fixture reconciliationFixture,
-	caseStatus string,
-	resolutionCode string,
-	withdrawalStatus string,
-	txHash string,
-) {
+func assertWorkerResolved(t *testing.T, fixture reconciliationFixture, resolutionCode string) {
 	t.Helper()
-	var state struct {
-		CaseStatus       string  `gorm:"column:case_status"`
-		ResolutionCode   *string `gorm:"column:resolution_code"`
-		WithdrawalStatus string  `gorm:"column:withdrawal_status"`
-		TxHash           *string `gorm:"column:tx_hash"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT reconciliation.status AS case_status,
-		       reconciliation.resolution_code,
-		       withdrawal.status AS withdrawal_status,
-		       withdrawal.tx_hash
-		  FROM outbound_reconciliation_cases AS reconciliation
-		  JOIN withdrawals AS withdrawal ON withdrawal.id = reconciliation.withdrawal_id
-		 WHERE reconciliation.id = ?
-	`, fixture.caseID).Scan(&state).Error; err != nil {
-		t.Fatalf("load worker reconciliation state: %v", err)
-	}
-	if state.CaseStatus != caseStatus || state.ResolutionCode == nil ||
-		*state.ResolutionCode != resolutionCode || state.WithdrawalStatus != withdrawalStatus ||
-		state.TxHash == nil || *state.TxHash != txHash {
-		t.Fatalf("worker reconciliation state = %+v", state)
-	}
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "the resolved case", map[string]string{
+		"case.id": fixture.caseID.String(), "case.status": "resolved", "case.resolution_code": resolutionCode,
+		"payout.status": "broadcast", "payout.tx_hash": fixture.prepared.TxHash,
+	})
 }

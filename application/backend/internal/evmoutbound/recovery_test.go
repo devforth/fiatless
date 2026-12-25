@@ -2,12 +2,12 @@ package evmoutbound
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"math/big"
-	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -48,33 +48,40 @@ func TestRecoverExpiredPreparedAttemptUsesDBClockAndPreservesEvidence(t *testing
 	assertRecoveryDurableState(t, fixture, "recovery-worker", false)
 }
 
-func TestRecoverExpiredPreparedAttemptIsReplicaSafe(t *testing.T) {
+// Another replica's recovery holds the row: a pass goes by it at once, and recovers it once it is let go.
+func TestRecoverExpiredPassesTheRowAnotherReplicaHolds(t *testing.T) {
 	t.Parallel()
-	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
-	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
-	second, err := NewStore(fixture.db)
-	if err != nil {
-		t.Fatalf("create second recovery store: %v", err)
-	}
-
-	start := make(chan struct{})
-	errs := make(chan error, 2)
-	var workers sync.WaitGroup
-	for _, store := range []*Store{fixture.store, second} {
-		workers.Go(func() {
-			<-start
-			errs <- store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "replica-recovery")
-		})
-	}
-	close(start)
-	workers.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("replica recovery: %v", err)
+	passThenRecover := func(t *testing.T, db *gorm.DB, payout uuid.UUID,
+		recoverOne func(context.Context, string) error, requireUntouched func()) {
+		t.Helper()
+		waitForRecoveryLeaseExpiry(t, db, payout)
+		replica := db.Begin()
+		defer replica.Rollback()
+		testutil.MustExec(t, replica, `SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE`, payout)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		if err := recoverOne(ctx, "second-replica"); err != nil {
+			t.Fatalf("recovery while another replica holds the row = %v, want it passed by", err)
+		}
+		requireUntouched()
+		replica.Rollback()
+		if err := recoverOne(ctx, "second-replica"); err != nil {
+			t.Fatalf("recovery once the row is let go: %v", err)
 		}
 	}
-	assertRecoveryDurableState(t, fixture, "replica-recovery", false)
+	t.Run("prepared attempt", func(t *testing.T) {
+		fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
+		passThenRecover(t, fixture.db, fixture.prepared.WithdrawalID,
+			fixture.store.recoverExpiredPreparedAttemptAllNetworks, func() { assertRecoveryInitialState(t, fixture) })
+		assertRecoveryDurableState(t, fixture, "second-replica", false)
+	})
+	t.Run("unsigned claim", func(t *testing.T) {
+		fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
+		passThenRecover(t, fixture.db, fixture.execution.Lease.WithdrawalID,
+			fixture.store.recoverExpiredUnsignedClaimAllNetworks,
+			func() { assertUnsignedRecoveryStatus(t, fixture, "signing", 0) })
+		assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
+	})
 }
 
 func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttempts(t *testing.T) {
@@ -89,14 +96,15 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 			t.Fatalf("accepted withdrawal recovery: %v", err)
 		}
-		var attempt OutboundBroadcastAttempt
+		var attempt testutil.OutboundBroadcastAttempt
 		if err := fixture.db.First(&attempt, "id = ?", fixture.prepared.BroadcastAttemptID).Error; err != nil {
 			t.Fatalf("load accepted attempt: %v", err)
 		}
-		if attempt.Status != OutboundBroadcastAttemptStatusAccepted {
+		if attempt.Status != testutil.OutboundBroadcastAttemptStatusAccepted {
 			t.Fatalf("accepted attempt status = %q", attempt.Status)
 		}
-		assertRecoveryCaseCount(t, fixture.db, fixture.prepared.WithdrawalID, 0)
+		requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after the recovery",
+			map[string]string{"count.cases": "0"})
 	})
 
 	t.Run("reconciliation-owned attempt", func(t *testing.T) {
@@ -106,7 +114,7 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		); err != nil {
 			t.Fatalf("mark initial attempt ambiguous: %v", err)
 		}
-		var reconciliation OutboundReconciliationCase
+		var reconciliation testutil.OutboundReconciliationCase
 		if err := fixture.db.First(
 			&reconciliation, "broadcast_attempt_id = ?", fixture.prepared.BroadcastAttemptID,
 		).Error; err != nil {
@@ -125,14 +133,14 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 			t.Fatalf("claim reconciliation case rows=%d err=%v", result.RowsAffected, result.Error)
 		}
 		fence := int64(1)
-		attempt := OutboundBroadcastAttempt{
+		attempt := testutil.OutboundBroadcastAttempt{
 			ID: uuid.New(), SignedTransactionIntentID: fixture.prepared.SignedTransactionIntentID,
 			WithdrawalID: fixture.prepared.WithdrawalID,
 			BlockchainID: fixture.blockchainID, AttemptNumber: 2, AttemptToken: uuid.New(),
 			WithdrawalFencingToken: fixture.execution.Lease.FencingToken,
 			ReconciliationCaseID:   &reconciliation.ID, ReconciliationFencingToken: &fence,
 			Provider: "evm-json-rpc-primary", WorkerID: "reconciliation-worker",
-			Status: OutboundBroadcastAttemptStatusStarted,
+			Status: testutil.OutboundBroadcastAttemptStatusStarted,
 			SafeContext: datatypes.JSON([]byte(
 				`{"exact_persisted_bytes":true,"phase":"reconciliation_rebroadcast"}`,
 			)),
@@ -144,15 +152,16 @@ func TestRecoverExpiredPreparedAttemptIgnoresTerminalAndReconciliationOwnedAttem
 		if err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker"); err != nil {
 			t.Fatalf("reconciliation-owned recovery: %v", err)
 		}
-		var reloaded OutboundBroadcastAttempt
+		var reloaded testutil.OutboundBroadcastAttempt
 		if err := fixture.db.First(&reloaded, "id = ?", attempt.ID).Error; err != nil {
 			t.Fatalf("reload reconciliation attempt: %v", err)
 		}
-		if reloaded.Status != OutboundBroadcastAttemptStatusStarted ||
+		if reloaded.Status != testutil.OutboundBroadcastAttemptStatusStarted ||
 			reloaded.ReconciliationCaseID == nil || *reloaded.ReconciliationCaseID != reconciliation.ID {
 			t.Fatalf("reconciliation-owned attempt changed: %+v", reloaded)
 		}
-		assertRecoveryCaseCount(t, fixture.db, fixture.prepared.WithdrawalID, 1)
+		requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after the recovery",
+			map[string]string{"count.cases": "1"})
 	})
 }
 
@@ -195,29 +204,6 @@ func TestRecoverExpiredPreparedAttemptMalformedEvidenceRequestsAttentionWithoutL
 	}
 }
 
-func TestRecoverExpiredPreparedAttemptStructuralCorruptionReturnsSafeErrorWithoutMutation(t *testing.T) {
-	t.Parallel()
-	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
-	const secret = "recovery-structural-secret"
-	setRecoveryTrigger(t, fixture.db, "outbound_broadcast_attempts_identity_guard", false)
-	t.Cleanup(func() {
-		setRecoveryTrigger(t, fixture.db, "outbound_broadcast_attempts_identity_guard", true)
-	})
-	if err := fixture.db.Exec(`
-		UPDATE outbound_broadcast_attempts SET safe_context = ?::jsonb WHERE id = ?
-	`, `{"secret":"`+secret+`"}`, fixture.prepared.BroadcastAttemptID).Error; err != nil {
-		t.Fatalf("corrupt structural recovery fixture: %v", err)
-	}
-	setRecoveryTrigger(t, fixture.db, "outbound_broadcast_attempts_identity_guard", true)
-
-	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.prepared.WithdrawalID)
-	err := fixture.store.recoverExpiredPreparedAttemptAllNetworks(t.Context(), "recovery-worker")
-	if !errors.Is(err, ErrInvalidPreparedRecoveryEvidence) || strings.Contains(err.Error(), secret) {
-		t.Fatalf("structural recovery error = %v", err)
-	}
-	assertRecoveryInitialState(t, fixture)
-}
-
 // One payout whose prepared rows contradict each other is named every cycle, but the prepared attempt on another of the
 // worker's networks and its unsigned claims still recover behind it.
 func TestAContradictoryPreparedAttemptHoldsNoRecoveryBehindIt(t *testing.T) {
@@ -239,9 +225,9 @@ func TestAContradictoryPreparedAttemptHoldsNoRecoveryBehindIt(t *testing.T) {
 	worker := newNetworkScopedWorker(t, corrupt.store, corrupt.blockchainID, "two-network-recoverer")
 	worker.networkIDs = []uuid.UUID{corrupt.blockchainID, other.blockchainID, third.blockchainID}
 	err := worker.RecoverExpired(t.Context())
-	if !errors.Is(err, ErrInvalidPreparedRecoveryEvidence) ||
+	if !errors.Is(err, ErrInvalidPreparedRecoveryEvidence) || strings.Contains(err.Error(), "torn") ||
 		!strings.Contains(err.Error(), corrupt.prepared.WithdrawalID.String()) {
-		t.Fatalf("recovery = %v, want the contradictory payout named", err)
+		t.Fatalf("recovery = %v, want the contradictory payout named without its stored context", err)
 	}
 	assertRecoveryInitialState(t, corrupt)
 	assertRecoveryDurableState(t, other, "two-network-recoverer", false)
@@ -342,143 +328,41 @@ func sleepOutRecoveryLease(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
 
 func assertRecoveryInitialState(t *testing.T, fixture recoveryPreparedFixture) {
 	t.Helper()
-	var snapshot struct {
-		AttemptStatus    string `gorm:"column:attempt_status"`
-		AllocationStatus string `gorm:"column:allocation_status"`
-		WithdrawalStatus string `gorm:"column:withdrawal_status"`
-		CaseCount        int64  `gorm:"column:case_count"`
-		ActiveHolds      int64  `gorm:"column:active_holds"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT attempt.status AS attempt_status,
-		       allocation.status AS allocation_status,
-		       withdrawal.status AS withdrawal_status,
-		       (SELECT count(*) FROM outbound_reconciliation_cases
-		         WHERE withdrawal_id = withdrawal.id) AS case_count,
-		       (SELECT count(*) FROM withdrawal_reservations
-		         WHERE withdrawal_id = withdrawal.id AND status = 'active') AS active_holds
-		  FROM outbound_broadcast_attempts AS attempt
-		  JOIN signed_transaction_intents AS intent
-		    ON intent.id = attempt.signed_transaction_intent_id
-		  JOIN evm_nonce_allocations AS allocation
-		    ON allocation.id = intent.evm_nonce_allocation_id
-		  JOIN withdrawals AS withdrawal ON withdrawal.id = attempt.withdrawal_id
-		 WHERE attempt.id = ?
-	`, fixture.prepared.BroadcastAttemptID).Scan(&snapshot).Error; err != nil {
-		t.Fatalf("load initial recovery state: %v", err)
-	}
-	if snapshot.AttemptStatus != "started" || snapshot.AllocationStatus != "signed" ||
-		snapshot.WithdrawalStatus != "signing" || snapshot.CaseCount != 0 || snapshot.ActiveHolds != 2 {
-		t.Fatalf("initial recovery state = %+v", snapshot)
-	}
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "before a recovery", map[string]string{
+		"last.id": fixture.prepared.BroadcastAttemptID.String(), "last.status": "started", "nonce.status": "signed",
+		"payout.status": "signing", "count.cases": "0", "count.holds": "2",
+	})
 }
 
 func assertRecoveryDurableState(
-	t *testing.T,
-	fixture recoveryPreparedFixture,
-	recoveredBy string,
-	operatorAttention bool,
+	t *testing.T, fixture recoveryPreparedFixture, recoveredBy string, operatorAttention bool,
 ) {
 	t.Helper()
-	var snapshot struct {
-		AttemptStatus      string     `gorm:"column:attempt_status"`
-		AttemptSafeCode    *string    `gorm:"column:attempt_safe_code"`
-		AttemptContextOK   bool       `gorm:"column:attempt_context_ok"`
-		AttemptCompletedAt *time.Time `gorm:"column:attempt_completed_at"`
-		AllocationStatus   string     `gorm:"column:allocation_status"`
-		WithdrawalStatus   string     `gorm:"column:withdrawal_status"`
-		WithdrawalOwner    *string    `gorm:"column:withdrawal_owner"`
-		ActiveHolds        int64      `gorm:"column:active_holds"`
-		CaseCount          int64      `gorm:"column:case_count"`
+	attempt := fixture.prepared.BroadcastAttemptID.String()
+	want := map[string]string{
+		"last.id": attempt, "last.status": "ambiguous", "last.safe_error_code": recoveryExpiredSafeCode,
+		"last.safe_context": recoveryExpiredAttemptContext, "last.completed_at": "set",
+		"nonce.status": "reconciliation_required", "payout.status": "signing",
+		"payout.lease_owner": fixture.execution.Lease.Owner, "count.holds": "2", "count.cases": "1",
+		"case.id":                   uuid.NewSHA1(uuid.NameSpaceOID, []byte("fiatless:evm:reconciliation:"+attempt)).String(),
+		"case.broadcast_attempt_id": attempt, "case.status": "pending", "case.reason_code": "crash_after_prepare",
+		"case.created_by": recoveredBy, "case.last_safe_error_code": recoveryExpiredSafeCode,
+		"case.safe_context":                recoveryExpiredCaseContext,
+		"intent.signed_transaction_bytes":  storedBytes(fixture.prepared.SignedTransactionBytes()),
+		"intent.signed_transaction_sha256": storedBytes(fixture.prepared.SignedTransactionSHA256[:]),
 	}
-	attemptContext := recoveryExpiredAttemptContext
 	if operatorAttention {
-		attemptContext = recoveryInvalidAttemptContext
+		maps.Copy(want, map[string]string{
+			"last.safe_error_code": recoveryInvalidSafeCode, "last.safe_context": recoveryInvalidAttemptContext,
+			"case.status": "operator_attention", "case.reason_code": "invalid_prepared_evidence",
+			"case.last_safe_error_code": recoveryInvalidSafeCode, "case.safe_context": recoveryInvalidCaseContext,
+			"case.attention_reason_code": "invalid_prepared_evidence", "case.attention_requested_at": "set",
+		})
+		// The test tore them itself.
+		delete(want, "intent.signed_transaction_bytes")
+		delete(want, "intent.signed_transaction_sha256")
 	}
-	if err := fixture.db.Raw(`
-		SELECT attempt.status AS attempt_status,
-		       attempt.safe_error_code AS attempt_safe_code,
-		       attempt.safe_context = ?::jsonb AS attempt_context_ok,
-		       attempt.completed_at AS attempt_completed_at,
-		       allocation.status AS allocation_status,
-		       withdrawal.status AS withdrawal_status,
-		       withdrawal.lease_owner AS withdrawal_owner,
-		       (SELECT count(*) FROM withdrawal_reservations
-		         WHERE withdrawal_id = withdrawal.id AND status = 'active') AS active_holds,
-		       (SELECT count(*) FROM outbound_reconciliation_cases
-		         WHERE withdrawal_id = withdrawal.id) AS case_count
-		  FROM outbound_broadcast_attempts AS attempt
-		  JOIN signed_transaction_intents AS intent
-		    ON intent.id = attempt.signed_transaction_intent_id
-		  JOIN evm_nonce_allocations AS allocation
-		    ON allocation.id = intent.evm_nonce_allocation_id
-		  JOIN withdrawals AS withdrawal ON withdrawal.id = attempt.withdrawal_id
-		 WHERE attempt.id = ?
-	`, attemptContext, fixture.prepared.BroadcastAttemptID).Scan(&snapshot).Error; err != nil {
-		t.Fatalf("load durable recovery state: %v", err)
-	}
-	wantCode := recoveryExpiredSafeCode
-	if operatorAttention {
-		wantCode = recoveryInvalidSafeCode
-	}
-	if snapshot.AttemptStatus != "ambiguous" || snapshot.AttemptSafeCode == nil ||
-		*snapshot.AttemptSafeCode != wantCode || !snapshot.AttemptContextOK ||
-		snapshot.AttemptCompletedAt == nil || snapshot.AllocationStatus != "reconciliation_required" ||
-		snapshot.WithdrawalStatus != "signing" || snapshot.WithdrawalOwner == nil ||
-		*snapshot.WithdrawalOwner != fixture.execution.Lease.Owner ||
-		snapshot.ActiveHolds != 2 || snapshot.CaseCount != 1 {
-		t.Fatalf("durable recovery state = %+v", snapshot)
-	}
-
-	var reconciliation OutboundReconciliationCase
-	if err := fixture.db.First(
-		&reconciliation, "broadcast_attempt_id = ?", fixture.prepared.BroadcastAttemptID,
-	).Error; err != nil {
-		t.Fatalf("load recovery reconciliation case: %v", err)
-	}
-	wantStatus := OutboundReconciliationStatusPending
-	wantReason, wantContext := "crash_after_prepare", recoveryExpiredCaseContext
-	if operatorAttention {
-		wantStatus = OutboundReconciliationStatusOperatorAttention
-		wantReason, wantContext = "invalid_prepared_evidence", recoveryInvalidCaseContext
-	}
-	expectedID := uuid.NewSHA1(
-		uuid.NameSpaceOID,
-		[]byte("fiatless:evm:reconciliation:"+fixture.prepared.BroadcastAttemptID.String()),
-	)
-	if reconciliation.ID != expectedID || reconciliation.Status != wantStatus ||
-		reconciliation.ReasonCode != wantReason || reconciliation.CreatedBy != recoveredBy ||
-		reconciliation.LastSafeErrorCode == nil || *reconciliation.LastSafeErrorCode != wantCode ||
-		!jsonEqualRecoveryTest(reconciliation.SafeContext, []byte(wantContext)) ||
-		(operatorAttention && (reconciliation.AttentionReasonCode == nil ||
-			*reconciliation.AttentionReasonCode != "invalid_prepared_evidence" ||
-			reconciliation.AttentionRequestedAt == nil)) {
-		t.Fatalf("recovery reconciliation case = %+v", reconciliation)
-	}
-
-	var wire, digest []byte
-	if err := fixture.db.Raw(`
-		SELECT signed_transaction_bytes, signed_transaction_sha256
-		  FROM signed_transaction_intents WHERE id = ?
-	`, fixture.prepared.SignedTransactionIntentID).Row().Scan(&wire, &digest); err != nil {
-		t.Fatalf("load preserved signed evidence: %v", err)
-	}
-	if !operatorAttention && (!bytes.Equal(wire, fixture.prepared.SignedTransactionBytes()) ||
-		!bytes.Equal(digest, fixture.prepared.SignedTransactionSHA256[:])) {
-		t.Fatal("recovery changed immutable signed evidence")
-	}
-}
-
-func assertRecoveryCaseCount(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, want int64) {
-	t.Helper()
-	var count int64
-	if err := db.Model(&OutboundReconciliationCase{}).
-		Where("withdrawal_id = ?", withdrawalID).Count(&count).Error; err != nil {
-		t.Fatalf("count recovery cases: %v", err)
-	}
-	if count != want {
-		t.Fatalf("recovery case count = %d, want %d", count, want)
-	}
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after a recovery", want)
 }
 
 func setRecoveryTrigger(t *testing.T, db *gorm.DB, trigger string, enabled bool) {
@@ -497,10 +381,4 @@ func recoveryTriggerTable(trigger string) string {
 		return "signed_transaction_intents"
 	}
 	return "outbound_broadcast_attempts"
-}
-
-func jsonEqualRecoveryTest(left, right []byte) bool {
-	var leftValue, rightValue any
-	return json.Unmarshal(left, &leftValue) == nil && json.Unmarshal(right, &rightValue) == nil &&
-		reflect.DeepEqual(leftValue, rightValue)
 }

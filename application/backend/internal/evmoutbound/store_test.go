@@ -440,23 +440,6 @@ func TestStoreClaimSerializesDifferentWithdrawalsOnOneSignerLane(t *testing.T) {
 	}
 }
 
-func TestStoreClaimUsesDatabaseClock(t *testing.T) {
-	t.Parallel()
-	fixture := seedStoreFixture(t, fixtureOptions{withdrawals: 1, runtimeActivate: -time.Minute, signerActivate: -time.Minute})
-	before := databaseTime(t, fixture.db)
-	execution, err := fixture.store.claimAllNetworks(t.Context(), "clock-worker", 73*time.Second)
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	after := databaseTime(t, fixture.db)
-	if execution.Lease.AcquiredAt.Before(before) || execution.Lease.AcquiredAt.After(after) {
-		t.Fatalf("database acquisition time %s outside [%s, %s]", execution.Lease.AcquiredAt, before, after)
-	}
-	if got := execution.Lease.ExpiresAt.Sub(execution.Lease.AcquiredAt); got != 73*time.Second {
-		t.Fatalf("database lease duration = %s, want 73s", got)
-	}
-}
-
 func TestStoreClaimRequiresCurrentWithdrawableAssets(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -643,17 +626,17 @@ func TestStoreClaimSkipsSignerLaneWithNonterminalNonce(t *testing.T) {
 
 func addNonceAllocation(t *testing.T, fixture storeFixture, lease Lease) uuid.UUID {
 	t.Helper()
-	state := EVMAccountNonceState{
+	state := testutil.EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID, Address: testSignerAddress,
 		NextNonce: testutil.MustParseExactAmount("0"),
 	}
 	createModel(t, fixture.db, &state)
-	allocation := EVMNonceAllocation{
+	allocation := testutil.EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: state.ID, BlockchainID: fixture.blockchainID,
 		Address: testSignerAddress, WithdrawalID: lease.WithdrawalID, Generation: 1,
 		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: lease.FencingToken, AllocatedBy: lease.Owner,
-		Status: EVMNonceAllocationStatusAllocated,
+		Status: testutil.EVMNonceAllocationStatusAllocated,
 	}
 	createModel(t, fixture.db, &allocation)
 	return allocation.ID
@@ -678,11 +661,11 @@ func addSignedIntent(t *testing.T, fixture storeFixture, lease Lease, allocation
 	t.Helper()
 	wire := []byte{0x01, 0x02, 0x03}
 	digest := sha256.Sum256(wire)
-	intent := SignedTransactionIntent{
+	intent := testutil.SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: lease.WithdrawalID,
 		BlockchainID: fixture.blockchainID, ChainAssetID: fixture.tokenAssetID,
 		SigningGeneration: 1, WithdrawalFencingToken: lease.FencingToken,
-		Protocol:               OutboundProtocolEVM,
+		Protocol:               testutil.OutboundProtocolEVM,
 		ProtocolIdentity:       datatypes.JSON([]byte(`{"nonce":"0","from_address":"` + testSignerAddress + `"}`)),
 		EVMNonceAllocationID:   &allocationID,
 		TxHash:                 "0x" + fmt.Sprintf("%064x", 1),

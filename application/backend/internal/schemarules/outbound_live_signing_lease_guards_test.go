@@ -74,7 +74,7 @@ func TestOutboundPreparationWritesRequireLiveSigningLease(t *testing.T) {
 			t.Fatalf("expired signing lease nonce allocation error = %v, want expired rejection", err)
 		}
 
-		var stateAfter EVMAccountNonceState
+		var stateAfter testutil.EVMAccountNonceState
 		if err := db.First(&stateAfter, "id = ?", expiredState.ID).Error; err != nil {
 			t.Fatalf("reload nonce state after expired allocation: %v", err)
 		}
@@ -204,12 +204,12 @@ func TestOutboundBroadcastAttemptUsesWallClockInsideTransaction(t *testing.T) {
 		t.Fatalf("cross broadcast lease boundary: %v", err)
 	}
 
-	attempt := OutboundBroadcastAttempt{
+	attempt := testutil.OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
 		WithdrawalID: withdrawal.ID, BlockchainID: fixture.BlockchainID,
 		AttemptNumber: 1, AttemptToken: uuid.New(), WithdrawalFencingToken: fence,
 		Provider: "evm-json-rpc", WorkerID: owner,
-		Status:      OutboundBroadcastAttemptStatusStarted,
+		Status:      testutil.OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(`{"test":true}`)), StartedAt: time.Now().UTC(),
 	}
 	if err := tx.Omit(clause.Associations).Create(&attempt).Error; err == nil ||
@@ -260,7 +260,7 @@ func TestOutboundNonceObservationAndAllocationUseWallClock(t *testing.T) {
 		t.Fatalf("commit nonce observation and allocation: %v", err)
 	}
 
-	var reloaded EVMAccountNonceState
+	var reloaded testutil.EVMAccountNonceState
 	if err := db.First(&reloaded, "id = ?", state.ID).Error; err != nil {
 		t.Fatalf("reload observed and allocated nonce state: %v", err)
 	}
@@ -385,10 +385,10 @@ func TestEachSigningGuardRefusesAnotherWorkersRow(t *testing.T) {
 		t.Fatalf("sign the claim's payout: %v", err)
 	}
 
-	attempt := OutboundBroadcastAttempt{
+	attempt := testutil.OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID, WithdrawalID: withdrawal.ID,
 		BlockchainID: fixture.BlockchainID, AttemptNumber: 1, AttemptToken: uuid.New(), WithdrawalFencingToken: fence,
-		Provider: "evm-json-rpc", WorkerID: other, Status: OutboundBroadcastAttemptStatusStarted,
+		Provider: "evm-json-rpc", WorkerID: other, Status: testutil.OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(`{}`)), StartedAt: time.Now().UTC(),
 	}
 	testutil.RequireRefusal(t, insert(&attempt), "40001", "broadcast attempt was created by a stale",
@@ -439,9 +439,9 @@ func createOutboundLeaseGuardNonceState(
 	blockchainID uuid.UUID,
 	address string,
 	nonce string,
-) EVMAccountNonceState {
+) testutil.EVMAccountNonceState {
 	t.Helper()
-	state := EVMAccountNonceState{
+	state := testutil.EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: blockchainID, Address: address,
 		NextNonce: testutil.MustParseExactAmount(nonce),
 	}
@@ -452,36 +452,36 @@ func createOutboundLeaseGuardNonceState(
 }
 
 func newOutboundLeaseGuardNonceAllocation(
-	state EVMAccountNonceState,
+	state testutil.EVMAccountNonceState,
 	withdrawal models.Withdrawal,
 	fence int64,
 	owner string,
-) EVMNonceAllocation {
-	return EVMNonceAllocation{
+) testutil.EVMNonceAllocation {
+	return testutil.EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: state.ID,
 		BlockchainID: state.BlockchainID, Address: state.Address,
 		WithdrawalID: withdrawal.ID, Generation: 1,
 		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: fence, AllocatedBy: owner,
-		Status: EVMNonceAllocationStatusAllocated,
+		Status: testutil.EVMNonceAllocationStatusAllocated,
 	}
 }
 
 func newOutboundLeaseGuardSignedIntent(
 	withdrawal models.Withdrawal,
-	allocation EVMNonceAllocation,
+	allocation testutil.EVMNonceAllocation,
 	fence int64,
 	owner string,
 	marker byte,
 	hashDigit rune,
-) SignedTransactionIntent {
+) testutil.SignedTransactionIntent {
 	signedBytes := []byte{0x02, marker}
 	digest := sha256.Sum256(signedBytes)
-	return SignedTransactionIntent{
+	return testutil.SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
 		BlockchainID: withdrawal.BlockchainID,
 		ChainAssetID: withdrawal.ChainAssetID, SigningGeneration: 1,
-		WithdrawalFencingToken: fence, Protocol: OutboundProtocolEVM,
+		WithdrawalFencingToken: fence, Protocol: testutil.OutboundProtocolEVM,
 		ProtocolIdentity: datatypes.JSON(fmt.Appendf(nil,
 			`{"nonce":%q,"from_address":%q}`,
 			allocation.Nonce.String(), allocation.Address,

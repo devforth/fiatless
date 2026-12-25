@@ -20,7 +20,7 @@ func TestASettledNonceAllocationIsFrozen(t *testing.T) {
 	allocation := fixture.broadcast.prepared.NonceAllocationID
 	var status string
 	if err := fixture.broadcast.db.Raw(`SELECT status FROM evm_nonce_allocations WHERE id = ?`, allocation).
-		Scan(&status).Error; err != nil || status != string(EVMNonceAllocationStatusConfirmed) {
+		Scan(&status).Error; err != nil || status != string(testutil.EVMNonceAllocationStatusConfirmed) {
 		t.Fatalf("the settled payout's allocation is %q (%v), want confirmed", status, err)
 	}
 	// A column no other arm of the guard reads: only the terminal freeze can refuse it.

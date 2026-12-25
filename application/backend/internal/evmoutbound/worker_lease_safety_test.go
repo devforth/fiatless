@@ -11,6 +11,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/withdrawal"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
@@ -89,19 +90,19 @@ func TestWorkerDoesNotSendAfterPostPrepareLeaseLossAndRoutesEvidence(t *testing.
 	if withdrawalRow.Status != models.WithdrawalStatusSigning {
 		t.Fatalf("post-prepare lease-loss withdrawal status = %s, want signing for reconciliation", withdrawalRow.Status)
 	}
-	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &testutil.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("signed intents after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'ambiguous'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &testutil.OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'ambiguous'", withdrawalID); got != 1 {
 		t.Fatalf("ambiguous attempts after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ? AND status = 'pending'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &testutil.OutboundReconciliationCase{}, "withdrawal_id = ? AND status = 'pending'", withdrawalID); got != 1 {
 		t.Fatalf("reconciliation cases after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &EVMNonceAllocation{}, "withdrawal_id = ? AND status = 'reconciliation_required'", withdrawalID); got != 1 {
+	if got := count(t, fixture, &testutil.EVMNonceAllocation{}, "withdrawal_id = ? AND status = 'reconciliation_required'", withdrawalID); got != 1 {
 		t.Fatalf("reconciliation nonce allocations after lease loss = %d, want 1", got)
 	}
-	if got := count(t, fixture, &WithdrawalReservation{}, "withdrawal_id = ? AND status = 'active'", withdrawalID); got != 2 {
+	if got := count(t, fixture, &testutil.WithdrawalReservation{}, "withdrawal_id = ? AND status = 'active'", withdrawalID); got != 2 {
 		t.Fatalf("active holds after lease loss = %d, want 2", got)
 	}
 	var safeCode string
@@ -155,7 +156,7 @@ func TestAPayoutSignedBeforeTheScannersFenceIsSentOnce(t *testing.T) {
 	if got := payoutState(t, fixture, withdrawalID); !strings.HasPrefix(got, "broadcast/1/") {
 		t.Fatalf("the payout is %s, want broadcast on its first attempt", got)
 	}
-	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+	if got := count(t, fixture, &testutil.OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 0 {
 		t.Fatalf("reconciliation cases of an accepted send = %d, want 0", got)
 	}
 }
@@ -199,10 +200,10 @@ func TestWorkerCanceledPrepareUsesFreshPersistenceContext(t *testing.T) {
 		*withdrawalRow.FailureCode != "signing_failed" {
 		t.Fatalf("canceled-prepare state = %s/%v, want failed/signing_failed", withdrawalRow.Status, withdrawalRow.FailureCode)
 	}
-	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+	if got := count(t, fixture, &testutil.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 0 {
 		t.Fatalf("signed intents after canceled prepare = %d, want 0", got)
 	}
-	if got := count(t, fixture, &WithdrawalReservation{}, "withdrawal_id = ?", withdrawalID); got != 0 {
+	if got := count(t, fixture, &testutil.WithdrawalReservation{}, "withdrawal_id = ?", withdrawalID); got != 0 {
 		t.Fatalf("reservations after canceled prepare = %d, want 0", got)
 	}
 }

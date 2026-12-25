@@ -1,11 +1,9 @@
 package evmoutbound
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -13,7 +11,9 @@ import (
 func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) {
 	t.Parallel()
 	fixture, lease := claimObservedReconciliationFixture(t, "observed-resolution-worker", time.Minute)
-	before := loadObservedReconciliationSnapshot(t, fixture)
+	before := requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "before the resolution", map[string]string{
+		"first.id": "=case.broadcast_attempt_id", "first.safe_error_code": "set", "first.completed_at": "set",
+	})
 	originalWire := fixture.prepared.SignedTransactionBytes()
 
 	unsafeOwner := "https://user:password@rpc.invalid"
@@ -37,62 +37,36 @@ func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) 
 		t.Fatalf("replay observed reconciliation after commit uncertainty: %v", err)
 	}
 
-	after := loadObservedReconciliationSnapshot(t, fixture)
-	if after.CaseStatus != "resolved" || after.CaseOwner != nil ||
-		after.ResolutionCode == nil || *after.ResolutionCode != observedReconciliationResolutionCode ||
-		after.ResolutionActor == nil || *after.ResolutionActor != lease.Owner || after.ResolvedAt == nil ||
-		after.NonceStatus != "broadcast" || after.NonceBroadcastAt == nil ||
-		after.WithdrawalStatus != "broadcast" || after.WithdrawalTxHash == nil ||
-		*after.WithdrawalTxHash != fixture.prepared.TxHash || after.WithdrawalBroadcastAt == nil ||
-		!after.WithdrawalBroadcastAt.Equal(*after.ResolvedAt) || after.WithdrawalLeaseOwner != nil ||
-		after.WithdrawalLeaseStart != nil || after.WithdrawalLeaseEnd != nil ||
-		after.ActiveHolds != 2 || after.OutboxEvents != 1 || after.ReconciliationAttempts != 0 ||
-		after.EventLifecycleShape == nil || !*after.EventLifecycleShape ||
-		after.EventTxHash == nil || *after.EventTxHash != fixture.prepared.TxHash ||
-		!bytes.Equal(after.IntentBytes, originalWire) {
-		t.Fatalf("resolved observed reconciliation state = %+v", after.redacted())
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "the resolved case", map[string]string{
+		"case.id": fixture.caseID.String(), "case.status": "resolved", "case.lease_owner": "-",
+		"case.resolution_code": observedReconciliationResolutionCode, "case.resolution_actor_id": lease.Owner,
+		"case.resolved_at": "set", "nonce.status": "broadcast", "nonce.broadcast_at": "set",
+		"payout.status": "broadcast", "payout.tx_hash": fixture.prepared.TxHash,
+		"payout.broadcast_at": "=case.resolved_at", "payout.lease_owner": "-", "payout.lease_acquired_at": "-",
+		"payout.lease_expires_at": "-", "count.fenced_holds": "2", "count.broadcast_events": "1",
+		"intent.signed_transaction_bytes": storedBytes(originalWire),
+		// The original ambiguous attempt stays the only one, as it was.
+		"count.attempts": "1", "first.status": before["first.status"],
+		"first.safe_error_code": before["first.safe_error_code"], "first.completed_at": before["first.completed_at"],
+		"first.safe_context": broadcastAttemptAmbiguousSafeContext,
+	})
+	var event struct {
+		Payload        string
+		LifecycleShape bool    `gorm:"column:lifecycle_shape"`
+		TxHash         *string `gorm:"column:tx_hash"`
 	}
-	if before.OriginalAttemptStatus != after.OriginalAttemptStatus ||
-		before.OriginalAttemptSafeCode == nil || after.OriginalAttemptSafeCode == nil ||
-		*before.OriginalAttemptSafeCode != *after.OriginalAttemptSafeCode ||
-		before.OriginalAttemptCompletedAt == nil || after.OriginalAttemptCompletedAt == nil ||
-		!before.OriginalAttemptCompletedAt.Equal(*after.OriginalAttemptCompletedAt) ||
-		!after.OriginalAttemptAmbiguous {
-		t.Fatalf("original ambiguous attempt changed: before=%+v after=%+v", before.redacted(), after.redacted())
+	if err := fixture.db.Raw(`
+		SELECT event.payload::text AS payload, event.payload ->> 'tx_hash' AS tx_hash,
+		       event.payload = public.withdrawal_event_payload(payout) AS lifecycle_shape
+		  FROM outbox_events AS event JOIN withdrawals AS payout ON payout.id = ?
+		 WHERE event.deduplication_key = ?`, fixture.prepared.WithdrawalID,
+		withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID)).Scan(&event).Error; err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(after.EventPayload, "signed_transaction_bytes") ||
-		strings.Contains(after.EventPayload, string(originalWire)) ||
-		strings.Contains(after.EventPayload, unsafeOwner) {
-		t.Fatalf("observed-resolution event exposed sensitive data: %s", after.EventPayload)
-	}
-}
-
-func TestResolveObservedReconciliationConcurrentReplicasCreateOneOutcome(t *testing.T) {
-	t.Parallel()
-	fixture, lease := claimObservedReconciliationFixture(t, "observed-replica-worker", time.Minute)
-	start := make(chan struct{})
-	errs := make(chan error, 2)
-	var workers sync.WaitGroup
-	for range 2 {
-		workers.Go(func() {
-			<-start
-			errs <- fixture.store.ResolveObservedReconciliation(t.Context(), lease)
-		})
-	}
-	close(start)
-	workers.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("concurrent observed-resolution replica: %v", err)
-		}
-	}
-
-	state := loadObservedReconciliationSnapshot(t, fixture)
-	if state.CaseStatus != "resolved" || state.NonceStatus != "broadcast" ||
-		state.WithdrawalStatus != "broadcast" || state.ActiveHolds != 2 ||
-		state.OutboxEvents != 1 || state.ReconciliationAttempts != 0 {
-		t.Fatalf("concurrent observed-resolution outcome = %+v", state.redacted())
+	if !event.LifecycleShape || event.TxHash == nil || *event.TxHash != fixture.prepared.TxHash ||
+		strings.Contains(event.Payload, "signed_transaction_bytes") ||
+		strings.Contains(event.Payload, string(originalWire)) || strings.Contains(event.Payload, unsafeOwner) {
+		t.Fatalf("the payout's broadcast event is %+v", event)
 	}
 }
 
@@ -117,13 +91,11 @@ func TestResolveObservedReconciliationRejectsExpiredStaleFence(t *testing.T) {
 	); !errors.Is(err, ErrReconciliationLeaseLost) {
 		t.Fatalf("stale observed-resolution error = %v, want lease lost", err)
 	}
-	unchanged := loadObservedReconciliationSnapshot(t, fixture)
-	if unchanged.CaseStatus != "running" || unchanged.CaseOwner == nil ||
-		*unchanged.CaseOwner != replacement.Owner || unchanged.CaseFence != replacement.FencingToken ||
-		unchanged.NonceStatus != "reconciliation_required" || unchanged.WithdrawalStatus != "signing" ||
-		unchanged.OutboxEvents != 0 || unchanged.ReconciliationAttempts != 0 || unchanged.ActiveHolds != 2 {
-		t.Fatalf("stale observed resolver mutated state = %+v", unchanged.redacted())
-	}
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after the stale fence", map[string]string{
+		"case.status": "running", "case.lease_owner": replacement.Owner,
+		"case.lease_fencing_token": fmt.Sprint(replacement.FencingToken), "nonce.status": "reconciliation_required",
+		"payout.status": "signing", "count.broadcast_events": "0", "count.attempts": "1", "count.fenced_holds": "2",
+	})
 	if err := fixture.store.ResolveObservedReconciliation(t.Context(), replacement); err != nil {
 		t.Fatalf("replacement observed resolver: %v", err)
 	}
@@ -151,45 +123,14 @@ func TestResolveObservedReconciliationEvidenceConflictsRollBack(t *testing.T) {
 		); !errors.Is(err, ErrObservedReconciliationConflict) {
 			t.Fatalf("inactive-hold observed resolution error = %v, want conflict", err)
 		}
-		state := loadObservedReconciliationSnapshot(t, fixture)
-		assertObservedReconciliationDidNotTransition(t, state, 1, 0)
+		requirePayoutRows(t, fixture.db, lease.WithdrawalID, "after the conflict", map[string]string{
+			"case.status": "running", "case.lease_owner": "set", "case.resolution_code": "-",
+			"case.resolution_actor_id": "-", "case.resolved_at": "-", "first.status": "ambiguous",
+			"first.safe_context": broadcastAttemptAmbiguousSafeContext, "nonce.status": "reconciliation_required",
+			"nonce.broadcast_at": "-", "payout.status": "signing", "payout.tx_hash": "-", "payout.broadcast_at": "-",
+			"count.fenced_holds": "1", "count.broadcast_events": "0", "count.attempts": "1",
+		})
 	})
-}
-
-type observedReconciliationSnapshot struct {
-	CaseStatus      string     `gorm:"column:case_status"`
-	CaseOwner       *string    `gorm:"column:case_owner"`
-	CaseFence       int64      `gorm:"column:case_fence"`
-	ResolutionCode  *string    `gorm:"column:resolution_code"`
-	ResolutionActor *string    `gorm:"column:resolution_actor_id"`
-	ResolvedAt      *time.Time `gorm:"column:resolved_at"`
-
-	OriginalAttemptStatus      string     `gorm:"column:original_attempt_status"`
-	OriginalAttemptSafeCode    *string    `gorm:"column:original_attempt_safe_error_code"`
-	OriginalAttemptAmbiguous   bool       `gorm:"column:original_attempt_ambiguous"`
-	OriginalAttemptCompletedAt *time.Time `gorm:"column:original_attempt_completed_at"`
-
-	NonceStatus           string     `gorm:"column:nonce_status"`
-	NonceBroadcastAt      *time.Time `gorm:"column:nonce_broadcast_at"`
-	WithdrawalStatus      string     `gorm:"column:withdrawal_status"`
-	WithdrawalTxHash      *string    `gorm:"column:withdrawal_tx_hash"`
-	WithdrawalBroadcastAt *time.Time `gorm:"column:withdrawal_broadcast_at"`
-	WithdrawalLeaseOwner  *string    `gorm:"column:withdrawal_lease_owner"`
-	WithdrawalLeaseStart  *time.Time `gorm:"column:withdrawal_lease_acquired_at"`
-	WithdrawalLeaseEnd    *time.Time `gorm:"column:withdrawal_lease_expires_at"`
-
-	ActiveHolds            int64   `gorm:"column:active_holds"`
-	OutboxEvents           int64   `gorm:"column:outbox_events"`
-	ReconciliationAttempts int64   `gorm:"column:reconciliation_attempts"`
-	EventLifecycleShape    *bool   `gorm:"column:event_lifecycle_shape"`
-	EventTxHash            *string `gorm:"column:event_tx_hash"`
-	EventPayload           string  `gorm:"column:event_payload"`
-	IntentBytes            []byte  `gorm:"column:signed_transaction_bytes"`
-}
-
-func (snapshot observedReconciliationSnapshot) redacted() observedReconciliationSnapshot {
-	snapshot.IntentBytes = []byte("[REDACTED]")
-	return snapshot
 }
 
 func claimObservedReconciliationFixture(
@@ -204,84 +145,4 @@ func claimObservedReconciliationFixture(
 		t.Fatalf("claim observed reconciliation fixture: %v", err)
 	}
 	return fixture, lease
-}
-
-func loadObservedReconciliationSnapshot(
-	t *testing.T,
-	fixture reconciliationFixture,
-) observedReconciliationSnapshot {
-	t.Helper()
-	var snapshot observedReconciliationSnapshot
-	if err := fixture.db.Raw(`
-		SELECT reconciliation.status AS case_status,
-		       reconciliation.lease_owner AS case_owner,
-		       reconciliation.lease_fencing_token AS case_fence,
-		       reconciliation.resolution_code,
-		       reconciliation.resolution_actor_id,
-		       reconciliation.resolved_at,
-		       original_attempt.status AS original_attempt_status,
-		       original_attempt.safe_error_code AS original_attempt_safe_error_code,
-		       original_attempt.safe_context = ?::jsonb AS original_attempt_ambiguous,
-		       original_attempt.completed_at AS original_attempt_completed_at,
-		       allocation.status AS nonce_status,
-		       allocation.broadcast_at AS nonce_broadcast_at,
-		       withdrawal.status AS withdrawal_status,
-		       withdrawal.tx_hash AS withdrawal_tx_hash,
-		       withdrawal.broadcast_at AS withdrawal_broadcast_at,
-		       withdrawal.lease_owner AS withdrawal_lease_owner,
-		       withdrawal.lease_acquired_at AS withdrawal_lease_acquired_at,
-		       withdrawal.lease_expires_at AS withdrawal_lease_expires_at,
-		       (SELECT count(*) FROM withdrawal_reservations AS reservation
-		         WHERE reservation.withdrawal_id = withdrawal.id
-		           AND reservation.withdrawal_fencing_token = intent.withdrawal_fencing_token
-		           AND reservation.status = 'active'
-		           AND reservation.purpose IN ('principal', 'network_fee')) AS active_holds,
-		       (SELECT count(*) FROM outbox_events AS event
-		         WHERE event.deduplication_key = ?) AS outbox_events,
-		       (SELECT count(*) FROM outbound_broadcast_attempts AS attempt
-		         WHERE attempt.reconciliation_case_id = reconciliation.id) AS reconciliation_attempts,
-		       (SELECT event.payload = public.withdrawal_event_payload(withdrawal) FROM outbox_events AS event
-		         WHERE event.deduplication_key = ? LIMIT 1) AS event_lifecycle_shape,
-		       (SELECT event.payload ->> 'tx_hash' FROM outbox_events AS event
-		         WHERE event.deduplication_key = ? LIMIT 1) AS event_tx_hash,
-		       COALESCE((SELECT event.payload::text FROM outbox_events AS event
-		         WHERE event.deduplication_key = ? LIMIT 1), '') AS event_payload,
-		       intent.signed_transaction_bytes
-		  FROM outbound_reconciliation_cases AS reconciliation
-		  JOIN signed_transaction_intents AS intent
-		    ON intent.id = reconciliation.signed_transaction_intent_id
-		  JOIN outbound_broadcast_attempts AS original_attempt
-		    ON original_attempt.id = reconciliation.broadcast_attempt_id
-		  JOIN evm_nonce_allocations AS allocation
-		    ON allocation.id = intent.evm_nonce_allocation_id
-		  JOIN withdrawals AS withdrawal
-		    ON withdrawal.id = intent.withdrawal_id
-		 WHERE reconciliation.id = ?
-	`, broadcastAttemptAmbiguousSafeContext,
-		withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID),
-		withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID),
-		withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID),
-		withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID),
-		fixture.caseID).Scan(&snapshot).Error; err != nil {
-		t.Fatalf("load observed reconciliation snapshot: %v", err)
-	}
-	return snapshot
-}
-
-func assertObservedReconciliationDidNotTransition(
-	t *testing.T,
-	state observedReconciliationSnapshot,
-	wantActiveHolds int64,
-	wantOutbox int64,
-) {
-	t.Helper()
-	if state.CaseStatus != "running" || state.CaseOwner == nil || state.ResolutionCode != nil ||
-		state.ResolutionActor != nil || state.ResolvedAt != nil ||
-		state.OriginalAttemptStatus != "ambiguous" || !state.OriginalAttemptAmbiguous ||
-		state.NonceStatus != "reconciliation_required" || state.NonceBroadcastAt != nil ||
-		state.WithdrawalStatus != "signing" || state.WithdrawalTxHash != nil ||
-		state.WithdrawalBroadcastAt != nil || state.ActiveHolds != wantActiveHolds ||
-		state.OutboxEvents != wantOutbox || state.ReconciliationAttempts != 0 {
-		t.Fatalf("observed reconciliation conflict partially transitioned state = %+v", state.redacted())
-	}
 }

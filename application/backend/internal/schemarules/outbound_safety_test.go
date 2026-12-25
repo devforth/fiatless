@@ -192,7 +192,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		testutil.ClaimOutboundWithdrawal(t, db, withdrawals[1].ID, owner),
 	}
 
-	nonceState := EVMAccountNonceState{
+	nonceState := testutil.EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
 		Address:   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		NextNonce: testutil.MustParseExactAmount("7"),
@@ -201,18 +201,18 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		t.Fatalf("create EVM nonce state: %v", err)
 	}
 
-	allocations := make([]EVMNonceAllocation, 2)
+	allocations := make([]testutil.EVMNonceAllocation, 2)
 	errs := make(chan error, len(allocations))
 	var wg sync.WaitGroup
 	for i := range allocations {
 		wg.Go(func() {
-			allocation := EVMNonceAllocation{
+			allocation := testutil.EVMNonceAllocation{
 				ID: uuid.New(), NonceStateID: nonceState.ID,
 				BlockchainID: fixture.BlockchainID, Address: nonceState.Address,
 				WithdrawalID: withdrawals[i].ID, Generation: 1,
 				Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 				WithdrawalFencingToken: fences[i], AllocatedBy: owner,
-				Status: EVMNonceAllocationStatusAllocated,
+				Status: testutil.EVMNonceAllocationStatusAllocated,
 			}
 			err := db.Omit(clause.Associations).Create(&allocation).Error
 			if err == nil {
@@ -255,7 +255,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	if successfulAllocation < 0 || !seen["7"] || !seenFence[1] || len(seen) != 1 || len(seenFence) != 1 {
 		t.Fatalf("allocated nonces=%v fences=%v, want only nonce 7/fence 1", seen, seenFence)
 	}
-	var reloadedState EVMAccountNonceState
+	var reloadedState testutil.EVMAccountNonceState
 	if err := db.First(&reloadedState, "id = ?", nonceState.ID).Error; err != nil {
 		t.Fatalf("reload nonce state: %v", err)
 	}
@@ -269,11 +269,11 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	signedBytes := []byte{0x02, 0xf8, 0x6b, 0x01, 0x07}
 	digest := sha256.Sum256(signedBytes)
 	txHash := "0x" + strings.Repeat("a", 64)
-	staleIntent := SignedTransactionIntent{
+	staleIntent := testutil.SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
 		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.TokenAssetID, SigningGeneration: 2,
-		WithdrawalFencingToken: withdrawalFence + 1, Protocol: OutboundProtocolEVM,
+		WithdrawalFencingToken: withdrawalFence + 1, Protocol: testutil.OutboundProtocolEVM,
 		ProtocolIdentity: datatypes.JSON(fmt.Appendf(nil,
 			`{"nonce":%q,"from_address":%q}`,
 			allocation.Nonce.String(), allocation.Address,
@@ -295,26 +295,26 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	if err := db.Omit(clause.Associations).Create(&intent).Error; err != nil {
 		t.Fatalf("persist immutable signed transaction before broadcast: %v", err)
 	}
-	if err := db.Model(&SignedTransactionIntent{}).Where("id = ?", intent.ID).
+	if err := db.Model(&testutil.SignedTransactionIntent{}).Where("id = ?", intent.ID).
 		Update("signed_transaction_bytes", []byte{0x01}).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("signed bytes mutation error = %v, want immutable rejection", err)
 	}
 
 	signedAt := time.Now().UTC()
-	if err := db.Model(&EVMNonceAllocation{}).Where("id = ?", allocation.ID).Updates(map[string]any{
-		"status":     EVMNonceAllocationStatusSigned,
+	if err := db.Model(&testutil.EVMNonceAllocation{}).Where("id = ?", allocation.ID).Updates(map[string]any{
+		"status":     testutil.EVMNonceAllocationStatusSigned,
 		"signed_at":  signedAt,
 		"updated_at": signedAt,
 	}).Error; err != nil {
 		t.Fatalf("mark nonce allocation signed: %v", err)
 	}
 
-	attempt := OutboundBroadcastAttempt{
+	attempt := testutil.OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
 		WithdrawalID: withdrawal.ID, BlockchainID: fixture.BlockchainID,
 		AttemptNumber: 1, AttemptToken: uuid.New(),
 		WithdrawalFencingToken: withdrawalFence, Provider: "evm-json-rpc-primary",
-		WorkerID: owner, Status: OutboundBroadcastAttemptStatusStarted,
+		WorkerID: owner, Status: testutil.OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(`{"endpoint":"primary"}`)), StartedAt: time.Now().UTC(),
 	}
 	if err := db.Omit(clause.Associations).Create(&attempt).Error; err != nil {
@@ -322,25 +322,25 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	}
 	completedAt := time.Now().UTC()
 	safeCode := "provider_timeout_outcome_unknown"
-	if err := db.Model(&OutboundBroadcastAttempt{}).Where("id = ?", attempt.ID).Updates(map[string]any{
-		"status":          OutboundBroadcastAttemptStatusAmbiguous,
+	if err := db.Model(&testutil.OutboundBroadcastAttempt{}).Where("id = ?", attempt.ID).Updates(map[string]any{
+		"status":          testutil.OutboundBroadcastAttemptStatusAmbiguous,
 		"safe_error_code": safeCode,
 		"completed_at":    completedAt,
 		"updated_at":      completedAt,
 	}).Error; err != nil {
 		t.Fatalf("persist ambiguous broadcast result: %v", err)
 	}
-	if err := db.Model(&OutboundBroadcastAttempt{}).Where("id = ?", attempt.ID).
+	if err := db.Model(&testutil.OutboundBroadcastAttempt{}).Where("id = ?", attempt.ID).
 		Update("safe_error_code", "changed").Error; err == nil || !strings.Contains(err.Error(), "terminal") {
 		t.Fatalf("terminal broadcast mutation error = %v, want immutable rejection", err)
 	}
 
-	reconciliation := OutboundReconciliationCase{
+	reconciliation := testutil.OutboundReconciliationCase{
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, WithdrawalID: withdrawal.ID,
 		SignedTransactionIntentID: intent.ID, BroadcastAttemptID: &attempt.ID,
 		Generation: 1, ReasonCode: "ambiguous_broadcast",
-		Status:      OutboundReconciliationStatusPending,
+		Status:      testutil.OutboundReconciliationStatusPending,
 		MaxAttempts: 20, NextAttemptAt: new(time.Now().UTC()),
 		SafeContext: datatypes.JSON([]byte(`{"tx_hash_known":true}`)), CreatedBy: owner,
 	}
@@ -360,11 +360,11 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("claim reconciliation case result rows=%d err=%v", result.RowsAffected, result.Error)
 	}
-	var claimedReconciliation OutboundReconciliationCase
+	var claimedReconciliation testutil.OutboundReconciliationCase
 	if err := db.First(&claimedReconciliation, "id = ?", reconciliation.ID).Error; err != nil {
 		t.Fatalf("reload claimed reconciliation case: %v", err)
 	}
-	reconciliationAttempt := OutboundBroadcastAttempt{
+	reconciliationAttempt := testutil.OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
 		WithdrawalID: withdrawal.ID, BlockchainID: fixture.BlockchainID,
 		AttemptNumber: 2, AttemptToken: uuid.New(),
@@ -372,7 +372,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		ReconciliationCaseID:       &reconciliation.ID,
 		ReconciliationFencingToken: &claimedReconciliation.LeaseFencingToken,
 		Provider:                   "evm-json-rpc-primary", WorkerID: "reconciler-a",
-		Status:      OutboundBroadcastAttemptStatusStarted,
+		Status:      testutil.OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(`{"exact_persisted_bytes":true}`)),
 		StartedAt:   time.Now().UTC(),
 	}
@@ -398,14 +398,14 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 		!strings.Contains(err.Error(), "stale") {
 		t.Fatalf("wrong-owner reconciliation attempt error = %v, want fenced rejection", err)
 	}
-	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).
+	if err := db.Model(&testutil.OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).
 		Update("lease_owner", "reconciler-b").Error; err == nil || !strings.Contains(err.Error(), "ownership") {
 		t.Fatalf("reconciliation lease theft error = %v, want fenced ownership rejection", err)
 	}
 
 	attentionAt := time.Now().UTC()
-	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
-		"status":                 OutboundReconciliationStatusOperatorAttention,
+	if err := db.Model(&testutil.OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
+		"status":                 testutil.OutboundReconciliationStatusOperatorAttention,
 		"lease_owner":            nil,
 		"lease_acquired_at":      nil,
 		"lease_expires_at":       nil,
@@ -417,8 +417,8 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	}
 	resolutionAuditID := testutil.CreateOutboundAudit(t, db, "outbound.reconciliation.resolve")
 	resolvedAt := time.Now().UTC()
-	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
-		"status":                    OutboundReconciliationStatusResolved,
+	if err := db.Model(&testutil.OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
+		"status":                    testutil.OutboundReconciliationStatusResolved,
 		"resolution_code":           "transaction_observed_pending",
 		"resolution_actor_id":       "operator@example.test",
 		"resolution_audit_event_id": resolutionAuditID,
@@ -427,7 +427,7 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("resolve operator attention with audit: %v", err)
 	}
-	if err := db.Model(&OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).
+	if err := db.Model(&testutil.OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).
 		Update("safe_context", datatypes.JSON([]byte(`{"changed":true}`))).Error; err == nil || !strings.Contains(err.Error(), "terminal") {
 		t.Fatalf("terminal reconciliation mutation error = %v, want immutable rejection", err)
 	}

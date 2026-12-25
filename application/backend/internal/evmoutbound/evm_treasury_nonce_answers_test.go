@@ -43,7 +43,7 @@ func (n *zeroNonceNode) CallContext(ctx context.Context, result any, method stri
 // The lane warns its check went unread, fails open, and the refusals that follow are warned once, not once a resend.
 func TestAZeroAnswerAtABlockTheNodeDoesNotHoldIsNoAnswer(t *testing.T) {
 	t.Parallel()
-	f := newDrainFixture(t, 300*time.Millisecond, "FOR NO KEY UPDATE")
+	f := newDrainFixture(t)
 	f.outsideNonceAboveTheCursor(t)
 	node := &zeroNonceNode{drainWorld: f.world, pending: 2}
 	logs := testutil.CaptureNetworkLog(t, f.asset.BlockchainID)

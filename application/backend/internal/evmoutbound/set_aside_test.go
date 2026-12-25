@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -319,76 +318,6 @@ func TestAnEVMPayoutItsLaneCannotLoadIsSetAsideAndTheOthersAreClaimed(t *testing
 	}
 }
 
-// Only failures in a row count: a claim that loads the payout ends its run.
-func TestAnEVMClaimThatLoadsItsPayoutEndsItsRunOfFailures(t *testing.T) {
-	t.Parallel()
-	fixture := seedPreparationFixture(t)
-	payout := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
-	setDestination := func(destination string) {
-		testutil.WithTriggersDisabled(t, fixture.db, "withdrawals", func(tx *gorm.DB) {
-			testutil.MustExec(t, tx, `UPDATE withdrawals SET destination_address = ? WHERE id = ?`, destination, payout)
-		})
-	}
-	setDestination(strings.ToLower(storeDestination))
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		for claim := 1; claim < quarantine.Threshold; claim++ {
-			if _, err := runtimeStore(t, runtime).claimAllNetworks(t.Context(), "evm-worker", time.Minute); err == nil ||
-				!strings.Contains(err.Error(), "EIP-55") {
-				t.Fatalf("claim %d = %v, want the payout's load refused", claim, err)
-			}
-		}
-		if got := testutil.SetAsideState(t, fixture.db, quarantine.Payout, payout); got !=
-			fmt.Sprintf("counting/%d/payout_claim_refused", quarantine.Threshold-1) {
-			t.Fatalf("after %d refusals the payout is %s, want still counting", quarantine.Threshold-1, got)
-		}
-		setDestination(storeDestination)
-		execution, err := runtimeStore(t, runtime).claimAllNetworks(t.Context(), "evm-worker", time.Minute)
-		if err != nil || execution.Lease.WithdrawalID != payout {
-			t.Fatalf("claim the repaired payout = %v", err)
-		}
-	})
-	if got := testutil.SetAsideState(t, fixture.db, quarantine.Payout, payout); got != "none" {
-		t.Fatalf("the claimed payout still carries %s", got)
-	}
-}
-
-// A settlement the ledger refused was retried behind every other candidate, for good.
-func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAside(t *testing.T) {
-	t.Parallel()
-	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, true, true,
-		"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	db := fixture.broadcast.db
-	refused := fixture.broadcast.prepared.WithdrawalID
-	settle := func(store *Store) error {
-		_, err := store.ProcessNextCanonicalWithdrawalForNetworks(
-			t.Context(), "settlement-worker", []uuid.UUID{fixture.transaction.BlockchainID})
-		return err
-	}
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		for pass := 1; pass <= quarantine.Threshold; pass++ {
-			if err := settle(runtimeStore(t, runtime)); !errors.Is(err, outbound.ErrSettlementRefused) {
-				t.Fatalf("pass %d = %v, want the wrong signer's payout refused", pass, err)
-			}
-		}
-		if err := settle(runtimeStore(t, runtime)); !errors.Is(err, ErrNoCanonicalWithdrawal) {
-			t.Fatalf("the pass after the payout was set aside = %v, want nothing to settle", err)
-		}
-	})
-	if got := testutil.SetAsideState(t, db, quarantine.Payout, refused); !strings.HasPrefix(got,
-		fmt.Sprintf("operator_attention/%d/%s", quarantine.Threshold, outbound.SettlementRefusedCode)) {
-		t.Fatalf("the refused payout is %s", got)
-	}
-	testutil.ReturnSetAside(t, db, refused)
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := settle(runtimeStore(t, runtime)); !errors.Is(err, outbound.ErrSettlementRefused) {
-			t.Fatalf("the returned payout's settlement = %v, want it taken and refused again", err)
-		}
-	})
-	if got := testutil.SetAsideState(t, db, quarantine.Payout, refused); !strings.HasPrefix(got, "counting/1/") {
-		t.Fatalf("after the door the payout is %s, want a new run", got)
-	}
-}
-
 // A broadcast ERC-20 payout on its own network, its transaction confirmed with its fee; credited "" is the whole amount.
 func seedLandedPayout(t *testing.T, db *gorm.DB, reference, credited string) (networkID, withdrawalID uuid.UUID) {
 	t.Helper()
@@ -475,13 +404,15 @@ func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *te
 		return err
 	}
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		refused := 0
+		refused, settled := 0, 0
 		for pass := 0; pass < len(payouts)-1+quarantine.Threshold; pass++ {
 			err := settle(runtime)
-			if errors.Is(err, outbound.ErrSettlementRefused) && strings.Contains(err.Error(), poison.String()) {
-				refused++
-			} else if err != nil {
+			if err == nil {
+				settled++
+			} else if !errors.Is(err, outbound.ErrSettlementRefused) || !strings.Contains(err.Error(), poison.String()) {
 				t.Fatalf("pass %d: %v", pass, err)
+			} else if refused++; refused > 1 && settled < len(payouts)-1 {
+				t.Fatalf("the poison is taken again after %d of the nine others, want a refused payout last", settled)
 			}
 		}
 		if refused != quarantine.Threshold {

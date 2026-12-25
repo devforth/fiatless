@@ -52,7 +52,7 @@ func (h healAfterClaim) Trace(ctx context.Context, begin time.Time, fc func() (s
 // A claim the scanner refused, the scanner catching up before the check after it: the payout is still sent this tick.
 func TestAPayoutClaimRefusedAsTheScannerCatchesUpIsSentInItsTick(t *testing.T) {
 	t.Parallel()
-	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+	f := newDrainFixture(t)
 	payout := f.queuePayout(t, "0.05")
 	fell, healed := make(chan error, 1), make(chan error, 1)
 	var claims atomic.Int32

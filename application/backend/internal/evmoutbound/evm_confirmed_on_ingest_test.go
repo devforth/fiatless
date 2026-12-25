@@ -41,7 +41,7 @@ func TestAPayoutConfirmedOnTheTickItIsIngestedReadsItsLinkedAmount(t *testing.T)
 		{"Ethereum back from downtime", testutil.DrainRequired + 3},
 	} {
 		t.Run(network.name, func(t *testing.T) {
-			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+			f := newDrainFixture(t)
 			ctx := context.Background()
 			payouts := f.payoutWorker(t)
 			payout := f.queuePayout(t, "0.05")
@@ -135,7 +135,7 @@ func TestATokenPayoutThatMovedNothingIsNotReadAsPaid(t *testing.T) {
 		{"moved nothing, linked at detection", false, true},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
-			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+			f := newDrainFixture(t)
 			payouts := f.payoutWorker(t)
 			f.world.credit(1, sweepTreasuryAddress, true, big.NewInt(5_000_000))
 			var account models.LedgerAccount
@@ -195,7 +195,7 @@ func TestATokenPayoutThatMovedNothingIsNotReadAsPaid(t *testing.T) {
 // lane adopts it, and no transaction.* event names it before or after.
 func TestASendWhoseAnswerWasLostReadsAsPaidOnceItsLaneAdoptsIt(t *testing.T) {
 	t.Parallel()
-	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+	f := newDrainFixture(t)
 	ctx := context.Background()
 	payouts := f.payoutWorker(t)
 	payout := f.queuePayout(t, "0.05")
@@ -238,7 +238,7 @@ func TestASendWhoseAnswerWasLostReadsAsPaidOnceItsLaneAdoptsIt(t *testing.T) {
 // No lane writes it, but a claim on a payout the install cannot see would announce nothing and come back every pass.
 func TestAPayoutLinkedWhereTheInstallCannotSeeItIsNotClaimedLate(t *testing.T) {
 	t.Parallel()
-	f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+	f := newDrainFixture(t)
 	ctx := context.Background()
 	payouts := f.payoutWorker(t)
 	payout := f.queuePayout(t, "0.05")
@@ -283,7 +283,7 @@ func TestAPayoutToACustomerAddressIsNoPayment(t *testing.T) {
 		{"native, answered", false, true},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
-			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+			f := newDrainFixture(t)
 			ctx := context.Background()
 			payouts := f.payoutWorker(t)
 			asset, amount := f.asset.NativeAssetID, "0.05"
@@ -343,7 +343,7 @@ func TestAnUndecidedPayoutReadsItsOutcomeOnceDecided(t *testing.T) {
 		{"short", "", "confirmed", true, true},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
-			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+			f := newDrainFixture(t)
 			ctx := context.Background()
 			payouts := f.payoutWorker(t)
 			payout := f.queuePayoutTo(t, f.asset.TokenAssetID, "1", "0x52908400098527886e0f7030069857d2e4169ee7")
@@ -422,7 +422,7 @@ func TestAPayoutsTransactionStaysUnannouncedThroughAReorg(t *testing.T) {
 		{"answered to an outside address, reorged while detected", false, true, false, 1, "-0.05"},
 	} {
 		t.Run(variant.name, func(t *testing.T) {
-			f := newDrainFixture(t, time.Second, "FOR NO KEY UPDATE")
+			f := newDrainFixture(t)
 			ctx := context.Background()
 			payouts := f.payoutWorker(t)
 			destination := "0x52908400098527886e0f7030069857d2e4169ee7"

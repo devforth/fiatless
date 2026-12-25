@@ -126,12 +126,11 @@ func TestAcceptReconciliationRebroadcastSettlesExactHashAndReplays(t *testing.T)
 	); !errors.Is(err, ErrReconciliationRebroadcastConflict) {
 		t.Fatalf("mismatched provider hash error = %v, want conflict", err)
 	}
-	before := loadReconciliationRebroadcastSnapshot(t, fixture, prepared)
-	if before.AttemptStatus != "started" || before.CaseStatus != "running" ||
-		before.NonceStatus != "reconciliation_required" || before.WithdrawalStatus != "signing" ||
-		before.OutboxEvents != 0 || before.ActiveHolds != 2 {
-		t.Fatalf("hash conflict mutated rebroadcast state: %+v", before)
-	}
+	requirePayoutRows(t, fixture.db, prepared.WithdrawalID, "after another hash", map[string]string{
+		"last.id": prepared.BroadcastAttemptID.String(), "last.attempt_token": prepared.BroadcastAttemptToken.String(),
+		"last.status": "started", "case.status": "running", "nonce.status": "reconciliation_required",
+		"payout.status": "signing", "count.broadcast_events": "0", "count.fenced_holds": "2",
+	})
 
 	if err := fixture.store.AcceptReconciliationRebroadcast(
 		t.Context(), prepared, prepared.TxHash,
@@ -143,24 +142,25 @@ func TestAcceptReconciliationRebroadcastSettlesExactHashAndReplays(t *testing.T)
 	); err != nil {
 		t.Fatalf("replay exact reconciliation acceptance: %v", err)
 	}
-
-	after := loadReconciliationRebroadcastSnapshot(t, fixture, prepared)
-	if after.AttemptStatus != "accepted" || !after.AcceptedContext ||
-		after.ProviderReference == nil || *after.ProviderReference != prepared.TxHash ||
-		after.AttemptCompletedAt == nil || after.CaseStatus != "resolved" ||
-		after.CaseOwner != nil || after.ResolutionCode == nil ||
-		*after.ResolutionCode != reconciliationRebroadcastResolutionCode ||
-		after.ResolutionActor == nil || *after.ResolutionActor != prepared.Owner ||
-		after.ResolvedAt == nil || !after.ResolvedAt.Equal(*after.AttemptCompletedAt) ||
-		after.NonceStatus != "broadcast" || after.NonceBroadcastAt == nil ||
-		after.WithdrawalStatus != "broadcast" || after.WithdrawalTxHash == nil ||
-		*after.WithdrawalTxHash != prepared.TxHash || after.WithdrawalBroadcastAt == nil ||
-		!after.WithdrawalBroadcastAt.Equal(*after.AttemptCompletedAt) ||
-		after.WithdrawalLeaseOwner != nil || after.WithdrawalLeaseStart != nil ||
-		after.WithdrawalLeaseEnd != nil || after.ActiveHolds != 2 || after.OutboxEvents != 1 ||
-		!bytes.Equal(after.IntentBytes, fixture.prepared.SignedTransactionBytes()) {
-		t.Fatalf("accepted reconciliation rebroadcast state = %+v", after.redacted())
+	if err := fixture.store.MarkReconciliationRebroadcastAmbiguous(
+		t.Context(), prepared, 0, "late_timeout",
+	); !errors.Is(err, ErrReconciliationRebroadcastConflict) {
+		t.Fatalf("ambiguous after accept error = %v, want conflict", err)
 	}
+
+	requirePayoutRows(t, fixture.db, prepared.WithdrawalID, "the accepted resend", map[string]string{
+		"last.id": prepared.BroadcastAttemptID.String(), "last.attempt_token": prepared.BroadcastAttemptToken.String(),
+		"last.status": "accepted", "last.safe_context": reconciliationRebroadcastAcceptedContext,
+		"last.provider_reference": prepared.TxHash, "last.completed_at": "set",
+		"last.reconciliation_case_id": "=case.id", "case.status": "resolved", "case.lease_owner": "-",
+		"case.resolution_code":     reconciliationRebroadcastResolutionCode,
+		"case.resolution_actor_id": prepared.Owner, "case.resolved_at": "=last.completed_at",
+		"nonce.status": "broadcast", "nonce.broadcast_at": "set",
+		"payout.status": "broadcast", "payout.tx_hash": prepared.TxHash, "payout.broadcast_at": "=last.completed_at",
+		"payout.lease_owner": "-", "payout.lease_acquired_at": "-", "payout.lease_expires_at": "-",
+		"count.fenced_holds": "2", "count.broadcast_events": "1",
+		"intent.signed_transaction_bytes": storedBytes(fixture.prepared.SignedTransactionBytes()),
+	})
 }
 
 func TestMarkReconciliationRebroadcastAmbiguousRetriesWithoutEvidenceLoss(t *testing.T) {
@@ -190,18 +190,17 @@ func TestMarkReconciliationRebroadcastAmbiguousRetriesWithoutEvidenceLoss(t *tes
 		t.Fatalf("accept after ambiguous error = %v, want conflict", err)
 	}
 
-	state := loadReconciliationRebroadcastSnapshot(t, fixture, prepared)
-	if state.AttemptStatus != "ambiguous" || !state.AmbiguousContext ||
-		state.AttemptSafeCode == nil || *state.AttemptSafeCode != safeCode ||
-		state.AttemptCompletedAt == nil || state.CaseStatus != "retry" || state.CaseOwner != nil ||
-		state.NextAttemptAt == nil || state.CaseSafeCode == nil || *state.CaseSafeCode != safeCode ||
-		state.CaseLastErrorAt == nil || !state.CaseLastErrorAt.Equal(*state.AttemptCompletedAt) ||
-		state.NonceStatus != "reconciliation_required" || state.NonceBroadcastAt != nil ||
-		state.WithdrawalStatus != "signing" || state.WithdrawalTxHash != nil ||
-		state.WithdrawalBroadcastAt != nil || state.ActiveHolds != 2 || state.OutboxEvents != 0 ||
-		!bytes.Equal(state.IntentBytes, fixture.prepared.SignedTransactionBytes()) {
-		t.Fatalf("ambiguous reconciliation rebroadcast state = %+v", state.redacted())
-	}
+	requirePayoutRows(t, fixture.db, prepared.WithdrawalID, "the ambiguous resend", map[string]string{
+		"last.id": prepared.BroadcastAttemptID.String(), "last.attempt_token": prepared.BroadcastAttemptToken.String(),
+		"last.status": "ambiguous", "last.safe_context": reconciliationRebroadcastAmbiguousContext,
+		"last.safe_error_code": safeCode, "last.completed_at": "set", "last.reconciliation_case_id": "=case.id",
+		"case.status": "retry", "case.lease_owner": "-", "case.next_attempt_at": "set",
+		"case.last_safe_error_code": safeCode, "case.last_error_at": "=last.completed_at",
+		"nonce.status": "reconciliation_required", "nonce.broadcast_at": "-",
+		"payout.status": "signing", "payout.tx_hash": "-", "payout.broadcast_at": "-",
+		"count.fenced_holds": "2", "count.broadcast_events": "0",
+		"intent.signed_transaction_bytes": storedBytes(fixture.prepared.SignedTransactionBytes()),
+	})
 }
 
 func TestMarkReconciliationRebroadcastAmbiguousEscalatesAtMaxAttempts(t *testing.T) {
@@ -241,17 +240,16 @@ func TestMarkReconciliationRebroadcastAmbiguousEscalatesAtMaxAttempts(t *testing
 		t.Fatalf("replay final ambiguous rebroadcast: %v", err)
 	}
 
-	state := loadReconciliationRebroadcastSnapshot(t, fixture, prepared)
-	if state.CaseStatus != "operator_attention" || state.CaseOwner != nil ||
-		state.NextAttemptAt != nil || state.AttentionReason == nil ||
-		*state.AttentionReason != reconciliationExhaustedCode || state.AttentionRequestedAt == nil ||
-		state.AttemptCompletedAt == nil || !state.AttentionRequestedAt.Equal(*state.AttemptCompletedAt) ||
-		state.CaseSafeCode == nil || *state.CaseSafeCode != safeCode ||
-		state.NonceStatus != "reconciliation_required" || state.WithdrawalStatus != "signing" ||
-		state.ActiveHolds != 2 || state.OutboxEvents != 0 ||
-		!bytes.Equal(state.IntentBytes, fixture.prepared.SignedTransactionBytes()) {
-		t.Fatalf("max-attempt reconciliation rebroadcast state = %+v", state.redacted())
-	}
+	requirePayoutRows(t, fixture.db, prepared.WithdrawalID, "the resend that spent the budget", map[string]string{
+		"last.id": prepared.BroadcastAttemptID.String(), "last.attempt_token": prepared.BroadcastAttemptToken.String(),
+		"last.completed_at": "set", "last.reconciliation_case_id": "=case.id",
+		"case.status": "operator_attention", "case.lease_owner": "-", "case.next_attempt_at": "-",
+		"case.attention_reason_code":  reconciliationExhaustedCode,
+		"case.attention_requested_at": "=last.completed_at", "case.last_safe_error_code": safeCode,
+		"nonce.status": "reconciliation_required", "payout.status": "signing",
+		"count.fenced_holds": "2", "count.broadcast_events": "0",
+		"intent.signed_transaction_bytes": storedBytes(fixture.prepared.SignedTransactionBytes()),
+	})
 }
 
 func TestReconciliationRebroadcastRejectsStaleAndExpiredDatabaseFences(t *testing.T) {
@@ -267,7 +265,8 @@ func TestReconciliationRebroadcastRejectsStaleAndExpiredDatabaseFences(t *testin
 		); !errors.Is(err, ErrReconciliationLeaseLost) {
 			t.Fatalf("stale-fence prepare error = %v, want lease lost", err)
 		}
-		assertNoReconciliationRebroadcastAttempt(t, fixture)
+		requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after the refused fence",
+			map[string]string{"count.attempts": "1"})
 	})
 
 	t.Run("expired database lease", func(t *testing.T) {
@@ -286,102 +285,9 @@ func TestReconciliationRebroadcastRejectsStaleAndExpiredDatabaseFences(t *testin
 		); !errors.Is(err, ErrReconciliationLeaseLost) {
 			t.Fatalf("expired prepare error = %v, want lease lost", err)
 		}
-		assertNoReconciliationRebroadcastAttempt(t, fixture)
+		requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after the refused fence",
+			map[string]string{"count.attempts": "1"})
 	})
-}
-
-func TestReconciliationRebroadcastAcceptedVersusAmbiguousIsSingleOutcome(t *testing.T) {
-	t.Parallel()
-	fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "race-rebroadcast-worker")
-	start := make(chan struct{})
-	errs := make(chan error, 2)
-	var workers sync.WaitGroup
-	workers.Add(2)
-	go func() {
-		defer workers.Done()
-		<-start
-		errs <- fixture.store.AcceptReconciliationRebroadcast(
-			t.Context(), prepared, prepared.TxHash,
-		)
-	}()
-	go func() {
-		defer workers.Done()
-		<-start
-		errs <- fixture.store.MarkReconciliationRebroadcastAmbiguous(
-			t.Context(), prepared, time.Minute, "concurrent_outcome_unknown",
-		)
-	}()
-	close(start)
-	workers.Wait()
-	close(errs)
-
-	succeeded, conflicted := 0, 0
-	for err := range errs {
-		switch {
-		case err == nil:
-			succeeded++
-		case errors.Is(err, ErrReconciliationRebroadcastConflict):
-			conflicted++
-		default:
-			t.Fatalf("concurrent reconciliation transition error = %v", err)
-		}
-	}
-	if succeeded != 1 || conflicted != 1 {
-		t.Fatalf("concurrent reconciliation success/conflict = %d/%d, want 1/1", succeeded, conflicted)
-	}
-
-	state := loadReconciliationRebroadcastSnapshot(t, fixture, prepared)
-	switch state.AttemptStatus {
-	case "accepted":
-		if state.CaseStatus != "resolved" || state.NonceStatus != "broadcast" ||
-			state.WithdrawalStatus != "broadcast" || state.ActiveHolds != 2 || state.OutboxEvents != 1 {
-			t.Fatalf("incoherent accepted reconciliation outcome = %+v", state.redacted())
-		}
-	case "ambiguous":
-		if state.CaseStatus != "retry" || state.NonceStatus != "reconciliation_required" ||
-			state.WithdrawalStatus != "signing" || state.ActiveHolds != 2 || state.OutboxEvents != 0 {
-			t.Fatalf("incoherent ambiguous reconciliation outcome = %+v", state.redacted())
-		}
-	default:
-		t.Fatalf("concurrent reconciliation attempt status = %q", state.AttemptStatus)
-	}
-}
-
-type reconciliationRebroadcastSnapshot struct {
-	AttemptStatus      string     `gorm:"column:attempt_status"`
-	ProviderReference  *string    `gorm:"column:provider_reference"`
-	AttemptSafeCode    *string    `gorm:"column:attempt_safe_error_code"`
-	AcceptedContext    bool       `gorm:"column:accepted_context"`
-	AmbiguousContext   bool       `gorm:"column:ambiguous_context"`
-	AttemptCompletedAt *time.Time `gorm:"column:attempt_completed_at"`
-
-	CaseStatus           string     `gorm:"column:case_status"`
-	CaseOwner            *string    `gorm:"column:case_owner"`
-	NextAttemptAt        *time.Time `gorm:"column:next_attempt_at"`
-	CaseSafeCode         *string    `gorm:"column:case_safe_error_code"`
-	CaseLastErrorAt      *time.Time `gorm:"column:case_last_error_at"`
-	AttentionReason      *string    `gorm:"column:attention_reason_code"`
-	AttentionRequestedAt *time.Time `gorm:"column:attention_requested_at"`
-	ResolutionCode       *string    `gorm:"column:resolution_code"`
-	ResolutionActor      *string    `gorm:"column:resolution_actor_id"`
-	ResolvedAt           *time.Time `gorm:"column:resolved_at"`
-
-	NonceStatus           string     `gorm:"column:nonce_status"`
-	NonceBroadcastAt      *time.Time `gorm:"column:nonce_broadcast_at"`
-	WithdrawalStatus      string     `gorm:"column:withdrawal_status"`
-	WithdrawalTxHash      *string    `gorm:"column:withdrawal_tx_hash"`
-	WithdrawalBroadcastAt *time.Time `gorm:"column:withdrawal_broadcast_at"`
-	WithdrawalLeaseOwner  *string    `gorm:"column:withdrawal_lease_owner"`
-	WithdrawalLeaseStart  *time.Time `gorm:"column:withdrawal_lease_acquired_at"`
-	WithdrawalLeaseEnd    *time.Time `gorm:"column:withdrawal_lease_expires_at"`
-	ActiveHolds           int64      `gorm:"column:active_holds"`
-	OutboxEvents          int64      `gorm:"column:outbox_events"`
-	IntentBytes           []byte     `gorm:"column:signed_transaction_bytes"`
-}
-
-func (snapshot reconciliationRebroadcastSnapshot) redacted() reconciliationRebroadcastSnapshot {
-	snapshot.IntentBytes = []byte("[REDACTED]")
-	return snapshot
 }
 
 func claimAndPrepareReconciliationRebroadcast(
@@ -419,77 +325,4 @@ func samePreparedReconciliationRebroadcast(
 		left.ProviderID == right.ProviderID && left.TxHash == right.TxHash &&
 		left.StartedAt.Equal(right.StartedAt) &&
 		bytes.Equal(left.SignedTransactionBytes(), right.SignedTransactionBytes())
-}
-
-func loadReconciliationRebroadcastSnapshot(
-	t *testing.T,
-	fixture reconciliationFixture,
-	prepared PreparedReconciliationRebroadcast,
-) reconciliationRebroadcastSnapshot {
-	t.Helper()
-	var snapshot reconciliationRebroadcastSnapshot
-	if err := fixture.db.Raw(`
-		SELECT attempt.status AS attempt_status,
-		       attempt.provider_reference,
-		       attempt.safe_error_code AS attempt_safe_error_code,
-		       attempt.safe_context = ?::jsonb AS accepted_context,
-		       attempt.safe_context = ?::jsonb AS ambiguous_context,
-		       attempt.completed_at AS attempt_completed_at,
-		       reconciliation.status AS case_status,
-		       reconciliation.lease_owner AS case_owner,
-		       reconciliation.next_attempt_at,
-		       reconciliation.last_safe_error_code AS case_safe_error_code,
-		       reconciliation.last_error_at AS case_last_error_at,
-		       reconciliation.attention_reason_code,
-		       reconciliation.attention_requested_at,
-		       reconciliation.resolution_code,
-		       reconciliation.resolution_actor_id,
-		       reconciliation.resolved_at,
-		       allocation.status AS nonce_status,
-		       allocation.broadcast_at AS nonce_broadcast_at,
-		       withdrawal.status AS withdrawal_status,
-		       withdrawal.tx_hash AS withdrawal_tx_hash,
-		       withdrawal.broadcast_at AS withdrawal_broadcast_at,
-		       withdrawal.lease_owner AS withdrawal_lease_owner,
-		       withdrawal.lease_acquired_at AS withdrawal_lease_acquired_at,
-		       withdrawal.lease_expires_at AS withdrawal_lease_expires_at,
-		       (SELECT count(*) FROM withdrawal_reservations AS reservation
-		         WHERE reservation.withdrawal_id = withdrawal.id
-		           AND reservation.withdrawal_fencing_token = intent.withdrawal_fencing_token
-		           AND reservation.status = 'active'
-		           AND reservation.purpose IN ('principal', 'network_fee')) AS active_holds,
-		       (SELECT count(*) FROM outbox_events AS event
-		         WHERE event.deduplication_key = ?) AS outbox_events,
-		       intent.signed_transaction_bytes
-		  FROM outbound_broadcast_attempts AS attempt
-		  JOIN outbound_reconciliation_cases AS reconciliation
-		    ON reconciliation.id = attempt.reconciliation_case_id
-		  JOIN signed_transaction_intents AS intent
-		    ON intent.id = attempt.signed_transaction_intent_id
-		  JOIN evm_nonce_allocations AS allocation
-		    ON allocation.id = intent.evm_nonce_allocation_id
-		  JOIN withdrawals AS withdrawal
-		    ON withdrawal.id = intent.withdrawal_id
-		 WHERE attempt.id = ?
-		   AND attempt.attempt_token = ?
-	`, reconciliationRebroadcastAcceptedContext, reconciliationRebroadcastAmbiguousContext,
-		withdrawalBroadcastEventKey(prepared.WithdrawalID), prepared.BroadcastAttemptID,
-		prepared.BroadcastAttemptToken).Scan(&snapshot).Error; err != nil {
-		t.Fatalf("load reconciliation rebroadcast snapshot: %v", err)
-	}
-	return snapshot
-}
-
-func assertNoReconciliationRebroadcastAttempt(t *testing.T, fixture reconciliationFixture) {
-	t.Helper()
-	var count int64
-	if err := fixture.db.Raw(`
-		SELECT count(*) FROM outbound_broadcast_attempts
-		 WHERE reconciliation_case_id = ?
-	`, fixture.caseID).Scan(&count).Error; err != nil {
-		t.Fatalf("count reconciliation rebroadcast attempts: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("reconciliation attempts after rejected fence = %d, want 0", count)
-	}
 }

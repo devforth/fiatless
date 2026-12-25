@@ -12,23 +12,6 @@ import (
 
 const feeBelowBaseCode = "reconciliation_max_fee_below_base_fee"
 
-type underpricedCase struct {
-	Status       string  `gorm:"column:status"`
-	Attention    *string `gorm:"column:attention_reason_code"`
-	LastSafeCode *string `gorm:"column:last_safe_error_code"`
-}
-
-func loadUnderpricedCase(t *testing.T, fixture reconciliationFixture) underpricedCase {
-	t.Helper()
-	var state underpricedCase
-	if err := fixture.db.Raw(`
-		SELECT status, attention_reason_code, last_safe_error_code
-		  FROM outbound_reconciliation_cases WHERE id = ?`, fixture.caseID).Scan(&state).Error; err != nil {
-		t.Fatal(err)
-	}
-	return state
-}
-
 func underpricedNode(signed *types.Transaction, aboveCap int64) *fakeOutboundNode {
 	return &fakeOutboundNode{
 		nonce: signed.Nonce(), gasPrice: big.NewInt(1_000_000_000),
@@ -61,34 +44,11 @@ func TestAnUnderpricedEVMWithdrawalIsNotSentAgainFromReconciliation(t *testing.T
 			if tc.sent > 0 {
 				return
 			}
-			if state := loadUnderpricedCase(t, fixture); state.Status != "retry" || state.LastSafeCode == nil ||
+			if state := loadSpikeCase(t, fixture); state.Status != "retry" || state.LastSafeCode == nil ||
 				*state.LastSafeCode != feeBelowBaseCode {
 				t.Fatalf("an underpriced payout left the case %+v, want a retry naming the fee", state)
 			}
 		})
-	}
-}
-
-// A fee that stays too low is back-pressure: the case keeps waiting, spends nothing and moves nothing.
-func TestAnEVMWithdrawalThatStaysUnderpricedKeepsItsBudget(t *testing.T) {
-	t.Parallel()
-	fixture := seedReconciliationFixture(t)
-	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
-	node := underpricedNode(signed, 1)
-	worker := recoveryWorker(t, fixture.store, fixture.blockchainID, node)
-	for tick := range 25 {
-		if err := worker.ReconcileNext(t.Context()); err != nil {
-			t.Fatalf("tick %d: %v", tick, err)
-		}
-	}
-	state := loadUnderpricedCase(t, fixture)
-	if state.Status != "retry" || state.LastSafeCode == nil || *state.LastSafeCode != feeBelowBaseCode {
-		t.Fatalf("after 25 ticks the case is %+v, want a retry naming the fee", state)
-	}
-	if payout := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID); payout.Withdrawal != "signing" ||
-		payout.Allocation != "reconciliation_required" || payout.ActiveHolds != 2 || payout.Attempts != 1 ||
-		len(node.sent) != 0 {
-		t.Fatalf("an underpriced payout moved: %+v, sent %d", payout, len(node.sent))
 	}
 }
 

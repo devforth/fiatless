@@ -18,49 +18,6 @@ import (
 // The advisory key that pauses the preparation's COMMIT.
 const racePauseCommitKey = 7_774_301
 
-type racedPayout struct {
-	Status        string  `gorm:"column:status"`
-	Attempts      int     `gorm:"column:attempt_count"`
-	Allocation    *string `gorm:"column:allocation"`
-	Intents       int64   `gorm:"column:intents"`
-	ActiveHolds   int64   `gorm:"column:active_holds"`
-	Attempt       *string `gorm:"column:attempt"`
-	Cases         int64   `gorm:"column:cases"`
-	FailureEvents int64   `gorm:"column:failure_events"`
-}
-
-func (p racedPayout) String() string {
-	deref := func(value *string) string {
-		if value == nil {
-			return "-"
-		}
-		return *value
-	}
-	return fmt.Sprintf("payout=%s attempts=%d allocation=%s intents=%d holds=%d attempt=%s cases=%d "+
-		"failure_events=%d", p.Status, p.Attempts, deref(p.Allocation), p.Intents, p.ActiveHolds,
-		deref(p.Attempt), p.Cases, p.FailureEvents)
-}
-
-func loadRacedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) racedPayout {
-	t.Helper()
-	var payout racedPayout
-	if err := db.Raw(`
-		SELECT withdrawal.status, withdrawal.attempt_count,
-		       (SELECT status FROM evm_nonce_allocations WHERE withdrawal_id = withdrawal.id) AS allocation,
-		       (SELECT count(*) FROM signed_transaction_intents WHERE withdrawal_id = withdrawal.id) AS intents,
-		       (SELECT count(*) FROM withdrawal_reservations
-		         WHERE withdrawal_id = withdrawal.id AND status = 'active') AS active_holds,
-		       (SELECT string_agg(status, ',') FROM outbound_broadcast_attempts
-		         WHERE withdrawal_id = withdrawal.id) AS attempt,
-		       (SELECT count(*) FROM outbound_reconciliation_cases WHERE withdrawal_id = withdrawal.id) AS cases,
-		       (SELECT count(*) FROM outbox_events WHERE aggregate_id = withdrawal.id::text
-		           AND event_type = 'payout.failed') AS failure_events
-		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?`, withdrawalID).Scan(&payout).Error; err != nil {
-		t.Fatal(err)
-	}
-	return payout
-}
-
 // Waits for want sessions blocked on advisory locks; done failing early means the paused party never got there.
 func waitForAdvisoryWaiters(t *testing.T, db *gorm.DB, want int64, done <-chan error, what string) {
 	t.Helper()
@@ -163,15 +120,15 @@ func TestAPreparationCommittingDuringTheUnsignedRecoveryKeepsItsPayoutSigning(t 
 	for _, maxAttempts := range []int{10, 1} {
 		t.Run(fmt.Sprintf("max_attempts=%d", maxAttempts), func(t *testing.T) {
 			fixture, withdrawalID, recoveryErr := raceUnsignedRecoveryAgainstPreparation(t, maxAttempts)
-			after := loadRacedPayout(t, fixture.db, withdrawalID)
 			if recoveryErr != nil {
-				t.Fatalf("the recovery answered %v for a claim that signed during its lock; %s", recoveryErr, after)
+				t.Fatalf("the recovery answered %v for a claim that signed during its lock", recoveryErr)
 			}
-			want := "payout=signing attempts=1 allocation=signed intents=1 holds=2 attempt=started cases=0 " +
-				"failure_events=0"
-			if after.String() != want {
-				t.Fatalf("after the race: %s, want %s", after, want)
+			want := map[string]string{
+				"payout.status": "signing", "payout.attempt_count": "1", "nonce.status": "signed", "count.intents": "1",
+				"count.holds": "2", "count.attempts": "1", "last.status": "started", "count.cases": "0",
+				"count.failed_events": "0",
 			}
+			requirePayoutRows(t, fixture.db, withdrawalID, "after the race", want)
 
 			// The next pass, in Worker.RecoverExpired's order.
 			networks := []uuid.UUID{fixture.blockchainID}
@@ -181,11 +138,8 @@ func TestAPreparationCommittingDuringTheUnsignedRecoveryKeepsItsPayoutSigning(t 
 			if err := fixture.store.RecoverExpiredUnsignedClaimForNetworks(t.Context(), "recoverer", networks); err != nil {
 				t.Fatalf("the next unsigned pass: %v", err)
 			}
-			want = "payout=signing attempts=1 allocation=reconciliation_required intents=1 holds=2 attempt=ambiguous " +
-				"cases=1 failure_events=0"
-			if got := loadRacedPayout(t, fixture.db, withdrawalID); got.String() != want {
-				t.Fatalf("after the next passes: %s, want %s", got, want)
-			}
+			want["nonce.status"], want["last.status"], want["count.cases"] = "reconciliation_required", "ambiguous", "1"
+			requirePayoutRows(t, fixture.db, withdrawalID, "after the next passes", want)
 		})
 	}
 }
@@ -231,9 +185,8 @@ func TestAPreparedAttemptWaitingItsTurnFailsNoRecoveryPass(t *testing.T) {
 		}
 	}
 	for _, payout := range payouts {
-		if got := loadRacedPayout(t, db, payout); got.Status != "signing" || got.Cases != 1 {
-			t.Fatalf("after two passes: %s, want signing with its case", got)
-		}
+		requirePayoutRows(t, db, payout, "after two passes",
+			map[string]string{"payout.status": "signing", "count.cases": "1"})
 	}
 }
 
@@ -289,10 +242,8 @@ func TestAnEVMPayoutHoldingALiveNonceCannotLeaveSigningUnsent(t *testing.T) {
 				"an EVM payout holding a live nonce cannot leave signing unsent", "signing -> "+status)
 		})
 	}
-	if got := loadRacedPayout(t, fixture.db, signed); got.Status != "signing" || got.Allocation == nil ||
-		*got.Allocation != "signed" {
-		t.Fatalf("after the refusals: %s", got)
-	}
+	requirePayoutRows(t, fixture.db, signed, "after the refusals",
+		map[string]string{"payout.status": "signing", "nonce.status": "signed"})
 
 	for status, move := range moves {
 		// Claimed directly: the lane claims one payout per network at a time, and the signed one holds it.

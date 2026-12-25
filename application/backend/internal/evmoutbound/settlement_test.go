@@ -102,9 +102,12 @@ func TestProcessNextCanonicalWithdrawalEvidenceConflictRollsBack(t *testing.T) {
 		includeTransfer bool
 		includeFee      bool
 		sender          string
+		refusal         string
 	}{
-		{name: "missing fee", includeTransfer: true, includeFee: false, sender: testSignerAddress},
-		{name: "wrong signer", includeTransfer: true, includeFee: true, sender: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+		{name: "missing fee", includeTransfer: true, includeFee: false, sender: testSignerAddress,
+			refusal: "fee settlement requires the exact canonical signer fee effect"},
+		{name: "wrong signer", includeTransfer: true, includeFee: true, sender: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			refusal: ErrCanonicalSettlementConflict.Error()},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -113,8 +116,8 @@ func TestProcessNextCanonicalWithdrawalEvidenceConflictRollsBack(t *testing.T) {
 				test.includeTransfer, test.includeFee, test.sender,
 			)
 			_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
-			if err == nil {
-				t.Fatal("conflicting canonical evidence settled")
+			if err == nil || !strings.Contains(err.Error(), test.refusal) {
+				t.Fatalf("conflicting canonical evidence answered %v, want %s", err, test.refusal)
 			}
 			if strings.Contains(err.Error(), broadcastSignedSecret) || strings.Contains(err.Error(), "kms://secret") {
 				t.Fatalf("settlement error exposed signed evidence: %v", err)
@@ -378,9 +381,9 @@ func assertCanonicalSettlementState(
 		}
 	}
 	var gotConsumed, gotReleased, gotPostings int64
-	fixture.broadcast.db.Model(&WithdrawalReservation{}).
+	fixture.broadcast.db.Model(&testutil.WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'consumed'", withdrawal.ID).Count(&gotConsumed)
-	fixture.broadcast.db.Model(&WithdrawalReservation{}).
+	fixture.broadcast.db.Model(&testutil.WithdrawalReservation{}).
 		Where("withdrawal_id = ? AND status = 'released'", withdrawal.ID).Count(&gotReleased)
 	fixture.broadcast.db.Model(&models.LedgerPosting{}).
 		Where("withdrawal_id = ? AND source_type = 'withdrawal_settlement'", withdrawal.ID).Count(&gotPostings)

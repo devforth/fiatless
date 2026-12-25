@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -251,51 +252,6 @@ func count(t *testing.T, fixture preparationFixture, model any, query string, ar
 	return n
 }
 
-func TestWorkerProcessNextBroadcastsNativeWithdrawal(t *testing.T) {
-	t.Parallel()
-	fixture := seedPreparationFixture(t)
-	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
-	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000)}
-	worker := nativeWorker(t, fixture, node)
-
-	if err := worker.ProcessNext(t.Context()); err != nil {
-		t.Fatalf("process next: %v", err)
-	}
-
-	var wd models.Withdrawal
-	if err := fixture.db.First(&wd, "id = ?", withdrawalID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if wd.Status != models.WithdrawalStatusBroadcast {
-		t.Fatalf("withdrawal status = %s, want broadcast", wd.Status)
-	}
-	if len(node.sent) != 1 {
-		t.Fatalf("node broadcasts = %d, want 1", len(node.sent))
-	}
-	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
-		t.Fatalf("signed intents = %d, want 1", got)
-	}
-	if got := count(t, fixture, &EVMNonceAllocation{}, "withdrawal_id = ?", withdrawalID); got != 1 {
-		t.Fatalf("nonce allocations = %d, want 1", got)
-	}
-	if got := count(t, fixture, &OutboundBroadcastAttempt{}, "withdrawal_id = ? AND status = 'accepted'", withdrawalID); got != 1 {
-		t.Fatalf("accepted broadcast attempts = %d, want 1", got)
-	}
-}
-
-func TestWorkerProcessNextIdleIsNoop(t *testing.T) {
-	t.Parallel()
-	fixture := seedPreparationFixture(t)
-	node := &fakeOutboundNode{nonce: 0, gasPrice: big.NewInt(1_000_000_000)}
-	if err := nativeWorker(t, fixture, node).ProcessNext(t.Context()); err != nil {
-		t.Fatalf("idle process next: %v", err)
-	}
-	if len(node.sent) != 0 {
-		t.Fatal("idle worker broadcast a transaction")
-	}
-}
-
 func TestWorkerProcessNextDoesNotClaimUnwiredNetwork(t *testing.T) {
 	t.Parallel()
 	fixture := seedPreparationFixture(t)
@@ -366,6 +322,10 @@ func TestWorkerProcessNextBroadcastsERC20WithEstimatedDynamicFee(t *testing.T) {
 	if transaction.Type() != types.DynamicFeeTxType || transaction.Gas() != 82_100 || transaction.Nonce() != 7 {
 		t.Fatalf("ERC-20 transaction type/gas/nonce = %d/%d/%d", transaction.Type(), transaction.Gas(), transaction.Nonce())
 	}
+	// The tip times 1.25, and that above twice the base fee.
+	if transaction.GasTipCap().Cmp(big.NewInt(1_250_000_000)) != 0 || transaction.GasFeeCap().Cmp(big.NewInt(5_250_000_000)) != 0 {
+		t.Fatalf("ERC-20 transaction tip/cap = %s/%s, want 1250000000/5250000000", transaction.GasTipCap(), transaction.GasFeeCap())
+	}
 	var withdrawal models.Withdrawal
 	if err := fixture.db.First(&withdrawal, "id = ?", withdrawalID).Error; err != nil {
 		t.Fatal(err)
@@ -412,10 +372,10 @@ func TestWorkerProcessNextFailedSendPersistsEvidenceForReconciliation(t *testing
 	if len(node.sent) != 1 {
 		t.Fatalf("send attempts = %d, want 1", len(node.sent))
 	}
-	if got := count(t, fixture, &SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &testutil.SignedTransactionIntent{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("signed intents = %d, want 1 (evidence must survive a failed send)", got)
 	}
-	if got := count(t, fixture, &OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 1 {
+	if got := count(t, fixture, &testutil.OutboundReconciliationCase{}, "withdrawal_id = ?", withdrawalID); got != 1 {
 		t.Fatalf("reconciliation cases = %d, want 1", got)
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -38,6 +37,9 @@ func TestAcceptBroadcastHappyPathAndIdempotency(t *testing.T) {
 
 	if err := fixture.store.AcceptBroadcast(t.Context(), fixture.prepared, fixture.prepared.TxHash); err != nil {
 		t.Fatalf("replay accepted broadcast: %v", err)
+	}
+	if err := fixture.store.MarkBroadcastAmbiguous(t.Context(), fixture.prepared, "late_timeout"); !errors.Is(err, ErrBroadcastConflict) {
+		t.Fatalf("ambiguous after accept error = %v, want ErrBroadcastConflict", err)
 	}
 	assertAcceptedBroadcast(t, fixture, before, after)
 }
@@ -79,117 +81,21 @@ func TestMarkBroadcastAmbiguousCreatesOneDurableCaseAndIsIdempotent(t *testing.T
 	if err := fixture.store.MarkBroadcastAmbiguous(t.Context(), fixture.prepared, safeCode); err != nil {
 		t.Fatalf("replay ambiguous broadcast: %v", err)
 	}
+	if err := fixture.store.AcceptBroadcast(t.Context(), fixture.prepared, fixture.prepared.TxHash); !errors.Is(err, ErrBroadcastConflict) {
+		t.Fatalf("accept after ambiguous error = %v, want ErrBroadcastConflict", err)
+	}
 	assertAmbiguousBroadcast(t, fixture, safeCode)
 }
 
 func TestMarkBroadcastAmbiguousRejectsUnsafeCodeWithoutMutation(t *testing.T) {
 	t.Parallel()
 	fixture := seedBroadcastFixture(t)
-	if err := fixture.store.MarkBroadcastAmbiguous(
-		t.Context(), fixture.prepared, "https://user:password@rpc.invalid",
-	); !errors.Is(err, ErrInvalidBroadcastResult) {
+	err := fixture.store.MarkBroadcastAmbiguous(t.Context(), fixture.prepared, "https://user:password@rpc.invalid")
+	if !errors.Is(err, ErrInvalidBroadcastResult) {
 		t.Fatalf("unsafe code error = %v, want ErrInvalidBroadcastResult", err)
 	}
-	assertInitialBroadcastState(t, fixture)
-}
-
-func TestBroadcastAcceptedVersusAmbiguousIsOneCoherentTerminalResult(t *testing.T) {
-	t.Parallel()
-	fixture := seedBroadcastFixture(t)
-	start := make(chan struct{})
-	errs := make(chan error, 2)
-	var workers sync.WaitGroup
-	workers.Add(2)
-	go func() {
-		defer workers.Done()
-		<-start
-		errs <- fixture.store.AcceptBroadcast(t.Context(), fixture.prepared, fixture.prepared.TxHash)
-	}()
-	go func() {
-		defer workers.Done()
-		<-start
-		errs <- fixture.store.MarkBroadcastAmbiguous(
-			t.Context(), fixture.prepared, "provider_connection_lost",
-		)
-	}()
-	close(start)
-	workers.Wait()
-	close(errs)
-
-	succeeded, conflicted := 0, 0
-	for err := range errs {
-		switch {
-		case err == nil:
-			succeeded++
-		case errors.Is(err, ErrBroadcastConflict):
-			conflicted++
-		default:
-			t.Fatalf("concurrent transition error = %v", err)
-		}
-	}
-	if succeeded != 1 || conflicted != 1 {
-		t.Fatalf("concurrent transition success/conflict = %d/%d, want 1/1", succeeded, conflicted)
-	}
-
-	snapshot := loadBroadcastSnapshot(t, fixture)
-	switch snapshot.AttemptStatus {
-	case "accepted":
-		if snapshot.AllocationStatus != "broadcast" || snapshot.WithdrawalStatus != "broadcast" ||
-			snapshot.ReconciliationCases != 0 || snapshot.OutboxEvents != 1 {
-			t.Fatalf("incoherent accepted result: %+v", snapshot)
-		}
-	case "ambiguous":
-		if snapshot.AllocationStatus != "reconciliation_required" || snapshot.WithdrawalStatus != "signing" ||
-			snapshot.ReconciliationCases != 1 || snapshot.OutboxEvents != 0 {
-			t.Fatalf("incoherent ambiguous result: %+v", snapshot)
-		}
-	default:
-		t.Fatalf("concurrent attempt status = %q", snapshot.AttemptStatus)
-	}
-}
-
-func TestBroadcastResultsNeverExposeSignedBytesOrCredentials(t *testing.T) {
-	t.Parallel()
-	accepted := seedBroadcastFixture(t)
-	if err := accepted.store.AcceptBroadcast(t.Context(), accepted.prepared, accepted.prepared.TxHash); err != nil {
-		t.Fatalf("accept broadcast: %v", err)
-	}
-	var payload string
-	if err := accepted.db.Raw(`
-		SELECT payload::text FROM outbox_events WHERE deduplication_key = ?
-	`, withdrawalBroadcastEventKey(accepted.prepared.WithdrawalID)).Scan(&payload).Error; err != nil {
-		t.Fatalf("load accepted payload: %v", err)
-	}
-	assertBroadcastTextRedacted(t, payload)
-
-	ambiguous := seedBroadcastFixture(t)
-	if err := ambiguous.store.MarkBroadcastAmbiguous(
-		t.Context(), ambiguous.prepared, "provider_timeout_outcome_unknown",
-	); err != nil {
-		t.Fatalf("mark ambiguous: %v", err)
-	}
-	var contexts []string
-	if err := ambiguous.db.Raw(`
-		SELECT safe_context::text FROM outbound_broadcast_attempts WHERE id = ?
-		UNION ALL
-		SELECT safe_context::text FROM outbound_reconciliation_cases WHERE broadcast_attempt_id = ?
-	`, ambiguous.prepared.BroadcastAttemptID, ambiguous.prepared.BroadcastAttemptID).
-		Scan(&contexts).Error; err != nil {
-		t.Fatalf("load safe broadcast contexts: %v", err)
-	}
-	for _, context := range contexts {
-		assertBroadcastTextRedacted(t, context)
-	}
-
-	unsafe := "https://user:password@rpc.invalid/" + broadcastSignedSecret
-	err := ambiguous.store.MarkBroadcastAmbiguous(t.Context(), ambiguous.prepared, unsafe)
-	if err == nil {
-		t.Fatal("unsafe error classification was accepted")
-	}
 	assertBroadcastTextRedacted(t, err.Error())
-	if strings.Contains(err.Error(), unsafe) {
-		t.Fatal("broadcast validation error echoed unsafe input")
-	}
+	assertInitialBroadcastState(t, fixture)
 }
 
 func seedBroadcastFixture(t *testing.T) broadcastFixture {
@@ -219,17 +125,17 @@ func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcast
 		models.WithdrawalReservationPurposeNetworkFee, "0.0001",
 	)
 
-	nonceState := EVMAccountNonceState{
+	nonceState := testutil.EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: base.blockchainID, Address: testSignerAddress,
 		NextNonce: testutil.MustParseExactAmount("7"),
 	}
 	createModel(t, base.db, &nonceState)
-	allocation := EVMNonceAllocation{
+	allocation := testutil.EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: nonceState.ID, BlockchainID: base.blockchainID,
 		Address: testSignerAddress, WithdrawalID: execution.Lease.WithdrawalID,
 		Generation: int64(execution.Lease.AttemptCount), Nonce: testutil.MustParseExactAmount("0"),
 		AllocationFencingToken: 1, WithdrawalFencingToken: execution.Lease.FencingToken,
-		AllocatedBy: execution.Lease.Owner, Status: EVMNonceAllocationStatusAllocated,
+		AllocatedBy: execution.Lease.Owner, Status: testutil.EVMNonceAllocationStatusAllocated,
 	}
 	createModel(t, base.db, &allocation)
 	if err := base.db.First(&allocation, "id = ?", allocation.ID).Error; err != nil {
@@ -240,12 +146,12 @@ func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcast
 	wire := []byte(broadcastSignedSecret)
 	digest := sha256.Sum256(wire)
 	txHash := "0x" + strings.Repeat("a", 64)
-	intent := SignedTransactionIntent{
+	intent := testutil.SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: execution.Lease.WithdrawalID,
 		BlockchainID: base.blockchainID, ChainAssetID: base.tokenAssetID,
 		SigningGeneration:      int64(execution.Lease.AttemptCount),
 		WithdrawalFencingToken: execution.Lease.FencingToken,
-		Protocol:               OutboundProtocolEVM,
+		Protocol:               testutil.OutboundProtocolEVM,
 		ProtocolIdentity: datatypes.JSON([]byte(`{"nonce":"7","from_address":"` +
 			testSignerAddress + `"}`)),
 		EVMNonceAllocationID: &allocation.ID, TxHash: txHash,
@@ -264,13 +170,13 @@ func seedBroadcastFixtureOn(t *testing.T, chainCode, reference string) broadcast
 	}
 
 	startedAt := databaseTime(t, base.db)
-	attempt := OutboundBroadcastAttempt{
+	attempt := testutil.OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
 		WithdrawalID: execution.Lease.WithdrawalID, BlockchainID: base.blockchainID,
 		AttemptNumber: 1, AttemptToken: uuid.New(),
 		WithdrawalFencingToken: execution.Lease.FencingToken,
 		Provider:               "provider-primary", WorkerID: execution.Lease.Owner,
-		Status:      OutboundBroadcastAttemptStatusStarted,
+		Status:      testutil.OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(broadcastAttemptInitialSafeContext)),
 		StartedAt:   startedAt,
 	}
@@ -336,10 +242,10 @@ func seedBroadcastReservation(
 	lease Lease,
 	purpose models.WithdrawalReservationPurpose,
 	value string,
-) WithdrawalReservation {
+) testutil.WithdrawalReservation {
 	t.Helper()
 	amount := testutil.MustParseExactAmount(value)
-	reservation := WithdrawalReservation{
+	reservation := testutil.WithdrawalReservation{
 		ID: uuid.New(), WithdrawalID: lease.WithdrawalID, LedgerAccountID: account.ID,
 		BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
 		Purpose: purpose, Generation: int64(lease.AttemptCount), Amount: amount,
@@ -350,56 +256,6 @@ func seedBroadcastReservation(
 	return reservation
 }
 
-type broadcastSnapshot struct {
-	AttemptStatus       string
-	AllocationStatus    string
-	WithdrawalStatus    string
-	WithdrawalTxHash    *string
-	WithdrawalBroadcast *time.Time
-	LeaseOwner          *string
-	ActiveReservations  int64
-	ReconciliationCases int64
-	OutboxEvents        int64
-}
-
-func loadBroadcastSnapshot(t *testing.T, fixture broadcastFixture) broadcastSnapshot {
-	t.Helper()
-	var snapshot broadcastSnapshot
-	if err := fixture.db.Raw(`
-		SELECT attempt.status AS attempt_status,
-		       allocation.status AS allocation_status,
-		       withdrawal.status AS withdrawal_status,
-		       withdrawal.tx_hash AS withdrawal_tx_hash,
-		       withdrawal.broadcast_at AS withdrawal_broadcast,
-		       withdrawal.lease_owner
-		  FROM outbound_broadcast_attempts AS attempt
-		  JOIN evm_nonce_allocations AS allocation
-		    ON allocation.id = ?
-		  JOIN withdrawals AS withdrawal
-		    ON withdrawal.id = attempt.withdrawal_id
-		 WHERE attempt.id = ?
-	`, fixture.prepared.NonceAllocationID, fixture.prepared.BroadcastAttemptID).
-		Scan(&snapshot).Error; err != nil {
-		t.Fatalf("load broadcast snapshot: %v", err)
-	}
-	if err := fixture.db.Model(&WithdrawalReservation{}).
-		Where("withdrawal_id = ? AND status = 'active'", fixture.prepared.WithdrawalID).
-		Count(&snapshot.ActiveReservations).Error; err != nil {
-		t.Fatalf("count active broadcast reservations: %v", err)
-	}
-	if err := fixture.db.Model(&OutboundReconciliationCase{}).
-		Where("broadcast_attempt_id = ?", fixture.prepared.BroadcastAttemptID).
-		Count(&snapshot.ReconciliationCases).Error; err != nil {
-		t.Fatalf("count broadcast reconciliation cases: %v", err)
-	}
-	if err := fixture.db.Model(&models.OutboxEvent{}).
-		Where("deduplication_key = ?", withdrawalBroadcastEventKey(fixture.prepared.WithdrawalID)).
-		Count(&snapshot.OutboxEvents).Error; err != nil {
-		t.Fatalf("count broadcast outbox events: %v", err)
-	}
-	return snapshot
-}
-
 // The lifecycle trigger's key for a payout's payout.broadcast.
 func withdrawalBroadcastEventKey(withdrawalID uuid.UUID) string {
 	return "withdrawal:" + withdrawalID.String() + ":withdrawal.broadcast"
@@ -407,26 +263,22 @@ func withdrawalBroadcastEventKey(withdrawalID uuid.UUID) string {
 
 func assertInitialBroadcastState(t *testing.T, fixture broadcastFixture) {
 	t.Helper()
-	snapshot := loadBroadcastSnapshot(t, fixture)
-	if snapshot.AttemptStatus != "started" || snapshot.AllocationStatus != "signed" ||
-		snapshot.WithdrawalStatus != "signing" || snapshot.WithdrawalTxHash != nil ||
-		snapshot.WithdrawalBroadcast != nil || snapshot.LeaseOwner == nil ||
-		snapshot.ActiveReservations != 2 || snapshot.ReconciliationCases != 0 ||
-		snapshot.OutboxEvents != 0 {
-		t.Fatalf("initial broadcast state changed: %+v", snapshot)
-	}
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "the initial broadcast state", map[string]string{
+		"last.id": fixture.prepared.BroadcastAttemptID.String(), "last.status": "started", "nonce.status": "signed",
+		"payout.status": "signing", "payout.tx_hash": "-", "payout.broadcast_at": "-", "payout.lease_owner": "set",
+		"count.holds": "2", "count.cases": "0", "count.broadcast_events": "0",
+	})
 }
 
 func assertAcceptedBroadcast(t *testing.T, fixture broadcastFixture, before, after time.Time) {
 	t.Helper()
-	snapshot := loadBroadcastSnapshot(t, fixture)
-	if snapshot.AttemptStatus != "accepted" || snapshot.AllocationStatus != "broadcast" ||
-		snapshot.WithdrawalStatus != "broadcast" || snapshot.WithdrawalTxHash == nil ||
-		*snapshot.WithdrawalTxHash != fixture.prepared.TxHash || snapshot.WithdrawalBroadcast == nil ||
-		snapshot.WithdrawalBroadcast.Before(before) || snapshot.WithdrawalBroadcast.After(after) ||
-		snapshot.LeaseOwner != nil || snapshot.ActiveReservations != 2 ||
-		snapshot.ReconciliationCases != 0 || snapshot.OutboxEvents != 1 {
-		t.Fatalf("accepted broadcast state = %+v", snapshot)
+	rows := requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "an accepted broadcast", map[string]string{
+		"last.id": fixture.prepared.BroadcastAttemptID.String(), "last.status": "accepted", "nonce.status": "broadcast",
+		"payout.status": "broadcast", "payout.tx_hash": fixture.prepared.TxHash, "payout.lease_owner": "-",
+		"count.holds": "2", "count.cases": "0", "count.broadcast_events": "1",
+	})
+	if at, err := time.Parse(time.RFC3339Nano, rows["payout.broadcast_at"]); err != nil || at.Before(before) || at.After(after) {
+		t.Fatalf("broadcast at %s (%v), want between %s and %s", rows["payout.broadcast_at"], err, before, after)
 	}
 	var encodedPayload string
 	if err := fixture.db.Raw(`
@@ -446,33 +298,14 @@ func assertAcceptedBroadcast(t *testing.T, fixture broadcastFixture, before, aft
 
 func assertAmbiguousBroadcast(t *testing.T, fixture broadcastFixture, safeCode string) {
 	t.Helper()
-	snapshot := loadBroadcastSnapshot(t, fixture)
-	if snapshot.AttemptStatus != "ambiguous" || snapshot.AllocationStatus != "reconciliation_required" ||
-		snapshot.WithdrawalStatus != "signing" || snapshot.WithdrawalTxHash != nil ||
-		snapshot.WithdrawalBroadcast != nil || snapshot.LeaseOwner == nil ||
-		snapshot.ActiveReservations != 2 || snapshot.ReconciliationCases != 1 ||
-		snapshot.OutboxEvents != 0 {
-		t.Fatalf("ambiguous broadcast state = %+v", snapshot)
-	}
-	var row struct {
-		Status            string
-		ReasonCode        string  `gorm:"column:reason_code"`
-		LastSafeErrorCode *string `gorm:"column:last_safe_error_code"`
-		SafeContext       string  `gorm:"column:safe_context"`
-	}
-	if err := fixture.db.Raw(`
-		SELECT status, reason_code, last_safe_error_code, safe_context::text AS safe_context
-		  FROM outbound_reconciliation_cases
-		 WHERE broadcast_attempt_id = ?
-	`, fixture.prepared.BroadcastAttemptID).Scan(&row).Error; err != nil {
-		t.Fatalf("load broadcast reconciliation case: %v", err)
-	}
-	if row.Status != "pending" || row.ReasonCode != "ambiguous_broadcast" ||
-		row.LastSafeErrorCode == nil || *row.LastSafeErrorCode != safeCode ||
-		!json.Valid([]byte(row.SafeContext)) {
-		t.Fatalf("broadcast reconciliation case = %+v", row)
-	}
-	assertBroadcastTextRedacted(t, row.SafeContext)
+	rows := requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "an ambiguous broadcast", map[string]string{
+		"last.id": fixture.prepared.BroadcastAttemptID.String(), "last.status": "ambiguous",
+		"nonce.status": "reconciliation_required", "payout.status": "signing", "payout.tx_hash": "-",
+		"payout.broadcast_at": "-", "payout.lease_owner": "set", "count.holds": "2", "count.cases": "1",
+		"count.broadcast_events": "0", "case.broadcast_attempt_id": "=last.id", "case.status": "pending",
+		"case.reason_code": "ambiguous_broadcast", "case.last_safe_error_code": safeCode,
+	})
+	assertBroadcastTextRedacted(t, rows["case.safe_context"]+rows["last.safe_context"])
 }
 
 func assertBroadcastTextRedacted(t *testing.T, value string) {

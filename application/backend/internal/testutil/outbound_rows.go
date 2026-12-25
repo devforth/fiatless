@@ -1,12 +1,11 @@
-package evmoutbound
+package testutil
 
-// Test-only row types: production reaches these tables only through SQL.
+// Rows of tables production reaches only through SQL.
 
 import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
-	"github.com/devforth/fiatless/application/backend/internal/models"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -15,30 +14,21 @@ import (
 type EVMNonceAllocationStatus string
 
 const (
-	EVMNonceAllocationStatusAllocated              EVMNonceAllocationStatus = "allocated"
-	EVMNonceAllocationStatusSigned                 EVMNonceAllocationStatus = "signed"
-	EVMNonceAllocationStatusBroadcast              EVMNonceAllocationStatus = "broadcast"
-	EVMNonceAllocationStatusReconciliationRequired EVMNonceAllocationStatus = "reconciliation_required"
-	EVMNonceAllocationStatusConfirmed              EVMNonceAllocationStatus = "confirmed"
-	EVMNonceAllocationStatusReplaced               EVMNonceAllocationStatus = "replaced"
+	EVMNonceAllocationStatusAllocated EVMNonceAllocationStatus = "allocated"
+	EVMNonceAllocationStatusSigned    EVMNonceAllocationStatus = "signed"
+	EVMNonceAllocationStatusBroadcast EVMNonceAllocationStatus = "broadcast"
+	EVMNonceAllocationStatusConfirmed EVMNonceAllocationStatus = "confirmed"
 )
 
 type OutboundProtocol string
 
-const (
-	OutboundProtocolEVM     OutboundProtocol = "evm"
-	OutboundProtocolTron    OutboundProtocol = "tron"
-	OutboundProtocolSolana  OutboundProtocol = "solana"
-	OutboundProtocolXRPL    OutboundProtocol = "xrpl"
-	OutboundProtocolBitcoin OutboundProtocol = "bitcoin"
-)
+const OutboundProtocolEVM OutboundProtocol = "evm"
 
 type OutboundBroadcastAttemptStatus string
 
 const (
 	OutboundBroadcastAttemptStatusStarted   OutboundBroadcastAttemptStatus = "started"
 	OutboundBroadcastAttemptStatusAccepted  OutboundBroadcastAttemptStatus = "accepted"
-	OutboundBroadcastAttemptStatusRejected  OutboundBroadcastAttemptStatus = "rejected"
 	OutboundBroadcastAttemptStatusAmbiguous OutboundBroadcastAttemptStatus = "ambiguous"
 )
 
@@ -47,34 +37,9 @@ type OutboundReconciliationStatus string
 const (
 	OutboundReconciliationStatusPending           OutboundReconciliationStatus = "pending"
 	OutboundReconciliationStatusRunning           OutboundReconciliationStatus = "running"
-	OutboundReconciliationStatusRetry             OutboundReconciliationStatus = "retry"
 	OutboundReconciliationStatusOperatorAttention OutboundReconciliationStatus = "operator_attention"
 	OutboundReconciliationStatusResolved          OutboundReconciliationStatus = "resolved"
-	OutboundReconciliationStatusCancelled         OutboundReconciliationStatus = "cancelled"
 )
-
-type WithdrawalReservation struct {
-	ID                     uuid.UUID `gorm:"type:uuid;primaryKey"`
-	WithdrawalID           uuid.UUID `gorm:"type:uuid"`
-	LedgerAccountID        uuid.UUID `gorm:"type:uuid"`
-	BlockchainID           uuid.UUID `gorm:"type:uuid"`
-	ChainAssetID           uuid.UUID `gorm:"type:uuid"`
-	Purpose                models.WithdrawalReservationPurpose
-	Generation             int64
-	Amount                 ledger.ExactAmount `gorm:"type:numeric;not null"`
-	Status                 models.WithdrawalReservationStatus
-	WithdrawalFencingToken int64
-	ReservationToken       uuid.UUID `gorm:"type:uuid"`
-	ReservedBy             string
-	SettlementPostingID    *uuid.UUID
-	ReleaseReasonCode      *string
-	ReleasedBy             *string
-	TerminalAt             *time.Time
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-}
-
-func (WithdrawalReservation) TableName() string { return "withdrawal_reservations" }
 
 type EVMAccountNonceState struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey"`

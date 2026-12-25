@@ -64,7 +64,7 @@ func TestAReorgOfALinkedPayoutKeepsItsHoldsUntilItLandsAgain(t *testing.T) {
 		t, fixture, models.WithdrawalStatusConfirming,
 		models.WithdrawalReservationStatusActive,
 		models.WithdrawalReservationStatusActive,
-		EVMNonceAllocationStatusBroadcast,
+		testutil.EVMNonceAllocationStatusBroadcast,
 	)
 	if got, want := reorgedBooks(t, db, withdrawalID),
 		"confirming/reverted settled=0 reversals=0 off_chain=false"; got != want {
@@ -326,7 +326,7 @@ func assertCanonicalReorgReservationState(
 	fixture canonicalSettlementFixture,
 	withdrawalStatus models.WithdrawalStatus,
 	principalStatus, feeStatus models.WithdrawalReservationStatus,
-	nonceStatus EVMNonceAllocationStatus,
+	nonceStatus testutil.EVMNonceAllocationStatus,
 ) {
 	t.Helper()
 	var withdrawal models.Withdrawal
@@ -337,7 +337,7 @@ func assertCanonicalReorgReservationState(
 		*withdrawal.ChainTransactionID != fixture.transaction.ID {
 		t.Fatalf("reorg changed durable withdrawal terminal/link state: %#v", withdrawal)
 	}
-	var reservations []WithdrawalReservation
+	var reservations []testutil.WithdrawalReservation
 	if err := fixture.broadcast.db.Where("withdrawal_id = ?", withdrawal.ID).Order("purpose").Find(&reservations).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func assertCanonicalReorgReservationState(
 		statusByPurpose[models.WithdrawalReservationPurposeNetworkFee] != feeStatus {
 		t.Fatalf("reorg reservation states = %#v, want principal=%s fee=%s", statusByPurpose, principalStatus, feeStatus)
 	}
-	var allocation EVMNonceAllocation
+	var allocation testutil.EVMNonceAllocation
 	if err := fixture.broadcast.db.First(&allocation, "id = ?", fixture.broadcast.prepared.NonceAllocationID).Error; err != nil {
 		t.Fatal(err)
 	}

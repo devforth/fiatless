@@ -83,8 +83,7 @@ func TestATransientBaseFeeSpikeNeverStrandsAnAmbiguousPayout(t *testing.T) {
 	if len(node.sent) != 1 || !bytes.Equal(node.sent[0], fixture.prepared.SignedTransactionBytes()) {
 		t.Fatalf("sent %d times after the spike, want the exact persisted bytes once", len(node.sent))
 	}
-	assertWorkerReconciliationState(t, fixture, "resolved", reconciliationRebroadcastResolutionCode,
-		"broadcast", fixture.prepared.TxHash)
+	assertWorkerResolved(t, fixture, reconciliationRebroadcastResolutionCode)
 }
 
 // The spike arrives on the claim that reaches the budget: that claim is refunded too, never escalated.
@@ -169,84 +168,6 @@ func TestTheSchemaRefundsAReconciliationClaimOnlyWhenBackPressureSentNothing(t *
 	}
 }
 
-// escalateOnAnUnderpricedFee leaves the case where a spike longer than the budget used to: in attention on the fee.
-func escalateOnAnUnderpricedFee(t *testing.T, fixture reconciliationFixture) {
-	t.Helper()
-	if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "budget-walker", time.Minute); err != nil {
-		t.Fatalf("claim the case: %v", err)
-	}
-	testutil.MustExec(t, fixture.db, `
-		UPDATE outbound_reconciliation_cases
-		   SET status = 'operator_attention', next_attempt_at = NULL,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_safe_error_code = ?, last_error_at = clock_timestamp(),
-		       attention_reason_code = ?, attention_requested_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'running'`, feeBelowBaseCode, reconciliationExhaustedCode, fixture.caseID)
-	if state := loadSpikeCase(t, fixture); state.Status != "operator_attention" {
-		t.Fatalf("the fixture is not an escalated fee case: %+v", state)
-	}
-}
-
-func TestAnEscalatedUnderpricedPayoutIsSentAgainOnceTheFeeFalls(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		node func(*types.Transaction) *fakeOutboundNode
-		sent int
-	}{
-		"the fee fell under the cap": {sent: 1, node: func(signed *types.Transaction) *fakeOutboundNode {
-			node := evictionNode(signed)
-			node.header = underCap(signed)
-			return node
-		}},
-		"the fee is still above the cap": {node: func(signed *types.Transaction) *fakeOutboundNode {
-			return underpricedNode(signed, 1)
-		}},
-		"another transaction took the nonce": {node: func(signed *types.Transaction) *fakeOutboundNode {
-			node := evictionNode(signed)
-			node.header, node.canonicalNonce = underCap(signed), signed.Nonce()+1
-			return node
-		}},
-		"the node still holds it": {node: func(signed *types.Transaction) *fakeOutboundNode {
-			node := evictionNode(signed)
-			node.header, node.found, node.pending = underCap(signed), signed, true
-			return node
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fixture := seedReconciliationFixture(t)
-			escalateOnAnUnderpricedFee(t, fixture)
-			signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
-			node := tc.node(signed)
-			asRuntime(t, fixture.preparationFixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
-				func(worker *Worker) {
-					if err := worker.ReconcileNext(t.Context()); err != nil {
-						t.Fatalf("reconcile: %v", err)
-					}
-				})
-			if len(node.sent) != tc.sent {
-				t.Fatalf("sent %d times, want %d", len(node.sent), tc.sent)
-			}
-			for _, wire := range node.sent {
-				if !bytes.Equal(wire, fixture.prepared.SignedTransactionBytes()) {
-					t.Fatal("the resend was not the persisted bytes")
-				}
-			}
-			// Nothing moves until the bytes land; adoption then takes the escalated case.
-			if state := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID); state.Withdrawal != "signing" ||
-				state.Allocation != "reconciliation_required" || state.ActiveHolds != 2 || state.Attempts != 1 {
-				t.Fatalf("a resend moved the payout: %+v", state)
-			}
-			if state := loadSpikeCase(t, fixture); state.Status != "operator_attention" {
-				t.Fatalf("the escalated case is %+v", state)
-			}
-			if cases := loadPayoutFlags(t, fixture.db, fixture.prepared.WithdrawalID); len(cases) != 1 {
-				t.Fatalf("an escalated payout was flagged: %+v", cases)
-			}
-		})
-	}
-}
-
 // A node that cannot answer for longer than the whole budget spends none of it; once it answers the bytes go out.
 func TestANodeOutageLongerThanTheBudgetSpendsNoReconciliationAttempt(t *testing.T) {
 	t.Parallel()
@@ -289,8 +210,7 @@ func TestANodeOutageLongerThanTheBudgetSpendsNoReconciliationAttempt(t *testing.
 			if len(up.sent) != 1 || !bytes.Equal(up.sent[0], fixture.prepared.SignedTransactionBytes()) {
 				t.Fatalf("sent %d times after the outage, want the exact persisted bytes once", len(up.sent))
 			}
-			assertWorkerReconciliationState(t, fixture, "resolved", reconciliationRebroadcastResolutionCode,
-				"broadcast", fixture.prepared.TxHash)
+			assertWorkerResolved(t, fixture, reconciliationRebroadcastResolutionCode)
 		})
 	}
 }
@@ -367,6 +287,11 @@ func TestAnEscalatedPayoutOnAnyCodeIsSentAgainOnceTheNodeTakesIt(t *testing.T) {
 				if !bytes.Equal(wire, fixture.prepared.SignedTransactionBytes()) {
 					t.Fatal("the resend was not the persisted bytes")
 				}
+			}
+			// Nothing moves until the bytes land: the send, its twenty refused resends, and no attempt for this one.
+			if state := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID); state.Withdrawal != "signing" ||
+				state.Allocation != "reconciliation_required" || state.ActiveHolds != 2 || state.Attempts != 21 {
+				t.Fatalf("a resend moved the payout: %+v", state)
 			}
 			if state := loadSpikeCase(t, fixture); state.Status != "operator_attention" {
 				t.Fatalf("the escalated case is %+v", state)

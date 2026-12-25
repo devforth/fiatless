@@ -3,7 +3,6 @@ package evmoutbound
 import (
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -97,35 +96,6 @@ func TestTheRuntimeRoleRequeuesAnExpiredUnsignedClaim(t *testing.T) {
 			t.Fatalf("recover the expired claim as the runtime role: %v", err)
 		}
 	})
-	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
-}
-
-func TestRecoverExpiredUnsignedClaimIsReplicaSafe(t *testing.T) {
-	t.Parallel()
-	fixture := seedUnsignedRecoveryFixture(t, 10, unsignedRecoveryTestLease)
-	waitForRecoveryLeaseExpiry(t, fixture.db, fixture.execution.Lease.WithdrawalID)
-	second, err := NewStore(fixture.db)
-	if err != nil {
-		t.Fatalf("create second unsigned recovery store: %v", err)
-	}
-
-	start := make(chan struct{})
-	errs := make(chan error, 2)
-	var workers sync.WaitGroup
-	for _, store := range []*Store{fixture.store, second} {
-		workers.Go(func() {
-			<-start
-			errs <- store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "replica-unsigned-recovery")
-		})
-	}
-	close(start)
-	workers.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatalf("replica unsigned recovery: %v", err)
-		}
-	}
 	assertUnsignedRecoveryStatus(t, fixture, "queued", 0)
 }
 
@@ -229,7 +199,8 @@ func TestRecoverExpiredUnsignedClaimSkipsPreparedEvidenceAlreadyInReconciliation
 	if err := fixture.store.recoverExpiredUnsignedClaimAllNetworks(t.Context(), "unsigned-recovery"); err != nil {
 		t.Fatalf("unsigned recovery revisited reconciliation-owned evidence: %v", err)
 	}
-	assertRecoveryCaseCount(t, fixture.db, fixture.prepared.WithdrawalID, 1)
+	requirePayoutRows(t, fixture.db, fixture.prepared.WithdrawalID, "after both recoveries",
+		map[string]string{"count.cases": "1"})
 }
 
 func seedUnsignedRecoveryFixture(t *testing.T, maxAttempts int, leaseDuration time.Duration) unsignedRecoveryFixture {

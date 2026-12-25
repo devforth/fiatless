@@ -321,26 +321,26 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		t.Fatalf("create old queued withdrawal: %v", err)
 	}
 
-	nonceState := EVMAccountNonceState{
+	nonceState := testutil.EVMAccountNonceState{
 		ID: uuid.New(), BlockchainID: fixture.BlockchainID,
 		Address:   testutil.OutboundSettlementSigner,
 		NextNonce: testutil.MustParseExactAmount("7"),
 	}
-	allocation := EVMNonceAllocation{
+	allocation := testutil.EVMNonceAllocation{
 		ID: uuid.New(), NonceStateID: nonceState.ID,
 		BlockchainID: fixture.BlockchainID, Address: nonceState.Address,
 		WithdrawalID: withdrawal.ID, Generation: 1,
 		Nonce: testutil.MustParseExactAmount("0"), AllocationFencingToken: 1,
 		WithdrawalFencingToken: 1, AllocatedBy: owner,
-		Status: EVMNonceAllocationStatusAllocated,
+		Status: testutil.EVMNonceAllocationStatusAllocated,
 	}
 	signedBytes := []byte{0x02, 0x01, 0x07}
 	digest := sha256.Sum256(signedBytes)
-	intent := SignedTransactionIntent{
+	intent := testutil.SignedTransactionIntent{
 		ID: uuid.New(), WithdrawalID: withdrawal.ID,
 		BlockchainID: fixture.BlockchainID,
 		ChainAssetID: fixture.TokenAssetID, SigningGeneration: 1,
-		WithdrawalFencingToken: 1, Protocol: OutboundProtocolEVM,
+		WithdrawalFencingToken: 1, Protocol: testutil.OutboundProtocolEVM,
 		ProtocolIdentity:       datatypes.JSON([]byte(`{"nonce":"7","from_address":"` + testutil.OutboundSettlementSigner + `"}`)),
 		EVMNonceAllocationID:   &allocation.ID,
 		TxHash:                 "0x" + strings.Repeat("d", 64),
@@ -392,23 +392,23 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		t.Fatalf("cross pre-broadcast lease boundary: %v", err)
 	}
 
-	initialAttempt := OutboundBroadcastAttempt{
+	initialAttempt := testutil.OutboundBroadcastAttempt{
 		ID: uuid.New(), SignedTransactionIntentID: intent.ID,
 		WithdrawalID: withdrawal.ID, BlockchainID: fixture.BlockchainID,
 		AttemptNumber: 1, AttemptToken: uuid.New(), WithdrawalFencingToken: 1,
 		Provider: "evm-json-rpc", WorkerID: owner,
-		Status:      OutboundBroadcastAttemptStatusStarted,
+		Status:      testutil.OutboundBroadcastAttemptStatusStarted,
 		SafeContext: datatypes.JSON([]byte(`{}`)), StartedAt: now,
 	}
 	if err := db.Omit(clause.Associations).Create(&initialAttempt).Error; err == nil || !strings.Contains(err.Error(), "expired") {
 		t.Fatalf("expired signing lease attempt error = %v, want DB-time rejection", err)
 	}
 
-	reconciliation := OutboundReconciliationCase{
+	reconciliation := testutil.OutboundReconciliationCase{
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, WithdrawalID: withdrawal.ID,
 		SignedTransactionIntentID: intent.ID, Generation: 1,
-		ReasonCode: "expired_lease_test", Status: OutboundReconciliationStatusPending,
+		ReasonCode: "expired_lease_test", Status: testutil.OutboundReconciliationStatusPending,
 		MaxAttempts: 20, NextAttemptAt: &nextAttemptAt,
 		SafeContext: datatypes.JSON([]byte(`{}`)), CreatedBy: owner,
 		CreatedAt: createdAt, UpdatedAt: createdAt,
@@ -417,7 +417,7 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 		t.Fatalf("create expired-lease reconciliation case: %v", err)
 	}
 	if err := db.Table("outbound_reconciliation_cases").Where("id = ?", reconciliation.ID).Updates(map[string]any{
-		"status":        OutboundReconciliationStatusRunning,
+		"status":        testutil.OutboundReconciliationStatusRunning,
 		"attempt_count": 1, "next_attempt_at": nil, "last_attempt_at": lease.AcquiredAt,
 		"lease_owner": "expired-reconciler", "lease_acquired_at": lease.AcquiredAt,
 		"lease_expires_at": lease.ExpiresAt, "lease_fencing_token": 1,

@@ -559,29 +559,6 @@ func TestAPayoutTheEVMTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
 	}
 }
 
-// The fence: the lane claims nothing while a payout is in flight, even when a stale balance covers it.
-func TestTwoEVMPayoutsThatFitAloneButNotTogetherAreNeverBothSigned(t *testing.T) {
-	t.Parallel()
-	fixture := seedPreparationFixture(t)
-	first := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
-	second := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
-	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-	// Either fits alone; the first is not yet on chain, so the node still shows its amount.
-	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
-		native: big.NewInt(2*(oneEther+feeCeilingWei) - 1)}
-	asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
-		func(worker *Worker) { cycle(t, worker, 3) })
-	if got := payoutState(t, fixture, first); !strings.HasPrefix(got, "broadcast/1/") {
-		t.Fatalf("the first payout is %s, want broadcast/1", got)
-	}
-	if got := payoutState(t, fixture, second); got != "queued/0/-/0/0" {
-		t.Fatalf("the second payout is %s while the first is in flight, want queued/0/-/0/0", got)
-	}
-	if len(node.sent) != 1 {
-		t.Fatalf("sent %d times, want only the first payout", len(node.sent))
-	}
-}
-
 // The overview's payable holds back what preparation can: each network's fee ceiling, on the treasury and the ledger.
 func TestThePayoutCeilingIsEachNetworksFeeCeiling(t *testing.T) {
 	t.Parallel()

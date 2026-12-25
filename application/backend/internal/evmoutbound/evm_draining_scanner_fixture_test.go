@@ -35,13 +35,13 @@ type drainFixture struct {
 	policyID      uuid.UUID
 	nativeWallet  models.DepositWallet
 	tokenWallet   models.DepositWallet
-	scanner       *drainingScanner
+	decoder       *chainevm.Decoder
+	writer        *canonical.Writer
 	confirmations *confirmationworker.Processor
 }
 
 // A network shaped like BSC: twelve confirmations, a deposit of native coin on one wallet and of a token on another.
-// lock is the row lock the scanner's step holds on the checkpoint.
-func newDrainFixture(t *testing.T, period time.Duration, lock string) *drainFixture {
+func newDrainFixture(t *testing.T) *drainFixture {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	asset := testutil.SeedOutboundAssetFixture(t, db)
@@ -63,23 +63,17 @@ func newDrainFixture(t *testing.T, period time.Duration, lock string) *drainFixt
 		testutil.MustParseExactAmount("5"))
 	testutil.CreateOutboundAccount(t, db, asset, asset.TokenAssetID)
 
-	decoder, err := chainevm.NewDecoder(
+	var err error
+	if f.decoder, err = chainevm.NewDecoder(
 		chainevm.Asset{ChainAssetID: asset.NativeAssetID, Decimals: 18},
 		map[string]chainevm.Asset{drainTokenContract: {ChainAssetID: asset.TokenAssetID, Decimals: 6}},
-	)
-	if err != nil {
+	); err != nil {
 		t.Fatal(err)
 	}
-	writer, err := canonical.NewWriter(db, canonical.WithAddressMode(asset.BlockchainID, canonical.AddressCaseInsensitive))
-	if err != nil {
+	if f.writer, err = canonical.NewWriter(db,
+		canonical.WithAddressMode(asset.BlockchainID, canonical.AddressCaseInsensitive)); err != nil {
 		t.Fatal(err)
 	}
-	f.scanner = &drainingScanner{
-		db: db, world: f.world, blockchainID: asset.BlockchainID, checkpointID: f.checkpointID,
-		revision: drainRevision, decoder: decoder, writer: writer,
-		lock: lock, period: period, hold: period * 9 / 10,
-	}
-	t.Cleanup(f.scanner.halt)
 	if f.confirmations, err = confirmationworker.NewProcessor(db, "drain-confirmations"); err != nil {
 		t.Fatal(err)
 	}
