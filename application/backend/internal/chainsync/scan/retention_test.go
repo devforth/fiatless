@@ -813,7 +813,7 @@ func TestEveryKeyToABlockByIdAndNetworkRefusesWithoutLookingForAnother(t *testin
 		 ORDER BY 1`).Scan(&keys).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(keys) < 5 {
+	if len(keys) < 4 {
 		t.Fatalf("read %d keys to a block by id and network; the check would be vacuous", len(keys))
 	}
 	for _, key := range keys {

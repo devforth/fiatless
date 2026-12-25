@@ -89,6 +89,7 @@ func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 	t.Helper()
 	fixture := seedTronNetwork(t)
 
+	restoreChain := func() {}
 	if resign {
 		execution, err := fixture.store.Claim(
 			context.Background(), "tron-worker", []uuid.UUID{fixture.blockchainID}, time.Minute)
@@ -107,12 +108,11 @@ func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 			}); err != nil {
 			t.Fatalf("reject the first Tron attempt: %v", err)
 		}
-		restoreChain := waitForTronExpiration(t, fixture.db, fixture.blockchainID, prepared.Expiration)
+		restoreChain = waitForTronExpiration(t, fixture.db, fixture.blockchainID, prepared.Expiration)
 		if _, err := fixture.store.RecoverNext(context.Background(), "tron-recovery",
 			[]uuid.UUID{fixture.blockchainID}, 0, agreeingTronscan{}); err != nil {
 			t.Fatalf("recover the expired Tron attempt: %v", err)
 		}
-		restoreChain()
 	}
 
 	execution, err := fixture.store.Claim(
@@ -125,6 +125,7 @@ func seedSettledTronLane(t *testing.T, resign bool) laneOrphan {
 	if err != nil {
 		t.Fatalf("sign the Tron withdrawal: %v", err)
 	}
+	restoreChain()
 	if _, err := fixture.store.Broadcast(context.Background(), prepared,
 		func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
 			return tronoutbound.SendAccepted, "node-1", nil

@@ -472,9 +472,11 @@ func TestTheSchemaRefundsOnlyTheBackPressureAClaimsOwnSendRecorded(t *testing.T)
 	f.resendAnswered(t, refusing, "rejected", codeNodeRejected)
 	testutil.RequireRefusal(t, f.requeueWithRefund(t, refusing.Lease.FencingToken, codeNodeRejected),
 		"23514", refused, "refund a re-send the node refused")
-	f.requeueSpent(t)
 
 	// Only Bitcoin keys a version by its claim's fence, so another family's refused send spends its attempt.
+	// A payout of its own: a Tron one is not signed beside a send that may land.
+	f = newOutboundFixture(t)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
 	foreign := f.claim(t)
 	intentID, attemptID := uuid.New(), uuid.New()
 	mustExec(t, f.db, `
