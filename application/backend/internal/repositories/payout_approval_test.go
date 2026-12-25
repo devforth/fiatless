@@ -974,7 +974,8 @@ func TestTheNewAddressBudgetIsTheLast24Hours(t *testing.T) {
 }
 
 // The database stamps each payout with whether its destination was new, whatever its writer says, and keeps the
-// stamp: the runtime's password alone can neither free the budget by clearing it nor queue a payout past it.
+// stamp: the runtime's password alone can neither free the budget by clearing it, nor queue a payout past it, nor make
+// an address known at once by a payout confirmed before it was created.
 func TestTheRuntimeCannotSpendPastTheNewAddressBudget(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
@@ -998,6 +999,19 @@ func TestTheRuntimeCannotSpendPastTheNewAddressBudget(t *testing.T) {
 			"a cent past the new-address budget")
 		testutil.RequireRefusal(t, runtime.Exec(`UPDATE withdrawals SET new_destination = false WHERE new_destination`).Error,
 			"55000", "a payout's approval record is set once", "a cleared stamp")
+		var sent uuid.UUID
+		if err := runtime.Raw(`SELECT id FROM withdrawals`).Row().Scan(&sent); err != nil {
+			t.Fatal(err)
+		}
+		testutil.ClaimOutboundWithdrawal(t, runtime, sent, "runtime")
+		testutil.MustExec(t, runtime, `
+			UPDATE withdrawals SET status = 'broadcast', tx_hash = 'sent', broadcast_at = now(), lease_owner = NULL,
+			       lease_acquired_at = NULL, lease_expires_at = NULL
+			 WHERE id = ?`, sent)
+		testutil.RequireRefusal(t, runtime.Exec(`
+			UPDATE withdrawals SET status = 'confirmed', chain_transaction_id = gen_random_uuid(),
+			       completed_at = created_at - interval '4 days'
+			 WHERE id = ?`, sent).Error, "23514", "ck_withdrawals_completed_not_before_created", "a backdated confirmation")
 	})
 	var stamped bool
 	if err := f.DB.Raw(`SELECT new_destination FROM withdrawals WHERE destination_address = ?`, freshDestination(1)).
