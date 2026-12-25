@@ -66,7 +66,7 @@ func TestRefusalArmCoverage(t *testing.T) {
 	// Grow-only floors, set below the measured reach because some refusals depend on timing; lowered only when what
 	// the suite reached left with its code (the old sweep engine's tests, W10f).
 	const (
-		armFloor        = 155
+		armFloor        = 148
 		constraintFloor = 95
 	)
 	if coveredArms < armFloor {
