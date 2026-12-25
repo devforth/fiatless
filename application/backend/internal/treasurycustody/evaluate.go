@@ -79,27 +79,30 @@ const openOrFailedLandings = `
 	       SELECT intent.tx_hash FROM signed_transaction_intents AS intent WHERE intent.withdrawal_id = signed.id
 	       OFFSET 0) AS intent` + landedByHash
 
-// UnconfirmedMovements reads the network's movements the ledger still waits to confirm: all of a transaction in a block
-// but not confirmed, as the scanner ('canonical') or a history walk ('observed') wrote them, and of a confirmed one
-// what a walk added since. Its one placeholder is the network; each step is by key alone (OFFSET 0).
-const UnconfirmedMovements = `
-	SELECT effect.chain_asset_id, effect.address, event.block_position, event.source
+// Unconfirmed says the ledger still waits for an event of a transaction (the query's aliases) to confirm: any of one in
+// a block but not confirmed, as the scanner ('canonical') or a history walk ('observed') wrote it, and of a confirmed
+// one what a walk added since.
+const Unconfirmed = `(transaction.state IN ('detected', 'confirming') AND event.status <> 'orphaned'
+	        OR transaction.state = 'confirmed' AND event.status = 'observed'
+	           AND event.block_position = transaction.inclusion_position
+	           AND event.block_hash = transaction.inclusion_block_hash)`
+
+// The network's unconfirmed movements; its one placeholder is the network, and each step is by key alone (OFFSET 0).
+const unconfirmedMovements = `
+	SELECT effect.chain_asset_id, effect.address, event.block_position
 	  FROM (` + waitingTransactions + `) AS waiting
 	 CROSS JOIN LATERAL (
 	     SELECT transaction.blockchain_id, transaction.state, transaction.inclusion_position,
 	            transaction.inclusion_block_hash
 	       FROM chain_transactions AS transaction WHERE transaction.id = waiting.id OFFSET 0) AS transaction
 	 CROSS JOIN LATERAL (
-	     SELECT event.id, event.blockchain_id, event.block_position, event.block_hash, event.status, event.source
+	     SELECT event.id, event.blockchain_id, event.block_position, event.block_hash, event.status
 	       FROM chain_events AS event WHERE event.chain_transaction_id = waiting.id OFFSET 0) AS event
 	 CROSS JOIN LATERAL (
 	     SELECT effect.blockchain_id, effect.chain_asset_id, effect.address
 	       FROM chain_effects AS effect WHERE effect.event_id = event.id OFFSET 0) AS effect
 	 WHERE event.blockchain_id = transaction.blockchain_id AND effect.blockchain_id = event.blockchain_id
-	   AND (transaction.state IN ('detected', 'confirming') AND event.status <> 'orphaned'
-	        OR transaction.state = 'confirmed' AND event.status = 'observed'
-	           AND event.block_position = transaction.inclusion_position
-	           AND event.block_hash = transaction.inclusion_block_hash)`
+	   AND ` + Unconfirmed
 
 // Effects store EVM addresses lowercase; the bound treasury is EIP-55.
 const treasuryAddress = `CASE WHEN runtime.namespace = 'eip155' THEN lower(signer.main_address)
@@ -244,7 +247,7 @@ func unsettled(
 	var unconfirmed bool
 	if err := tx.Raw(`
 		SELECT EXISTS (
-		    SELECT 1 FROM (`+UnconfirmedMovements+`) AS movement
+		    SELECT 1 FROM (`+unconfirmedMovements+`) AS movement
 		     WHERE movement.chain_asset_id = ? AND movement.address = ? AND movement.block_position <= ?)`,
 		blockchainID, assetID, t.Treasury, position).Row().Scan(&unconfirmed); err != nil {
 		return "", fmt.Errorf("check the treasury's unconfirmed movements: %w", err)
@@ -485,7 +488,7 @@ func recordBitcoinCustody(ctx context.Context, db *gorm.DB, blockchainID uuid.UU
 		), settled AS (
 		    -- Below the waiting movements, as the evaluation reads them: not the treasury's every effect.
 		    SELECT treasury.*, LEAST(treasury.covered, COALESCE((
-		               SELECT min(movement.block_position) - 1 FROM (`+UnconfirmedMovements+`) AS movement
+		               SELECT min(movement.block_position) - 1 FROM (`+unconfirmedMovements+`) AS movement
 		                WHERE movement.chain_asset_id = treasury.asset_id AND movement.address = treasury.address),
 		               treasury.covered)) AS position
 		      FROM treasury

@@ -704,7 +704,7 @@ func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
 	f.completeHistory(t, 1, f.assetID)
 	f.rewalk(t)
 	var positions []int64
-	if err := f.db.Raw(openTreasuryGateSQL(), f.blockchainID, f.assetID, f.blockchainID, f.assetID, f.blockchainID).
+	if err := f.db.Raw(openTreasuryGateSQL(), f.blockchainID, f.assetID, f.blockchainID, f.assetID).
 		Scan(&positions).Error; err != nil {
 		t.Fatalf("run the gate statement: %v", err)
 	}
@@ -733,13 +733,15 @@ func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
 	}
 }
 
-// 5,000 deposits still confirming, on statistics from before them, on none and on fresh ones: the gate asks each waiting
-// transaction for its movements by key, never the network's events or the treasury's history.
-func TestTheGateReadsEachWaitingTransactionsMovementsByKey(t *testing.T) {
+// Beside 5,000 customer deposits still confirming, on statistics from before them, on none and on fresh ones, the gate
+// opens, and its check of what still confirms read the treasury's 100 movements by key, not the network's.
+func TestTheGateReadsTheTreasurysMovementsAloneBesideWaitingDeposits(t *testing.T) {
 	t.Parallel()
 	const deposits = 5_000
 	f := seedTreasuryNetwork(t, tronTreasury)
-	f.record(t, treasuryTransaction{position: 90, effects: []treasuryEffect{{address: f.network.treasury, amount: "9"}}})
+	for range 100 {
+		f.record(t, treasuryTransaction{position: 90, effects: []treasuryEffect{{address: f.network.treasury, amount: "9"}}})
+	}
 	f.completeHistory(t, 1, f.assetID)
 	mustExec(t, f.db, `ANALYZE`)
 	mustExec(t, f.db, `
@@ -765,41 +767,50 @@ func TestTheGateReadsEachWaitingTransactionsMovementsByKey(t *testing.T) {
 		  FROM chain_events WHERE blockchain_id = ? AND event_key LIKE 'waiting:%'`, f.assetID, f.network.ours,
 		f.blockchainID)
 
+	type planNode struct {
+		Rows  float64    `json:"Actual Rows"`
+		Hit   int64      `json:"Shared Hit Blocks"`
+		Read  int64      `json:"Shared Read Blocks"`
+		Plans []planNode `json:"Plans"`
+	}
 	for _, statistics := range []struct{ label, sql string }{
-		{"statistics from before the deposits", ""},
-		{"no statistics", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
-		                    WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`},
-		{"fresh statistics", `ANALYZE`},
+		{"from before the deposits", ""},
+		{"none", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
+		           WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`},
+		{"fresh", `ANALYZE`},
 	} {
 		if statistics.sql != "" {
 			mustExec(t, f.db, statistics.sql)
 		}
-		statement := f.db.ToSQL(func(tx *gorm.DB) *gorm.DB {
-			return tx.Raw(openTreasuryGateSQL(), f.blockchainID, f.assetID, f.blockchainID, f.assetID, f.blockchainID).
-				Scan(new([]int64))
-		})
-		// The smallest part of the plan that reads the queue and the effects: the check of what still waits.
-		var waiting map[string]string
-		for _, node := range testutil.PlanNodes(t, f.db, statement) {
-			reads := map[string]string{}
-			var walk func(testutil.PlanNode)
-			walk = func(node testutil.PlanNode) {
-				if node.RelationName != "" {
-					reads[node.RelationName] = node.NodeType + " " + node.IndexName
-				}
-				for _, child := range node.Plans {
-					walk(child)
-				}
+		var raw string
+		rolledBack := errors.New("rolled back")
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+openTreasuryGateSQL(), f.blockchainID, f.assetID,
+				f.blockchainID, f.assetID).Scan(&raw).Error; err != nil {
+				return err
 			}
-			walk(node)
-			if reads["late_work_transactions"] != "" && reads["chain_effects"] != "" {
-				waiting = reads
-			}
+			return rolledBack
+		}); !errors.Is(err, rolledBack) {
+			t.Fatalf("statistics %s: %v", statistics.label, err)
 		}
-		if waiting["chain_events"] != "Index Scan idx_chain_events_chain_transaction" ||
-			waiting["chain_effects"] != "Index Scan uq_chain_effects_event_key" {
-			t.Fatalf("%s: the gate reads what still waits by %v, want each transaction's events and their effects by key",
-				statistics.label, waiting)
+		var explained []struct {
+			Plan planNode `json:"Plan"`
+		}
+		if err := json.Unmarshal([]byte(raw), &explained); err != nil || len(explained) != 1 {
+			t.Fatalf("decode the plan: %v\n%s", err, raw)
+		}
+		insert := explained[0].Plan
+		// The insert reads the decision last, and the check is that read's one subplan.
+		decision := insert.Plans[len(insert.Plans)-1]
+		if insert.Rows != 1 || len(decision.Plans) != 1 {
+			t.Fatalf("statistics %s: %v gates opened by %d checks, want one by one\n%s", statistics.label, insert.Rows,
+				len(decision.Plans), raw)
+		}
+		check := decision.Plans[0].Hit + decision.Plans[0].Read
+		t.Logf("statistics %s: %d buffers", statistics.label, check)
+		if check < 100 || check > deposits/2 {
+			t.Errorf("statistics %s: the check read %d buffers, want the treasury's 100 movements beside %d deposits",
+				statistics.label, check, deposits)
 		}
 	}
 }
@@ -1078,25 +1089,34 @@ func TestTheGateStaysClosedUntilTheTreasuryHistoryCoversTheAsset(t *testing.T) {
 		}
 	})
 
-	t.Run("an unconfirmed live transaction below the backlog's top holds the gate", func(t *testing.T) {
-		f := seedTreasuryNetwork(t, tronTreasury)
-		f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
-			{address: f.network.treasury, amount: "9"},
-		}})
-		pending, _ := f.record(t, treasuryTransaction{position: 8, stalled: true, effects: []treasuryEffect{
-			{address: f.network.treasury, amount: "-2"},
-		}})
-		f.completeHistory(t, 1, f.assetID)
-		f.requireIdle(t)
-		if _, opened := f.gate(t, f.assetID); opened {
-			t.Fatal("the gate opened while a transaction below its block was unconfirmed")
-		}
-		confirmStalled(t, f, pending)
-		f.drain(t)
-		if incidents := f.incidents(t); len(incidents) != 0 {
-			t.Fatalf("incidents = %+v, want none: the debit was below the gate's block", incidents)
-		}
-	})
+	for _, asset := range []string{"the asset", "another asset"} {
+		t.Run("an unconfirmed live transaction of "+asset+" below the backlog's top holds the gate", func(t *testing.T) {
+			f := seedTreasuryNetwork(t, tronTreasury)
+			moved := f.assetID
+			if asset == "another asset" {
+				moved = f.token(t, "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
+			}
+			f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "9"},
+			}})
+			pending, _ := f.record(t, treasuryTransaction{position: 8, stalled: true, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "-2", asset: moved},
+			}})
+			f.completeHistory(t, 1, f.assetID)
+			f.requireIdle(t)
+			if _, opened := f.gate(t, f.assetID); opened {
+				t.Fatal("the gate opened while a transaction below its block was unconfirmed")
+			}
+			confirmStalled(t, f, pending)
+			f.drain(t)
+			if _, opened := f.gate(t, f.assetID); !opened {
+				t.Fatal("the gate stayed shut once the transaction confirmed")
+			}
+			if incidents := f.incidents(t); len(incidents) != 0 {
+				t.Fatalf("incidents = %+v, want none: the debit was below the gate's block", incidents)
+			}
+		})
+	}
 }
 
 // What the cursor would do once the stalled transaction is deep enough.

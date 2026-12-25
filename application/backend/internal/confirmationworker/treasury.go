@@ -308,7 +308,8 @@ const treasuryGateCandidatesSQL = `
 
 // One statement, so the backlog, the status it re-reads (a re-walk may have begun since the candidates) and the
 // settledness share a snapshot. Opens at the backlog's top block, only with no treasury event at or below it (or from
-// history) left to confirm; a backlog over the limit records its refusal instead.
+// history) left to confirm, read by key from the treasury's own effects: anyone may fill the network's waiting ones. A
+// backlog over the limit records its refusal instead.
 func openTreasuryGateSQL() string {
 	return fmt.Sprintf(`
 		WITH backlog AS (
@@ -337,13 +338,20 @@ func openTreasuryGateSQL() string {
 		  FROM decision
 		 WHERE decision.effects <= %[3]d
 		   AND NOT EXISTS (
-		       SELECT 1 FROM (%[4]s) AS movement
-		        WHERE movement.address = decision.address
-		          AND (movement.block_position <= decision.position OR movement.source = 'indexer'))
+		       SELECT 1
+		         FROM (SELECT id FROM chain_assets WHERE blockchain_id = decision.blockchain_id OFFSET 0) AS asset
+		        CROSS JOIN LATERAL (
+		              SELECT event_id FROM chain_effects
+		               WHERE chain_asset_id = asset.id AND address = decision.address OFFSET 0) AS effect
+		        CROSS JOIN LATERAL (SELECT * FROM chain_events WHERE id = effect.event_id OFFSET 0) AS event
+		        CROSS JOIN LATERAL (
+		              SELECT * FROM chain_transactions WHERE id = event.chain_transaction_id OFFSET 0) AS transaction
+		        WHERE (event.block_position <= decision.position OR event.source = 'indexer')
+		          AND %[4]s)
 		ON CONFLICT (blockchain_id, chain_asset_id) DO NOTHING
 		RETURNING opened_position`,
 		treasuryEffectsQuery("transaction.blockchain_id = ?", "AND effect.chain_asset_id = ?"),
-		treasuryCatchUpLimit+1, treasuryCatchUpLimit, treasurycustody.UnconfirmedMovements)
+		treasuryCatchUpLimit+1, treasuryCatchUpLimit, treasurycustody.Unconfirmed)
 }
 
 func treasuryBacklogSQL() string {
@@ -383,7 +391,7 @@ func (p *Processor) openTreasuryGateIn(tx *gorm.DB, blockchainID uuid.UUID) (boo
 	}
 	for _, assetID := range assets {
 		var positions []int64
-		if err := tx.Raw(openTreasuryGateSQL(), blockchainID, assetID, blockchainID, assetID, blockchainID).
+		if err := tx.Raw(openTreasuryGateSQL(), blockchainID, assetID, blockchainID, assetID).
 			Scan(&positions).Error; err != nil {
 			return false, fmt.Errorf("open treasury gate: %w", err)
 		}
