@@ -955,22 +955,24 @@ func TestAPayoutOffChainBlocksTheCountUntilItLands(t *testing.T) {
 }
 
 // What a reorg gave the treasury back is not new money: a Count waits while a confirmed payout lands again as a failure,
-// until a person fails it (which credits it), and while a failed one off chain may charge its fee again.
+// until a person fails it (which credits it), and while a failed one may charge its fee again or its landing at another
+// fee waits for its confirmation.
 func TestNoCountBooksWhatAReorgGaveBack(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name            string
-		succeeded       bool
-		offChain, again string
+		name                   string
+		succeeded              bool
+		offChainGap            string
+		feeSun                 int64
+		landed, unconfirmedGap string
 	}{
-		{"a confirmed payout that lands again as a failure", true, "1000", "2.5"},
-		{"a failed payout that lands again", false, "1000", "0.42"},
+		{"a confirmed payout that lands again as a failure", true, "2.5", 420_000, "999.58", "2.5"},
+		{"a failed payout that lands again cheaper", false, "0.42", 100_000, "999.9", "0.32"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			lane := seedTronNetwork(t)
 			first := settleTronPayout(t, &lane, 42, 420_000, test.succeeded)
 			f := treasuryOnLane(t, lane)
-			const landed = "999.58"
 			waits := func(when, balance, gap string) {
 				t.Helper()
 				f.readTreasury(t, f.assetID, 90, balance)
@@ -983,23 +985,21 @@ func TestNoCountBooksWhatAReorgGaveBack(t *testing.T) {
 			}
 			lane.rewind(t, first.Block)
 			mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 1000 WHERE blockchain_id = ?`, f.blockchainID)
-			waits("off chain", test.offChain, test.again)
-			writeAsScanner(t, f.db, f.blockchainID, lane.payoutAt(t, 70, 420_000, false))
-			if test.succeeded {
-				waits("landed and not confirmed", landed, test.again)
-			}
+			waits("off chain", "1000", test.offChainGap)
+			writeAsScanner(t, f.db, f.blockchainID, lane.payoutAt(t, 70, test.feeSun, false))
+			waits("landed and not confirmed", test.landed, test.unconfirmedGap)
 			lane.confirmAt(t, 70)
 			mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 1000 WHERE blockchain_id = ?`, f.blockchainID)
 			if test.succeeded {
-				waits("landed as a failure", landed, test.again)
+				waits("landed as a failure", test.landed, test.unconfirmedGap)
 				if _, err := failReorgedAsRuntime(t, f.db, lane.withdrawalID); err != nil {
 					t.Fatalf("fail the payout that paid nobody: %v", err)
 				}
 			}
-			f.readTreasury(t, f.assetID, 90, landed)
+			f.readTreasury(t, f.assetID, 90, test.landed)
 			f.evaluate(t)
-			if got := f.evaluation(t, f.assetID); got.Reason != nil || got.Counted == nil || *got.Counted != landed {
-				t.Fatalf("the evaluation is %+v, want %s counted, as the chain holds", got, landed)
+			if got := f.evaluation(t, f.assetID); got.Reason != nil || got.Counted == nil || *got.Counted != test.landed {
+				t.Fatalf("the evaluation is %+v, want %s counted, as the chain holds", got, test.landed)
 			}
 		})
 	}

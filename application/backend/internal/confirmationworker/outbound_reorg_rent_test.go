@@ -189,6 +189,16 @@ func TestASolanaReinclusionThatChargedOtherRentPostsWhatItCharged(t *testing.T) 
 				t.Errorf("the re-included payout charges the treasury %s, want its fee and the %s rent it paid",
 					got, lamports(test.second))
 			}
+			projectCanonicalOrphan(t, orphan.db, orphan.transactionID, "reorg-projector")
+			if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != lamports(fee+test.first) {
+				t.Errorf("off chain again the payout charges the treasury %s, want the fee and the %s rent it settled",
+					got, lamports(test.first))
+			}
+			reinclude(t, orphan, false)
+			if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != lamports(fee+test.second) {
+				t.Errorf("included a third time the payout charges the treasury %s, want its fee and the %s rent it paid",
+					got, lamports(test.second))
+			}
 			if got := payoutState(t, orphan.db, orphan.withdrawalID); got != "confirmed/- off_chain=false confirmed=1 failed=0 incidents=-" {
 				t.Errorf("the re-included payout is %q, want it confirmed as it settled", got)
 			}

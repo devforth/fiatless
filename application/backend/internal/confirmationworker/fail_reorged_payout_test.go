@@ -139,7 +139,8 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 			if test.charged != "0.42" {
 				feeSun = 765_000
 			}
-			writeAsScanner(t, f.db, f.blockchainID, f.payoutAt(t, 70, feeSun, false))
+			second := f.payoutAt(t, 70, feeSun, false)
+			writeAsScanner(t, f.db, f.blockchainID, second)
 			if _, err := failReorgedAsRuntime(t, f.db, f.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
 				t.Fatalf("the door before the landing confirms = %v, want ErrReorgedPayoutStands", err)
 			}
@@ -167,6 +168,11 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 			}
 			if _, err := failReorgedAsRuntime(t, f.db, f.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
 				t.Fatalf("the door a second time = %v, want ErrReorgedPayoutStands", err)
+			}
+			// A reorg takes the failed landing too: the settled fee stands, the amount given back does not return.
+			f.rewind(t, second.Block)
+			if got := settledByRole(t, f.db, f.withdrawalID); got != "network_fee=0.42 principal=0" {
+				t.Fatalf("off chain again the failed payout's settlement charges %q, want its fee alone", got)
 			}
 		})
 	}

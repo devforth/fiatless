@@ -216,7 +216,10 @@ func (f *treasuryFixture) record(t *testing.T, spec treasuryTransaction) (uuid.U
 		f.policyID, f.policyVersion, f.required, f.required, processed)
 	status, finality, source := "canonical", "confirmed", "node"
 	if spec.pending || spec.stalled {
-		status, finality = "observed", "provisional"
+		finality = "provisional"
+		if spec.history {
+			status = "observed" // a history walk's; the live scanner writes 'canonical'
+		}
 	} else {
 		// Through UPDATE: the canonicality generation advances only on a real transition.
 		mustExec(t, f.db, `
@@ -411,7 +414,7 @@ func (f *treasuryFixture) reinclude(t *testing.T, transactionID uuid.UUID, posit
 		 WHERE id = ?`, blockID, position, f.blockHash(position), position, transactionID)
 	mustExec(t, f.db, `
 		UPDATE chain_events
-		   SET block_id = ?, block_position = ?, block_hash = ?, status = 'observed',
+		   SET block_id = ?, block_position = ?, block_hash = ?, status = 'canonical',
 		       finality = 'provisional', updated_at = clock_timestamp()
 		 WHERE chain_transaction_id = ? AND status = 'orphaned'`,
 		blockID, position, f.blockHash(position), transactionID)

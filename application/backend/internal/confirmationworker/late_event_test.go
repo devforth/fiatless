@@ -43,7 +43,7 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 			id, blockchain_id, block_id, block_position, block_hash,
 			chain_transaction_id, event_key, tx_id, event_kind, source, status,
 			finality, allowlist_revision, event_time, created_at, updated_at
-		) VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'tron_trc20_transfer', 'node',
+		) VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'tron_trc20_transfer', 'indexer',
 			'observed', 'provisional', 1, now(), now(), now())`,
 		lateEvent, fixture.blockchainID, tx.BlockID, tx.BlockHash, fixture.transactionID,
 		"tron:"+tx.TxHash+":trc20:1", tx.TxHash)
@@ -81,7 +81,7 @@ func TestAProvisionalEventAddedToAConfirmedTransactionIsConfirmedAndPosted(t *te
 			id, blockchain_id, block_id, block_position, block_hash,
 			chain_transaction_id, event_key, tx_id, event_kind, source, status,
 			finality, allowlist_revision, event_time, created_at, updated_at
-		) VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'tron_trc20_transfer', 'node',
+		) VALUES (?, ?, ?, 1, ?, ?, ?, ?, 'tron_trc20_transfer', 'indexer',
 			'observed', 'provisional', 1, now(), now(), now())`,
 		stray, fixture.blockchainID, tx.BlockID, "0x"+strings.Repeat("9c", 32), fixture.transactionID,
 		"tron:"+tx.TxHash+":trc20:2", tx.TxHash)

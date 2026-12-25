@@ -127,8 +127,8 @@ func TestAPassReadsEachEffectsEventAndTransactionByKey(t *testing.T) {
 	planner := f.planner(t, f.evmFamily(newPlannerEVMNode(f.seed.treasury)))
 	network := plannedNetwork{ID: f.network, profile: mustProfile(t, f.seed.namespace)}
 	byKey := regexp.MustCompile(`^\(id = \w+\.(event_id|chain_transaction_id)\)$`)
-	// addressInFlight's own reads: the network's few reverted transactions, once a pass and never per effect.
-	reorg := []string{"taken", "settled_on", "nearest"}
+	// addressInFlight's own reads: the network's few unconfirmed transactions, once a pass and never per effect.
+	reorg := []string{"taken", "taken_1", "settled_on", "nearest"}
 	for _, manual := range []bool{false, true} {
 		query, args := planner.enrolQuery(network, plannedAsset{ID: f.native}, plannedBlock{Position: 1}, uuid.Nil,
 			manual)

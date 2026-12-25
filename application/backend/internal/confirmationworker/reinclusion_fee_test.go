@@ -743,7 +743,70 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 				t.Fatalf("the re-included payout charges %s, want %s: what it moved, and the fee its block burned",
 					charged, test.charged)
 			}
+
+			// A second reorg takes that landing: what the payout settled stands until it lands once more.
+			f.rewind(t, again.Block)
+			if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != test.settled {
+				t.Fatalf("off chain again the payout charges %s, want the %s it settled", charged, test.settled)
+			}
+			writeAsScanner(t, f.db, f.blockchainID, f.payoutAt(t, 160, test.again, !test.failed))
+			f.confirmAt(t, 160)
+			if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != test.charged {
+				t.Fatalf("included a third time the payout charges %s, want %s", charged, test.charged)
+			}
 		})
+	}
+}
+
+// Read for every transaction a rewind takes. Beside 3,000 settled payouts, on statistics from before them, on none and
+// on fresh ones, the settlement that stands again is read by key.
+func TestARewindReadsTheSettlementItRestoresByKey(t *testing.T) {
+	t.Parallel()
+	const settled = 3000
+	f := seedTronNetwork(t)
+	first := settleTronPayout(t, &f, 42, 420_000, true)
+	f.reincludeAt(t, first.Block, 70, 765_000, true)
+	mustExec(t, f.db, `ANALYZE`)
+	testutil.SettledCopies(t, f.db, f.withdrawalID, settled)
+	testutil.WithTriggersDisabled(t, f.db, "ledger_postings", func(tx *gorm.DB) {
+		mustExec(t, tx, `INSERT INTO ledger_postings
+			SELECT (jsonb_populate_record(one, jsonb_build_object('id', gen_random_uuid(),
+			           'withdrawal_id', md5('copy-w' || i)::uuid))).*
+			  FROM ledger_postings AS one, generate_series(1, ?) AS i WHERE one.withdrawal_id = ?`, settled, f.withdrawalID)
+	})
+
+	tables := []string{"withdrawals", "ledger_postings", "chain_transactions", "signed_transaction_intents"}
+	for _, statistics := range []struct{ label, sql string }{
+		{"from before the payouts", ""},
+		{"none", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
+			WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`},
+		{"fresh", `ANALYZE`},
+	} {
+		if statistics.sql != "" {
+			mustExec(t, f.db, statistics.sql)
+		}
+		rolledBack := errors.New("rolled back")
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			mustExec(t, tx, `UPDATE chain_transactions SET state = 'reverted', inclusion_block_id = NULL,
+				inclusion_position = NULL, inclusion_block_hash = NULL, current_confirmation_count = 0,
+				remaining_confirmation_count = required_confirmation_count, progress_percent = 0, required_position = NULL,
+				processed_position = NULL, scanner_stale = true, scanner_lag = NULL, reverted_at = clock_timestamp(),
+				confirmation_calculated_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = ?`, f.transactionID)
+			before := testutil.RowsRead(t, tx, tables...)
+			turned, err := turnedSettlement(tx, f.transactionID)
+			if err != nil {
+				return err
+			}
+			if read := testutil.RowsRead(t, tx, tables...) - before; len(turned) != 1 || read > 60 {
+				t.Errorf("statistics %s: %d charges to restore from %d rows, want the fee beside %d settled payouts",
+					statistics.label, len(turned), read, settled)
+			} else {
+				t.Logf("statistics %s: %d rows", statistics.label, read)
+			}
+			return rolledBack
+		}); !errors.Is(err, rolledBack) {
+			t.Fatalf("statistics %s: %v", statistics.label, err)
+		}
 	}
 }
 

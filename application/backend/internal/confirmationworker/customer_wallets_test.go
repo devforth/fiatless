@@ -849,7 +849,7 @@ func TestCreditsSetFromTheNewestEventEndWhereTheChainDid(t *testing.T) {
 		    FROM chain_effects WHERE id = ?`,
 		uuid.New(), "deposit:"+thirdAddress, thirdWalletID, thirdAddress, fixture.ownedEffectID)
 	mustExec(t, fixture.db, `
-		UPDATE chain_events SET status = 'observed', updated_at = now() WHERE chain_transaction_id = ?`,
+		UPDATE chain_events SET status = 'canonical', updated_at = now() WHERE chain_transaction_id = ?`,
 		fixture.transactionID)
 	mustExec(t, fixture.db, `
 		UPDATE chain_transactions AS transaction

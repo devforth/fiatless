@@ -704,7 +704,7 @@ func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
 	f.completeHistory(t, 1, f.assetID)
 	f.rewalk(t)
 	var positions []int64
-	if err := f.db.Raw(openTreasuryGateSQL(), f.blockchainID, f.assetID, f.blockchainID, f.assetID).
+	if err := f.db.Raw(openTreasuryGateSQL(), f.blockchainID, f.assetID, f.blockchainID, f.assetID, f.blockchainID).
 		Scan(&positions).Error; err != nil {
 		t.Fatalf("run the gate statement: %v", err)
 	}
@@ -730,6 +730,77 @@ func TestTheGateStatementRechecksTheWalkStatus(t *testing.T) {
 	}
 	if incidents := f.incidents(t); len(incidents) != 0 {
 		t.Fatalf("incidents = %+v, want none: the debit was history", incidents)
+	}
+}
+
+// 5,000 deposits still confirming, on statistics from before them, on none and on fresh ones: the gate asks each waiting
+// transaction for its movements by key, never the network's events or the treasury's history.
+func TestTheGateReadsEachWaitingTransactionsMovementsByKey(t *testing.T) {
+	t.Parallel()
+	const deposits = 5_000
+	f := seedTreasuryNetwork(t, tronTreasury)
+	f.record(t, treasuryTransaction{position: 90, effects: []treasuryEffect{{address: f.network.treasury, amount: "9"}}})
+	f.completeHistory(t, 1, f.assetID)
+	mustExec(t, f.db, `ANALYZE`)
+	mustExec(t, f.db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
+			effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count,
+			remaining_confirmation_count, progress_percent, confirmation_calculated_at, scanner_stale, scanner_lag,
+			created_at, updated_at)
+		SELECT gen_random_uuid(), ?, 'waiting' || n, ?, 80, ?, 'detected', true, ?, ?, ?, 0, ?, 0, now(), false, 0,
+		       now(), now()
+		  FROM generate_series(1, ?) AS n`, f.blockchainID, f.block(t, 80), f.blockHash(80), f.policyID, f.policyVersion,
+		f.required, f.required, deposits)
+	mustExec(t, f.db, `
+		INSERT INTO chain_events (id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
+			event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time)
+		SELECT gen_random_uuid(), blockchain_id, inclusion_block_id, 80, inclusion_block_hash, id, 'waiting:' || tx_hash,
+		       tx_hash, 'k', 'node', 'canonical', 'provisional', 1, now()
+		  FROM chain_transactions WHERE blockchain_id = ? AND state = 'detected'`, f.blockchainID)
+	mustExec(t, f.db, `
+		INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount,
+			raw_amount, kind)
+		SELECT gen_random_uuid(), blockchain_id, id, 'to', 0, ?, ?, 1, '1', 'balance_delta'
+		  FROM chain_events WHERE blockchain_id = ? AND event_key LIKE 'waiting:%'`, f.assetID, f.network.ours,
+		f.blockchainID)
+
+	for _, statistics := range []struct{ label, sql string }{
+		{"statistics from before the deposits", ""},
+		{"no statistics", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
+		                    WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`},
+		{"fresh statistics", `ANALYZE`},
+	} {
+		if statistics.sql != "" {
+			mustExec(t, f.db, statistics.sql)
+		}
+		statement := f.db.ToSQL(func(tx *gorm.DB) *gorm.DB {
+			return tx.Raw(openTreasuryGateSQL(), f.blockchainID, f.assetID, f.blockchainID, f.assetID, f.blockchainID).
+				Scan(new([]int64))
+		})
+		// The smallest part of the plan that reads the queue and the effects: the check of what still waits.
+		var waiting map[string]string
+		for _, node := range testutil.PlanNodes(t, f.db, statement) {
+			reads := map[string]string{}
+			var walk func(testutil.PlanNode)
+			walk = func(node testutil.PlanNode) {
+				if node.RelationName != "" {
+					reads[node.RelationName] = node.NodeType + " " + node.IndexName
+				}
+				for _, child := range node.Plans {
+					walk(child)
+				}
+			}
+			walk(node)
+			if reads["late_work_transactions"] != "" && reads["chain_effects"] != "" {
+				waiting = reads
+			}
+		}
+		if waiting["chain_events"] != "Index Scan idx_chain_events_chain_transaction" ||
+			waiting["chain_effects"] != "Index Scan uq_chain_effects_event_key" {
+			t.Fatalf("%s: the gate reads what still waits by %v, want each transaction's events and their effects by key",
+				statistics.label, waiting)
+		}
 	}
 }
 

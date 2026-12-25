@@ -8,6 +8,19 @@ func TakenByReorg(network, alias string) string {
 	       SELECT * FROM withdrawals WHERE chain_transaction_id = reverted.id OFFSET 0) AS ` + alias
 }
 
+// UnconfirmedByReorg reads, as alias, the network's withdrawals whose transaction is not confirmed, each beside its
+// unconfirmed.state: for a settled one a reorg took it, and it may have landed again since.
+func UnconfirmedByReorg(network, alias string) string {
+	return `(
+	       SELECT id, state FROM chain_transactions AS taken
+	        WHERE blockchain_id = ` + network + ` AND state IN ('detected', 'confirming')
+	       UNION ALL
+	       SELECT id, state FROM chain_transactions AS taken WHERE blockchain_id = ` + network + ` AND state = 'reverted'
+	       OFFSET 0) AS unconfirmed -- two reads, each by its index: one of all three states read the whole network
+	 CROSS JOIN LATERAL (
+	       SELECT * FROM withdrawals WHERE chain_transaction_id = unconfirmed.id OFFSET 0) AS ` + alias
+}
+
 // OnChain says the network's transaction of this hash (both SQL expressions) is on chain. It is the first at or after
 // its unique key: on stale statistics a plain probe reads the network's every transaction.
 func OnChain(network, hash string) string { return transactionIs(network, hash, "<> 'reverted'") }
@@ -66,17 +79,11 @@ func AnotherVersionLanded(transaction string) string {
 
 // PayoutOffChain says the ledger's count of the asset (both arguments are SQL expressions) waits for a payout a reorg
 // undid, so no Count or gap credit may book its money as new: a confirmed one with no transaction confirmed now, or
-// whose own landed again and failed (until a person fails it), and a failed one that may charge its fee again.
+// whose own landed again and failed (until a person fails it), and a failed one that may charge its fee again or landed
+// again and is still to confirm.
 func PayoutOffChain(network, asset string) string {
 	return `(SELECT EXISTS (
-	     SELECT 1 FROM (
-	            SELECT id FROM chain_transactions
-	             WHERE blockchain_id = target.network AND state IN ('detected', 'confirming')
-	            UNION ALL
-	            SELECT id FROM chain_transactions WHERE blockchain_id = target.network AND state = 'reverted'
-	            OFFSET 0) AS unconfirmed -- two reads, each by its index: one of all three states read the whole network
-	      CROSS JOIN LATERAL (
-	            SELECT * FROM withdrawals WHERE chain_transaction_id = unconfirmed.id OFFSET 0) AS payout
+	     SELECT 1 FROM ` + UnconfirmedByReorg("target.network", "payout") + `
 	      WHERE payout.kind = 'payout' AND target.asset IN (
 	            SELECT chain_asset_id FROM ledger_postings WHERE withdrawal_id = payout.id OFFSET 0)
 	        AND CASE payout.status
@@ -85,7 +92,7 @@ func PayoutOffChain(network, asset string) string {
 	                       SELECT blockchain_id, tx_hash FROM signed_transaction_intents
 	                        WHERE withdrawal_id = payout.id OFFSET 0) AS version
 	                 WHERE ` + transactionIs("version.blockchain_id", "version.tx_hash", "= 'confirmed'") + `)
-	            WHEN 'failed' THEN ` + MayLandAgain("payout") + ` END)
+	            WHEN 'failed' THEN unconfirmed.state <> 'reverted' OR ` + MayLandAgain("payout") + ` END)
 	 OR EXISTS (
 	     SELECT 1 FROM (
 	            SELECT chain_transaction_id FROM treasury_incidents

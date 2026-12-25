@@ -87,7 +87,7 @@ func (m *moveFixture) reincludeAs(
 			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id, event_key, tx_id, event_kind,
 			source, status, finality, allowlist_revision, event_time)
 		SELECT ?, ?, ?, ?, ?, transaction.id, 'fixture:again:' || transaction.tx_hash, transaction.tx_hash,
-		       'treasury_fixture_transfer', 'node', 'observed', 'provisional', 1, now()
+		       'treasury_fixture_transfer', 'node', 'canonical', 'provisional', 1, now()
 		  FROM chain_transactions AS transaction WHERE transaction.id = ?`,
 		eventID, m.blockchainID, blockID, position, m.blockHash(position), transactionID)
 	for index, effect := range effects {

@@ -972,13 +972,18 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 	if err := tx.WithContext(ctx).Exec("SET LOCAL jit = off").Error; err != nil {
 		return fmt.Errorf("project the reorg without JIT: %w", err)
 	}
-	type originalPosting struct {
-		models.LedgerPosting
-		TxHash string `gorm:"column:tx_hash"`
+	var transaction models.ChainTransaction
+	if err := tx.First(&transaction, "id = ?", transactionID).Error; err != nil {
+		return fmt.Errorf("load the reverted transaction: %w", err)
 	}
-	var originals []originalPosting
+	// First: a payout is locked before its ledger account, as its doors lock them.
+	turned, err := turnedSettlement(tx, transactionID)
+	if err != nil {
+		return err
+	}
+	var roots []models.LedgerPosting
 	if err := tx.WithContext(ctx).Raw(`
-		SELECT posting.*, transaction.tx_hash
+		SELECT posting.*
 		FROM ledger_postings posting
 		JOIN chain_effects effect ON effect.id = posting.chain_effect_id
 		JOIN chain_events event ON event.id = effect.event_id
@@ -987,39 +992,30 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 		  AND posting.source_type = 'chain_effect'
 		ORDER BY posting.id
 		FOR UPDATE OF posting
-	`, transactionID).Scan(&originals).Error; err != nil {
+	`, transactionID).Scan(&roots).Error; err != nil {
 		return fmt.Errorf("load reorg postings: %w", err)
-	}
-	roots := make([]models.LedgerPosting, len(originals))
-	for index, original := range originals {
-		roots[index] = original.LedgerPosting
 	}
 	leaves, err := lockPostingChainLeaves(tx, roots)
 	if err != nil {
 		return err
 	}
 	// A posting stands where its chain's leaf points the root's way; one already reversed is left.
-	var standing []models.LedgerPosting
 	for _, root := range roots {
 		if leaf := leaves[root.ID]; leaf.Direction == root.Direction {
-			standing = append(standing, leaf)
+			turned = append(turned, leaf)
 		}
 	}
-	if len(standing) > 0 {
+	if len(turned) > 0 {
 		auditID, err := appendChainEffectCycleAudit(
-			tx, p.workerID, transactionID, originals[0].TxHash, nil,
+			tx, p.workerID, transactionID, transaction.TxHash, nil,
 			"ledger.chain_effects.reversed", "canonical_chain_reorg", now,
 		)
 		if err != nil {
 			return err
 		}
-		if err := appendExactPostingReversals(tx, p.workerID, standing, auditID, now); err != nil {
+		if err := appendExactPostingReversals(tx, p.workerID, turned, auditID, now); err != nil {
 			return fmt.Errorf("insert reorg reversal posting: %w", err)
 		}
-	}
-	var transaction models.ChainTransaction
-	if err := tx.First(&transaction, "id = ?", transactionID).Error; err != nil {
-		return fmt.Errorf("load reverted transaction for outbox: %w", err)
 	}
 	return p.appendStatusOutbox(tx, &transaction, "transaction.reverted", models.ChainTransactionStateReverted, now)
 }

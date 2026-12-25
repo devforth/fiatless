@@ -114,7 +114,7 @@ func (f *outboundFixture) landSpend(
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, event_key, tx_id, chain_transaction_id,
 			event_kind, source, status, finality, allowlist_revision, event_time
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'observed', 'provisional', 1, now())`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'bitcoin_transfer', 'node', 'canonical', 'provisional', 1, now())`,
 		eventID, f.blockchainID, blockID, position, blockHash, txid, txid, txRowID)
 	index := 0
 	for _, input := range inputs {

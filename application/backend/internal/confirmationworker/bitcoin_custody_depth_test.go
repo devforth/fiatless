@@ -48,7 +48,7 @@ func (f *treasuryFixture) recordPendingInBlock(t *testing.T, position int64, blo
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
 			event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'treasury_fixture_transfer', 'node', 'observed', 'provisional', 1, now())`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'treasury_fixture_transfer', 'node', 'canonical', 'provisional', 1, now())`,
 		eventID, f.blockchainID, f.blocks[position], position, blockHash, txID, "fixture:"+hash, hash)
 	for index, effect := range []treasuryEffect{
 		{address: f.network.treasury, amount: amount}, {address: f.network.foreign, amount: "-" + amount},

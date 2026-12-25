@@ -240,7 +240,7 @@ func reincludeCanonicalOutbound(
 			Where("chain_transaction_id = ? AND status = 'orphaned'", fixture.transaction.ID).
 			Updates(map[string]any{
 				"block_id": block.ID, "block_position": position, "block_hash": blockHash,
-				"status":   models.ChainEventStatusObserved,
+				"status":   models.ChainEventStatusCanonical,
 				"finality": models.ChainFinalityProvisional, "updated_at": now,
 			})
 		if events.Error != nil {

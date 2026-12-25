@@ -198,7 +198,7 @@ func (f *outboundFixture) landAgain(t *testing.T, transactionID uuid.UUID) {
 		 WHERE id = ?`, blockID, position, blockHash, position, transactionID)
 	mustExec(t, f.db, `
 		UPDATE chain_events
-		   SET block_id = ?, block_position = ?, block_hash = ?, status = 'observed', updated_at = clock_timestamp()
+		   SET block_id = ?, block_position = ?, block_hash = ?, status = 'canonical', updated_at = clock_timestamp()
 		 WHERE chain_transaction_id = ?`, blockID, position, blockHash, transactionID)
 }
 

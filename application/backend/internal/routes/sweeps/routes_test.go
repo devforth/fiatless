@@ -139,15 +139,16 @@ func (n network) insert(t *testing.T, tx *gorm.DB, m move) uuid.UUID {
 	return id
 }
 
-// A transaction the scanner recorded for a move, with its fee.
+// A transaction the scanner recorded for a move, confirmed, with its fee.
 func (n network) landed(t *testing.T, hash, fee string) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
 	testutil.MustExec(t, n.db, `
 		INSERT INTO chain_transactions (id, blockchain_id, tx_hash, state, effective_policy_id, effective_policy_version, required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
-		       progress_percent, confirmation_calculated_at, fee, raw_fee)
-		SELECT ?, head.blockchain_id, ?, 'detected', head.policy_id, head.policy_version, 1, 0, 1, 0,
-		       clock_timestamp(), ?::numeric, ?
+		       progress_percent, confirmation_calculated_at, confirmed_at, inclusion_position, inclusion_block_hash,
+		       fee, raw_fee)
+		SELECT ?, head.blockchain_id, ?, 'confirmed', head.policy_id, head.policy_version, 1, 1, 0, 100,
+		       clock_timestamp(), clock_timestamp(), 1, repeat('0', 64), ?::numeric, ?
 		  FROM confirmation_policy_heads AS head WHERE head.blockchain_id = ?`, id, hash, fee, fee, n.id)
 	return id
 }

@@ -164,6 +164,37 @@ func (p *Processor) followCharge(
 	return nil
 }
 
+// The settlement of the payout whose transaction a reorg took, where a later landing had put its own charge in place of
+// it: turned back, its debits stand until the payout lands again, so no other payout spends the money. A payout failed
+// since owes its fee alone.
+func turnedSettlement(tx *gorm.DB, transactionID uuid.UUID) ([]models.LedgerPosting, error) {
+	var roots []models.LedgerPosting
+	if err := tx.Raw(`
+		SELECT settled.*
+		  FROM withdrawals AS payout
+		 CROSS JOIN LATERAL (SELECT * FROM ledger_postings WHERE withdrawal_id = payout.id OFFSET 0) AS settled
+		 WHERE payout.id = ANY (ARRAY(
+		           SELECT payout.id FROM `+outbound.AnotherVersionLanded("?")+`
+		            UNION ALL
+		           SELECT id FROM withdrawals WHERE chain_transaction_id = ?))
+		   AND payout.kind = 'payout' AND `+outbound.OffChain("payout")+`
+		   AND (payout.status = 'confirmed' OR settled.role = 'network_fee')
+		   FOR UPDATE OF payout`, transactionID, transactionID, transactionID).Scan(&roots).Error; err != nil {
+		return nil, fmt.Errorf("find the settlement of the payout the reorg took: %w", err)
+	}
+	leaves, err := lockPostingChainLeaves(tx, roots)
+	if err != nil {
+		return nil, err
+	}
+	var turned []models.LedgerPosting
+	for _, root := range roots {
+		if leaf := leaves[root.ID]; leaf.Direction != root.Direction {
+			turned = append(turned, leaf)
+		}
+	}
+	return turned, nil
+}
+
 func (p *Processor) postLandedCharge(
 	tx *gorm.DB, transaction *models.ChainTransaction, payout uuid.UUID, charge settledCharge, landed ledger.ExactAmount,
 	now time.Time,

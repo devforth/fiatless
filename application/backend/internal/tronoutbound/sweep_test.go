@@ -105,8 +105,8 @@ func TestATronSweepThatNoLongerFitsItsRowEndsStale(t *testing.T) {
 }
 
 // Two legs, in order: the treasury instance pays the gas top-up as a payout, its principal and a fee held for an
-// activation; the token sweep waits unclaimed, spending no attempt, until that top-up confirmed and no reorg holds it
-// off the chain, then holds only its own fee.
+// activation; the token sweep waits unclaimed, spending no attempt, until that top-up confirmed, and confirmed again
+// once a reorg took it, then holds only its own fee.
 func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	t.Parallel()
 	f := newSweepFixture(t)
@@ -143,6 +143,14 @@ func TestATronTokenSweepWaitsForItsGasTopUpToConfirm(t *testing.T) {
 	}
 	f.reverse(t, topUpTx)
 	requireWaiting("a reorg took its top-up off the chain")
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_transactions AS landing
+		   SET state = 'detected', reverted_at = NULL, confirmed_at = NULL, inclusion_block_id = event.block_id,
+		       inclusion_position = event.block_position, inclusion_block_hash = event.block_hash
+		  FROM chain_events AS event
+		 WHERE landing.tx_hash = ? AND event.chain_transaction_id = landing.id`, topUpTx)
+	requireWaiting("its top-up landed again and is not confirmed")
+	f.reverse(t, topUpTx)
 	testutil.LandAgain(t, f.db, topUpTx)
 
 	node.trx = map[string]int64{deposit: tokenSweepCapSun}

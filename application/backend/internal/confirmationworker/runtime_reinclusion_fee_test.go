@@ -212,7 +212,8 @@ func TestAnEIP1559PayoutReincludedAtAnotherBaseFeeReconfirms(t *testing.T) {
 	}
 }
 
-// Reorged again after its fee changed: whichever block holds the payout last, the ledger charges that block's fee once.
+// Reorged again after its fee changed: whichever block holds the payout last, the ledger charges that block's fee once,
+// and the settled one while none holds it.
 func TestAPayoutReorgedAgainAfterItsFeeChangedStaysExact(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
@@ -229,8 +230,8 @@ func TestAPayoutReorgedAgainAfterItsFeeChangedStaysExact(t *testing.T) {
 			if outcome := payout.reappear(t, 1_250_000_000); outcome.charged != "2.50002625" {
 				t.Fatalf("premise: the first re-inclusion: %s", outcome)
 			}
-			if charged := payout.reorg(t, 3); charged != "2.5" {
-				t.Fatalf("off chain again the payout charges %s, want its 2.5 and no fee of a block that is gone", charged)
+			if charged := payout.reorg(t, 3); charged != "2.500021" {
+				t.Fatalf("off chain again the payout charges %s, want the 2.500021 it settled", charged)
 			}
 			outcome := payout.reappear(t, test.price)
 			fee, charged := evmFee(test.price)

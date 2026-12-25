@@ -207,7 +207,7 @@ func (f *fixture) movement(t *testing.T, position int64, asset uuid.UUID, addres
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
 			event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'custody_fixture_transfer', 'node', 'observed', 'provisional', 1, now())`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'custody_fixture_transfer', 'node', 'canonical', 'provisional', 1, now())`,
 		eventID, f.networkID, blockID, position, f.family.hash(position), txID, "fixture:"+hash, hash)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_effects (

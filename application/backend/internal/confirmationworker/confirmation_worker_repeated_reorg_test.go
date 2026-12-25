@@ -187,7 +187,7 @@ func reincludeRepeatedReorgDeposit(
 		if err := tx.Model(&models.ChainEvent{}).Where("chain_transaction_id = ?", transactionID).
 			Updates(map[string]any{
 				"block_id": network.BlockID, "block_position": int64(100), "block_hash": network.BlockHash,
-				"status": models.ChainEventStatusObserved, "finality": models.ChainFinalityProvisional,
+				"status": models.ChainEventStatusCanonical, "finality": models.ChainFinalityProvisional,
 				"updated_at": now,
 			}).Error; err != nil {
 			return err

@@ -21,9 +21,9 @@ const freshWallet = `deposit.history_sync_status = 'completed'`
 var notSetAside = quarantine.Filter("deposit.id", "requested.chain_asset_id", quarantine.SweepPlanning,
 	quarantine.SweepItem)
 
-// A live sweep or gas top-up at the address, or a settled one a reorg took that may land again: the address waits for
-// it. The top-up arm keeps a pass from sending gas again while an earlier top-up is still on its way. The last arm is
-// read once for the network, from its few reverted transactions.
+// A live sweep or gas top-up at the address, or a settled one a reorg took until it confirms again or can land no more:
+// the address waits for it. The top-up arm keeps a pass from sending gas again while an earlier top-up is still on its
+// way. The last arm is read once for the network, from its few unconfirmed transactions.
 var addressInFlight = `(EXISTS (
 	       SELECT 1 FROM withdrawals AS live
 	        WHERE live.blockchain_id = deposit.blockchain_id AND live.kind = 'sweep'
@@ -35,8 +35,9 @@ var addressInFlight = `(EXISTS (
 	          AND live.status IN ('queued', 'signing', 'broadcast', 'confirming'))
 	    OR deposit.address IN (
 	       SELECT CASE moved.kind WHEN 'sweep' THEN moved.source_address ELSE moved.destination_address END
-	         FROM ` + outbound.TakenByReorg("blockchain_id = @network", "moved") + `
-	        WHERE moved.kind <> 'payout' AND ` + outbound.MayLandAgain("moved") + `))`
+	         FROM ` + outbound.UnconfirmedByReorg("@network", "moved") + `
+	        WHERE moved.kind <> 'payout'
+	          AND (unconfirmed.state <> 'reverted' OR ` + outbound.MayLandAgain("moved") + `)))`
 
 // The wallet's newest sweep of the asset failed within the quiet period: each stale or failed attempt leaves a row, so
 // one is re-planned only after it.

@@ -48,7 +48,7 @@ var (
 
 		// By kind: an instance's claim (ClaimedKinds), the treasury's gates, the links, the planner and their reads.
 		"internal/confirmationworker/outbound_link.go":      2,
-		"internal/confirmationworker/outbound_reorg_fee.go": 2, // the payout its transaction settled, or whose other version it is
+		"internal/confirmationworker/outbound_reorg_fee.go": 4, // the payout its transaction settled, or whose other version it is, landing and taken
 		"internal/confirmationworker/processor.go":          1, // what paid a payout we did not sign
 		"internal/confirmationworker/treasury.go":           1,
 		"internal/evmoutbound/nonce_drift.go":               1,

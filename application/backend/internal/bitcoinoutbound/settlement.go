@@ -111,34 +111,30 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 		SELECT reservation.id AS reservation_id,
 		       reservation.withdrawal_id,
 		       reservation.blockchain_id,
-		       min(coin.spent_by_txid) AS spent_by_txid,
-		       count(DISTINCT coin.spent_by_txid) AS distinct_txids,
+		       min(spend_tx.tx_hash) AS spent_by_txid,
+		       count(DISTINCT spend_tx.tx_hash) AS distinct_txids,
 		       min(spend_tx.id::text)::uuid AS spending_chain_tx_id
 		  FROM bitcoin_utxo_reservations AS reservation
-		  -- THE BINDING. A coin carries
-		  -- the reservation it was spent under across the statement that marks it
-		  -- spent — the schema forces that statement to clear the reservation
-		  -- pointer, so without the carried copy nothing here could name the coins
-		  -- of THIS reservation. Matching on the network instead gathered every
-		  -- spent coin the deployment had ever made, so the distinct-txid guard
-		  -- below counted chain-wide spends and refused every settlement after the
-		  -- first.
-		  JOIN bitcoin_utxos AS coin
-		    ON coin.spent_by_reservation_id = reservation.id
-		   AND coin.blockchain_id = reservation.blockchain_id
-		  -- The spend must itself be an INGESTED transaction. Settling against a
-		  -- hash with no canonical row would mean trusting the coin's
-		  -- spent_by_txid alone, and the confirmation link exists precisely so a
-		  -- withdrawal cannot be marked confirmed by anything but the scanner.
-		  JOIN chain_transactions AS spend_tx
-		    ON spend_tx.blockchain_id = reservation.blockchain_id
-		   AND spend_tx.tx_hash = coin.spent_by_txid
-		   AND spend_tx.state = 'confirmed'
+		  -- THE BINDING. A coin carries the reservation it was spent under across the statement that marks it spent: the
+		  -- schema forces that statement to clear the reservation pointer. It keeps its first spender when a reorg takes
+		  -- that one and another version of the payout lands, so the payout's own versions are asked too.
+		 CROSS JOIN LATERAL (
+		       SELECT coin.spent_by_txid AS tx_hash FROM bitcoin_utxos AS coin
+		        WHERE coin.spent_by_reservation_id = reservation.id
+		        UNION
+		       SELECT version.txid FROM bitcoin_transaction_intents AS version
+		        WHERE version.reservation_id = reservation.id) AS spender
+		  -- The spend must itself be an INGESTED transaction: nothing but the scanner may confirm a payout.
+		 CROSS JOIN LATERAL (
+		       SELECT landed.id, landed.tx_hash, landed.state FROM chain_transactions AS landed
+		        WHERE landed.blockchain_id = reservation.blockchain_id AND landed.tx_hash = spender.tx_hash
+		       OFFSET 0) AS spend_tx
 		  JOIN withdrawals AS withdrawal
 		    ON withdrawal.id = reservation.withdrawal_id
 		   AND withdrawal.status IN ('broadcast', 'confirming')
 		 WHERE reservation.status = 'consumed'
 		   AND reservation.purpose = 'withdrawal'
+		   AND spend_tx.state = 'confirmed'
 		   AND EXISTS (
 		       SELECT 1 FROM withdrawal_reservations AS hold
 		        WHERE hold.withdrawal_id = reservation.withdrawal_id

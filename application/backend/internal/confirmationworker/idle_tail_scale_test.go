@@ -290,7 +290,7 @@ func (f *treasuryFixture) scaleMultiSend(t *testing.T, position int64, transfers
 		INSERT INTO chain_events (id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
 			event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time)
 		SELECT gen_random_uuid(), ?, ?, ?, ?, tx.id, 'scale:' || tx.tx_hash || ':' || n, tx.tx_hash, 'k', 'node',
-		       'observed', 'provisional', 1, now()
+		       'canonical', 'provisional', 1, now()
 		  FROM chain_transactions tx, generate_series(1, ?) AS n WHERE tx.id = ?`,
 		f.blockchainID, blockID, position, f.blockHash(position), transfers, transactionID)
 	mustExec(t, f.db, `

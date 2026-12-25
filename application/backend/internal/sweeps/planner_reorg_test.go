@@ -13,8 +13,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// A settled Tron sweep a reorg took off the chain keeps its address in flight while its bytes can still land. Once they
-// expired the address is planned again. The sweep and its rows are written as their lanes would, their guards off.
+// A settled Tron sweep a reorg took off the chain keeps its address in flight while its bytes can still land, and once
+// they landed again until they confirm. Once they expired the address is planned again. The sweep and its rows are written as their lanes would, their guards off.
 func TestASweepAReorgTookHoldsItsAddressUntilItExpires(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -55,6 +55,21 @@ func TestASweepAReorgTookHoldsItsAddressUntilItExpires(t *testing.T) {
 	if err != nil || len(outcome.Queued) != 0 || outcome.Reasons[ReasonInFlight] != 1 {
 		t.Fatalf("an address whose sweep can still land: %+v (%v)", outcome, err)
 	}
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_transactions AS landing
+		   SET state = 'detected', reverted_at = NULL, inclusion_block_id = block.id, inclusion_position = block.position,
+		       inclusion_block_hash = block.block_hash
+		  FROM chain_blocks AS block
+		 WHERE landing.id = @transaction AND block.blockchain_id = @network AND block.position = 1`, names)
+	outcome, err = planner.RunNow(ctx, f.network)
+	if err != nil || len(outcome.Queued) != 0 || outcome.Reasons[ReasonInFlight] != 1 {
+		t.Fatalf("an address whose sweep landed again and is not confirmed: %+v (%v)", outcome, err)
+	}
+	testutil.MustExec(t, f.db, `
+		UPDATE chain_transactions
+		   SET state = 'reverted', reverted_at = now(), inclusion_block_id = NULL, inclusion_position = NULL,
+		       inclusion_block_hash = NULL
+		 WHERE id = @transaction`, names)
 
 	// The block past the expiration is buried deeper than any reorg goes.
 	testutil.MustExec(t, f.db, `

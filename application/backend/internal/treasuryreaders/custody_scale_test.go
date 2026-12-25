@@ -14,10 +14,15 @@ import (
 	"gorm.io/gorm"
 )
 
-// count confirmed deposits at our deposit address, a transaction, event and effect each in blocks 1 to 89, on
-// statistics from before them. The late work queue holds every one until the confirmation worker reads it.
-func (f *fixture) waitingDeposits(t *testing.T, count int) {
+// count deposits at our deposit address, a transaction, event and effect each in blocks 1 to 89, as the live scanner
+// wrote them ('detected') or once confirmed, on statistics from before them. The late work queue holds every one until
+// the confirmation worker reads it.
+func (f *fixture) waitingDeposits(t *testing.T, count int, state string) {
 	t.Helper()
+	current, remaining, progress, confirmedAt, finality := int64(0), int64(f.required), 0, "NULL", "provisional"
+	if state == "confirmed" {
+		current, remaining, progress, confirmedAt, finality = int64(f.required), 0, 100, "now()", "confirmed"
+	}
 	testutil.MustExec(t, f.db, `ANALYZE`)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_transactions (
@@ -26,12 +31,12 @@ func (f *fixture) waitingDeposits(t *testing.T, count int) {
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmed_at, confirmation_calculated_at, scanner_stale, scanner_lag, created_at, updated_at)
 		SELECT md5('waiting' || i)::uuid, block.blockchain_id, 'f' || lpad(to_hex(i), 63, '0'), block.id,
-		       block.position, block.block_hash, 'confirmed', true, ?, ?, ?, ?, 0, 100, now(), now(), false,
+		       block.position, block.block_hash, ?, true, ?, ?, ?, ?, ?, ?, `+confirmedAt+`, now(), false,
 		       0, now(), now()
 		  FROM generate_series(1, ?) AS i
 		  JOIN chain_blocks AS block ON block.blockchain_id = ? AND block.position = 1 + i % 89
 		   AND block.status = 'canonical'`,
-		f.policyID, f.policyVersion, f.required, f.required, count, f.networkID)
+		state, f.policyID, f.policyVersion, f.required, current, remaining, progress, count, f.networkID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id,
@@ -39,9 +44,9 @@ func (f *fixture) waitingDeposits(t *testing.T, count int) {
 		SELECT md5('waiting-event' || transaction.id)::uuid, transaction.blockchain_id, transaction.inclusion_block_id,
 		       transaction.inclusion_position, transaction.inclusion_block_hash, transaction.id,
 		       'waiting:' || transaction.tx_hash, transaction.tx_hash, 'custody_fixture_transfer', 'node', 'canonical',
-		       'confirmed', 1, now()
+		       ?, 1, now()
 		  FROM chain_transactions AS transaction WHERE transaction.blockchain_id = ? AND transaction.tx_hash LIKE 'f%'`,
-		f.networkID)
+		finality, f.networkID)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind)
@@ -51,32 +56,55 @@ func (f *fixture) waitingDeposits(t *testing.T, count int) {
 		f.native, f.family.ours, f.networkID)
 }
 
-// Attacker-sized: 20,000 deposits wait in the late work queue, on statistics from before them. The custody evaluation
-// reads each waiting transaction's events by key alone: ANDed with an index that leads with the network, it read every
-// event of the network once per waiting transaction, which took 8 s here and grows with their product.
+// Attacker-sized: 20,000 deposits wait in the late work queue, confirmed or still confirming, on statistics from before
+// them, on none and on fresh ones. The custody evaluation reads each waiting transaction's events by key alone: ANDed
+// with an index that leads with the network, it read every event of the network once per waiting transaction, which took
+// 8 s here and grows with their product.
 func TestACustodyEvaluationReadsEachWaitingTransactionsEventsByKey(t *testing.T) {
 	if testing.Short() {
 		t.Skip("seeds 20,000 deposits")
 	}
-	f := seedNetwork(t, tronFamily)
-	f.scanThrough(t, 100, nil)
-	if err := Record(context.Background(), f.db, treasurycustody.Reading{
-		BlockchainID: f.networkID, ChainAssetID: f.native, Position: 90, BlockHash: tronFamily.hash(90),
-		Source: treasurycustody.SourceNode, TreasuryBalance: "5",
-	}); err != nil {
-		t.Fatal(err)
+	for _, state := range []string{"confirmed", "detected"} {
+		t.Run(state, func(t *testing.T) {
+			f := seedNetwork(t, tronFamily)
+			f.scanThrough(t, 100, nil)
+			if err := Record(context.Background(), f.db, treasurycustody.Reading{
+				BlockchainID: f.networkID, ChainAssetID: f.native, Position: 90, BlockHash: tronFamily.hash(90),
+				Source: treasurycustody.SourceNode, TreasuryBalance: "5",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.waitingDeposits(t, 20_000, state)
+			for _, statistics := range []struct{ label, sql string }{
+				{"statistics from before the deposits", ""},
+				{"no statistics", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
+				                    WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`},
+				{"fresh statistics", `ANALYZE`},
+			} {
+				if statistics.sql != "" {
+					testutil.MustExec(t, f.db, statistics.sql)
+				}
+				f.requireEvaluationByKey(t, statistics.label)
+			}
+		})
 	}
-	f.waitingDeposits(t, 20_000)
+}
+
+func (f *fixture) requireEvaluationByKey(t *testing.T, statistics string) {
+	t.Helper()
+	testutil.MustExec(t, f.db, `
+		UPDATE treasury_custody SET evaluated_at = NULL, unsettled_reason = NULL, treasury_counted = NULL
+		 WHERE blockchain_id = ?`, f.networkID)
 	db, statements := testutil.CaptureSQL(f.db)
 	ctx, cancel := context.WithTimeout(context.Background(), confirmationworker.CustodyEvaluationInterval)
 	defer cancel()
 	started := time.Now()
 	if err := treasurycustody.EvaluateDue(ctx, db, f.networkID, confirmationworker.PostingPaths(), 6); err != nil {
-		t.Fatalf("the custody evaluation after %s: %v", time.Since(started), err)
+		t.Fatalf("%s: the custody evaluation after %s: %v", statistics, time.Since(started), err)
 	}
-	t.Logf("the custody evaluation read 20,000 waiting deposits in %s", time.Since(started))
+	t.Logf("%s: the custody evaluation read 20,000 waiting deposits in %s", statistics, time.Since(started))
 	if got := custodyEvaluation(t, f); got != "settled" {
-		t.Fatalf("the reading is %s, want settled", got)
+		t.Fatalf("%s: the reading is %s, want settled", statistics, got)
 	}
 	// An index that leads with the network reads all of its events, whatever the transaction.
 	wide := []string{"uq_chain_events_blockchain_key", "idx_chain_events_tx_id"}
@@ -86,7 +114,8 @@ func TestACustodyEvaluationReadsEachWaitingTransactionsEventsByKey(t *testing.T)
 		}
 		for _, node := range testutil.PlanNodes(t, f.db, statement) {
 			if slices.Contains(wide, node.IndexName) || node.RelationName == "chain_events" && node.NodeType == "Seq Scan" {
-				t.Fatalf("an evaluation reads the network's events (%s %s):\n%s", node.NodeType, node.IndexName, statement)
+				t.Fatalf("%s: an evaluation reads the network's events (%s %s):\n%s", statistics, node.NodeType,
+					node.IndexName, statement)
 			}
 		}
 	}
@@ -108,7 +137,7 @@ func TestTheCustodyReadsPassOverTheDepositHistory(t *testing.T) {
 	if err := Record(context.Background(), f.db, reading); err != nil {
 		t.Fatal(err)
 	}
-	f.waitingDeposits(t, 20_000)
+	f.waitingDeposits(t, 20_000, "confirmed")
 	testutil.MustExec(t, f.db, `
 		WITH account AS (
 		    INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)
@@ -286,7 +315,7 @@ func TestAReadingAsksOurAddressesAboutEachMovementByKey(t *testing.T) {
 		        event_key, tx_id, event_kind, source, status, finality, allowlist_revision, event_time)
 		    SELECT md5('stranger-event' || moved.id)::uuid, moved.blockchain_id, moved.inclusion_block_id,
 		           moved.inclusion_position, moved.inclusion_block_hash, moved.id, 'stranger:' || moved.tx_hash,
-		           moved.tx_hash, 'custody_fixture_transfer', 'node', 'observed', 'provisional', 1, now()
+		           moved.tx_hash, 'custody_fixture_transfer', 'node', 'canonical', 'provisional', 1, now()
 		      FROM moved
 		    RETURNING id, blockchain_id, tx_id)
 		INSERT INTO chain_effects (

@@ -2,18 +2,23 @@ package confirmationworker
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainhash"
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
+	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -542,6 +547,74 @@ func TestACountWaitsForAnInternalMovesRole(t *testing.T) {
 		t.Fatalf("the Count credited a gap of %s (%q), want the treasury's 100 of outside funding alone",
 			count.Gap, adjusted)
 	}
+}
+
+// The deposit's native sweep of 9.99 TRX in the block at position, through the real Tron decoder and the scanner's writer.
+func (m *moveFixture) sweepAt(t *testing.T, position int64, hash string) uuid.UUID {
+	t.Helper()
+	decoder, err := chaintron.NewDecoder(chaintron.Asset{ChainAssetID: m.assetID, Decimals: 6}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blockID, blockHash, treasury := uuid.New(), fmt.Sprintf("%064x", position), m.network.treasury
+	mustExec(t, m.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
+		blockID, m.blockchainID, position, blockHash, fmt.Sprintf("%064x", position-1))
+	m.blocks[position] = blockID
+	decoded, err := decoder.Decode(chaintron.Observation{
+		TxHash: hash, BlockHash: blockHash, BlockNumber: uint64(position), //nolint:gosec // G115: a small constant
+		ContractType: chaintron.ContractTypeTransfer, From: m.network.ours, To: &treasury,
+		ValueSun: "9990000", FeeSun: "10000", Succeeded: true,
+	})
+	if err != nil {
+		t.Fatalf("decode the sweep: %v", err)
+	}
+	eventTime := time.Now().UTC().Truncate(time.Microsecond)
+	transaction, err := scan.CanonicalTransaction(decoded, &blockID, &eventTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return writeAsScanner(t, m.db, m.blockchainID, transaction)
+}
+
+// A sweep in a block the reading covers but the policy does not confirm yet, its lane having linked it:
+// the treasury holds it and the ledger does not, so no Count books it as new. Its own confirmation does.
+func TestACountWaitsForAnOrdinarySweepToConfirm(t *testing.T) {
+	t.Parallel()
+	m := seedMoveNetwork(t, tronTreasury, "tron")
+	m.land(t, 30, m.nextHash(), treasuryEffect{address: m.network.foreign, amount: "-10"},
+		treasuryEffect{address: m.network.ours, amount: "10", wallet: &m.oursWalletID})
+	m.confirm(t)
+	m.requireConfirmations(t, 20)
+	scannedTo := func(position int64) {
+		m.block(t, position)
+		testutil.MoveCheckpoint(t, m.db, m.blockchainID, m.stream, position)
+		m.confirm(t)
+	}
+	sweep := m.sweep(t, m.db, m.assetID, "9.99", nil)
+	hash, _ := m.sign(t, sweep, m.network.ours)
+	m.broadcast(t, sweep, hash)
+	landed := m.sweepAt(t, 110, hash)
+	scannedTo(122)
+	store, err := tronoutbound.NewStore(m.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SettleNext(t.Context(), "tron-settler"); !errors.Is(err, outbound.ErrNothingToSettle) {
+		t.Fatalf("the sweep's lane before the confirmation: %v, want it linked and nothing settled", err)
+	}
+	if status, linked := m.status(t, sweep); status != "confirming" || linked == nil || *linked != landed {
+		t.Fatalf("premise: the sweep is %s linked to %v, want it confirming in its landing", status, linked)
+	}
+	m.readTreasury(t, m.assetID, 115, "9.99")
+	_, err = m.countTreasury(t, m.assetID, 115, "9.99")
+	requireCountRefusal(t, err, ops.CountNotSettled, treasurycustody.ReasonMovementUnconfirmed)
+
+	scannedTo(140)
+	requireAmount(t, "the native balance once the sweep confirmed", m.balance(t, m.assetID), "9.99")
+	_, err = m.countTreasury(t, m.assetID, 115, "9.99")
+	requireCountRefusal(t, err, ops.CountNothingToCount, "")
 }
 
 // A gas top-up to a deposit address lands as that address's credit, but the treasury, a

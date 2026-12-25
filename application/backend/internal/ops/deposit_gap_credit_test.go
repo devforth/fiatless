@@ -572,7 +572,7 @@ func (f *gapFixture) recordDeposit(t *testing.T, position int64, amount string, 
 	t.Helper()
 	txID, eventID := uuid.New(), uuid.New()
 	hash := "0x" + strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")
-	state, current, remaining, progress, confirmedAt, status, finality := "detected", 0, 1, 0, "NULL", "observed",
+	state, current, remaining, progress, confirmedAt, status, finality := "detected", 0, 1, 0, "NULL", "canonical",
 		"provisional"
 	if confirmed {
 		state, current, remaining, progress, confirmedAt, status, finality = "confirmed", 1, 0, 100, "now()", "canonical",
