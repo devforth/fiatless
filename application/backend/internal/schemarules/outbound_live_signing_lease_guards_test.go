@@ -412,12 +412,12 @@ func claimOutboundWithdrawalWithTTL(
 		   SET status = 'signing',
 		       attempt_count = attempt_count + 1,
 		       next_attempt_at = NULL,
-		       last_attempt_at = GREATEST(created_at, clock_timestamp()),
+		       last_attempt_at = clock_timestamp(),
 		       lease_owner = ?,
 		       lease_acquired_at = clock_timestamp() - INTERVAL '1 minute',
 		       lease_expires_at = clock_timestamp() + (? * INTERVAL '1 microsecond'),
 		       lease_fencing_token = lease_fencing_token + 1,
-		       updated_at = GREATEST(created_at, clock_timestamp())
+		       updated_at = clock_timestamp()
 		 WHERE id = ?
 	`, owner, ttl.Microseconds(), withdrawalID)
 	if result.Error != nil {

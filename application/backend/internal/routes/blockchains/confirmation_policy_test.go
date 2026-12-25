@@ -170,7 +170,7 @@ func TestARaisedCountReachesTheTransactionsStillConfirming(t *testing.T) {
 	}
 }
 
-// A CHECK holds activated_at at or after the server-defaulted created_at: a host behind the database is refused.
+// The policy and the answer carry one time, the database's, whatever the host's clock says.
 func TestTheDoorActivatesAPolicyOnTheDatabaseClock(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	tron := seedPolicyNetwork(t, db, "tron", "0x2b6653dc", string(models.TronTestnetNile), 19)

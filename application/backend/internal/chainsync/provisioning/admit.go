@@ -95,7 +95,7 @@ func AdmitCanonicalAsset(
 		if err != nil {
 			return err
 		}
-		// Read after the head: the transaction's start can precede rows adoption stamps (updated_at >= created_at).
+		// Read after the head: the transaction's start can precede rows adoption stamps.
 		now, err := dbclock.Wall(tx)
 		if err != nil {
 			return err
