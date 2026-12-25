@@ -483,8 +483,9 @@ func TestAReinclusionNamingAnotherPartyIsAConflict(t *testing.T) {
 	}
 }
 
-// Only the node's re-inclusion takes a new fee or re-derives an orphaned event: a history walk that disagrees conflicts.
-func TestAHistoryWalkNeverRetiresAnOrphanedEvent(t *testing.T) {
+// A history walk takes a new fee or re-derives an orphaned event only in a block the scanner holds canonical: elsewhere
+// one that disagrees conflicts, whoever calls the writer.
+func TestAHistoryWalkOfABlockTheScannerDoesNotHoldRetiresNothing(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name, fee, value, field string
@@ -508,6 +509,7 @@ func TestAHistoryWalkNeverRetiresAnOrphanedEvent(t *testing.T) {
 			f.reorg(t, transactionID, first)
 
 			walked := transfer(101, "0x"+strings.Repeat("e8", 32), test.fee, test.value)
+			mustExec(t, f.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE id = ?`, *walked.Block.ID)
 			walked.Block.ID = nil
 			var writeErr error
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

@@ -333,6 +333,47 @@ func TestAFailedMigrationStaysDirtyAndEveryRunRefusesUntilForced(t *testing.T) {
 	}
 }
 
+// A running api can deadlock a migration. A file that is one transaction is rolled back whole and runs again, a few
+// times; one that is not, or any other refusal, stays dirty at once.
+func TestAMigrationRolledBackByADeadlockRunsAgain(t *testing.T) {
+	t.Parallel()
+	const table = "CREATE TABLE public.c (id int);\n"
+	// nextval outlives the rollback, so it counts the file's runs.
+	refuse := func(code string, runs int) string {
+		return fmt.Sprintf("DO $$ BEGIN IF nextval('public.runs') <= %d THEN RAISE EXCEPTION 'refused' "+
+			"USING ERRCODE = '%s'; END IF; END $$;\n", runs, code)
+	}
+	for name, tc := range map[string]struct {
+		file, version string
+		runs          int
+	}{
+		"twice":                 {"BEGIN;\n" + table + refuse("40P01", 2) + "COMMIT;\n", "2 false", 3},
+		"every time":            {"BEGIN;\n" + table + refuse("40P01", 1000) + "COMMIT;\n", "2 true", 10},
+		"another refusal":       {"BEGIN;\n" + table + refuse("40001", 2) + "COMMIT;\n", "2 true", 1},
+		"two transactions":      {"BEGIN;\n" + table + "COMMIT;\nBEGIN;\n" + refuse("40P01", 2) + "COMMIT;\n", "2 true", 1},
+		"a statement before it": {table + "BEGIN;\n" + refuse("40P01", 2) + "COMMIT;\n", "2 true", 1},
+		"a statement after it":  {"BEGIN;\n" + table + "COMMIT;\n" + refuse("40P01", 2), "2 true", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dsn := testutil.NewEmptyPostgresDatabase(t)
+			out, err := migrateOn(t, dsn, files("1_a.up.sql", "CREATE SEQUENCE public.runs;", "2_b.up.sql", tc.file))
+			if dirty := strings.HasSuffix(tc.version, "true"); (err != nil) != dirty ||
+				dirty && !strings.Contains(err.Error(), "version 2 stays dirty") {
+				t.Errorf("up = %v, want the version %s", err, tc.version)
+			}
+			if got := value[string](t, dsn, versionRows); got != tc.version {
+				t.Errorf("schema_migrations = %q, want %q", got, tc.version)
+			}
+			if got := value[int](t, dsn, `SELECT last_value FROM public.runs`); got != tc.runs {
+				t.Errorf("the file ran %d times, want %d", got, tc.runs)
+			}
+			if got := strings.Count(out, "2_b.up.sql deadlocked with another session: running it again"); got != tc.runs-1 {
+				t.Errorf("the job told of %d reruns, want %d\n%s", got, tc.runs-1, out)
+			}
+		})
+	}
+}
+
 const (
 	stampFunction = `CREATE OR REPLACE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS
 $$ BEGIN NEW.id := 7; RETURN NEW; END $$;`
@@ -499,6 +540,62 @@ func TestATriggerMovedToAnotherFunctionsFileIsNeverMissing(t *testing.T) {
 			t.Fatalf("a_stamp moved to %s's file was dropped and made again", function)
 		}
 		mustMigrate(t, dsn, withDefinitions)
+	}
+}
+
+// Runs a query each time the runner reports a step, between its transactions, as a running api would.
+type callWatch struct {
+	conn    *pgx.Conn
+	query   string
+	steps   int
+	refused []string
+}
+
+func (w *callWatch) Write(line []byte) (int, error) {
+	w.steps++
+	if _, err := w.conn.Exec(context.Background(), w.query); err != nil {
+		w.refused = append(w.refused, fmt.Sprintf("%v at %q", err, line))
+	}
+	return len(line), nil
+}
+
+// The api runs during an upgrade: a changed function that calls a new one goes live after it, and a new guard after
+// the changed function it calls, whatever their names.
+func TestAFunctionGoesLiveAfterTheOneItCalls(t *testing.T) {
+	t.Parallel()
+	answer := func(name, body string) string {
+		return "CREATE OR REPLACE FUNCTION public." + name + " LANGUAGE plpgsql AS\n$$ BEGIN RETURN " + body + "; END $$;"
+	}
+	before := with(twoTables, "definitions/functions/a_changed.sql", answer("a_changed() RETURNS int", "1"),
+		"definitions/functions/b_changed.sql", answer("b_changed() RETURNS int", "1"))
+	guard := strings.ReplaceAll(strings.Replace(stampFunction, "7", "public.b_changed(7)", 1)+"\n"+stampTrigger, "stamp", "c_guard")
+	for name, tc := range map[string]struct {
+		query   string
+		changes []string
+	}{
+		"a new helper": {"SELECT public.a_changed()", []string{
+			"definitions/functions/a_changed.sql", answer("a_changed() RETURNS int", "public.z_helper()"),
+			"definitions/functions/z_helper.sql", answer("z_helper() RETURNS int", "2")}},
+		"a new guard": {"INSERT INTO public.a VALUES (1)", []string{
+			"definitions/functions/b_changed.sql", answer("b_changed() RETURNS int", "1") + "\n" + answer("b_changed(n int) RETURNS int", "n"),
+			"definitions/functions/c_guard.sql", guard}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dsn := testutil.NewEmptyPostgresDatabase(t)
+			mustMigrate(t, dsn, before)
+			conn, err := pgx.Connect(context.Background(), dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close(context.Background())
+			watch := &callWatch{conn: conn, query: tc.query}
+			if err := migrateTo(t, dsn, with(before, tc.changes...), watch); err != nil {
+				t.Fatal(err)
+			}
+			if watch.steps != 2 || len(watch.refused) > 0 {
+				t.Fatalf("%s was refused %q in %d steps, want never in 2", tc.query, watch.refused, watch.steps)
+			}
+		})
 	}
 }
 

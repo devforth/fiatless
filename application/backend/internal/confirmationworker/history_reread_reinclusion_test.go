@@ -5,6 +5,8 @@ package confirmationworker
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -196,6 +198,30 @@ func TestAHistoryWalkRevivesATransferTheNewBlocksReadLacked(t *testing.T) {
 	}
 }
 
+// As above, but the new block moved another amount under the orphan's key: the walk replaces the orphan, as the scanner
+// does.
+func TestAHistoryWalkReplacesATransferTheNewBlockChanged(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomersOn(t, "97")
+	oldID := f.liveBlock(t, fencedOld, "canonical")
+	f.scanned(t, oldID, f.rereadObservation(fencedOld, rereadFee))
+	f.rewindBlock100(t, oldID, fencedOld)
+	newID := f.liveBlock(t, fencedNew, "canonical")
+	changed := f.rereadObservation(fencedNew, rereadFee)
+	changed.Logs = nil
+	f.scanned(t, newID, changed)
+	changed.Logs = []chainevm.LogObservation{erc20TransferLog(3, f.contract, f.stranger, f.customerA, 7_000_000)}
+	for generation := range int64(2) {
+		if err := f.historyWalk(t, generation+1, changed); err != nil {
+			t.Fatalf("walk %d: %v", generation+1, err)
+		}
+		f.settle(t)
+	}
+	if token, native := f.ledger(t, f.token), f.ledger(t, f.native); token != "7" || native != "1" {
+		t.Errorf("the ledger holds %s tokens and %s ether, want 7 and 1", token, native)
+	}
+}
+
 // A transfer only a walk ever saw is orphaned and its block returns: the next walk revives it, and one that reads
 // another amount in that same block conflicts.
 func TestAHistoryWalkIsHeldToTheAnswerItGaveForABlockThatReturned(t *testing.T) {
@@ -226,6 +252,218 @@ func TestAHistoryWalkIsHeldToTheAnswerItGaveForABlockThatReturned(t *testing.T) 
 	f.settle(t)
 	if got := f.ledger(t, f.token); got != "5" {
 		t.Fatalf("the token is credited %s, want 5 once", got)
+	}
+}
+
+// A stranger pays customer A tokens and no ether, in block 100.
+func (f evmCustomers) tokenPayment(blockHash, fee string, atomic int64) chainevm.Observation {
+	return chainevm.Observation{
+		TxHash: fencedTxHash, BlockHash: blockHash, BlockNumber: 100,
+		From: f.stranger, To: new(f.contract), ValueAtomic: "0", FeeAtomic: fee, Input: "0x", Succeeded: true,
+		Logs: []chainevm.LogObservation{erc20TransferLog(3, f.contract, f.stranger, f.customerA, atomic)},
+	}
+}
+
+// What the re-inclusion of fencedTxHash left: its row, its ledger, and what the merchant heard, in order.
+type reincluded struct {
+	State, Hash, Fee, Net string
+	Held                  bool
+	Live                  int64
+	Events                []string
+}
+
+func (f evmCustomers) reincluded(t *testing.T, held uuid.UUID) reincluded {
+	t.Helper()
+	var id uuid.UUID
+	var got reincluded
+	if err := f.db.Raw(`
+		SELECT id, state, COALESCE(inclusion_block_hash, ''), fee::text, inclusion_block_id IS NOT DISTINCT FROM ?,
+		       (SELECT count(*) FROM chain_events AS event WHERE event.chain_transaction_id = transaction.id
+		           AND event.status = 'canonical' AND event.finality = 'confirmed'
+		           AND event.block_hash = transaction.inclusion_block_hash)
+		  FROM chain_transactions AS transaction WHERE blockchain_id = ? AND tx_hash = ?`,
+		held, f.blockchainID, fencedTxHash).Row().
+		Scan(&id, &got.State, &got.Hash, &got.Fee, &got.Held, &got.Live); err != nil {
+		t.Fatal(err)
+	}
+	got.Net = f.ledger(t, f.token)
+	for _, event := range transactionEvents(t, lateLinkFixture{db: f.db, transactionID: id}, "") {
+		said := fmt.Sprintf("%s %d", event.Type, event.Generation)
+		for _, credit := range event.Credits {
+			said += " " + credit.Amount
+		}
+		got.Events = append(got.Events, said)
+	}
+	return got
+}
+
+// A reorg took a token payment back and the scanner's read of the new block lacked it: a walk that reads it there has
+// it credited once, as the scanner's own re-inclusion does, with the new block's fee and amount.
+func TestAHistoryWalkReincludesAPaymentTheNewBlocksReadLacked(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		fee    string
+		atomic int64
+		want   reincluded
+	}{
+		"the same answer": {rereadFee, 5_000_000, reincluded{Fee: "0.000021", Net: "5"}},
+		"another fee":     {"42000000000000", 5_000_000, reincluded{Fee: "0.000042", Net: "5"}},
+		"another amount":  {rereadFee, 7_000_000, reincluded{Fee: "0.000021", Net: "7"}},
+	} {
+		tc.want.State, tc.want.Hash, tc.want.Held, tc.want.Live = "confirmed", fencedNew, true, 2
+		tc.want.Events = []string{"transaction.confirmed 1 5", "transaction.reverted 2 5",
+			"transaction.confirmed 3 " + tc.want.Net}
+		for _, by := range []string{"scanner", "walk"} {
+			t.Run(name+" by the "+by, func(t *testing.T) {
+				t.Parallel()
+				f := seedEVMCustomersOn(t, "97")
+				oldID := f.liveBlock(t, fencedOld, "canonical")
+				f.scanned(t, oldID, f.tokenPayment(fencedOld, rereadFee, 5_000_000))
+				f.rewindBlock100(t, oldID, fencedOld)
+				newID := f.liveBlock(t, fencedNew, "canonical")
+				f.liveCheckpoint(t, newID, fencedNew)
+				again := f.tokenPayment(fencedNew, tc.fee, tc.atomic)
+				if by == "scanner" {
+					f.scanned(t, newID, again)
+				} else {
+					// An index still on the old block is refused, and changes nothing.
+					refusedAsNotCanonical(t, f.historyWalk(t, 9, f.tokenPayment(fencedOld, rereadFee, 5_000_000)), fencedOld)
+					for generation := range int64(2) {
+						if err := f.historyWalk(t, generation+1, again); err != nil {
+							t.Fatalf("walk %d: %v", generation+1, err)
+						}
+						f.settle(t)
+					}
+				}
+				if got := f.reincluded(t, newID); !reflect.DeepEqual(got, tc.want) {
+					t.Errorf("got  %+v\nwant %+v", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// Two customers' walks meet one reverted payment to both at the same time: one re-includes it, the other agrees, and
+// each customer is credited once.
+func TestTwoWalksOfOneRevertedPaymentCreditItOnce(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomersOn(t, "97")
+	payment := func(blockHash string) chainevm.Observation {
+		paid := f.tokenPayment(blockHash, rereadFee, 5_000_000)
+		paid.Logs = append(paid.Logs, erc20TransferLog(4, f.contract, f.stranger, f.customerB, 2_000_000))
+		return paid
+	}
+	oldID := f.liveBlock(t, fencedOld, "canonical")
+	f.scanned(t, oldID, payment(fencedOld))
+	f.rewindBlock100(t, oldID, fencedOld)
+	newID := f.liveBlock(t, fencedNew, "canonical")
+	f.liveCheckpoint(t, newID, fencedNew)
+
+	var transactionID uuid.UUID
+	holder := f.db.Begin()
+	t.Cleanup(func() { holder.Rollback() })
+	if err := holder.Raw(`SELECT id FROM chain_transactions WHERE tx_hash = ? FOR UPDATE`, fencedTxHash).Row().
+		Scan(&transactionID); err != nil {
+		t.Fatal(err)
+	}
+	walks := make(chan error, 2)
+	for generation := range int64(2) {
+		go func() { walks <- f.historyWalk(t, generation+1, payment(fencedNew)) }()
+	}
+	for waited := 0; ; waited++ {
+		var blocked int64
+		if err := f.db.Raw(`SELECT count(DISTINCT lock.pid) FROM pg_locks AS lock JOIN pg_stat_activity AS session
+			ON session.pid = lock.pid WHERE NOT lock.granted AND session.datname = current_database()`).Row().
+			Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked == 2 {
+			break
+		}
+		if waited == 1000 {
+			t.Fatalf("%d walks wait for the payment's row, want 2", blocked)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := holder.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := <-walks; err != nil {
+			t.Errorf("a walk beside the other: %v", err)
+		}
+	}
+	f.settle(t)
+	if roots, net := f.assetRoots(t, transactionID, f.token); roots != 2 || net != "7" {
+		t.Errorf("the token has %d posting roots netting %s, want one for each customer and 7", roots, net)
+	}
+	if got := f.reincluded(t, newID); got.State != "confirmed" || !got.Held || got.Live != 3 || len(got.Events) != 3 {
+		t.Errorf("the payment is %+v, want confirmed at the new block and announced again once", got)
+	}
+}
+
+// The balance check finds the payment no read gave, and an operator credits it by hand; a walk that finds it later takes
+// the hand credit back as it posts.
+func TestAWalkThatFindsAPaymentAnOperatorCreditedCountsItOnce(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomersOn(t, "97")
+	payment := func(blockHash string) chainevm.Observation {
+		paid := f.rereadObservation(blockHash, rereadFee)
+		paid.Logs = nil
+		return paid
+	}
+	oldID := f.liveBlock(t, fencedOld, "canonical")
+	f.scanned(t, oldID, payment(fencedOld))
+	f.rewindBlock100(t, oldID, fencedOld)
+	newID := f.liveBlock(t, fencedNew, "canonical")
+	f.liveCheckpoint(t, newID, fencedNew)
+	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
+		WHERE id = ?`, f.depositA)
+	f.compareA(t, "1")
+	var incident uuid.UUID
+	var gap string
+	if err := f.db.Raw(`SELECT id, kind || ' ' || status || ' ' || trim_scale(delta)::text
+		FROM deposit_gap_incidents`).Row().Scan(&incident, &gap); err != nil || gap != "deposit_gap open 1" {
+		t.Fatalf("the balance check opened %q (%v), want a gap of 1", gap, err)
+	}
+	creditAgain(t, f, incident, "1", fencedTxHash)
+	if got := f.etherAtA(t, incident); got != "1 credited" {
+		t.Fatalf("after the operator's credit the ledger holds %s", got)
+	}
+	if err := f.historyWalk(t, 1, payment(fencedNew)); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	if got := f.etherAtA(t, incident); got != "1 superseded" {
+		t.Fatalf("after the walk the ledger holds %s, want the payment alone", got)
+	}
+}
+
+// The block a reorg took comes back, and the scanner's read of it lacks the payment: a walk that reads it there is held
+// to what the block said before.
+func TestAHistoryWalkReincludesInAReturnedBlockOnlyWhatItSaidBefore(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomersOn(t, "97")
+	blockID := f.liveBlock(t, fencedOld, "canonical")
+	f.scanned(t, blockID, f.tokenPayment(fencedOld, rereadFee, 5_000_000))
+	f.rewindBlock100(t, blockID, fencedOld)
+	mustExec(t, f.db, `UPDATE chain_blocks SET status = 'canonical' WHERE id = ?`, blockID)
+	f.liveCheckpoint(t, blockID, fencedOld)
+	for field, other := range map[string]chainevm.Observation{
+		"transaction fee":                       f.tokenPayment(fencedOld, "42000000000000", 5_000_000),
+		"effect from:" + f.stranger + " amount": f.tokenPayment(fencedOld, rereadFee, 7_000_000),
+	} {
+		var conflict *canonical.ContentConflictError
+		if err := f.historyWalk(t, 1, other); !errors.As(err, &conflict) || conflict.Field != field {
+			t.Fatalf("another answer of the same block: %v, want a conflict over the %s", err, field)
+		}
+	}
+	if err := f.historyWalk(t, 2, f.tokenPayment(fencedOld, rereadFee, 5_000_000)); err != nil {
+		t.Fatal(err)
+	}
+	f.settle(t)
+	if got := f.reincluded(t, blockID); got.State != "confirmed" || got.Net != "5" || got.Live != 2 {
+		t.Fatalf("the payment its block gave again is %+v, want confirmed and 5 once", got)
 	}
 }
 

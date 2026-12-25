@@ -2,11 +2,11 @@
 // row in schema_migrations, its dirty flag set while a migration runs, its advisory lock. Then the repeatable
 // definitions: definitions/functions/<name>.sql holds every function of that name and every trigger that runs it,
 // whatever table it is on, and views/<name>.sql the view. A definition is applied when its text changed or its object
-// or one of its triggers is gone, functions first, each in its own transaction recorded in schema_definitions; a view
-// that reads a view not made yet waits for it. A function or view loses the comments and grants an earlier file gave
-// it, a function's file replaces its triggers in place and drops one that runs it and no file makes, and one no longer
-// shipped is dropped, its triggers with it. A changed definition must still serve the previous release's binary, which
-// runs beside it until the deploy ends.
+// or one of its triggers is gone, functions first and a new one before the changed ones that may call it, each in its
+// own transaction recorded in schema_definitions; a view that reads a view not made yet waits for it. A function or view
+// loses the comments and grants an earlier file gave it, a function's file replaces its triggers in place and drops one
+// that runs it and no file makes, and one no longer shipped is dropped, its triggers with it. A changed definition must
+// still serve the previous release's binary, which runs beside it until the deploy ends.
 package migrate
 
 import (
@@ -263,6 +263,35 @@ func (r *runner) run(ctx context.Context, file, body string) error {
 	return nil
 }
 
+// A rerun waits behind the session it lost to, so one busy worker costs one. Several may need a few.
+const deadlockAttempts = 10
+
+// A running api may take a migration's tables in another order. PostgreSQL rolls a file that is one transaction back
+// whole, so it runs again; any other may have left part of itself.
+func (r *runner) runPastDeadlocks(ctx context.Context, file, body string) error {
+	err := r.run(ctx, file, body)
+	for attempt := 1; attempt < deadlockAttempts && deadlocked(err) && oneTransaction(body); attempt++ {
+		fmt.Fprintf(r.out, "%s deadlocked with another session: running it again\n", file)
+		if _, err := r.conn.Exec(ctx, "ROLLBACK"); err != nil {
+			return fmt.Errorf("%s: leave its deadlocked transaction: %w", file, err)
+		}
+		err = r.run(ctx, file, body)
+	}
+	return err
+}
+
+func deadlocked(err error) bool {
+	var refused *pgconn.PgError
+	return errors.As(err, &refused) && refused.Code == "40P01"
+}
+
+var transactionEdge = regexp.MustCompile(`(?i)\b(?:BEGIN|COMMIT)\s*;`)
+
+func oneTransaction(body string) bool {
+	return strings.HasPrefix(body, "BEGIN;") && strings.HasSuffix(strings.TrimSpace(body), "COMMIT;") &&
+		len(transactionEdge.FindAllString(body, -1)) == 2
+}
+
 func sqlError(file, body string, err error) error {
 	var refused *pgconn.PgError
 	if !errors.As(err, &refused) {
@@ -317,7 +346,7 @@ func (r *runner) up(ctx context.Context, set Set) error {
 		if err := r.setVersion(whole, step.Version, true); err != nil {
 			return fmt.Errorf("record version %d as dirty: %w", step.Version, err)
 		}
-		if err := r.run(whole, step.Name+".up.sql", step.Up); err != nil {
+		if err := r.runPastDeadlocks(whole, step.Name+".up.sql", step.Up); err != nil {
 			return fmt.Errorf("%w; version %d stays dirty", err, step.Version)
 		}
 		if err := r.setVersion(whole, step.Version, false); err != nil {
@@ -430,6 +459,20 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 			pending = append(pending, definition)
 		}
 	}
+	// The api runs meanwhile, so a function goes live after the ones it calls: a new one waits for its callers, a changed
+	// one is live at once, and a new one with a trigger fires at once.
+	turn := func(definition Definition) int {
+		switch {
+		case definition.Kind != "functions":
+			return 3
+		case present["functions/"+definition.Object]:
+			return 1
+		case len(definition.Triggers) == 0:
+			return 0
+		}
+		return 2
+	}
+	slices.SortStableFunc(pending, func(a, b Definition) int { return cmp.Compare(turn(a), turn(b)) })
 	// undefined_table: a view reading a later view that readsFirst could not see.
 	changed, err := r.settle(ctx, pending, "42P01", "applied", func(ctx context.Context, definition Definition) error {
 		return r.applyDefinition(ctx, definition, makes)
@@ -522,7 +565,7 @@ func (r *runner) settle(ctx context.Context, definitions []Definition, code, don
 			var refused *pgconn.PgError
 			// deadlock_detected: a writer took the tables of a file's triggers in another order, and PostgreSQL rolled
 			// the file back whole.
-			for attempt := 1; attempt < 3 && errors.As(err, &refused) && refused.Code == "40P01"; attempt++ {
+			for attempt := 1; attempt < 3 && deadlocked(err); attempt++ {
 				fmt.Fprintf(r.out, "definition %s deadlocked with another session: running it again\n", definition.Path)
 				err = step(context.WithoutCancel(ctx), definition)
 			}

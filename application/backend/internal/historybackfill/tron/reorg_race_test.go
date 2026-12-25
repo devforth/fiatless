@@ -45,6 +45,8 @@ type raceForkNode struct {
 	deposit map[string]map[uint64]bool
 	fee     map[string]map[uint64]string
 	at      time.Time
+	// The scanner's reads lack every deposit, as Tron's cheap reads lack TRX a contract sent.
+	blind bool
 	// Runs once, before the next header read: the reorg's ancestor walk.
 	beforeHeader func()
 }
@@ -125,7 +127,11 @@ func (n *raceForkNode) Block(_ context.Context, position uint64) (scan.BlockEnve
 	if position > n.tip {
 		return scan.BlockEnvelope[chaintron.Observation]{}, fmt.Errorf("no block %d yet", position)
 	}
-	return n.envelope(n.fork, position), nil
+	envelope := n.envelope(n.fork, position)
+	if n.blind {
+		envelope.Observations = nil
+	}
+	return envelope, nil
 }
 
 // The position of the node's current block carrying the deposit, or 0.
@@ -226,8 +232,18 @@ func seedRaceTronNetwork(t *testing.T, db *gorm.DB, confirmations int64) (networ
 	return networkID, assetID
 }
 
-// The scanner, the history lane and the confirmation worker log in as fiatless_runtime, as in production.
 func newRaceLane(t *testing.T, confirmations int64) *raceLane {
+	t.Helper()
+	node := newRaceForkNode()
+	lane := newRaceLaneOn(t, confirmations, node)
+	lane.node = node
+	return lane
+}
+
+// The scanner, the history lane and the confirmation worker log in as fiatless_runtime, as in production.
+func newRaceLaneOn(
+	t *testing.T, confirmations int64, source scan.EnvelopeSource[chaintron.Observation],
+) *raceLane {
 	t.Helper()
 	db := testutil.NewPostgresDB(t)
 	networkID, assetID := seedRaceTronNetwork(t, db, confirmations)
@@ -242,7 +258,6 @@ func newRaceLane(t *testing.T, confirmations int64) *raceLane {
 	}
 	t.Cleanup(func() { _ = pool.Close() })
 
-	node := newRaceForkNode()
 	decoder, err := chaintron.NewDecoder(chaintron.Asset{ChainAssetID: assetID, Decimals: 6}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -255,7 +270,7 @@ func newRaceLane(t *testing.T, confirmations int64) *raceLane {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scanner, err := scan.NewScanner(runtime, scan.Envelopes(node), decoder, writer, scan.Config{
+	scanner, err := scan.NewScanner(runtime, scan.Envelopes(source), decoder, writer, scan.Config{
 		Stream: chaintron.Stream, BlockchainID: networkID, AllowlistRevision: 1,
 		Owner: "history-race-scanner", Provider: "tron-node", LeaseDuration: time.Minute,
 		MaxReorgDepth: 5, ReorgProjector: processor, AddressMode: canonical.AddressExact,
@@ -267,7 +282,7 @@ func newRaceLane(t *testing.T, confirmations int64) *raceLane {
 		t.Fatalf("provision the live scanner at block 1: %v", err)
 	}
 	return &raceLane{db: db, runtime: runtime, networkID: networkID, assetID: assetID,
-		node: node, scanner: scanner, processor: processor}
+		scanner: scanner, processor: processor}
 }
 
 func (l *raceLane) next(t *testing.T) int64 {
@@ -302,6 +317,11 @@ func (l *raceLane) scanTo(t *testing.T, next int64) []scan.Outcome {
 func (l *raceLane) createAndEnroll(t *testing.T) {
 	t.Helper()
 	l.walletID = seedTronWallet(t, l.db, l.networkID)
+	l.enroll(t)
+}
+
+func (l *raceLane) enroll(t *testing.T) {
+	t.Helper()
 	enqueuer, err := historybackfill.NewEnrollmentEnqueuer(EnrollmentPlan(l.networkID, time.Minute, 5))
 	if err != nil {
 		t.Fatal(err)
@@ -525,6 +545,33 @@ func TestARewindWaitsForACommittingHistoryPageAndRevertsWhatItWrote(t *testing.T
 	lane.node.switchTo("A", 3)
 	lane.scanTo(t, 4)
 	lane.createAndEnroll(t)
+	rewindWaitsForThePage(t, lane, "B")
+}
+
+// So does a page that re-includes a payment: the scanner credited it in A2, and its read of B2 lacked it.
+func TestARewindWaitsForAWalkThatReincludesAPaymentAndRevertsIt(t *testing.T) {
+	lane := newRaceLane(t, 1)
+	lane.walletID = seedTronWallet(t, lane.db, lane.networkID)
+	lane.node.switchTo("A", 3)
+	lane.scanTo(t, 4)
+	lane.drain(t)
+	lane.node.deposit["B"][2] = true
+	lane.node.blind = true
+	lane.node.switchTo("B", 4)
+	lane.scanTo(t, 5)
+	lane.node.blind = false
+	if got := lane.ledger(t); got.TxState != "reverted" || got.Announced != 1 {
+		t.Fatalf("premise: the reorg left %+v, want the deposit confirmed once, then reverted", got)
+	}
+	lane.enroll(t)
+	rewindWaitsForThePage(t, lane, "A")
+}
+
+// Holds a page of the node's fork uncommitted while the scanner adds a block, which waits for no page, then meets
+// fork to.
+func rewindWaitsForThePage(t *testing.T, lane *raceLane, to string) {
+	t.Helper()
+	from, tip := lane.node.fork, lane.node.tip
 	ctx := context.Background()
 	decoder, err := chaintron.NewDecoder(chaintron.Asset{ChainAssetID: lane.assetID, Decimals: 6}, nil)
 	if err != nil {
@@ -557,16 +604,21 @@ func TestARewindWaitsForACommittingHistoryPageAndRevertsWhatItWrote(t *testing.T
 	}
 	page, err := adapter.FetchPage(ctx, *job)
 	if err != nil {
-		t.Fatalf("read fork A's block 2: %v", err)
+		t.Fatalf("read fork %s's block 2: %v", from, err)
 	}
 
-	// The page is written and held uncommitted while the scanner meets fork B in another connection.
 	tx := lane.runtime.Begin()
 	t.Cleanup(func() { tx.Rollback() })
 	if err := pages.WriteHistoryPage(ctx, tx, *job, page); err != nil {
-		t.Fatalf("write the page while fork A is canonical: %v", err)
+		t.Fatalf("write the page while fork %s is canonical: %v", from, err)
 	}
-	lane.node.switchTo("B", 5)
+	lane.node.switchTo(from, tip+1)
+	unblocked, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if result, err := lane.scanner.RunOnce(unblocked); err != nil || result.Outcome != scan.OutcomeBlock {
+		t.Fatalf("the scanner's next block beside the page: %+v, %v", result, err)
+	}
+	lane.node.switchTo(to, tip+2)
 	done := make(chan error, 1)
 	go func() {
 		_, err := lane.scanner.RunOnce(ctx)
@@ -596,11 +648,11 @@ func TestARewindWaitsForACommittingHistoryPageAndRevertsWhatItWrote(t *testing.T
 		scanned = <-done
 	}
 	if scanned != nil {
-		t.Fatalf("the scanner's rewind of fork A: %v", scanned)
+		t.Fatalf("the scanner's rewind of fork %s: %v", from, scanned)
 	}
-	if got := lane.ledger(t); got.TxState != "reverted" {
-		t.Fatalf("the page's deposit is %s at %q after the rewind of its block (the rewind waited for the page: %v)",
-			got.TxState, got.TxBlockHash, waited)
+	if got := lane.ledger(t); got.TxState != "reverted" || got.Net != "0" {
+		t.Fatalf("the page's deposit is %s at %q, ledger net %s, after the rewind of its block (the rewind waited for the "+
+			"page: %v)", got.TxState, got.TxBlockHash, got.Net, waited)
 	}
 }
 
