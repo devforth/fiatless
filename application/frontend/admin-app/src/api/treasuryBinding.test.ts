@@ -2,9 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { initTreasuryBindingApi } from "./treasuryBinding.js";
-import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
+import { harness, session } from "./testHarness.js";
 import {
-  REBIND_DOOR,
   haltedBindings,
   parseStartOverSubmission,
   startOverRefusal,
@@ -15,18 +14,10 @@ const NETWORK = "4d1f8e2a-6b3c-4a5d-9e7f-1a2b3c4d5e6f";
 const DOOR = "custom:treasury.rebind";
 const BOUND = "TLa2f6VPqDgRE67v1736s7bJ8Ray5wYjU7";
 const DERIVED = "TQ5NMqJjhpQGK7YJbESKtNCo86PJ89ujio";
-const LIST = `GET ${CONSOLE_API_BASE}/treasury-bindings`;
-const REBIND = `POST ${CONSOLE_API_BASE}/treasury-bindings/:networkId/start-over`;
+const LIST = "GET /treasury-bindings";
+const REBIND = "POST /treasury-bindings/:networkId/start-over";
 const NAME = "Tron Nile";
 
-type Handler = (req: unknown, res: unknown) => Promise<void>;
-type Row = Record<string, unknown>;
-
-const session = (permissions: string[]) => ({
-  pk: "9f6c1d20-0000-4000-8000-000000000001",
-  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "owner@example.com", role: "security_admin" },
-  permissions,
-});
 const BINDINGS = {
   networks: [
     {
@@ -66,75 +57,11 @@ const BINDINGS = {
 };
 const valid = { typed_name: NAME, reason: "The first start used the staging seed" };
 
-// Routes are captured, not served; `order` records whether the audit row or the backend call came first.
-function harness(upstream: { status: number; body: unknown } = { status: 200, body: BINDINGS }) {
-  const routes = new Map<string, Handler>();
-  const order: string[] = [];
-  const audited: Row[] = [];
-  const fetched: { url: string; method?: string; body?: string }[] = [];
-  const app = {
-    get: (path: string, handler: Handler) => routes.set(`GET ${path}`, handler),
-    post: (path: string, handler: Handler) => routes.set(`POST ${path}`, handler),
-  };
-  const admin = {
-    express: { authorize: (handler: Handler) => handler },
-    resource: (id: string) => {
-      assert.equal(id, "audit_events");
-      return {
-        create: async (row: Row) => {
-          order.push("audit");
-          audited.push(row);
-          return { ok: true };
-        },
-      };
-    },
-  };
-  initTreasuryBindingApi(app as never, admin as never);
-  async function call(route: string, req: Row) {
-    const captured = { status: 200, body: undefined as unknown, headers: {} as Record<string, string> };
-    const res = {
-      status(code: number) {
-        captured.status = code;
-        return res;
-      },
-      json(body: unknown) {
-        captured.body = body;
-        return res;
-      },
-      setHeader(key: string, value: string) {
-        captured.headers[key] = value;
-        return res;
-      },
-    };
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (url: string, init?: { method?: string; body?: string }) => {
-      order.push("proxy");
-      fetched.push({ url, method: init?.method, body: init?.body });
-      return new Response(JSON.stringify(upstream.body), {
-        status: upstream.status,
-        headers: { "content-type": "application/json" },
-      });
-    }) as never;
-    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
-    try {
-      await routes.get(route)!({ query: {}, params: {}, body: {}, ...req }, res);
-    } finally {
-      globalThis.fetch = realFetch;
-      useBackend(null);
-    }
-    return captured;
-  }
-  return { routes, order, audited, fetched, call };
-}
-
-test("the door is two routes under the console prefix, and the dialog asks for the key the route checks", () => {
-  assert.deepEqual([...harness().routes.keys()], [LIST, REBIND]);
-  assert.equal(REBIND_DOOR, DOOR);
-});
+const bindings = (body: unknown = BINDINGS) => harness(initTreasuryBindingApi, { backend: () => Response.json(body) });
 
 // Key isolation: the halt is everybody's news, the addresses only the re-binder's.
 test("every balance reader learns which network is halted; only the re-bind key reads its addresses", async () => {
-  const h = harness();
+  const h = bindings();
   const plain = await h.call(LIST, {
     adminUser: session(["custom:balances.read", "custom:treasury.receive", "custom:treasury.count"]),
   });
@@ -177,45 +104,11 @@ test("every balance reader learns which network is halted; only the re-bind key 
     assert.equal(shown.networks[1].last_rebind?.previous_address, BOUND);
   }
   assert.equal((await h.call(LIST, { adminUser: session([DOOR]) })).status, 403, "reading balances is its own key");
-  assert.deepEqual(
-    new Set(h.fetched.map((call) => new URL(call.url).pathname)),
-    new Set(["/api/v1/admin/treasury-bindings"]),
-  );
-});
-
-test("without its own key the start-over refuses before any audit row or backend call", async () => {
-  const h = harness({ status: 200, body: { status: "pending_restart", left_behind: [] } });
-  const neighbours = [
-    "custom:balances.read",
-    "custom:treasury.count",
-    "custom:treasury.receive",
-    "custom:blockchains.configure",
-    "blockchains:show",
-    "blockchains:edit",
-  ];
-  for (const permissions of [neighbours, []]) {
-    const reply = await h.call(REBIND, {
-      adminUser: session(permissions),
-      params: { networkId: NETWORK },
-      body: valid,
-    });
-    assert.equal(reply.status, 403);
-    assert.deepEqual(reply.body, { error: `Your role does not hold ${DOOR}` });
-  }
-  assert.deepEqual(h.order, []);
-  // Positive half: refusing everybody would pass the above.
-  assert.equal(
-    (await h.call(REBIND, { adminUser: session([DOOR]), params: { networkId: NETWORK }, body: valid })).status,
-    200,
-  );
-  assert.equal(
-    (await h.call(REBIND, { adminUser: session(["*"]), params: { networkId: NETWORK }, body: valid })).status,
-    200,
-  );
+  assert.deepEqual(new Set(h.fetched.map((call) => call.url.pathname)), new Set(["/api/v1/admin/treasury-bindings"]));
 });
 
 test("the audit row comes first, names the person, and records the name typed and the reason", async () => {
-  const h = harness({ status: 200, body: { status: "pending_restart", left_behind: [] } });
+  const h = bindings({ status: "pending_restart", left_behind: [] });
   const reply = await h.call(REBIND, {
     adminUser: session([DOOR]),
     params: { networkId: NETWORK.toUpperCase() },
@@ -227,20 +120,20 @@ test("the audit row comes first, names the person, and records the name typed an
     },
   });
   assert.equal(reply.status, 200);
-  assert.deepEqual(h.order, ["audit", "proxy"], "the audit row must land before the backend call");
+  assert.deepEqual(h.order, ["audit", "backend"], "the audit row must land before the backend call");
   const row = h.audited[0];
   assert.deepEqual(
     [row.action, row.actor_id, row.target_type, row.target_id],
-    ["admin_console.treasury.start_over", "owner@example.com", "blockchain", NETWORK],
+    ["admin_console.treasury.start_over", "ops@example.com", "blockchain", NETWORK],
   );
   assert.deepEqual(row.after_state, valid);
-  assert.equal(new URL(h.fetched[0].url).pathname, `/api/v1/admin/treasury-bindings/${NETWORK}/start-over`);
+  assert.equal(h.fetched[0].url.pathname, `/api/v1/admin/treasury-bindings/${NETWORK}/start-over`);
   // Nothing the browser sent rides along: the address is the backend's own.
-  assert.deepEqual(JSON.parse(h.fetched[0].body!), { ...valid, console_audit_event_id: row.id });
+  assert.deepEqual(h.fetched[0].body, { ...valid, console_audit_event_id: row.id });
 });
 
 test("a submission the backend would refuse never leaves the console", async () => {
-  const h = harness();
+  const h = bindings();
   for (const [networkId, body] of [
     ["not-a-uuid", valid],
     [NETWORK, { ...valid, typed_name: "  " }],

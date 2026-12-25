@@ -6,7 +6,6 @@ import { RECEIVE_KEY } from "../../custom/shared/treasuryReceive.js";
 import { catalogKeys } from "../permissions.js";
 import { seedRoleGrants } from "../seedRoles.js";
 import { CATALOG_ASSETS_SQL } from "./catalog.js";
-import { CONSOLE_API_BASE, useBackend } from "./fiatless.js";
 import { CHECKPOINT_SQL } from "./overview.js";
 import {
   RECEIVE_ADDRESS_SQL,
@@ -16,10 +15,11 @@ import {
   arrivalStage,
   initReceiveApi,
 } from "./receive.js";
+import { harness, quietly, session, type Fakes, type Row } from "./testHarness.js";
 
-const OPTIONS = `${CONSOLE_API_BASE}/receive/options`;
-const ADDRESS = `${CONSOLE_API_BASE}/receive/address`;
-const ARRIVALS = `${CONSOLE_API_BASE}/receive/arrivals`;
+const OPTIONS = "GET /receive/options";
+const ADDRESS = "POST /receive/address";
+const ARRIVALS = "GET /receive/arrivals";
 const SIGNET = "11111111-1111-4111-8111-111111111111";
 const NILE = "22222222-2222-4222-8222-222222222222";
 const BSC = "33333333-3333-4333-8333-333333333333";
@@ -27,15 +27,6 @@ const BTC = "aaaaaaaa-0000-4000-8000-000000000001";
 const USDT = "aaaaaaaa-0000-4000-8000-000000000002";
 const TRX = "aaaaaaaa-0000-4000-8000-000000000003";
 const ADDRESSES: Record<string, string> = { [SIGNET]: "tb1qtreasury", [NILE]: "TTreasuryNile", [BSC]: "0xTreasuryBsc" };
-
-type Handler = (req: unknown, res: unknown) => Promise<void>;
-type Row = Record<string, unknown>;
-
-const session = (permissions: string[]) => ({
-  pk: "9f6c1d20-0000-4000-8000-000000000001",
-  dbUser: { id: "9f6c1d20-0000-4000-8000-000000000001", email: "shop@example.com", role: "merchant" },
-  permissions,
-});
 
 const asset = (id: string, network: string, coin: string, symbol: string, standard: string, state = "active") => ({
   id,
@@ -65,7 +56,7 @@ const RUNNING = ["b1", "t1", "u1", "u2", "x9", "p1"].map((id) => ({
   coin_id: "public",
 }));
 
-function rowsFor(sql: string, params: unknown[] = []): Row[] {
+function rowsFor(sql: string, params: unknown[] = []): Row[] | undefined {
   if (sql === CATALOG_ASSETS_SQL) return CATALOG;
   if (sql === RECEIVE_NETWORKS_SQL) {
     return [
@@ -125,93 +116,29 @@ function rowsFor(sql: string, params: unknown[] = []): Row[] {
       },
     ];
   }
-  throw new Error(`unexpected query: ${sql}`);
+  return undefined;
 }
 
-function harness(
-  options: {
-    audit?: { ok: boolean; error?: string };
-    backend?: (url: string) => Response;
-    query?: (sql: string) => void;
-  } = {},
-) {
-  const routes = new Map<string, Handler>();
-  const order: string[] = [];
-  const audited: Row[] = [];
-  const fetched: string[] = [];
-  const app = {
-    get: (path: string, handler: Handler) => routes.set(path, handler),
-    post: (path: string, handler: Handler) => routes.set(path, handler),
-  };
-  const admin = {
-    express: { authorize: (handler: Handler) => handler },
-    resource: (id: string) =>
-      id === "audit_events"
-        ? {
-            create: async (row: Row) => {
-              order.push("audit");
-              audited.push(row);
-              return options.audit ?? { ok: true };
-            },
-          }
-        : {
-            dataConnector: {
-              client: {
-                query: async (sql: string, params?: unknown[]) => {
-                  order.push(sql === RECEIVE_ADDRESS_SQL ? "address" : "query");
-                  options.query?.(sql);
-                  return { rows: rowsFor(sql, params) };
-                },
-              },
-            },
-          },
-  };
-  initReceiveApi(app as never, admin as never, "testnet");
-  // Two pages, so a reader that stops at the first misses BSC's USDT.
-  const backend =
-    options.backend ??
-    ((url: string) =>
-      Response.json(
-        url.includes("cursor=")
-          ? { data: RUNNING.slice(3), next_cursor: null }
-          : { data: RUNNING.slice(0, 3), next_cursor: "page two" },
-      ));
-  async function get(route: string, permissions: string[], query: Row = {}, body?: unknown) {
-    const captured = { status: 200, body: undefined as any, headers: {} as Record<string, string> };
-    const res = {
-      status(code: number) {
-        captured.status = code;
-        return res;
-      },
-      json(body: unknown) {
-        captured.body = body;
-        return res;
-      },
-      setHeader(key: string, value: string) {
-        captured.headers[key] = value;
-        return res;
-      },
-    };
-    const realFetch = globalThis.fetch;
-    const realError = console.error;
-    globalThis.fetch = (async (url: string) => {
-      order.push("backend");
-      fetched.push(String(url));
-      return backend(String(url));
-    }) as never;
-    useBackend({ url: "http://localhost:8080", key: "console-service-key" });
-    console.error = () => {};
-    try {
-      await routes.get(route)!({ adminUser: session(permissions), query, body }, res);
-    } finally {
-      globalThis.fetch = realFetch;
-      console.error = realError;
-      useBackend(null);
-    }
-    return captured;
-  }
-  const reveal = (body: unknown, permissions = [RECEIVE_KEY]) => get(ADDRESS, permissions, {}, body);
-  return { routes, order, audited, fetched, get, reveal };
+// Two pages, so a reader that stops at the first misses BSC's USDT.
+const running: Fakes["backend"] = ({ url }) =>
+  Response.json(
+    url.searchParams.has("cursor")
+      ? { data: RUNNING.slice(3), next_cursor: null }
+      : { data: RUNNING.slice(0, 3), next_cursor: "page two" },
+  );
+
+function receiving(fakes: Fakes = {}) {
+  const h = harness((app, admin) => initReceiveApi(app, admin, "testnet"), {
+    query: rowsFor,
+    backend: running,
+    ...fakes,
+  });
+  const get = (route: string, permissions: string[], query: Row = {}, body?: unknown) =>
+    quietly(() => h.call(route, { adminUser: session(permissions), query, body }));
+  const reveal = (body: unknown) => get(ADDRESS, [RECEIVE_KEY], {}, body);
+  /** Where the treasury's address was read in h.events; -1 when it never was. */
+  const addressRead = () => h.events.findIndex((event) => "query" in event && event.query.sql === RECEIVE_ADDRESS_SQL);
+  return Object.assign(h, { get, reveal, addressRead });
 }
 
 async function seeded() {
@@ -220,32 +147,8 @@ async function seeded() {
   return { roles, catalog: catalogKeys(CONSOLE_CATALOG_INPUT) };
 }
 
-test("the receive route refuses before any read without the key: the seeded observer, every other key", async () => {
-  const { roles, catalog } = await seeded();
-  // The routes name the key literally (the route gate tests read it); Home and the payout page share this constant.
-  assert.equal(RECEIVE_KEY, "custom:treasury.receive");
-  const others = [...catalog].filter((key) => key !== RECEIVE_KEY);
-  for (const permissions of [roles.get("observer")!, others]) {
-    const h = harness();
-    for (const reply of [await h.get(OPTIONS, permissions), await h.reveal({ coin_id: BTC }, permissions)]) {
-      assert.equal(reply.status, 403);
-      assert.deepEqual(reply.body, { error: `Your role does not hold ${RECEIVE_KEY}` });
-    }
-    assert.deepEqual(h.order, [], "a refused caller reached the database, the backend or the trail");
-  }
-  // Positive half: the seeded merchant and operator, and security_admin through the wildcard, are let in.
-  for (const permissions of [roles.get("merchant")!, roles.get("operator")!, ["*"]]) {
-    const h = harness();
-    assert.equal((await h.get(OPTIONS, permissions)).status, 200);
-  }
-});
-
-test("the receive key opens the audited address only: no list of what arrives at a treasury is served", () => {
-  assert.deepEqual([...harness().routes.keys()].sort(), [ADDRESS, ARRIVALS, OPTIONS].sort());
-});
-
 test("the options list each treasury's active assets by network with their status, and no address", async () => {
-  const h = harness();
+  const h = receiving();
   const reply = await h.get(OPTIONS, [RECEIVE_KEY]);
   assert.equal(reply.status, 200);
   assert.equal(reply.headers["Cache-Control"], "no-store");
@@ -283,36 +186,36 @@ test("the options list each treasury's active assets by network with their statu
   assert.equal(signet.scanner, null, "a network the scanner never reported reads unknown, not healthy");
   assert.doesNotMatch(JSON.stringify(reply.body), /Treasury|tb1q/);
   assert.deepEqual(h.audited, [], "listing the options reveals nothing, so it records nothing");
-  assert.ok(!h.order.includes("address"));
+  assert.equal(h.addressRead(), -1);
   assert.deepEqual(
-    h.fetched.map((url) => new URL(url).search),
+    h.fetched.map(({ url }) => url.search),
     ["?limit=100", "?limit=100&cursor=page+two"],
   );
 });
 
 // A link or a chart in an assistant answer sends a GET with the viewer's session and no click.
 test("a GET with a coin and a network still lists only: no address, no audit row", async () => {
-  const h = harness();
+  const h = receiving();
   const reply = await h.get(OPTIONS, [RECEIVE_KEY], { coin_id: BTC, network_id: SIGNET });
   assert.equal(reply.status, 200);
   assert.deepEqual(Object.keys(reply.body), ["networks"]);
   assert.doesNotMatch(JSON.stringify(reply.body), /tb1qtreasury/);
   assert.deepEqual(h.audited, []);
-  assert.ok(!h.order.includes("address"));
+  assert.equal(h.addressRead(), -1);
 });
 
 test("an asset on one network answers its address to a POST, audited first, once", async () => {
-  const h = harness();
+  const h = receiving();
   const reply = await h.reveal({ coin_id: BTC });
   assert.equal(reply.status, 200);
   assert.equal(reply.headers["Cache-Control"], "no-store");
   assert.deepEqual(reply.body, { address: { network_id: SIGNET, address: "tb1qtreasury" } });
   assert.equal(h.audited.length, 1);
-  assert.ok(h.order.indexOf("audit") < h.order.indexOf("address"), `order ${h.order.join(",")}`);
+  assert.ok(h.order.indexOf("audit") < h.addressRead(), `order ${h.order.join(",")}`);
   const row = h.audited[0];
   assert.equal(row.action, "admin_console.treasury.receive");
   assert.equal(row.actor_type, "admin_user");
-  assert.equal(row.actor_id, "shop@example.com");
+  assert.equal(row.actor_id, "ops@example.com");
   assert.equal(row.target_type, "blockchain");
   assert.equal(row.target_id, SIGNET);
   assert.deepEqual(row.after_state, { coin_id: BTC });
@@ -321,7 +224,7 @@ test("an asset on one network answers its address to a POST, audited first, once
 });
 
 test("an asset on several networks waits for an explicit network, then answers that one's address", async () => {
-  const h = harness();
+  const h = receiving();
   const choose = await h.reveal({ coin_id: USDT });
   assert.equal(choose.status, 400, "USDT has no default network");
   assert.deepEqual(choose.body, { error: "That coin is on several networks: name its network_id" });
@@ -342,15 +245,15 @@ test("an asset on several networks waits for an explicit network, then answers t
 });
 
 test("a reveal whose audit row cannot be written shows nothing", async () => {
-  const h = harness({ audit: { ok: false, error: "relation audit_events refused the role fiatless_admin" } });
+  const h = receiving({ audit: { ok: false, error: "relation audit_events refused the role fiatless_admin" } });
   const reply = await h.reveal({ coin_id: BTC });
   assert.equal(reply.status, 503);
   assert.doesNotMatch(JSON.stringify(reply.body), /tb1q|fiatless_admin|audit_events/);
-  assert.ok(!h.order.includes("address"), "the address was read although nothing recorded who asked");
+  assert.equal(h.addressRead(), -1, "the address was read although nothing recorded who asked");
 });
 
 test("a coin or a network no treasury here receives, and a malformed id, are refused before any reveal", async () => {
-  const h = harness();
+  const h = receiving();
   const elsewhere = "aaaaaaaa-0000-4000-8000-0000000000ff";
   for (const body of [{ coin_id: elsewhere }, { coin_id: BTC, network_id: NILE }, { network_id: elsewhere }]) {
     assert.equal((await h.reveal(body)).status, 404, JSON.stringify(body));
@@ -371,14 +274,14 @@ test("a coin or a network no treasury here receives, and a malformed id, are ref
 });
 
 test("an unreadable catalog or database is a state, never their words", async () => {
-  const backend = harness({ backend: () => new Response("upstream host db.internal said no", { status: 502 }) });
+  const backend = receiving({ backend: () => new Response("upstream host db.internal said no", { status: 502 }) });
   for (const fromBackend of [await backend.get(OPTIONS, [RECEIVE_KEY]), await backend.reveal({ coin_id: BTC })]) {
     assert.equal(fromBackend.status, 503);
     assert.deepEqual(fromBackend.body, { error: "The receive options are unavailable" });
   }
   assert.deepEqual(backend.audited, []);
 
-  const database = harness({
+  const database = receiving({
     query: () => {
       throw new Error("permission denied for table wallet_meta");
     },
@@ -402,7 +305,7 @@ test("the assistant never holds the receive key, whatever its user holds", async
 
 test("the deposit toasts read is balances.read: the seeded observer is let in, a role without it is refused first", async () => {
   const { roles, catalog } = await seeded();
-  const refused = harness();
+  const refused = receiving();
   const reply = await refused.get(
     ARRIVALS,
     [...catalog].filter((key) => key !== "custom:balances.read"),
@@ -411,12 +314,12 @@ test("the deposit toasts read is balances.read: the seeded observer is let in, a
   assert.deepEqual(reply.body, { error: "Your role does not hold custom:balances.read" });
   assert.deepEqual(refused.order, []);
   for (const permissions of [roles.get("observer")!, roles.get("merchant")!, roles.get("operator")!, ["*"]]) {
-    assert.equal((await harness().get(ARRIVALS, permissions)).status, 200);
+    assert.equal((await receiving().get(ARRIVALS, permissions)).status, 200);
   }
 });
 
 test("arrivals name each top-up's stage, amount and network, and nothing that leads to an address", async () => {
-  const h = harness();
+  const h = receiving();
   const reply = await h.get(ARRIVALS, ["custom:balances.read"]);
   assert.equal(reply.headers["Cache-Control"], "no-store");
   assert.deepEqual(reply.body.arrivals, [

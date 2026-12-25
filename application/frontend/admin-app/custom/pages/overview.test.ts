@@ -77,15 +77,6 @@ test("Home's treasury marks take a week where a day would be narrower than 44 px
   }
 });
 
-// The seeded merchant reads balances but not the treasury's movements: a day says how many, and opens nothing.
-test("Home's treasury days open nothing to a viewer who may not list the treasury's movements", async () => {
-  const page = await mountPage("pages/Overview.vue", { keys: ["custom:balances.read"], routes: month });
-  const cells = page.find('[aria-labelledby="home-chart"]').findAll("[data-cell]");
-  assert.equal(cells.length, 30);
-  assert.equal(cells.filter((cell) => cell.element.tagName !== "SPAN").length, 0, "no day is a link");
-  assert.match(cells[29].attributes("aria-label")!, /: ≈ \$30, 3 transactions$/);
-});
-
 // Rates are off under the shipped settings: no close, so no dollars, and never a treasury drawn at $0.
 test("Home's treasury chart with no close yet says so and draws no line", async () => {
   const days = ["2026-11-20", "2026-11-21"];

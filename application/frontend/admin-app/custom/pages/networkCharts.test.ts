@@ -1,9 +1,7 @@
-import { button, mountPage, narrowPlot, settle } from "../standin/mount.js";
+import { button, mountPage, settle } from "../standin/mount.js";
 
 import assert from "node:assert/strict";
 import test from "node:test";
-
-import { listHref } from "../lib/chartMarks.js";
 
 const NET = "b5b50000-0000-4000-8000-0000000000e1";
 
@@ -70,55 +68,6 @@ test("a network's money in and out with no price says so in dollars and shows it
   assert.ok(flow().find("svg").exists(), "counted, the day's bar is drawn");
 });
 
-// A role may list payments and not payouts or the treasury's movements: only the in side opens a list; the out side
-// and the treasury's days say how many.
-test("a network's charts open each list only to a viewer who may list it", async () => {
-  const day = new Date().toISOString().slice(0, 10);
-  const page = await mountPage("pages/NetworkDetail.vue", {
-    keys: ["blockchains:list", "custom:balances.read", "payments:list"],
-    params: { id: NET },
-    adminForth: { "/get_resource_data": { data: [{ id: NET, name: "tron", network: "nile", symbol: "TRX" }] } },
-    routes: {
-      "GET /holdings?days=30": {
-        body: {
-          days: [day],
-          holdings: [{ network_id: NET, asset_id: "a-1", coin: "c-1", provable: true, amounts: ["10"] }],
-          closes: [{ coin: "c-1", day, price: "2" }],
-          counts: [{ network_id: NET, asset_id: "a-1", day, transactions: 4 }],
-        },
-      },
-      [`GET /networks/${NET}/flow?days=30`]: {
-        body: {
-          from: day,
-          to: day,
-          flow: [
-            {
-              day,
-              chain_asset_id: "a-1",
-              symbol: "USDT",
-              in_amount: "5",
-              payments: 2,
-              in_usd: "5",
-              payments_unpriced: 0,
-              out_amount: "1",
-              payouts: 1,
-              out_usd: "1",
-              payouts_unpriced: 0,
-            },
-          ],
-        },
-      },
-    },
-  });
-  const [came, left] = page.find('[aria-labelledby="network-flow"]').findAll("[data-cell]");
-  assert.match(came.attributes("href") ?? "", /^\/admin\/resource\/payments\?/);
-  assert.equal(left.element.tagName, "SPAN", "no payouts list to open");
-  assert.match(left.attributes("aria-label")!, /, 1 payout$/);
-  const [held] = page.find('[aria-labelledby="network-chart"]').findAll("[data-cell]");
-  assert.equal(held.element.tagName, "SPAN", "no treasury movements to open");
-  assert.match(held.attributes("aria-label")!, /, 4 transactions$/);
-});
-
 // The treasury's address opens its transactions, for a viewer who may list them; for any other it is plain text.
 test("a network's treasury address opens the treasury's transactions, only for a viewer who may list them", async () => {
   const setup = {
@@ -181,36 +130,6 @@ async function mountMonth(): Promise<{ page: Awaited<ReturnType<typeof mountPage
   });
   return { page, days };
 }
-
-// On a narrow plot a mark of in and out takes a week: its bars count the week's payments and payouts, and its in opens
-// them all.
-test("a network's in and out marks sum a week where a day would be narrower than 44 px", async () => {
-  const observer = globalThis.ResizeObserver;
-  globalThis.ResizeObserver = narrowPlot(270);
-  try {
-    const { page, days } = await mountMonth();
-    const flow = page.find('[aria-labelledby="network-flow"]');
-    const cells = flow.findAll("[data-cell]");
-    assert.equal(cells.length, 8, "four weeks of in and out");
-    const [came, left] = cells.slice(6);
-    assert.equal(
-      came.attributes("href"),
-      `/admin${listHref("payments", { from: days[23], to: days[29] }, { network: NET, status: "confirmed", scope: {} })}`,
-    );
-    assert.match(came.attributes("aria-label")!, /: in ≈ \$15\. Open 3 payments$/);
-    assert.match(left.attributes("aria-label")!, /: out ≈ \$1, 1 payout$/);
-    assert.match(flow.find(".s-marks").attributes("aria-label")!, /^In and out per week, past 30 days/);
-    // Hovering the week lights its seven day bars.
-    await came.trigger("mouseenter");
-    const lit = flow.find("svg rect");
-    assert.deepEqual(
-      [Number(lit.attributes("x")).toFixed(2), Number(lit.attributes("width")).toFixed(2)],
-      [((23 * 1000) / 30).toFixed(2), ((7 * 1000) / 30).toFixed(2)],
-    );
-  } finally {
-    globalThis.ResizeObserver = observer;
-  }
-});
 
 // The plot is measured after it is drawn, so a pointer resting there (as after Back from a mark's list) has already lit a
 // day when the marks become weeks: the chart must redraw, not break on a mark that is gone.

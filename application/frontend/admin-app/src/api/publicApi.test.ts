@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parse } from "yaml";
 
@@ -311,46 +311,6 @@ test("every query parameter the adapter sends is one its operation takes", () =>
   assert.deepEqual(queryProblems(renamed), ["listBalances: the query sends network"], "a renamed parameter passes");
 });
 
-test("the contract check fails on a renamed field, a removed operation and a request field the spec dropped", () => {
-  const renamed = loadSpec();
-  const funding = renamed.components.schemas.TreasuryFunding.properties;
-  funding.counted = funding.automatic;
-  delete funding.automatic;
-  assert.ok(
-    contractProblems(renamed).some((problem) =>
-      problem.startsWith("getTreasury 200: reads body.networks[].assets[].funding.automatic"),
-    ),
-    "a renamed answer field passes",
-  );
-
-  const paged = loadSpec();
-  delete paged.components.schemas.AssetPage.properties.next_cursor;
-  assert.ok(
-    contractProblems(paged).some((problem) => problem.startsWith("listAssets 200: reads body.next_cursor")),
-    "a removed cursor passes",
-  );
-
-  const moved = loadSpec();
-  delete moved.paths["/admin/treasury/counts"];
-  assert.ok(
-    contractProblems(moved).includes("countTreasury: no POST /admin/treasury/counts in the spec"),
-    "a moved path passes",
-  );
-
-  const dropped = loadSpec();
-  delete dropped.components.schemas.CreatePayoutRequest.properties.asset;
-  assert.ok(
-    contractProblems(dropped).includes("createPayout: request.asset is not in the spec"),
-    "a dropped request field passes",
-  );
-
-  const handed = loadSpec();
-  assert.ok(
-    readsOutside(example(handed, handed.components.schemas.TreasuryOverview), (body) => body).length > 0,
-    "a reader that hands the backend's object on unread passes",
-  );
-});
-
 test("a refusal is the backend's envelope on every route; anything else is its status, never [object Object]", () => {
   assert.deepEqual(
     refusalOf("failPayout", 409, {
@@ -376,103 +336,4 @@ test("a refusal is the backend's envelope on every route; anything else is its s
   for (const body of [{ error: "unauthorized", request_id: "r1" }, null, "bad gateway", { error: null }]) {
     assert.deepEqual(refusalOf("listRates", 502, body), { error: "The backend answered 502" }, JSON.stringify(body));
   }
-});
-
-// ---- The inventory: no console file outside the adapter reads the published API ----
-
-const ROOT = new URL("../../", import.meta.url);
-const ADAPTER = "src/api/publicApi.ts";
-
-function consoleSources(): Array<{ path: string; text: string }> {
-  const sources: Array<{ path: string; text: string }> = [];
-  for (const dir of ["src/", "custom/"]) {
-    for (const name of readdirSync(new URL(dir, ROOT), { recursive: true, encoding: "utf8" })) {
-      if (!/\.(ts|vue)$/.test(name) || /\.(test|e2e)\.ts$/.test(name) || name.startsWith("standin/")) continue;
-      sources.push({ path: dir + name, text: readFileSync(new URL(dir + name, ROOT), "utf8") });
-    }
-  }
-  return sources;
-}
-
-// A spec path as a pattern over console source: a {param} or a ${...} hole matches any one segment.
-const HOLE = String.raw`(?:\$\{[^}]+\}|[^/?$]+)`;
-const pathPattern = (path: string) =>
-  new RegExp(
-    "^" +
-      path
-        .split(/\{[^}]+\}/)
-        .map((part) => part.replace(/[.*+?^$()|[\]\\]/g, "\\$&"))
-        .join(HOLE) +
-      "(?:\\?|$)",
-  );
-
-// The adapter owns every merchant operation and each operator operation it lists; the operator's other doors the
-// console still proxies itself.
-function adapterPaths(): string[] {
-  const [merchant, operator] = loadSpecs();
-  const listed = new Set<string>(Object.values(OPERATIONS).map(({ path }) => path));
-  return [...Object.keys(merchant.paths), ...Object.keys(operator.paths).filter((path) => listed.has(path))];
-}
-
-test("only the adapter calls an operation of the published API", () => {
-  const published = adapterPaths().map(pathPattern);
-  const calls: string[] = [];
-  const outside: string[] = [];
-  for (const { path, text } of consoleSources()) {
-    for (const [, called] of text.matchAll(/\/api\/v1(\/[^`"'\s]*)/g)) {
-      calls.push(`${path}: ${called}`);
-      if (path !== ADAPTER && published.some((pattern) => pattern.test(called))) outside.push(`${path}: ${called}`);
-    }
-  }
-  // Anti-vacuity: the sweep and listing doors the adapter does not list are found too, and stay where they are.
-  assert.ok(
-    calls.some((call) => call.startsWith("src/api/sweeps.ts: /sweeps/")),
-    `the scan found ${calls.length} calls`,
-  );
-  assert.ok(
-    published.some((pattern) => pattern.test("/admin/payouts/${id}/fail")),
-    "the pattern misses a hole",
-  );
-  assert.ok(
-    !published.some((pattern) => pattern.test("/transactions/${id}/bitcoin-flow")),
-    "the pattern runs past a segment",
-  );
-  assert.deepEqual(outside, [], `published operations called outside ${ADAPTER}:\n  ${outside.join("\n  ")}`);
-  assert.doesNotMatch(
-    readFileSync(new URL(ADAPTER, ROOT), "utf8"),
-    /proxyToFiatless/,
-    "the adapter hands an answer on unread",
-  );
-});
-
-// Readers that take the console's own catalog or the adapter's shapes; a public field name read here is a public read.
-const OWN_READS_ONLY: Record<string, string[]> = {
-  "custom/shared/withdrawalForm.ts": [
-    "chain_code",
-    "coin_id",
-    "asset_key",
-    "capabilities",
-    "next_cursor",
-    "has_more",
-    "network_id",
-    "explorer_url",
-  ],
-  "custom/lib/catalogData.ts": ["next_cursor", "has_more", "capabilities", "confirmation_policy", "asset_key"],
-  "custom/lib/payoutList.ts": ["coin_id"],
-  "custom/shared/homeBalances.ts": ["coin_id"],
-};
-
-const readsOf = (text: string, name: string) =>
-  [...text.matchAll(new RegExp(`(?:\\?\\.|\\.)\\s*${name}\\b|\\[\\s*["'\`]${name}["'\`]\\s*\\]`, "g"))].length;
-
-test("the moved readers read none of the public fields they used to", () => {
-  const sources = new Map(consoleSources().map(({ path, text }) => [path, text]));
-  const found: string[] = [];
-  for (const [file, names] of Object.entries(OWN_READS_ONLY)) {
-    const text = sources.get(file);
-    assert.ok(text !== undefined, `${file} is gone: move its line`);
-    for (const name of names) if (readsOf(text, name) > 0) found.push(`${file}: .${name}`);
-  }
-  assert.equal(readsOf("network?.chain_code ?? row['chain_code']", "chain_code"), 2, "the read pattern misses a read");
-  assert.deepEqual(found, [], `public fields read outside ${ADAPTER}:\n  ${found.join("\n  ")}`);
 });

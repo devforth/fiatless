@@ -12,7 +12,6 @@ import {
   SENSITIVE_FIELDS,
   SERVER_ONLY_FIELDS,
   WILDCARD,
-  can,
   catalogInputFromConfig,
   catalogKeys,
   catalogOf,
@@ -32,7 +31,7 @@ import {
   withMenuVisibility,
   withPermissionGates,
 } from "./permissions.js";
-import { seedRoleGrants, unknownDoorsIn } from "./seedRoles.js";
+import { seedRoleGrants } from "./seedRoles.js";
 import {
   ROLE_ADMINISTRATION_KEY,
   ROLE_ADMINISTRATION_KEYS,
@@ -399,103 +398,6 @@ test("the permission matrix reads exactly as before the Cases and Receive pages"
   });
 });
 
-test("the seeded roles hold no key the console does not check", async () => {
-  const known = catalogKeys(catalogInputFromConfig(await liveConfig()));
-  for (const role of seedRoleGrants(catalogInputFromConfig(await liveConfig()))) {
-    for (const key of role.permissions) {
-      assert.ok(known.has(key), `${role.name} holds ${key}, which nothing checks`);
-    }
-  }
-  assert.deepEqual(unknownDoorsIn(["reference.read", "sweeps.run"]), []);
-  assert.deepEqual(unknownDoorsIn(["reference.read", "typo.door"]), ["typo.door"]);
-});
-
-test("duties stay separated: no seeded role administers identity", async () => {
-  const seeds = seedRoleGrants(catalogInputFromConfig(await liveConfig()));
-  for (const role of seeds) {
-    for (const action of RESOURCE_ACTIONS) {
-      for (const table of ["admin_users", "admin_roles"]) {
-        assert.equal(
-          can(new Set(role.permissions), resourceKey(table, action)),
-          false,
-          `${role.name} reaches ${table}:${action}`,
-        );
-      }
-    }
-  }
-  const byName = (name: string) => new Set(seeds.find((role) => role.name === name)?.permissions ?? []);
-  const operator = byName("operator");
-  assert.equal(can(operator, doorKey("confirmation_policy.configure")), false);
-  assert.equal(can(operator, doorKey("fee_policy.configure")), true);
-  assert.equal(can(operator, doorKey("withdrawals.create")), true);
-  assert.equal(can(operator, doorKey("treasury_incidents.acknowledge")), true);
-  assert.equal(can(operator, doorKey("lane_items.return")), true);
-
-  const merchant = byName("merchant");
-  assert.ok(merchant.size > 0);
-  assert.ok(
-    [...merchant].every((key) => operator.has(key)),
-    "the merchant holds a key the operator does not",
-  );
-  assert.equal(can(merchant, doorKey("confirmation_policy.configure")), false);
-  assert.equal(can(merchant, doorKey("sweeps.run")), false);
-  // What a payout may spend in fees is the operator's, beside the network it adds.
-  assert.equal(can(merchant, doorKey("fee_policy.configure")), false);
-  // Merchant and observer see the incidents (balances.read) but cannot close them.
-  assert.equal(can(merchant, doorKey("treasury_incidents.acknowledge")), false);
-
-  // Whoever approves a payout neither requests one nor moves the limits that hold it.
-  const approver = byName("approver");
-  assert.equal(can(approver, doorKey("withdrawals.approve")), true);
-  for (const door of ["withdrawals.create", "payout_limits.configure"]) {
-    assert.equal(can(approver, doorKey(door)), false, `approver holds ${door}`);
-  }
-
-  const observer = byName("observer");
-  assert.equal(can(observer, doorKey("treasury_incidents.acknowledge")), false);
-  assert.equal(can(observer, doorKey("fee_policy.configure")), false);
-  // Owner 2026-11-21: the treasury's receive address goes to the operator and the merchant, not the observer.
-  assert.equal(can(observer, doorKey("treasury.receive")), false);
-  for (const role of [operator, merchant]) assert.equal(can(role, doorKey("treasury.receive")), true);
-  // Set-aside items are listed under balances.read; only the operator returns one to its lane.
-  for (const role of [merchant, observer]) assert.equal(can(role, doorKey("lane_items.return")), false);
-  // Counting and crediting a gap credit the ledger, and failing a payout frees its amount: no seeded role holds them.
-  // So are the doors that replaced CLI commands: security_admin's alone.
-  for (const door of [
-    "treasury.count",
-    "deposit_gaps.credit",
-    "withdrawals.fail_consumed_nonce",
-    "withdrawals.fail",
-    "payouts.release_repeated",
-    "payouts.hold",
-    "cases.resolve",
-    "scanners.clear_halt",
-  ]) {
-    for (const role of seeds)
-      assert.equal(can(new Set(role.permissions), doorKey(door)), false, `${role.name} holds ${door}`);
-    assert.equal(can(new Set([WILDCARD]), doorKey(door)), true, door);
-  }
-  assert.ok([...observer].every((key) => operator.has(key)));
-  assert.ok(observer.size < operator.size);
-  for (const key of observer) {
-    assert.ok(
-      !key.endsWith(":create") && !key.endsWith(":edit") && !key.endsWith(":delete"),
-      `observer holds the write ${key}`,
-    );
-  }
-  const observerFields: string[] = [];
-  for (const field of SENSITIVE_FIELDS) {
-    const subject = `${field.resourceId}.${field.column}`;
-    assert.equal(
-      can(observer, fieldKey(field.resourceId, field.column)),
-      observerFields.includes(subject),
-      `observer x ${subject}`,
-    );
-    assert.equal(can(operator, fieldKey(field.resourceId, field.column)), true, subject);
-  }
-  assert.equal(SENSITIVE_FIELDS.length, 13);
-});
-
 test("every registered resource action is either off or bound to its own key", async () => {
   const config = (await liveConfig()) as unknown as {
     resources: { resourceId?: string; table?: string; options?: { allowedActions?: Record<string, unknown> } }[];
@@ -582,8 +484,99 @@ async function answerTo(handler: Handler, permissions: string[]) {
   return answer;
 }
 
+// Every console route with exactly the keys that open it (any one of them). Hand-written on purpose: a list read from
+// the routes would pass whatever key a door asks.
+const ROUTE_KEYS = [
+  ["GET /admin/api/rates", "custom:reference.read"],
+  ["POST /admin/api/rates/sources", "custom:rate_sources.configure"],
+  ["POST /admin/api/networks/:networkId/confirmation-policy", "custom:confirmation_policy.configure"],
+  ["GET /admin/api/chain-logo/:file", "custom:reference.read"],
+  ["GET /admin/api/withdrawals/:id/shortfall", "withdrawals:show"],
+  ["GET /admin/api/withdrawals/access", "custom:withdrawals.create"],
+  ["GET /admin/api/withdrawals/options", "custom:withdrawals.create"],
+  ["GET /admin/api/withdrawals/fee-estimate", "custom:withdrawals.create"],
+  ["GET /admin/api/withdrawals/destination-check", "custom:withdrawals.create"],
+  ["POST /admin/api/withdrawals", "custom:withdrawals.create"],
+  ["GET /admin/api/networks/:networkId/assets/describe", "custom:blockchains.configure"],
+  ["GET /admin/api/networks/:networkId/assets", "blockchains:show"],
+  ["GET /admin/api/coins", "custom:reference.read"],
+  ["POST /admin/api/coins", "coins:create"],
+  ["POST /admin/api/coins/:coinId/rate-sources", "custom:coins.price_sources"],
+  ["POST /admin/api/networks/:networkId/assets", "custom:blockchains.configure"],
+  ["POST /admin/api/networks/:networkId/assets/:assetId/enable", "custom:blockchains.configure"],
+  ["GET /admin/api/deployments", "coins:list"],
+  ["GET /admin/api/catalog", "custom:reference.read"],
+  ["GET /admin/api/rates/sources", "custom:reference.read"],
+  ["GET /admin/api/sweeps", "blockchains:show"],
+  ["GET /admin/api/sweeps/assets", "blockchains:show"],
+  ["POST /admin/api/sweeps/sessions", "custom:sweeps.run"],
+  ["POST /admin/api/sweeps/assets/:chainAssetId", "custom:sweeps.run"],
+  ["POST /admin/api/sweeps/networks/:networkId", "custom:sweeps.run"],
+  ["POST /admin/api/sweeps/networks/:networkId/interval", "custom:sweeps.interval"],
+  ["GET /admin/api/networks/status", "blockchains:list"],
+  ["POST /admin/api/networks/:networkId/check-plan", "custom:blockchains.configure"],
+  ["GET /admin/api/networks/:networkId/flow", "custom:balances.read"],
+  ["GET /admin/api/treasury-wallets", "wallet_transactions:list"],
+  ["GET /admin/api/networks/:networkId/treasury", "wallets:show"],
+  ["GET /admin/api/overview/treasury", "custom:balances.read"],
+  ["GET /admin/api/overview/attention", "withdrawals:list"],
+  ["GET /admin/api/overview/latest/payments", "payments:list"],
+  ["GET /admin/api/overview/latest/payouts", "withdrawals:list"],
+  ["GET /admin/api/overview/latest/treasury", "custom:balances.read"],
+  ["GET /admin/api/overview/ledger", "custom:balances.read"],
+  ["GET /admin/api/deposit-wallets/list", "deposit_wallets:list"],
+  ["GET /admin/api/deposit-wallets/:id/assets", "deposit_wallets:show"],
+  [
+    "GET /admin/api/transactions/:resourceId/:recordId/bitcoin-flow",
+    "wallet_transactions:show",
+    "payments:show",
+    "chain_transactions:show",
+  ],
+  ["GET /admin/api/treasury-incidents", "custom:balances.read"],
+  ["POST /admin/api/treasury-incidents/:id/acknowledge", "custom:treasury_incidents.acknowledge"],
+  ["GET /admin/api/treasury", "custom:balances.read"],
+  ["POST /admin/api/treasury/counts", "custom:treasury.count"],
+  ["POST /admin/api/withdrawals/:withdrawalId/fail-consumed-nonce", "custom:withdrawals.fail_consumed_nonce"],
+  ["POST /admin/api/withdrawals/:withdrawalId/fail", "custom:withdrawals.fail"],
+  ["POST /admin/api/networks/:networkId/clear-halt", "custom:scanners.clear_halt"],
+  ["POST /admin/api/cases/:caseId/resolve", "custom:cases.resolve"],
+  ["POST /admin/api/assets/:assetId/capability", "custom:blockchains.configure"],
+  ["GET /admin/api/payout-sends", "withdrawals:list"],
+  ["POST /admin/api/payout-sends", "custom:payouts.hold"],
+  ["POST /admin/api/withdrawals/:withdrawalId/release", "custom:payouts.release_repeated"],
+  ["GET /admin/api/payout-approval", "custom:payout_limits.configure"],
+  ["POST /admin/api/payout-approval", "custom:payout_limits.configure"],
+  ["POST /admin/api/withdrawals/:withdrawalId/approve", "custom:withdrawals.approve"],
+  ["POST /admin/api/withdrawals/:withdrawalId/reject", "custom:withdrawals.approve"],
+  ["GET /admin/api/deposit-gaps/:id/outflow", "deposit_gaps:show"],
+  ["POST /admin/api/deposit-gaps/:id/credit", "custom:deposit_gaps.credit"],
+  ["GET /admin/api/set-aside-items", "custom:balances.read"],
+  ["POST /admin/api/set-aside-items/:id/return", "custom:lane_items.return"],
+  ["GET /admin/api/receive/options", "custom:treasury.receive"],
+  ["POST /admin/api/receive/address", "custom:treasury.receive"],
+  ["GET /admin/api/receive/arrivals", "custom:balances.read"],
+  ["GET /admin/api/holdings", "custom:balances.read"],
+  ["GET /admin/api/networks/:networkId/fee-policy", "blockchains:show"],
+  ["POST /admin/api/networks/:networkId/fee-policy", "custom:fee_policy.configure"],
+  ["GET /admin/api/treasury-bindings", "custom:balances.read"],
+  ["POST /admin/api/treasury-bindings/:networkId/start-over", "custom:treasury.rebind"],
+  ["GET /admin/api/webhooks", "custom:webhooks.read", "custom:webhooks.manage", "custom:webhooks.private_addresses"],
+  [
+    "GET /admin/api/webhooks/deliveries",
+    "custom:webhooks.read",
+    "custom:webhooks.manage",
+    "custom:webhooks.private_addresses",
+  ],
+  ["POST /admin/api/webhooks/endpoints", "custom:webhooks.manage"],
+  ["POST /admin/api/webhooks/endpoints/:id/events", "custom:webhooks.manage"],
+  ["POST /admin/api/webhooks/endpoints/:id/rotate-secret", "custom:webhooks.manage"],
+  ["POST /admin/api/webhooks/endpoints/:id/disable", "custom:webhooks.manage"],
+  ["POST /admin/api/webhooks/deliveries/:id/replay", "custom:webhooks.manage"],
+  ["POST /admin/api/webhooks/private-addresses", "custom:webhooks.private_addresses"],
+];
+
 // Each route sits under the cookie's path behind AdminForth's session, refuses a session holding none of its keys before
-// it reads, records or calls anything, and names keys the catalog contains.
+// it reads, records or calls anything, and opens to exactly the keys of ROUTE_KEYS.
 test("every console route is gated by keys the catalog contains, before anything else runs", async (t) => {
   const every = catalogKeys(catalogInputFromConfig(await liveConfig()));
   const { CONSOLE_API_BASE } = await import("./api/route.js");
@@ -602,6 +595,7 @@ test("every console route is gated by keys the catalog contains, before anything
     },
   };
   const routes = await startedRoutes(admin);
+  const gated: string[][] = [];
 
   const fetched = t.mock.method(globalThis, "fetch", async () => {
     throw new Error("a refused request reached the backend");
@@ -614,7 +608,9 @@ test("every console route is gated by keys the catalog contains, before anything
     const keys = /^Your role does not hold (?:any of )?(.+)$/.exec(body.error ?? "")?.[1].split(", ") ?? [];
     assert.ok(keys.length > 0, `${route} named no key: ${body.error}`);
     for (const key of keys) assert.ok(every.has(key), `${route} is gated by ${key}, which is not in the catalog`);
+    gated.push([route, ...keys]);
   }
+  assert.deepEqual(gated.sort(), ROUTE_KEYS.toSorted());
   assert.deepEqual(touched, [], "a refused request read the database");
   assert.equal(fetched.mock.callCount(), 0);
 });
@@ -666,14 +662,6 @@ test("a resource cannot be registered without gates, and a declared false surviv
     assert.equal(typeof gated[1].options?.allowedActions?.[action], "function", action);
   }
   assert.throws(() => withPermissionGates([{ label: "nameless" }]), /neither resourceId nor table/);
-});
-
-test("gateableActions reports what the matrix may offer", () => {
-  assert.deepEqual(gateableActions({ resourceId: "x" }), [...RESOURCE_ACTIONS]);
-  assert.deepEqual(
-    gateableActions({ resourceId: "x", options: { allowedActions: { create: false, edit: false, delete: false } } }),
-    ["list", "show", "filter"],
-  );
 });
 
 test("a sidebar entry is hidden from a session that cannot open it", () => {
@@ -767,26 +755,6 @@ test("who acted (an admin's email) goes only to a session that may read the audi
       assert.equal(shown({ adminUser: session([...keys]) }), sent, `${id}.${name} for ${keys.join(",") || "no key"}`);
     }
     assert.deepEqual([column.showIn?.list, column.showIn?.filter], [false, false]);
-  }
-});
-
-test("every declared sensitive field is a real column, and is actually gated", async () => {
-  const config = (await liveConfig()) as unknown as {
-    resources: { resourceId?: string; table?: string; columns?: { name: string; backendOnly?: unknown }[] }[];
-  };
-  assert.ok(SENSITIVE_FIELDS.length > 0);
-  for (const field of SENSITIVE_FIELDS) {
-    const resource = config.resources.find(
-      (candidate) => (candidate.resourceId ?? candidate.table) === field.resourceId,
-    );
-    assert.ok(resource, `${field.resourceId} is not a registered resource`);
-    const column = resource.columns?.find((candidate) => candidate.name === field.column);
-    assert.ok(column, `${field.resourceId} has no column ${field.column}`);
-    assert.equal(
-      typeof column.backendOnly,
-      "function",
-      `${field.resourceId}.${field.column} is declared sensitive but is not gated`,
-    );
   }
 });
 

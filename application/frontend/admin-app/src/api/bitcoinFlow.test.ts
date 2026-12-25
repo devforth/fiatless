@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
-import { CONSOLE_API_BASE, type callFiatless, useBackend } from "./fiatless.js";
 import { initBitcoinFlowApi } from "./bitcoinFlow.js";
+import { harness, session } from "./testHarness.js";
 
 const CANONICAL_ID = "10000000-0000-4000-8000-000000000001";
 const WALLET_ID = "10000000-0000-4000-8000-000000000002";
@@ -12,8 +12,7 @@ const FAMILY_ID = "10000000-0000-4000-8000-000000000005";
 const MOVEMENT_ID = `${WALLET_ID}:${ASSET_ID}:${CANONICAL_ID}`;
 const TX_HASH = "a".repeat(64);
 const EXPLORER = "https://mempool.space/signet/tx/{{tx_id}}";
-const session = (permissions: string[]) => ({ permissions, dbUser: { role: "operator" } });
-type Handler = (req: unknown, res: unknown) => Promise<void>;
+const FLOW = "GET /transactions/:resourceId/:recordId/bitcoin-flow";
 
 function payload() {
   return {
@@ -56,92 +55,53 @@ function consoleWith(
     payload?: unknown;
     response?: () => Response;
     lookupError?: Error;
-    client?: typeof callFiatless;
   } = {},
 ) {
-  const routes: Array<{ path: string; handler: Handler }> = [];
+  // The door reads its record and network through AdminForth, not in SQL.
   const lookups: Array<{ resource: string; filters: unknown }> = [];
-  const requests: Array<{ path: string; method: string; body: unknown }> = [];
-  let authorized = 0;
-  const app = {
-    get(path: string, handler: Handler) {
-      routes.push({ path, handler });
+  const resource = (id: string) => ({
+    async get(filters: unknown) {
+      lookups.push({ resource: id, filters });
+      if (options.lookupError) throw options.lookupError;
+      if (id === "wallet_transactions" || id === "payments" || id === "chain_transactions") {
+        return options.record === undefined
+          ? {
+              id: id === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID,
+              chain_transaction_id: CANONICAL_ID,
+              blockchain_id: BLOCKCHAIN_ID,
+              tx_hash: TX_HASH,
+            }
+          : options.record;
+      }
+      if (id === "blockchains") {
+        return options.chain === undefined
+          ? { id: BLOCKCHAIN_ID, chain_id: FAMILY_ID, network: options.network ?? "SIGNET", explorer_url: EXPLORER }
+          : options.chain;
+      }
+      assert.equal(id, "chains");
+      return { id: FAMILY_ID, code: options.family ?? "bitcoin" };
     },
-  };
-  const admin = {
-    express: {
-      authorize(handler: Handler) {
-        authorized++;
-        return handler;
-      },
+  });
+  const h = harness(
+    (app, admin) => initBitcoinFlowApi(app, { ...admin, resource } as never, options.mode ?? "testnet"),
+    {
+      backend: () => options.response?.() ?? Response.json(options.payload === undefined ? payload() : options.payload),
     },
-    resource(resource: string) {
-      return {
-        async get(filters: unknown) {
-          lookups.push({ resource, filters });
-          if (options.lookupError) throw options.lookupError;
-          if (resource === "wallet_transactions" || resource === "payments" || resource === "chain_transactions") {
-            return options.record === undefined
-              ? {
-                  id: resource === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID,
-                  chain_transaction_id: CANONICAL_ID,
-                  blockchain_id: BLOCKCHAIN_ID,
-                  tx_hash: TX_HASH,
-                }
-              : options.record;
-          }
-          if (resource === "blockchains") {
-            return options.chain === undefined
-              ? { id: BLOCKCHAIN_ID, chain_id: FAMILY_ID, network: options.network ?? "SIGNET", explorer_url: EXPLORER }
-              : options.chain;
-          }
-          assert.equal(resource, "chains");
-          return { id: FAMILY_ID, code: options.family ?? "bitcoin" };
-        },
-      };
-    },
-  };
-  const client: typeof callFiatless =
-    options.client ??
-    (async (path, method, body) => {
-      requests.push({ path, method, body });
-      return {
-        ok: true,
-        response: options.response?.() ?? Response.json(options.payload === undefined ? payload() : options.payload),
-      };
-    });
-  initBitcoinFlowApi(app as never, admin as never, options.mode ?? "testnet", client);
-  async function call(resourceId = "wallet_transactions", recordId = MOVEMENT_ID, adminUser: unknown = session(["*"])) {
-    const captured = { status: 200, body: undefined as any, headers: {} as Record<string, unknown> };
-    const res = {
-      status(code: number) {
-        captured.status = code;
-        return res;
-      },
-      json(body: unknown) {
-        captured.body = body;
-        return res;
-      },
-      setHeader(name: string, value: unknown) {
-        captured.headers[name.toLowerCase()] = value;
-        return res;
-      },
-    };
-    await routes[0].handler({ params: { resourceId, recordId }, adminUser }, res);
-    return captured;
-  }
-  return { routes, lookups, requests, call, authorized };
+  );
+  const read = (resourceId = "wallet_transactions", recordId = MOVEMENT_ID, adminUser: unknown = session(["*"])) =>
+    h.call(FLOW, { params: { resourceId, recordId }, adminUser });
+  return Object.assign(h, { lookups, read });
 }
+
+const asked = (c: ReturnType<typeof consoleWith>) =>
+  c.fetched.map(({ method, url, body }) => ({ path: url.pathname, method, body }));
 
 test("the one read route is authorized and sits under the admin cookie prefix", async () => {
   const c = consoleWith();
-  assert.equal(c.authorized, 1);
-  assert.deepEqual(
-    c.routes.map((route) => route.path),
-    [`${CONSOLE_API_BASE}/transactions/:resourceId/:recordId/bitcoin-flow`],
-  );
-  const answer = await c.call();
-  assert.equal(answer.headers["cache-control"], "no-store");
+  // The harness registers no route outside /admin/api or past AdminForth's authorize.
+  assert.deepEqual([...c.routes.keys()], [FLOW]);
+  const answer = await c.read();
+  assert.equal(answer.headers["Cache-Control"], "no-store");
 });
 
 test("each resource requires its own show permission before any lookup or backend call", async () => {
@@ -152,7 +112,7 @@ test("each resource requires its own show permission before any lookup or backen
       [resource === "wallet_transactions" ? "chain_transactions:show" : "wallet_transactions:show"],
     ]) {
       const c = consoleWith();
-      const answer = await c.call(
+      const answer = await c.read(
         resource,
         resource === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID,
         session(permissions),
@@ -160,11 +120,11 @@ test("each resource requires its own show permission before any lookup or backen
       assert.equal(answer.status, 403);
       assert.match(answer.body.error, new RegExp(`${resource}:show`));
       assert.deepEqual(c.lookups, []);
-      assert.deepEqual(c.requests, []);
+      assert.deepEqual(c.fetched, []);
     }
   }
   const c = consoleWith();
-  assert.equal((await c.call("wallet_transactions", MOVEMENT_ID, { dbUser: { role: "superadmin" } })).status, 403);
+  assert.equal((await c.read("wallet_transactions", MOVEMENT_ID, { dbUser: { role: "superadmin" } })).status, 403);
   assert.deepEqual(c.lookups, []);
 });
 
@@ -181,9 +141,9 @@ test("resource whitelist and exact record-id shapes reject arbitrary lookups", a
     ["payments", `${MOVEMENT_ID}:extra`],
   ]) {
     const c = consoleWith();
-    assert.equal((await c.call(resource, id)).status, 400);
+    assert.equal((await c.read(resource, id)).status, 400);
     assert.deepEqual(c.lookups, []);
-    assert.deepEqual(c.requests, []);
+    assert.deepEqual(c.fetched, []);
   }
 });
 
@@ -197,13 +157,13 @@ test("a compound movement id resolves the canonical record in the database, not 
       tx_hash: TX_HASH,
     },
   });
-  const answer = await c.call();
+  const answer = await c.read();
   assert.equal(answer.status, 200);
   assert.deepEqual(c.lookups[0], {
     resource: "wallet_transactions",
     filters: [{ field: "id", operator: "eq", value: MOVEMENT_ID }],
   });
-  assert.deepEqual(c.requests, [
+  assert.deepEqual(asked(c), [
     { path: `/api/v1/transactions/${otherCanonical}/bitcoin-flow`, method: "GET", body: undefined },
   ]);
   assert.equal(answer.body.network, "SIGNET");
@@ -214,7 +174,7 @@ test("a compound movement id resolves the canonical record in the database, not 
 test("canonical records use their own grant and retain null previous-output evidence", async () => {
   const body = { ...payload(), inputs: [{ index: 0, txid: "b".repeat(64), vout: 0, value_sats: null }] };
   const c = consoleWith({ payload: body });
-  const answer = await c.call(
+  const answer = await c.read(
     "chain_transactions",
     CANONICAL_ID,
     session(["chain_transactions:show", "field:chain_transactions.sender_address"]),
@@ -234,33 +194,33 @@ test("deployment mode fences both resources before any backend request", async (
       ["mainnet", "SIGNET"],
     ] as const) {
       const c = consoleWith({ mode, network });
-      const answer = await c.call(resource, resource === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID);
+      const answer = await c.read(resource, resource === "chain_transactions" ? CANONICAL_ID : MOVEMENT_ID);
       assert.equal(answer.status, 404);
-      assert.deepEqual(c.requests, []);
+      assert.deepEqual(c.fetched, []);
     }
   }
   const c = consoleWith({ mode: "invalid" as AdminRuntimeMode });
-  assert.equal((await c.call()).status, 503);
+  assert.equal((await c.read()).status, 503);
   assert.deepEqual(c.lookups, []);
 });
 
 test("a mainnet Bitcoin record reads its flow as a testnet one does; another family says so without a backend call", async () => {
   const mainnet = consoleWith({ mode: "mainnet", network: "MAINNET" });
-  const mainnetAnswer = await mainnet.call();
+  const mainnetAnswer = await mainnet.read();
   assert.equal(mainnetAnswer.status, 200);
   assert.equal(mainnetAnswer.body.supported, true);
   assert.equal(mainnetAnswer.body.status, "available");
   assert.equal(mainnetAnswer.body.network, "MAINNET");
-  assert.deepEqual(mainnet.requests, [
+  assert.deepEqual(asked(mainnet), [
     { path: `/api/v1/transactions/${CANONICAL_ID}/bitcoin-flow`, method: "GET", body: undefined },
   ]);
   const other = consoleWith({ family: "ethereum" });
-  const otherAnswer = await other.call();
+  const otherAnswer = await other.read();
   assert.deepEqual(
     [otherAnswer.body.supported, otherAnswer.body.status, otherAnswer.body.retryable],
     [false, "unavailable", false],
   );
-  assert.deepEqual(other.requests, []);
+  assert.deepEqual(other.fetched, []);
 });
 
 test("field grants expose only their own side and no future payload properties", async () => {
@@ -286,7 +246,7 @@ test("field grants expose only their own side and no future payload properties",
     if (inputsVisible) grants.push("field:wallet_transactions.sender_address");
     if (outputsVisible) grants.push("field:wallet_transactions.recipient_address");
     const c = consoleWith({ payload: raw });
-    const answer = await c.call("wallet_transactions", MOVEMENT_ID, session(grants));
+    const answer = await c.read("wallet_transactions", MOVEMENT_ID, session(grants));
     assert.equal(answer.status, 200);
     assert.equal(answer.body.inputs_visible, inputsVisible);
     assert.equal(answer.body.outputs_visible, outputsVisible);
@@ -322,14 +282,14 @@ test("a payment reads its own record and reveals each side only by its own payme
     if (inputsVisible) grants.push("field:payments.sender_address");
     if (outputsVisible) grants.push("field:payments.deposit_address");
     const c = consoleWith();
-    const answer = await c.call("payments", MOVEMENT_ID, session(grants));
+    const answer = await c.read("payments", MOVEMENT_ID, session(grants));
     assert.equal(answer.status, 200);
     assert.deepEqual(c.lookups[0], {
       resource: "payments",
       filters: [{ field: "id", operator: "eq", value: MOVEMENT_ID }],
     });
     assert.deepEqual(
-      c.requests.map((request) => request.path),
+      c.fetched.map(({ url }) => url.pathname),
       [`/api/v1/transactions/${CANONICAL_ID}/bitcoin-flow`],
     );
     assert.equal(answer.body.inputs_visible, inputsVisible);
@@ -343,7 +303,7 @@ test("a payment reads its own record and reveals each side only by its own payme
 test("upstream identity mismatches fail closed without disclosing any transaction side", async () => {
   for (const mismatch of [{ tx_hash: "c".repeat(64) }, { network_id: FAMILY_ID }]) {
     const c = consoleWith({ payload: { ...payload(), ...mismatch } });
-    const answer = await c.call();
+    const answer = await c.read();
     assert.equal(answer.status, 502);
     assert.match(answer.body.error, /inconsistent/);
     assert.ok(!JSON.stringify(answer.body).includes("private"));
@@ -355,9 +315,9 @@ test("a txid spelled other than Core spells it is no Bitcoin txid", async () => 
     const c = consoleWith({
       record: { id: MOVEMENT_ID, chain_transaction_id: CANONICAL_ID, blockchain_id: BLOCKCHAIN_ID, tx_hash },
     });
-    const answer = await c.call();
+    const answer = await c.read();
     assert.equal(answer.status, 503, tx_hash);
-    assert.deepEqual(c.requests, []);
+    assert.deepEqual(c.fetched, []);
   }
 });
 
@@ -372,7 +332,7 @@ test("malformed backend data and HTTP errors never pass through raw bodies", asy
     consoleWith({ response: () => new Response("private node credentials", { status: 503 }) }),
     consoleWith({ response: () => new Response("private non-json body", { status: 200 }) }),
   ]) {
-    const answer = await c.call();
+    const answer = await c.read();
     assert.ok(answer.status >= 500);
     assert.ok(!JSON.stringify(answer.body).includes("private"));
   }
@@ -380,14 +340,14 @@ test("malformed backend data and HTTP errors never pass through raw bodies", asy
 
 test("missing records, chain lookups and database failures never reach the backend", async () => {
   const missing = consoleWith({ record: null });
-  assert.equal((await missing.call()).status, 404);
-  assert.deepEqual(missing.requests, []);
+  assert.equal((await missing.read()).status, 404);
+  assert.deepEqual(missing.fetched, []);
   const noChain = consoleWith({ chain: null });
-  assert.equal((await noChain.call()).status, 404);
-  assert.deepEqual(noChain.requests, []);
+  assert.equal((await noChain.read()).status, 404);
+  assert.deepEqual(noChain.fetched, []);
   const broken = consoleWith({ lookupError: new Error("private database connection") });
-  assert.equal((await broken.call()).status, 503);
-  assert.deepEqual(broken.requests, []);
+  assert.equal((await broken.read()).status, 503);
+  assert.deepEqual(broken.fetched, []);
 });
 
 test("unavailable node evidence preserves an explicit state and an unsafe explorer template is omitted", async () => {
@@ -401,7 +361,7 @@ test("unavailable node evidence preserves an explicit state and an unsafe explor
     },
     chain: { id: BLOCKCHAIN_ID, chain_id: FAMILY_ID, network: "SIGNET", explorer_url: "javascript:alert('{{tx_id}}')" },
   });
-  const answer = await c.call();
+  const answer = await c.read();
   assert.equal(answer.status, 200);
   assert.equal(answer.body.status, "unavailable");
   assert.match(answer.body.reason, /inclusion block/);
@@ -409,24 +369,10 @@ test("unavailable node evidence preserves an explicit state and an unsafe explor
 });
 
 test("the default internal client uses the service credential and a fixed GET path", async () => {
-  const previousFetch = globalThis.fetch;
-  const requests: Array<{ path: string; options: RequestInit | undefined }> = [];
-  useBackend({ url: "http://localhost:8080", key: "test-console-service-key" });
-  globalThis.fetch = (async (url: string | URL | Request, options?: RequestInit) => {
-    requests.push({ path: String(url), options });
-    return Response.json(payload());
-  }) as typeof fetch;
-  try {
-    const { callFiatless } = await import("./fiatless.js");
-    const c = consoleWith({ client: callFiatless });
-    assert.equal((await c.call()).status, 200);
-    assert.equal(requests.length, 1);
-    assert.ok(requests[0].path.endsWith(`/api/v1/transactions/${CANONICAL_ID}/bitcoin-flow`));
-    assert.equal(requests[0].options?.method, "GET");
-    assert.equal(requests[0].options?.body, undefined);
-    assert.equal(new Headers(requests[0].options?.headers).get("Authorization"), "Bearer test-console-service-key");
-  } finally {
-    globalThis.fetch = previousFetch;
-    useBackend(null);
-  }
+  const c = consoleWith();
+  assert.equal((await c.read()).status, 200);
+  assert.deepEqual(asked(c), [
+    { path: `/api/v1/transactions/${CANONICAL_ID}/bitcoin-flow`, method: "GET", body: undefined },
+  ]);
+  assert.equal(c.fetched[0].headers.Authorization, "Bearer console-service-key");
 });
