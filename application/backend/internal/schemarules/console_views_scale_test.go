@@ -59,7 +59,7 @@ const clearStatistics = `
 // transfer history of the asset at a stranger's address: every console list and count over the payment, movement and
 // balance views, and the merchant API's transaction lists, answer inside their waits (the console's 60 s, 1 s for a
 // payment or a customer's; a merchant API page 100 µs per customer it can name) on statistics from before the airdrops,
-// on none but one table's, on none and on fresh ones. Pending airdrops carry the verdicts their batch kept, so no
+// on none but one table's, on none and on fresh ones. Pending airdrops carry the verdicts their batch stored, so no
 // payments read reads an effect.
 func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testing.T) {
 	testutil.Budget(t)
@@ -69,26 +69,26 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 	f, payment, pending, deposit := seedAirdrops(t, customers, airdrops, airdrops, history)
 
 	// Judging one more payment reads a wallet per address it asks about: estimated as hundreds of assets, the planner
-	// hashed every wallet of the install once per payment.
-	small := f.transfer(t, f.walletAddress, "1", airdropStranger)
-	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		before := testutil.RowsRead(t, tx, "wallets")
-		if err := tx.Exec(sqlfrag.JudgeOwnSpends("payment.id = ?"), small.transactionID).Error; err != nil {
-			return err
-		}
-		if read := testutil.RowsRead(t, tx, "wallets") - before; read > 10 {
-			t.Fatalf("judging a one-transfer payment read %d wallets, want a few", read)
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	// hashed every wallet of the install once per payment. Rolled back, or the lists below would count it.
+	judged := f.db.Begin()
+	defer judged.Rollback()
+	inside := *f.balanceFixture
+	inside.db = judged
+	small := (&paymentFixture{balanceFixture: &inside}).transfer(t, f.depositAddress, "1", airdropStranger)
+	before := testutil.RowsRead(t, judged, "wallets")
+	stored := judged.Exec(sqlfrag.JudgeOwnSpends("payment.id = ?"), small.transactionID)
+	if read := testutil.RowsRead(t, judged, "wallets") - before; stored.Error != nil || stored.RowsAffected != 1 || read > 10 {
+		t.Fatalf("judging a one-transfer payment stored %d verdicts reading %d wallets (%v), want one and a few",
+			stored.RowsAffected, read, stored.Error)
 	}
+	judged.Rollback()
 	// Autovacuum's first analyze after a clear takes one table: the movements' timed out 143's join.
-	// Fresh statistics come vacuumed, as autovacuum leaves them: unvacuumed, the planner's range probes read rows.
+	// Fresh statistics come vacuumed, as autovacuum leaves them: unvacuumed, the planner's range probes read rows. With
+	// index cleanup: VACUUM leaves so few dead rows as the one rolled back above, and a probe read a row beside it.
 	for _, state := range []struct{ label, sql, analyze string }{
 		{"statistics from before the airdrops", "", ""},
 		{"no statistics but the movements'", clearStatistics, "wallet_movements"},
-		{"no statistics", clearStatistics, ""}, {"fresh statistics", "VACUUM ANALYZE", ""},
+		{"no statistics", clearStatistics, ""}, {"fresh statistics", "VACUUM (ANALYZE, INDEX_CLEANUP ON)", ""},
 	} {
 		if state.sql != "" {
 			mustExec(t, f.db, state.sql)
@@ -107,7 +107,7 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 const airdropStranger = "TConsoleScaleStranger0000000000001"
 
 // Airdrops settled and pending, of a transfer to each of the same customers, and the asset's history at the stranger's
-// address, on statistics analyzed with the customers only; each pending one's verdicts kept as its batch keeps them.
+// address, on statistics analyzed with the customers only; each pending one's verdicts stored as its batch stores them.
 // Returns the first airdrop, the first pending one and the first customer.
 func seedAirdrops(t *testing.T, customers, airdrops, pendingAirdrops, history int) (*paymentFixture, uuid.UUID, uuid.UUID,
 	uuid.UUID) {
@@ -174,7 +174,7 @@ func seedAirdrops(t *testing.T, customers, airdrops, pendingAirdrops, history in
 			// As the confirmation worker stores it when the payment confirms.
 			mustExec(t, f.db, sqlfrag.JudgeOwnSpends("payment.id = ?"), seeded.transactionID)
 		} else {
-			mustExec(t, f.db, sqlfrag.KeepPendingOwnSpends, "{"+seeded.transactionID.String()+"}")
+			judgePending(t, f.db, seeded.transactionID)
 		}
 	}
 	// The asset's history at the stranger's address, a transfer per event, ten to a confirmed transaction: one event of
@@ -364,7 +364,8 @@ func listsInsideTheirWaits(
 	if paymentsOnly {
 		reads = slices.DeleteFunc(reads, func(read consoleRead) bool { return !strings.Contains(read.sql, "customer_payments") })
 	}
-	// Read by key, a payment's or a customer's, so a pending payment's verdicts are read by key too.
+	// Of one payment or one customer, a pending payment's verdicts read by key. A customer's page may scan the kept
+	// movements: under a LIMIT the planner sorts in parallel before the verdicts, whose unstored case it prices high.
 	byKey := map[string]bool{"a payment": true, "a pending payment": true, "a customer's payments": true,
 		"a customer's payments count": true, "a customer's newest S payments": true,
 		"a customer's S payments, all of them": true, "a customer's S payments, all of them, counted": true}
@@ -432,7 +433,8 @@ func listsInsideTheirWaits(
 		case strings.Contains(read.sql, "customer_payments") && effects != 0:
 			t.Errorf("%s: %s read %d effects, want none: every payment's verdict is kept", label, read.name, effects)
 		case byKey[read.name] && took > time.Second:
-			t.Errorf("%s: %s took %s, past the 1 s of a read by key", label, read.name, took.Round(time.Millisecond))
+			t.Errorf("%s: %s took %s, past the 1 s of one payment's or customer's read", label, read.name,
+				took.Round(time.Millisecond))
 		}
 	}
 	if paymentsOnly {

@@ -13,7 +13,9 @@ import (
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/wallets/core"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -438,4 +440,159 @@ func TestAReincludedTokenDepositIsCountedOnce(t *testing.T) {
 	if !reflect.DeepEqual(nets, wantNets) {
 		t.Errorf("wallet_transactions nets %v, want %v", nets, wantNets)
 	}
+}
+
+// A pending payment of 2 of the token from payer to customer A, sent by sender, whose fee no effect names, as on Tron
+// with energy to spare. One of the two is an address no wallet of ours has yet.
+func (f evmCustomers) pendingFrom(t *testing.T, sender, payer string) (canonical.Transaction, lateLinkFixture, []namedCredit) {
+	t.Helper()
+	paid := f.call(t, "0x"+strings.Repeat("ab", 32), sender,
+		[]chainevm.LogObservation{erc20TransferLog(3, f.contract, payer, f.customerA, 2_000_000)}, nil)
+	paid.Events = slices.DeleteFunc(paid.Events, func(event canonical.Event) bool {
+		return event.Effects[0].Address == sender
+	})
+	if len(paid.Events) != 1 {
+		t.Fatalf("premise: the payment has %d events, want the token's", len(paid.Events))
+	}
+	payment := lateLinkFixture{db: f.db, transactionID: writeAsScanner(t, f.db, f.blockchainID, paid, f.addressMode())}
+	customer := []namedCredit{{WalletID: f.depositA.String(), ExternalID: "customer-a1", AssetID: f.token.String(),
+		Amount: "2"}}
+	listed, named := consolePayments(t, payment), restWallets(getTransactionRecord(t, payment))
+	if !reflect.DeepEqual(listed, customer) || !reflect.DeepEqual(named, customer) {
+		t.Fatalf("premise: the pending payment is listed as %+v and named as %+v, want %+v", listed, named, customer)
+	}
+	return paid, payment, customer
+}
+
+// Issues address to a customer as the runtime does, waiting for no lock longer than 2 s.
+func (f evmCustomers) issue(t *testing.T, address string) error {
+	t.Helper()
+	mustExec(t, f.db, `UPDATE wallet_meta SET last_index = 2 WHERE blockchain_id = ?`, f.blockchainID)
+	var err error
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		manager := core.New(core.Driver[string]{
+			Repos: repositories.NewRepositories(runtime), BlockchainID: f.blockchainID,
+			DerivationPath: func(index uint32) string { return fmt.Sprintf("m/44'/60'/0'/0/%d", index) },
+			Derive:         func(index uint32) (string, error) { return map[uint32]string{0: f.treasury, 3: address}[index], nil },
+			AddressOf:      func(address string) string { return address },
+		})
+		if err = manager.Init(); err != nil {
+			return
+		}
+		err = runtime.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Exec(`SET LOCAL lock_timeout = '2s'`).Error; err != nil {
+				return err
+			}
+			_, err := manager.CreateWallet(t.Context(), tx, uuid.New())
+			return err
+		})
+	})
+	return err
+}
+
+func (f evmCustomers) storedVerdicts(t *testing.T, transactionID uuid.UUID) []bool {
+	t.Helper()
+	var stored []bool
+	if err := f.db.Raw(`SELECT sent_by_own_wallet FROM own_spend_verdicts WHERE chain_transaction_id = ?`,
+		transactionID).Scan(&stored).Error; err != nil {
+		t.Fatal(err)
+	}
+	return stored
+}
+
+// Our own address from the moment it is issued: a pending payment it sent, or one that takes from it, is no customer's
+// in the transaction that issues it. A wallet's row written past the issue leaves the stored verdict to the
+// confirmation, which judges again; the merchant API never reads a pending one.
+func TestAPendingPaymentFromAnAddressIssuedLaterIsNoCustomers(t *testing.T) {
+	t.Parallel()
+	issued := common.HexToAddress("0x" + strings.Repeat("e7", 20)).Hex()
+	for _, byHand := range []bool{false, true} {
+		for _, sends := range []bool{true, false} {
+			t.Run(fmt.Sprintf("by hand %t, its sender %t", byHand, sends), func(t *testing.T) {
+				t.Parallel()
+				f := seedEVMCustomers(t)
+				sender, payer := f.stranger, issued
+				if sends {
+					sender, payer = strings.ToLower(issued), f.stranger
+				}
+				paid, payment, customer := f.pendingFrom(t, sender, payer)
+				if byHand {
+					mustExec(t, f.db, `
+						INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+						SELECT gen_random_uuid(), ?, id, 3, 'm/3' FROM wallet_meta WHERE blockchain_id = ?`, issued, f.blockchainID)
+					if stored, listed := f.storedVerdicts(t, payment.transactionID), consolePayments(t, payment); !slices.Equal(
+						stored, []bool{false}) || !reflect.DeepEqual(listed, customer) {
+						t.Fatalf("premise: the batch's verdict %v lists the payment as %+v, want [false] and %+v", stored, listed,
+							customer)
+					}
+				} else {
+					if err := f.issue(t, issued); err != nil {
+						t.Fatal(err)
+					}
+					if stored, listed := f.storedVerdicts(t, payment.transactionID), consolePayments(t, payment); !slices.Equal(
+						stored, []bool{true}) || listed != nil {
+						t.Errorf("with the address issued, the verdict %v lists the payment as %+v, want [true] and no one", stored,
+							listed)
+					}
+				}
+				if named := restWallets(getTransactionRecord(t, payment)); named != nil {
+					t.Errorf("getTransaction names %+v for the pending payment, want no one", named)
+				}
+				for read, got := range confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, payment.transactionID, paid.Block) {
+					if got != nil {
+						t.Errorf("once confirmed, %s names %+v, want no one", read, got)
+					}
+				}
+				if stored := f.storedVerdicts(t, payment.transactionID); !slices.Equal(stored, []bool{true}) {
+					t.Errorf("the confirmation stores %v, want [true]", stored)
+				}
+			})
+		}
+	}
+}
+
+// The payment's confirmation, held open with its verdict written, and the issue of its sender's address: the issue
+// neither waits for it nor turns the verdict, which transaction.confirmed told the merchant and nothing judges again.
+func TestAnAddressIssuedBesideAPaymentsConfirmationLeavesItsVerdict(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomers(t)
+	issued := common.HexToAddress("0x" + strings.Repeat("e7", 20)).Hex()
+	paid, payment, customer := f.pendingFrom(t, strings.ToLower(issued), f.stranger)
+	mustExec(t, f.db, `
+		CREATE FUNCTION hold_confirmation() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN PERFORM pg_advisory_xact_lock(4242); RETURN NEW; END $$;
+		CREATE TRIGGER outbox_events_hold_confirmation BEFORE INSERT ON outbox_events
+		    FOR EACH ROW WHEN (NEW.event_type = 'transaction.confirmed') EXECUTE FUNCTION hold_confirmation()`)
+	held := f.db.Begin()
+	defer held.Rollback()
+	mustExec(t, held, `SELECT pg_advisory_xact_lock(4242)`)
+	var reads map[string][]namedCredit
+	confirmed := make(chan struct{})
+	go func() {
+		defer close(confirmed)
+		reads = confirmNamed(t, f.db, f.blockchainID, chainevm.Stream, payment.transactionID, paid.Block)
+	}()
+	// pg_locks: the runtime role's queries are hidden from this session, its waits are not.
+	for deadline, waiting := time.Now().Add(20*time.Second), int64(0); waiting == 0; time.Sleep(10 * time.Millisecond) {
+		if err := f.db.Raw(`SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&waiting).Error; err != nil ||
+			waiting == 0 && time.Now().After(deadline) {
+			t.Fatalf("premise: the confirmation is not held open: %v", err)
+		}
+	}
+	if err := f.issue(t, issued); err != nil {
+		t.Errorf("the issue waited for the confirmation: %v", err)
+	}
+	held.Rollback()
+	<-confirmed
+	for _, read := range []string{"transaction.confirmed", "getTransaction", "customer_payments"} {
+		if got := reads[read]; !reflect.DeepEqual(got, customer) {
+			t.Errorf("%s names %+v, want %+v", read, got, customer)
+		}
+	}
+	if stored := f.storedVerdicts(t, payment.transactionID); !slices.Equal(stored, []bool{false}) {
+		t.Errorf("the verdict stored is %v, want the confirmation's [false]", stored)
+	}
+	// Right when it was judged, before the address was ours; the check after each test asks the rule as it is now.
+	mustExec(t, f.db, `DELETE FROM own_spend_verdicts`)
 }

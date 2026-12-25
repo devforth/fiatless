@@ -5,12 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -354,47 +354,36 @@ func TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin(t *testing.T) {
 
 }
 
-// The runtime keeps a pending payment's verdicts and its triggers drop them, with the grants it holds; the console reads
-// the payment through customer_payments and never the kept list, which no one updates.
+// The runtime judges a pending payment, again too, and erases no verdict; the console reads the payment through
+// customer_payments and never the verdicts.
 func TestDatabaseRoleBoundaryKeepsPendingVerdictsToTheRuntime(t *testing.T) {
 	t.Parallel()
 	n := seedVerdictNetwork(t, nil, "tron")
-	h := n.hookPayments(t)
-	ids := "{" + h.p.String() + "," + h.q.String() + "," + h.h.String() + "}"
+	payment := n.transaction(t, "detected", n.stranger)
+	n.event(t, payment, "observed", verdictEffect{address: n.stranger, amount: "-5"},
+		verdictEffect{address: n.depositAddress, amount: "5"})
 	testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		as := runtime.Session(&gorm.Session{NewDB: true})
-		if err := as.Exec(sqlfrag.KeepPendingOwnSpends, ids).Error; err != nil {
-			t.Fatalf("the runtime keeping verdicts: %v", err)
-		}
-		for _, statement := range []string{
-			`UPDATE chain_events SET status = 'orphaned' WHERE id = '` + h.e1.String() + `'`,
-			`INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
-			 SELECT gen_random_uuid(), '` + n.stranger2 + `', meta_id, 80, 'm/44h/0h/0h/0/80' FROM wallets
-			  WHERE id = '` + n.walletID.String() + `'`,
-		} {
-			if err := as.Exec(statement).Error; err != nil {
-				t.Fatalf("the runtime: %s: %v", statement, err)
-			}
-		}
-		databaseRoleRequireSQLState(t, as.Exec(`UPDATE pending_own_spend_verdicts SET verdicts = '{}'`).Error, "42501",
-			"the runtime editing a kept verdict")
+		judgePending(t, as, payment)
+		n.event(t, payment, "observed", verdictEffect{address: n.walletAddress, amount: "-1"})
+		judgePending(t, as, payment)
+		databaseRoleRequireSQLState(t, as.Exec(`DELETE FROM own_spend_verdicts`).Error, "42501",
+			"the runtime erasing a verdict")
 	})
-	// Only a network's start-over deletes a wallet, as the schema owner.
-	testutil.MustExec(t, n.db, `DELETE FROM wallets WHERE id = ?`, n.hotWalletID)
-	for name, payment := range map[string]uuid.UUID{"P": h.p, "Q": h.q, "H": h.h} {
-		if keptVerdicts(t, n.db, payment) != "" {
-			t.Errorf("the changes left %s's verdicts kept", name)
-		}
+	var stored []bool
+	if err := n.db.Raw(`SELECT sent_by_own_wallet FROM own_spend_verdicts WHERE chain_transaction_id = ?`, payment).
+		Scan(&stored).Error; err != nil || !slices.Equal(stored, []bool{true}) {
+		t.Errorf("the verdicts after the treasury's debit are %v (%v), want [true]", stored, err)
 	}
 	testutil.WithPostgresRole(t, n.db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
 		as := admin.Session(&gorm.Session{NewDB: true})
 		var listed int64
 		if err := as.Raw(`SELECT count(*) FROM customer_payments WHERE blockchain_id = ?`, n.blockchainID).
-			Row().Scan(&listed); err != nil || listed == 0 {
-			t.Fatalf("the console listed %d payments (%v), want some", listed, err)
+			Row().Scan(&listed); err != nil || listed != 0 {
+			t.Fatalf("the console listed %d payments (%v), want none: the one there is is ours", listed, err)
 		}
-		databaseRoleRequireSQLState(t, as.Exec(`SELECT count(*) FROM pending_own_spend_verdicts`).Error, "42501",
-			"the console reading the kept verdicts")
+		databaseRoleRequireSQLState(t, as.Exec(`SELECT count(*) FROM own_spend_verdicts`).Error, "42501",
+			"the console reading the verdicts")
 	})
 }
 

@@ -3,6 +3,7 @@ package canonical_test
 import (
 	"context"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical/canonicaltest"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -79,24 +79,21 @@ func (n keptNetwork) transactionID(t *testing.T, batch canonical.Batch) uuid.UUI
 	return id
 }
 
-// The transaction's kept verdict on the native asset: "" when none is kept.
-func (n keptNetwork) kept(t *testing.T, transaction uuid.UUID) string {
+// The verdicts stored of the transaction, by asset; every asset here is the native one.
+func (n keptNetwork) stored(t *testing.T, transaction uuid.UUID) []bool {
 	t.Helper()
-	var kept []string
-	if err := n.DB.Raw(`SELECT verdicts ->> ? FROM pending_own_spend_verdicts WHERE chain_transaction_id = ?`,
-		n.AssetID.String(), transaction).Scan(&kept).Error; err != nil {
+	var stored []bool
+	if err := n.DB.Raw(`SELECT sent_by_own_wallet FROM own_spend_verdicts WHERE chain_transaction_id = ?`, transaction).
+		Scan(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(kept) == 0 {
-		return ""
-	}
-	return kept[0]
+	return stored
 }
 
-// A batch keeps each pending transaction's verdicts as the rule gives them, which customer_payments then reads by key;
-// a confirmed one in the batch gets none, a later batch that adds an effect judges again, and one that only observes
-// the transaction again reads none of its effects to keep it.
-func TestTheWriterKeepsAPendingPaymentsVerdicts(t *testing.T) {
+// A batch stores each pending payment's verdict as the rule gives it, which customer_payments then reads by key; a
+// later batch that adds an effect judges again. A confirmed one in the batch is its confirmation's to judge, and a
+// payout and a sweep, which credit no customer, leave no row.
+func TestTheWriterStoresAPendingPaymentsVerdict(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	n := seedKeptNetwork(t)
@@ -105,8 +102,8 @@ func TestTheWriterKeepsAPendingPaymentsVerdicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	payment := n.transactionID(t, paid)
-	if got := n.kept(t, payment); got != "false" {
-		t.Fatalf("a stranger's pending payment keeps %q, want false", got)
+	if got := n.stored(t, payment); !slices.Equal(got, []bool{false}) {
+		t.Fatalf("a stranger's pending payment stores %v, want [false]", got)
 	}
 	if err := n.DB.Transaction(func(tx *gorm.DB) error {
 		before := testutil.RowsRead(t, tx, "chain_effects")
@@ -136,181 +133,73 @@ func TestTheWriterKeepsAPendingPaymentsVerdicts(t *testing.T) {
 		 WHERE id = ?`, confirmed).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := n.DB.Exec(sqlfrag.JudgeOwnSpends("payment.id = ?"), confirmed).Error; err != nil {
+	if err := n.DB.Exec(`DELETE FROM own_spend_verdicts WHERE chain_transaction_id = ?`, confirmed).Error; err != nil {
 		t.Fatal(err)
 	}
 	beside := n.TransferBatch(t, "c3", 3, n.stranger, n.customer, "3000")
-	both := beside
-	both.Transactions = append(append([]canonical.Transaction(nil), beside.Transactions...), settled.Transactions...)
-	if _, err := n.writer.Write(ctx, both); err != nil {
-		t.Fatal(err)
+	payout := n.TransferBatch(t, "d4", 4, n.treasury, n.stranger, "10")
+	sweep := n.TransferBatch(t, "e5", 5, n.customer, n.treasury, "20")
+	for _, batch := range []canonical.Batch{beside, payout, sweep, settled} {
+		if _, err := n.writer.Write(ctx, batch); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := n.kept(t, confirmed); got != "" {
-		t.Errorf("a confirmed transaction written again keeps %q, want nothing", got)
-	}
-	if got := n.kept(t, n.transactionID(t, beside)); got != "false" {
-		t.Errorf("the pending one beside it keeps %q, want false", got)
+	for name, want := range map[string]struct {
+		batch  canonical.Batch
+		stored []bool
+	}{"a payment": {beside, []bool{false}}, "a payout": {payout, nil}, "a sweep": {sweep, nil},
+		"a confirmed payment written again": {settled, nil}} {
+		if got := n.stored(t, n.transactionID(t, want.batch)); !slices.Equal(got, want.stored) {
+			t.Errorf("%s stores %v, want %v", name, got, want.stored)
+		}
 	}
 
 	// The treasury now pays into the payment too: the rule calls it ours.
 	if _, err := n.writer.Write(ctx, withEvent(t, n, paid, "treasury", n.treasury, n.customer, "7")); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.kept(t, payment); got != "true" {
-		t.Errorf("after the treasury's leg, the payment keeps %q, want true", got)
-	}
-
-	if err := n.DB.Transaction(func(tx *gorm.DB) error {
-		before := testutil.RowsRead(t, tx, "chain_effects")
-		if err := tx.Exec(sqlfrag.KeepPendingOwnSpends, "{"+payment.String()+"}").Error; err != nil {
-			return err
-		}
-		if read := testutil.RowsRead(t, tx, "chain_effects") - before; read != 0 {
-			t.Errorf("keeping a payment kept already read %d effects, want none", read)
-		}
-		if err := tx.Exec(`DELETE FROM pending_own_spend_verdicts WHERE chain_transaction_id = ?`, payment).Error; err != nil {
-			return err
-		}
-		before = testutil.RowsRead(t, tx, "chain_effects")
-		if err := tx.Exec(sqlfrag.KeepPendingOwnSpends, "{"+payment.String()+"}").Error; err != nil {
-			return err
-		}
-		if read := testutil.RowsRead(t, tx, "chain_effects") - before; read == 0 {
-			t.Error("keeping a payment with no verdict kept read no effects: the bound above proves nothing")
-		}
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	if got := n.stored(t, payment); !slices.Equal(got, []bool{true}) {
+		t.Errorf("after the treasury's leg, the payment stores %v, want [true]", got)
 	}
 }
 
-// A keep that fails is undone alone: the batch commits, the payment is listed as before kept verdicts, and the next
-// batch keeps it.
-func TestAKeepThatFailsCostsOnlyItsRows(t *testing.T) {
+// A judgement that fails is undone alone: the batch commits, the payment is listed as its effects say, and the next
+// batch judges it.
+func TestAJudgementThatFailsCostsOnlyItsRows(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	n := seedKeptNetwork(t)
 	if err := n.DB.Exec(`
-		CREATE FUNCTION keep_refused() RETURNS trigger LANGUAGE plpgsql AS $$
-		BEGIN RAISE EXCEPTION 'the keep is refused here'; END $$;
-		CREATE TRIGGER pending_own_spend_verdicts_refused BEFORE INSERT ON pending_own_spend_verdicts
-		    FOR EACH ROW EXECUTE FUNCTION keep_refused()`).Error; err != nil {
+		CREATE FUNCTION verdict_refused() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'the verdict is refused here'; END $$;
+		CREATE TRIGGER own_spend_verdicts_refused BEFORE INSERT ON own_spend_verdicts
+		    FOR EACH ROW EXECUTE FUNCTION verdict_refused()`).Error; err != nil {
 		t.Fatal(err)
 	}
 	paid := n.TransferBatch(t, "d4", 4, n.stranger, n.customer, "4000")
 	result, err := n.writer.Write(ctx, paid)
 	if err != nil {
-		t.Fatalf("a batch whose keep failed: %v", err)
+		t.Fatalf("a batch whose judgement failed: %v", err)
 	}
 	if result.TransactionsCreated != 1 || result.EffectsCreated != 2 {
-		t.Fatalf("a batch whose keep failed wrote %#v", result)
+		t.Fatalf("a batch whose judgement failed wrote %#v", result)
 	}
 	payment := n.transactionID(t, paid)
-	if got := n.kept(t, payment); got != "" {
-		t.Fatalf("a refused keep left %q", got)
+	if got := n.stored(t, payment); got != nil {
+		t.Fatalf("a refused judgement left %v", got)
 	}
 	var listed int64
 	if err := n.DB.Raw(`SELECT count(*) FROM customer_payments WHERE chain_transaction_id = ?`, payment).
 		Row().Scan(&listed); err != nil || listed != 1 {
-		t.Fatalf("customer_payments listed the unkept payment %d times (%v), want once", listed, err)
+		t.Fatalf("customer_payments listed the unjudged payment %d times (%v), want once", listed, err)
 	}
-	if err := n.DB.Exec(`DROP TRIGGER pending_own_spend_verdicts_refused ON pending_own_spend_verdicts`).Error; err != nil {
+	if err := n.DB.Exec(`DROP TRIGGER own_spend_verdicts_refused ON own_spend_verdicts`).Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := n.writer.Write(ctx, withEvent(t, n, paid, "again", n.stranger, n.customer, "1")); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.kept(t, payment); got != "false" {
-		t.Errorf("the next batch keeps %q, want false", got)
-	}
-}
-
-// A change to a payment's inputs and a batch keeping its verdicts, each held uncommitted while the other starts: the
-// second waits for the payment's row, and the verdict left is the rule's over both, or none.
-func TestAVerdictKeptBesideAConcurrentChangeIsDroppedOrJudgedWithIt(t *testing.T) {
-	t.Parallel()
-	for _, race := range []struct {
-		name string
-		// The change, and what the second of the two waits in.
-		change  func(t *testing.T, n keptNetwork, tx *gorm.DB, payment uuid.UUID) error
-		waiting string
-	}{
-		{"an event orphaned", func(t *testing.T, n keptNetwork, tx *gorm.DB, payment uuid.UUID) error {
-			return tx.Exec(`UPDATE chain_events SET status = 'orphaned' WHERE chain_transaction_id = ?
-			                 AND event_key LIKE '%:root'`, payment).Error
-		}, "UPDATE chain_events"},
-		{"a wallet at the sender's address", func(t *testing.T, n keptNetwork, tx *gorm.DB, payment uuid.UUID) error {
-			return tx.Exec(`
-				INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
-				SELECT gen_random_uuid(), ?, meta_id, 90, 'm/44h/60h/0h/0/90' FROM wallet_meta AS meta
-				  JOIN wallets AS ours ON ours.meta_id = meta.id WHERE meta.blockchain_id = ? LIMIT 1`,
-				"0x"+strings.ToUpper(n.stranger[2:]), n.BlockchainID).Error
-		}, "INSERT INTO wallets"},
-	} {
-		for _, writerFirst := range []bool{true, false} {
-			name := race.name + map[bool]string{true: ", the batch first", false: ", the change first"}[writerFirst]
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				ctx := context.Background()
-				n := seedKeptNetwork(t)
-				// The treasury's leg makes the payment ours until its event is orphaned.
-				first := n.TransferBatch(t, "e5", 5, n.stranger, n.customer, "5000")
-				if race.name == "an event orphaned" {
-					first = n.TransferBatch(t, "e5", 5, n.treasury, n.customer, "5000")
-					first.Transactions[0].SenderAddress = &n.stranger
-				}
-				if _, err := n.writer.Write(ctx, first); err != nil {
-					t.Fatal(err)
-				}
-				payment := n.transactionID(t, first)
-				// Nothing kept: the race is for the row a batch keeps now, not one kept before.
-				if err := n.DB.Exec(`DELETE FROM pending_own_spend_verdicts`).Error; err != nil {
-					t.Fatal(err)
-				}
-				// The new event alone: the batch locks none of the events the change writes.
-				second := withEvent(t, n, first, "more", n.customer, n.customer, "1")
-				second.Transactions[0].Events = second.Transactions[0].Events[1:]
-				held := n.DB.Begin()
-				defer held.Rollback()
-				done := make(chan error, 1)
-				if writerFirst {
-					if _, err := n.writer.WriteTx(ctx, held, second); err != nil {
-						t.Fatal(err)
-					}
-					if n.kept(t, payment) != "" {
-						t.Fatal("the uncommitted batch's kept row is visible outside it")
-					}
-					go func() { done <- race.change(t, n, n.DB, payment) }()
-					testutil.WaitForLockWait(t, n.DB, race.waiting)
-				} else {
-					if err := race.change(t, n, held, payment); err != nil {
-						t.Fatal(err)
-					}
-					go func() {
-						_, err := n.writer.Write(ctx, second)
-						done <- err
-					}()
-					testutil.WaitForLockWait(t, n.DB, "FOR UPDATE")
-				}
-				if err := held.Commit().Error; err != nil {
-					t.Fatal(err)
-				}
-				if err := <-done; err != nil {
-					t.Fatal(err)
-				}
-				var rule []bool
-				if err := n.DB.Raw(`SELECT `+sqlfrag.SentByOwnWallet("payment", "?::uuid")+
-					` FROM chain_transactions AS payment WHERE payment.id = ?`, n.AssetID, payment).
-					Scan(&rule).Error; err != nil || len(rule) != 1 {
-					t.Fatalf("judge the payment: %v", err)
-				}
-				switch got := n.kept(t, payment); {
-				case writerFirst && got != "":
-					t.Errorf("the change after the batch left the batch's verdict %q kept", got)
-				case !writerFirst && got != map[bool]string{true: "true", false: "false"}[rule[0]]:
-					t.Errorf("the batch after the change kept %q, but the rule now says %t", got, rule[0])
-				}
-			})
-		}
+	if got := n.stored(t, payment); !slices.Equal(got, []bool{false}) {
+		t.Errorf("the next batch stores %v, want [false]", got)
 	}
 }

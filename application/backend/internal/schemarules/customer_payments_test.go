@@ -198,16 +198,10 @@ func viewFile(t *testing.T, view string) string {
 // The console, transaction.* events and getTransaction apply one rule: a change to the fragment changes the view too.
 func TestCustomerPaymentsApplySentByOwnWalletVerbatim(t *testing.T) {
 	view := viewFile(t, "customer_payments")
-	for _, rule := range []string{
-		"SELECT " + strings.Join(strings.Fields(sqlfrag.PendingOwnSpend("payment", "asset.id")), " ") +
-			" AS own OFFSET 0) AS judged",
-		"AND NOT judged.own UNION ALL",
-		"SELECT moved.chain_asset_id, " + strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment",
-			"moved.chain_asset_id")), " ") + " AS own FROM",
-	} {
-		if !strings.Contains(view, rule) {
-			t.Errorf("an arm of customer_payments does not apply its rule verbatim:\nview: %s\nrule: %s", view, rule)
-		}
+	rule := "payment.state IN ('detected', 'confirming', 'confirmed')), " +
+		strings.Join(strings.Fields(sqlfrag.SentByOwnWallet("payment", "asset.id")), " ") + ") AS own OFFSET 0) AS judged"
+	if !strings.Contains(view, rule) || !strings.Contains(view, "AND NOT judged.own;") {
+		t.Errorf("customer_payments does not apply sqlfrag.SentByOwnWallet verbatim:\nview: %s\nrule: %s", view, rule)
 	}
 }
 

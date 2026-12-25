@@ -25,12 +25,6 @@ var totalsTriggers = []string{
 	"wallets_count_wallet_movements", "wallets_forget_wallet_movements", "wallets_recount_moved_wallet_movements",
 	"wallet_meta_recount_wallet_movements",
 	"chain_runtime_identities_recount_wallet_movements", "chain_runtime_identities_recount_moved_wallet_movements",
-	// The pending payments' kept own-spend verdicts.
-	"chain_effects_forget_pending_own_spends", "chain_effects_forget_deleted_pending_own_spends",
-	"chain_effects_forget_moved_pending_own_spends", "chain_events_forget_pending_own_spends",
-	"chain_transactions_forget_pending_own_spends", "wallets_forget_pending_own_spends",
-	"wallets_forget_deleted_pending_own_spends", "wallets_forget_moved_pending_own_spends",
-	"wallet_meta_forget_pending_own_spends", "chain_runtime_identities_forget_pending_own_spends",
 }
 
 // Every table the checks below read, the kept totals first.
@@ -46,8 +40,6 @@ var keptRowChecks = []struct {
 }{
 	{"-- Movements whose kept row", []string{"wallet_movements", "wallets", "wallet_meta", "chain_runtime_identities",
 		"chain_effects", "chain_events", "chain_transactions"}},
-	{"-- Pending payments whose kept own-spend verdicts", []string{"pending_own_spend_verdicts", "chain_transactions",
-		"chain_events", "chain_effects", "wallets", "wallet_meta", "chain_runtime_identities"}},
 }
 
 func tablesPresent(ctx context.Context, db *gorm.DB, tables []string) (bool, error) {

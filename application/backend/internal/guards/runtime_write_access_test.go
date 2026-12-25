@@ -142,7 +142,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"evm_fee_policies":               "a fee policy revision is immutable; the next one replaces it",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"transaction_usd_rates":          "each confirmation replaces its rates, a late fill adds only a missing one; nothing edits one",
-		"pending_own_spend_verdicts":     "a pending transaction's verdicts are kept once and dropped whole when their inputs change",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 		"chain_address_balances":         keptTotal,

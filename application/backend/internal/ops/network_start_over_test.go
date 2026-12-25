@@ -123,8 +123,6 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 			maximum_fee_per_gas_atomic, maximum_total_fee_atomic, created_by, change_reason)
 		VALUES (?, 1, 10000, 10000, 10000, 10000, 10000, 1, 1, 1, 'start-over-test', 'a setting')`, id)
 	exec(`INSERT INTO deposit_balance_read_failures (deposit_wallet_id, failed_at) VALUES (?, now())`, n.deposit)
-	exec(`INSERT INTO pending_own_spend_verdicts (chain_transaction_id, verdicts)
-		VALUES (?, jsonb_build_object(?::text, false))`, pending, asset)
 	exec(`INSERT INTO repeated_payout_releases (withdrawal_id, chain_transaction_id, audit_event_id) VALUES (?, ?, ?)`,
 		payout, transaction, audit)
 	seedSignedIntent(t, db, payout, transaction)
@@ -282,11 +280,10 @@ func TestStartingOverRemovesEveryRowOfTheNetworkAndNoOtherNetworksRow(t *testing
 		t.Errorf("the wallet left is %q (%v), want the treasury at index 0", treasury, err)
 	}
 
-	// The door names every row that went, but two kinds: the re-bind takes the treasury's readings, and a pending
-	// payment's verdicts go with the payment.
+	// The door names every row that went but the treasury's readings, which the re-bind takes.
 	removed := map[string]int64{}
 	for table, count := range held {
-		if count > left[table] && table != "treasury_custody" && table != "pending_own_spend_verdicts" {
+		if count > left[table] && table != "treasury_custody" {
 			removed[table] = count - left[table]
 		}
 	}

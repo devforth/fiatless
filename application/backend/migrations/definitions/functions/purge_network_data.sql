@@ -27,7 +27,7 @@ BEGIN
         RAISE EXCEPTION 'no network %', target_network USING ERRCODE = '55000', CONSTRAINT = 'start_over_no_network';
     END IF;
     -- Every table with a network or an asset column but the configuration, and by name the tables with neither: one
-    -- left out stops the start-over by its key. pending_own_spend_verdicts goes with its payments by its key's cascade.
+    -- left out stops the start-over by its key.
     FOR entry IN
         SELECT c.relname::text AS relation,
                CASE WHEN bool_or(a.attname = 'blockchain_id') THEN 'blockchain_id = $1'

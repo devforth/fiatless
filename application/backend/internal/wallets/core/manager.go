@@ -2,8 +2,10 @@ package core
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -11,6 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/wallets/walletmgr"
 	"gorm.io/gorm"
 )
@@ -92,9 +95,60 @@ func (m *Manager[W]) CreateWallet(ctx context.Context, tx *gorm.DB, id uuid.UUID
 	if err := repositories.NewSQLWalletRepository(tx).CreateWallet(ctx, record); err != nil {
 		return zero, fmt.Errorf("persist wallet: %w", err)
 	}
+	if err := judgePendingPaymentsNaming(tx.WithContext(ctx), m.d.BlockchainID, record.Address); err != nil {
+		return zero, fmt.Errorf("judge the pending payments that name wallet %s: %w", record.Address, err)
+	}
 	// Kept outside the database: after a restore, the highest index here is recovery-index-floor's number.
 	applog.L().Info("deposit address issued", "blockchain_id", m.d.BlockchainID, "index", index, "wallet_id", id)
 	return wallet, nil
+}
+
+// The network's pending payments that name address as sender (idx_chain_transactions_pending_sender) or in an effect,
+// each locked while its state is read, so no confirmation commits a verdict the judgement would then overwrite. One
+// another writer holds is skipped, never waited for: that writer's next batch or its confirmation judges it.
+const pendingPaymentsNaming = `
+	SELECT payment.id
+	  FROM (SELECT payment.id FROM chain_transactions AS payment
+	         WHERE payment.blockchain_id = @network AND payment.state IN ('detected', 'confirming')
+	           AND payment.sender_address IS NOT NULL AND lower(payment.sender_address) = lower(@address)
+	        UNION
+	        SELECT event.chain_transaction_id
+	          FROM chain_assets AS asset
+	         CROSS JOIN LATERAL (
+	               SELECT effect.event_id FROM chain_effects AS effect
+	                WHERE effect.chain_asset_id = asset.id AND effect.address IN (@address, lower(@address))
+	               OFFSET 0) AS effect
+	         CROSS JOIN LATERAL (
+	               SELECT event.chain_transaction_id FROM chain_events AS event WHERE event.id = effect.event_id
+	               OFFSET 0) AS event
+	         WHERE asset.blockchain_id = @network) AS named
+	 CROSS JOIN LATERAL (
+	       SELECT payment.id FROM chain_transactions AS payment
+	        WHERE payment.id = named.id AND payment.state IN ('detected', 'confirming')
+	          FOR NO KEY UPDATE SKIP LOCKED) AS payment`
+
+// A payment sent from the new wallet's address is ours from now on: customer_payments shows it as a customer's no more.
+func judgePendingPaymentsNaming(tx *gorm.DB, network uuid.UUID, address string) error {
+	// A session keeps its first plan, and one made while a table was small scans it whole as it grows.
+	for _, setting := range []string{"jit", "enable_seqscan"} {
+		if err := tx.Exec("SET LOCAL " + setting + " = off").Error; err != nil {
+			return err
+		}
+	}
+	var payments []string
+	if err := tx.Raw(pendingPaymentsNaming, sql.Named("network", network), sql.Named("address", address)).
+		Scan(&payments).Error; err != nil {
+		return err
+	}
+	for _, setting := range []string{"jit", "enable_seqscan"} {
+		if err := tx.Exec("SET LOCAL " + setting + " TO DEFAULT").Error; err != nil {
+			return err
+		}
+	}
+	if len(payments) == 0 {
+		return nil
+	}
+	return tx.Exec(sqlfrag.JudgePendingOwnSpends, "{"+strings.Join(payments, ",")+"}").Error
 }
 
 func (m *Manager[W]) metaID() (uuid.UUID, error) {
