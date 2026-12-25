@@ -309,26 +309,21 @@ func TestASweepSendThatWaitedForTheNextClaimIsRefused(t *testing.T) {
 	testutil.RequireRefusal(t, <-answer, "40001", "stale or non-signing worker", "send after the next claim")
 }
 
-func TestASweepCannotSignOverAWithdrawalsCoins(t *testing.T) {
+// Not even once it signed: the end of a run repointed at a payout's hold would release or consume the payout's coins.
+func TestASweepRunNeverNamesAPayoutsCoins(t *testing.T) {
 	t.Parallel()
-	fixture := seedBitcoinUTXOFixture(t)
+	f, _ := seedSignedConsolidation(t)
 	txid := strings.Repeat("d4", 32)
-	if err := fixture.insertUTXO(txid, 0, 500_000); err != nil {
+	if err := f.insertUTXO(txid, 0, 500_000); err != nil {
 		t.Fatalf("mint a coin: %v", err)
 	}
-	withdrawal := fixture.seedWithdrawal(t)
-	reservation := fixture.reserveCoins(
-		t, "withdrawal", &withdrawal, map[string]int64{txid: 500_000})
-
-	runID, err := fixture.sweepRun(t, &reservation, "signing")
-	if err != nil {
-		t.Fatalf("open a run over the payout's hold: %v", err)
-	}
-	_, err = fixture.signSweep(t, sweepIntent{
-		runID: runID, reservationID: reservation, txid: strings.Repeat("c3", 32),
-		inputCount: 1, inputTotalSat: 500_000, treasurySat: 495_000, feeSat: 5_000, vsize: 200,
-	})
-	testutil.RequireRefusal(t, err, "23514", "consolidation reservation holds", "sweep a payout's coins")
+	withdrawal := f.seedWithdrawal(t)
+	payouts := f.reserveCoins(t, "withdrawal", &withdrawal, map[string]int64{txid: 500_000})
+	testutil.RequireRefusal(t, f.db.Exec(`UPDATE bitcoin_sweep_runs SET reservation_id = ? WHERE id = ?`, payouts, f.runID).Error,
+		"23503", "fk_bitcoin_sweep_runs_reservation", "repoint a signed run at a payout's hold")
+	f.endRun(t)
+	_, err := f.sweepRun(t, &payouts, "signing")
+	testutil.RequireRefusal(t, err, "23503", "fk_bitcoin_sweep_runs_reservation", "open a run over a payout's hold")
 }
 
 func TestASweepRunNamesAReservationOfItsNetwork(t *testing.T) {

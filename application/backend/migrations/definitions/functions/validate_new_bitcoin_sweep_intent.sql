@@ -16,7 +16,6 @@ BEGIN
            AND run.reservation_id = NEW.reservation_id
            AND run.blockchain_id = NEW.blockchain_id
            AND reservation.status = 'active'
-           AND reservation.purpose = 'consolidation'
            AND reservation.input_count = NEW.input_count
            AND reservation.reserved_amount_sat = NEW.input_total_sat
     ) THEN

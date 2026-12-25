@@ -14,13 +14,15 @@ $guard$;
 LOCK TABLE public.bitcoin_sweep_intents, public.bitcoin_sweep_runs, public.bitcoin_utxo_reservations,
            public.bitcoin_transaction_intents IN ACCESS EXCLUSIVE MODE;
 
--- The key says what a trigger read: a sweep run's reservation exists and is of the run's network.
+-- The key says what a trigger read: a sweep run's reservation exists, is of the run's network and is a consolidation's,
+-- so no run names the coins a payout holds, not even one that signed.
 ALTER TABLE public.bitcoin_utxo_reservations
-    ADD CONSTRAINT uq_bitcoin_utxo_reservations_id_blockchain UNIQUE (id, blockchain_id);
+    ADD CONSTRAINT uq_bitcoin_utxo_reservations_purpose UNIQUE (id, blockchain_id, purpose);
 ALTER TABLE public.bitcoin_sweep_runs
+    ADD COLUMN reservation_purpose text NOT NULL GENERATED ALWAYS AS ('consolidation') STORED,
     DROP CONSTRAINT fk_bitcoin_sweep_runs_reservation,
-    ADD CONSTRAINT fk_bitcoin_sweep_runs_reservation FOREIGN KEY (reservation_id, blockchain_id)
-        REFERENCES public.bitcoin_utxo_reservations (id, blockchain_id) ON DELETE RESTRICT;
+    ADD CONSTRAINT fk_bitcoin_sweep_runs_reservation FOREIGN KEY (reservation_id, blockchain_id, reservation_purpose)
+        REFERENCES public.bitcoin_utxo_reservations (id, blockchain_id, purpose) ON DELETE RESTRICT;
 
 -- Always its default 0: nothing writes or reads it. Its range check goes with it.
 ALTER TABLE public.bitcoin_sweep_intents DROP COLUMN lock_time;
