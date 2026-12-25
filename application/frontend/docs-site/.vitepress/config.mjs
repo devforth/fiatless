@@ -1,5 +1,5 @@
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { defineConfig } from 'vitepress'
 import {
   ALERT_PAGES,
@@ -26,6 +26,29 @@ const assets = join(siteRoot, '../admin-app/custom/assets')
 const base = process.env.DOCS_BASE || '/'
 
 export const REPO_URL = 'https://github.com/devforth/fiatless'
+
+// A page that moved, and the section that holds its text now, relative to the old address so it works under any base.
+const MOVED = {
+  'operate/requirements': './#requirements',
+  'operate/install/build-images': './deploy#build',
+}
+
+// GitHub Pages has no redirects, so the old address is a page that opens the new one.
+export function writeMoved(outDir) {
+  for (const [address, target] of Object.entries(MOVED)) {
+    const file = join(outDir, `${address}.html`)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>This page moved</title>
+<meta name="robots" content="noindex">
+<meta http-equiv="refresh" content="0; url=${target}">
+<p>This page moved: <a href="${target}">open it</a>.</p>
+</html>
+`)
+  }
+}
 
 const guides = [
   {
@@ -211,6 +234,7 @@ export default defineConfig({
   async buildEnd({ outDir }) {
     writeFileSync(join(outDir, 'openapi.yaml'), openapi)
     copyDownloads(outDir)
+    writeMoved(outDir)
     await assertSearchIndex(outDir)
   },
 })

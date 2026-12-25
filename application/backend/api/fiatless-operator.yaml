@@ -626,7 +626,7 @@ paths:
         point-in-time recovery is open it is also refused until the recovery
         shows the old database did not pay the payout: `recovery_not_settled`
         while the payout's network has not been read past the recovery's first
-        minutes (and on Solana 151 blocks, on XRPL 21 ledgers, made after
+        minutes (and on Solana 183 blocks, on XRPL 21 ledgers, made after
         them) or holds an
         undecided transfer, on an EVM or Bitcoin network until its payout lane
         has read that no send of the old database is still pending, on EVM also

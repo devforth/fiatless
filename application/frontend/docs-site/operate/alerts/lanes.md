@@ -1,5 +1,6 @@
 ---
 title: "Lanes"
+external: [max_locks_per_transaction]
 ---
 
 # Lanes
@@ -37,6 +38,7 @@ SELECT task_name, state, consecutive_failures, runner_id, last_success_at,
 | `invalid durable EVM prepared-attempt evidence: withdrawal <id>` | That payout contradicts itself. Nothing moves it and the others go on: keep it for an engineer |
 | `settlement refused` | [A settlement the chain does not match](#settlement-refused) |
 | `bitcoin UTXO ingestion run was cut by its deadline` | [The section below](#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline) |
+| `out of shared memory` | [The database is out of locks](#out-of-shared-memory) |
 
 ### Every node call times out, and the node answers from elsewhere {#node-calls-time-out}
 
@@ -50,6 +52,24 @@ docker run --rm --network container:<api container> --entrypoint wget <image> -q
 
 No output, or an HTTP error, means the path works. `download timed out` means it does not: if the host reaches the node,
 recreate the `api`; if not, fix the host's network.
+
+### The database is out of locks {#out-of-shared-memory}
+
+`out of shared memory (SQLSTATE 53200)` means that PostgreSQL's table of locks is full. Lanes on every network fail until
+it has room, and nothing is half-written. Find who holds the locks:
+
+```sql
+SELECT lock.pid, count(*) AS locks, session.usename, session.state,
+       now() - session.xact_start AS open_for, left(session.query, 80) AS query
+  FROM pg_locks AS lock
+  JOIN pg_stat_activity AS session ON session.pid = lock.pid
+ GROUP BY lock.pid, session.usename, session.state, session.xact_start, session.query
+ ORDER BY locks DESC
+ LIMIT 10;
+```
+
+End a session that should not be there with `SELECT pg_cancel_backend(<pid>)`. If they are Fiatless's own, set
+`max_locks_per_transaction` to 256, on a standby too, and restart the database server.
 
 ### A settlement the chain does not match {#settlement-refused}
 

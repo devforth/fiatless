@@ -4,79 +4,44 @@ title: "Known debts and roadmap"
 
 # Known debts and roadmap
 
-What this release does not do, and the parts of its code that would be built differently today. Each debt says what
-it costs now; none of them loses money or lets a payout go twice, since the rules that prevent that live in the
-database ([Why the money rules live in PostgreSQL](money-rules.md)).
+What this release does not do, and what we would build differently today. None of it loses money or sends a payout
+twice: [the database](money-rules.md) prevents that.
 
 ## Not in this release {#not-in-this-release}
 
-Considered for later releases, in no fixed order:
-
-- **An external signer**: MPC, an HSM or a signing service. The api holds the seeds, so its host belongs to the people
-  who may move the funds ([Custody](../security/custody.md)).
-- **A second approver for a payout.** One person approves a held payout
-  ([Payout approval](../run/money-lanes.md#payout-approval)).
-- **Several nodes per network**: failover, reads routed by kind, and one node's answers checked against another's.
-  Until then Fiatless believes the node you connect ([Nodes](../connect/nodes.md#trust-model)), and with it goes a check
-  that an EVM block's transactions and receipts match its header.
-- **Cheaper sweeps**: a permit (EIP-2612) where a token supports one, so no gas top-up is needed; energy rented on Tron
-  instead of TRX burned; one approval for the rest; and the cheapest safe path chosen per token from measured costs.
-- **Price sources an operator defines in the console**, each tested live before it is saved and mapped per coin, under
-  the same freshness and quorum rules as the built-in ones.
-- **Bitcoin payments shown from the mempool**, before their first confirmation.
-- **EVM networks whose node does not trace.** Every EVM network needs a node that answers `debug_traceBlockByNumber` or
-  `trace_block` today ([EVM nodes](../connect/evm-nodes.md)).
-- **One node transport rule for both modes.** On mainnet a node is reached over TLS or at a private address, while a
-  test network accepts plain HTTP to a public host ([Transport](../connect/nodes.md#transport)): the one rule in this
-  release that differs between the modes.
-- **A database map in these docs**, built from each definition's header, and **one migration per release**, folded at
-  tag time, with a new baseline for each major release.
-- **What other gateways offer**: Lightning, invoices and a hosted payment page, e-commerce plugins, watch-only extended
-  public keys (no hot keys on the server), batch payouts, more coins (Litecoin, Dogecoin, Monero, TON, Bitcoin Cash),
-  token payments on XRPL, notifications without Prometheus, and client libraries.
+- **An external signer** (MPC, an HSM or a signing service). The api holds the seeds
+  ([Custody](../security/custody.md)).
+- **A second approver for a payout** ([Payout approval](../run/money-lanes.md#payout-approval)).
+- **Several nodes for one network,** with failover and one node checked against another. Fiatless believes the node you
+  connect ([Nodes](../connect/nodes.md#trust-model)).
+- **EVM networks whose node does not trace** ([What the node must answer](../connect/evm-nodes.md#node-requirements)).
+- **Cheaper sweeps:** permits instead of gas top-ups, and rented energy on Tron.
+- **Your own price sources,** set in the console.
+- **Bitcoin payments before their first confirmation.**
+- **One transport rule for nodes.** A test network still accepts plain HTTP to a public node, and mainnet does not
+  ([Transport](../connect/nodes.md#transport)).
+- **A generated map of the database** in these docs.
+- **What other gateways offer:** Lightning, invoices and a payment page, e-commerce plugins, batch payouts, more coins,
+  tokens on XRPL, and client libraries.
 
 ## Debts in the code {#debts}
 
-**The backend.**
+**The backend**
 
-- **Old names for networks and payouts.** The schema calls a network a blockchain (`blockchains`, `blockchain_id`),
-  `chain_id` means a network's chain on `blockchains` and the EIP-155 number elsewhere, and payouts live in
-  `withdrawals`. The [glossary](index.md#glossary) maps them; the renames touch most of the code.
-- **Ethereum and BSC are built in.** Their settings and a few branches are fixed in the code, while every other EVM
-  network comes from its own `EVM_<chain id>_` settings. Describing all of them with the same network data means renaming
-  settings, so it waits for a settings clean-up.
-- **Defensive nil checks.** Many methods check their receiver, context and dependencies on every call instead of once
-  in their constructor. New code validates in constructors
-  ([CONTRIBUTING.md](https://github.com/devforth/fiatless/blob/main/CONTRIBUTING.md#go)).
-- **Tests and the clock.** Some tests wait on the real clock, some assert an error's wording rather than its code or
-  constraint name, and test names follow two styles. Lanes would gain an injectable clock, and each family one shared
-  fake node.
-- **Fixtures that switch triggers off.** Many tests build their rows with the table's triggers disabled instead of
-  through the code that writes them in production, so such a fixture can hold a state production never reaches.
-- **Protocol facts written twice.** Hash and address shapes are checked per column, and some protocol constants exist
-  both in Go and in SQL, with no shared SQL function or domain between them.
-- **Refusals the suite never reaches.** The test suite provokes part of the schema's refusal branches, not all;
-  `application/backend/scripts/ci/refusal-arms.sh` measures how many, and a test keeps the number from falling.
-- **Rules enforced by matching text.** Several tests read other files' source, so a change to a comment, a page or a CI
-  step can fail a test far from it; [CONTRIBUTING.md](https://github.com/devforth/fiatless/blob/main/CONTRIBUTING.md#guards)
-  lists each guard.
+- **Old names.** The schema calls a network a blockchain, and payouts live in `withdrawals`. The
+  [glossary](index.md#glossary) maps them.
+- **Ethereum and BSC have settings of their own,** while every other EVM network uses `EVM_<chain id>_` settings.
+- **Checks for nil on every call,** where a constructor should check once.
+- **Protocol facts written twice,** in Go and in SQL, such as the shape of a hash.
+- **Tests that wait on the real clock,** or build their rows with triggers switched off, so that a fixture can hold a
+  state production never reaches.
 
-**The console.**
+**The console**
 
-- **A second backend.** The console reads the database itself, with SQL in TypeScript strings across many modules,
-  rather than through one typed access layer or the api.
-- **Start-up by side effect.** Its main module builds the configuration and starts the server as it is imported, in an
-  order that matters, instead of a pure configuration builder and a separate start.
-- **Loose types at the edges.** Permission keys are plain strings, and the framework's objects are cast where the
-  console meets them.
-- **Copied test harnesses.** Each API test file carries its own fake Express app and skips the session check; one
-  shared harness and one test through the framework's real authorization would replace them.
-- **Three ways to style.** Component styles hold hundreds of literal colours beside the palette's tokens.
-- **Change signals per row.** The console hears about new rows through a trigger per inserted row on busy ledger and
-  scanner tables, and the notification queue they fill is not watched by any metric.
+- **A second reader.** It reads the database with its own SQL instead of asking the api.
+- **It starts as it is imported,** instead of from a separate configuration and start.
+- **Permission keys are plain strings.**
+- **Colours are written in many components** beside the palette's.
+- **A database notification for every changed row,** and no metric watches their queue.
 
-**Dependencies.** The console's development tools carry moderate advisories, through `@vue/test-utils`, its HTML
-formatter and that formatter's file matching; none of them reaches the image. The console's browser bundles carry low
-and moderate ones in libraries the console framework and its assistant install (unhead, KaTeX, the AI SDK's provider
-utilities); unhead and KaTeX fix theirs only in major releases those packages do not take yet. The daily security
-workflow fails on any high or critical advisory in what ships.
+A daily job checks the dependencies that ship, and fails on a high or critical advisory.

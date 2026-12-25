@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createMarkdownRenderer, disposeMdItInstance } from 'vitepress'
-import config, { REPO_URL } from './config.mjs'
+import config, { REPO_URL, writeMoved } from './config.mjs'
 import { isGenerated, loadInputs, siteRoot } from './gen.mjs'
 
 // The real config, on the real inputs: the checks the build runs are the ones the other tests prove.
@@ -61,4 +62,20 @@ test('every operator page is in the sidebar, and every sidebar link has its page
   const generated = ['operate/reference/alerts.md', 'operate/reference/cli.md', 'operate/reference/http.md', 'operate/reference/settings.md']
   assert.deepEqual([...new Set(links.map(file))].sort(), [...written, ...generated].sort())
   assert.equal(links.length, new Set(links).size)
+})
+
+test('the address of a page that moved opens the section that holds its text now', () => {
+  const outDir = mkdtempSync(join(tmpdir(), 'moved-'))
+  after(() => rmSync(outDir, { recursive: true }))
+  writeMoved(outDir)
+  for (const [address, page, id] of [
+    ['operate/requirements', 'operate/index.md', 'requirements'],
+    ['operate/install/build-images', 'operate/install/deploy.md', 'build'],
+  ]) {
+    const [, target] = readFileSync(join(outDir, `${address}.html`), 'utf8').match(/http-equiv="refresh" content="0; url=([^"]+)"/)
+    const opened = new URL(target, `https://docs.test/${address}`)
+    assert.equal(opened.pathname, `/${page.replace(/(index)?\.md$/, '')}`)
+    assert.equal(opened.hash, `#${id}`)
+    assert.match(readFileSync(join(siteRoot, page), 'utf8'), new RegExp(`^#+ .*\\{#${id}\\}$`, 'm'))
+  }
 })

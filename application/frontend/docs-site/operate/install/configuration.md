@@ -65,7 +65,8 @@ values.
   docker compose --env-file /path/to/operator.env -f compose.yml up -d --force-recreate api
   ```
 
-  A plain `up -d` misses a change in a secret's file.
+  **A changed secret needs `--force-recreate`.** A plain `up -d` does not see that a secret's file changed: it answers
+  `Running`, and the api goes on with the old secret.
 
 ## Placeholders {#placeholders}
 
