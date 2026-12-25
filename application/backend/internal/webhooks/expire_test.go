@@ -2,7 +2,6 @@ package webhooks_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +13,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -217,18 +215,6 @@ func TestAnEndedDeliveryExpiresOnlyPastTheReplayWindow(t *testing.T) {
 	if after := endedTotals(t, db); !reflect.DeepEqual(after, counted) {
 		t.Fatalf("expiry moved the totals from %v to %v", counted, after)
 	}
-
-	// The schema refuses what the window keeps, whoever asks.
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		for name, id := range map[string]uuid.UUID{"ended inside the window": young, "live": live} {
-			var refused *pgconn.PgError
-			if err := runtime.Exec(`DELETE FROM webhook_deliveries WHERE id = ?`, id).Error; !errors.As(err, &refused) ||
-				refused.Code != "55000" ||
-				refused.Message != "a webhook delivery can be deleted only once it ended more than 30 days ago" {
-				t.Errorf("deleting the delivery %s = %v, want the schema's refusal", name, err)
-			}
-		}
-	})
 
 	// Once its replay ends and expires, the dead letter goes too.
 	endDeliveries(t, db, "delivered", past, "id = ?", replay.ID)

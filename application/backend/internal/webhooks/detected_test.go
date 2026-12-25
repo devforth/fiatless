@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -199,36 +198,23 @@ func TestAConfirmationIsSentWhileItsDetectionIsOnTheWire(t *testing.T) {
 	}
 }
 
-// The schema lets only a detection end unsent: a confirmation's delivery refuses it, naming why.
+// Only a detection ends unsent: a confirmation is sent though its payment's revert came after it.
 func TestOnlyADetectionCanEndSuperseded(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
-	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`,
-		"https://merchant.example.com/a")
+	m := newRecordingMerchant(t)
+	testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url) VALUES (gen_random_uuid(), ?)`, m.URL+"/a")
+	worker, _ := newLane(t, db, &merchant{Server: m.Server})
 	payment := uuid.New()
-	emitPaymentEvent(t, db, payment, "transaction.confirmed")
-	emitPaymentEvent(t, db, payment, webhooks.DetectedEvent)
-	testutil.MustExec(t, db, `UPDATE outbox_events SET published_at = clock_timestamp()`)
-	testutil.MustExec(t, db, `
-		INSERT INTO webhook_deliveries (id, outbox_event_id, webhook_endpoint_id, status, attempt_count,
-		                                next_attempt_at, replay_generation, created_at, updated_at)
-		SELECT gen_random_uuid(), event.id, endpoint.id, 'pending', 0, clock_timestamp(), 0, clock_timestamp(),
-		       clock_timestamp()
-		  FROM outbox_events AS event CROSS JOIN webhook_endpoints AS endpoint`)
-	supersede := func(eventType string) error {
-		return db.Exec(`
-			UPDATE webhook_deliveries AS delivery
-			   SET status = 'superseded', next_attempt_at = NULL, terminal_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			  FROM outbox_events AS event
-			 WHERE event.id = delivery.outbox_event_id AND event.event_type = ?`, eventType).Error
+	for _, event := range []string{webhooks.DetectedEvent, "transaction.confirmed", "transaction.reverted"} {
+		emitPaymentEvent(t, db, payment, event)
 	}
-	var refused *pgconn.PgError
-	if err := supersede("transaction.confirmed"); !errors.As(err, &refused) || refused.Code != "23514" ||
-		refused.Message != "only a transaction.detected delivery can be superseded" {
-		t.Fatalf("superseding a confirmation's delivery = %v, want the schema's refusal", err)
+	runLane(t, worker)
+	if got, want := slices.Sorted(slices.Values(m.received())), []string{"/a transaction.confirmed",
+		"/a transaction.reverted"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("the merchant got %v, want both outcomes and no detection %v", got, want)
 	}
-	if err := supersede(webhooks.DetectedEvent); err != nil {
-		t.Fatalf("supersede the detection's delivery: %v", err)
+	if got := deliveryStatuses(t, db, webhooks.DetectedEvent); !reflect.DeepEqual(got, []string{"superseded"}) {
+		t.Fatalf("the detection ended %v, want superseded", got)
 	}
 }
 

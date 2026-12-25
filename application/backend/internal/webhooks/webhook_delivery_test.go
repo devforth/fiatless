@@ -159,6 +159,70 @@ func TestOnlyTheClaimThatHoldsADeliveryDeadLettersIt(t *testing.T) {
 	}
 }
 
+// A claim writes a result only while it holds the delivery: once its lease ran out, another claim took the delivery or
+// it ended, every result is refused and the row stays as it was.
+func TestAResultIsWrittenOnlyByTheClaimThatHoldsTheDelivery(t *testing.T) {
+	t.Parallel()
+	fixture := testutil.NewWebhookFixture(t, func() int { return http.StatusOK })
+	fixture.EmitEvent(t, "payout.confirmed", `{"ok":true}`)
+	store, err := webhooks.NewStore(testutil.RuntimeRoleDB(t, fixture.DB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FanOut(t.Context(), 10); err != nil {
+		t.Fatal(err)
+	}
+	claimFor := func(lease time.Duration) webhooks.Claim {
+		t.Helper()
+		claims, err := store.ClaimDue(t.Context(), lease, fixture.Endpoint.ID, 1)
+		if err != nil || len(claims) != 1 {
+			t.Fatalf("claimed %d deliveries, %v; want one", len(claims), err)
+		}
+		return claims[0]
+	}
+	row := func() string {
+		t.Helper()
+		var text string
+		if err := fixture.DB.Raw(`SELECT to_jsonb(delivery)::text FROM webhook_deliveries AS delivery`).
+			Scan(&text).Error; err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	requireLost := func(after string, claim webhooks.Claim) {
+		t.Helper()
+		before := row()
+		for result, write := range map[string]func() error{
+			"delivered": func() error { return store.MarkDelivered(t.Context(), claim, http.StatusOK) },
+			"retried": func() error {
+				return store.MarkAttemptFailed(t.Context(), claim, http.StatusBadGateway, "endpoint_rejected")
+			},
+			"failed": func() error {
+				return store.MarkPermanentlyFailed(t.Context(), claim, http.StatusBadGateway, "endpoint_rejected")
+			},
+		} {
+			if err := write(); !errors.Is(err, webhooks.ErrDeliveryLost) {
+				t.Errorf("%s, the result %q = %v, want %v", after, result, err, webhooks.ErrDeliveryLost)
+			}
+			if now := row(); now != before {
+				t.Fatalf("%s, the result %q changed the delivery from %s to %s", after, result, before, now)
+			}
+		}
+	}
+
+	lost := claimFor(time.Microsecond)
+	if err := store.RecoverExpired(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	requireLost("its lease ran out", lost)
+	holder := claimFor(time.Minute)
+	requireLost("another claim took the delivery", lost)
+	if err := store.MarkDelivered(t.Context(), holder, http.StatusOK); err != nil {
+		t.Fatalf("the claim that holds the delivery: %v", err)
+	}
+	requireLost("the delivery ended", holder)
+}
+
 func TestWebhookDeliveryPublishesEventsWithNoEndpoints(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewWebhookFixture(t, func() int { return http.StatusOK })

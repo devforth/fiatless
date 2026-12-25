@@ -135,9 +135,9 @@ func TestAnEndpointMayTakePlainHTTP(t *testing.T) {
 	}
 }
 
-// Two re-registrations of one URL: the second waits for the first and reads its change, so no audit row records a
-// stale before-state and nothing is written twice.
-func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
+// A re-registration during a change of its endpoint waits for the change and reads it, so no audit row records a stale
+// before-state and nothing is written twice.
+func TestAReRegistrationWaitsForAConcurrentChangeAndReadsIt(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
@@ -150,9 +150,9 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 	}
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	if _, _, err := repositoriestest.NewExternalStore(t, holder).RegisterWebhookEndpoint(ctx, repositories.RegisterWebhookEndpointParams{
-		URL: "https://hooks.example.com/race", RegisteredBy: "first-key", WebhookEndpointSettings: confirmed}); err != nil {
-		t.Fatalf("the held re-registration: %v", err)
+	if _, err := repositoriestest.NewExternalStore(t, holder).UpdateWebhookEndpoint(ctx, first.ID, confirmed,
+		"first-key"); err != nil {
+		t.Fatalf("the held change: %v", err)
 	}
 	done := make(chan error, 1)
 	var second repositories.WebhookEndpointRecord
@@ -162,12 +162,12 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 			URL: "https://HOOKS.example.com:443/race", RegisteredBy: "second-key", WebhookEndpointSettings: confirmed})
 		done <- err
 	}()
-	awaitLockWait(t, db, "the second re-registration")
+	awaitLockWait(t, db, "the re-registration")
 	if err := holder.Commit().Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil || second.ID != first.ID || len(second.Events) != 1 {
-		t.Fatalf("the second re-registration = %+v, %v; want the endpoint with transaction.confirmed alone", second, err)
+		t.Fatalf("the re-registration = %+v, %v; want the endpoint with transaction.confirmed alone", second, err)
 	}
 	var rows []string
 	if err := db.Raw(`SELECT actor_id || ' ' || (before_state->'events' = 'null'::jsonb)::text FROM audit_events
@@ -179,18 +179,15 @@ func TestAReRegistrationWaitsForAConcurrentOneAndReadsItsChange(t *testing.T) {
 	}
 }
 
-// Two first registrations of one URL in two spellings: the loser's insert meets the winner's row and answers with it.
-func TestTwoFirstRegistrationsInTwoSpellingsShareOneEndpoint(t *testing.T) {
+// A first registration while a writer that takes no lock stores its URL: the insert meets that row and answers with it.
+func TestARegistrationAnswersARowStoredWithoutTheLock(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	ctx := context.Background()
 	holder := db.Begin()
 	t.Cleanup(func() { holder.Rollback() })
-	winner, created, err := repositoriestest.NewExternalStore(t, holder).RegisterWebhookEndpoint(ctx,
-		repositories.RegisterWebhookEndpointParams{URL: "https://hooks.example.com/first", RegisteredBy: "first-key"})
-	if err != nil || !created {
-		t.Fatalf("the held registration = %+v, %v, %v", winner, created, err)
-	}
+	winner := uuid.New()
+	testutil.MustExec(t, holder, `INSERT INTO webhook_endpoints (id, url) VALUES (?, 'https://hooks.example.com/first')`, winner)
 	store := repositoriestest.NewExternalStore(t, db)
 	done := make(chan error, 1)
 	var loser repositories.WebhookEndpointRecord
@@ -201,13 +198,12 @@ func TestTwoFirstRegistrationsInTwoSpellingsShareOneEndpoint(t *testing.T) {
 			URL: "https://hooks.example.com./first", RegisteredBy: "second-key"})
 		done <- err
 	}()
-	awaitLockWait(t, db, "the second registration")
+	awaitLockWait(t, db, "the registration")
 	if err := holder.Commit().Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := <-done; err != nil || loserCreated || loser.ID != winner.ID {
-		t.Fatalf("the second registration = %+v, created %v, %v; want the winner's endpoint %s", loser, loserCreated,
-			err, winner.ID)
+	if err := <-done; err != nil || loserCreated || loser.ID != winner {
+		t.Fatalf("the registration = %+v, created %v, %v; want the endpoint %s", loser, loserCreated, err, winner)
 	}
 	if endpoints := countRows(t, db, `SELECT count(*) FROM webhook_endpoints`); endpoints != 1 {
 		t.Fatalf("%d endpoints, want one", endpoints)

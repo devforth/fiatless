@@ -53,13 +53,6 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	limit, err := docsWebhookEndpointQuota(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if limit != maxWebhookEndpoints {
-		t.Fatalf("the quota trigger allows %d active endpoints, the refusal says %d", limit, maxWebhookEndpoints)
-	}
 	// The worker waits RetryDelay(n) after failed attempt n, so the last attempt follows attempts-1 waits.
 	var lastAttempt time.Duration
 	for attempt := 1; attempt < attempts; attempt++ {
@@ -83,7 +76,7 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 		WebhookConcurrency:      webhooks.EndpointConcurrency,
 		WebhookReplayDays:       int(webhooks.ReplayWindow / (24 * time.Hour)),
 		WebhookHeaderKiB:        webhooks.MaxResponseHeaderBytes >> 10,
-		WebhookEndpointLimit:    limit,
+		WebhookEndpointLimit:    maxWebhookEndpoints,
 		WebhookEventTypes:       webhooks.EventTypes,
 		WithdrawalTransitions:   withdrawalTransitions,
 		WithdrawalFinal:         withdrawalFinal,
@@ -177,20 +170,6 @@ func docsDeliveryMaxAttempts(db *gorm.DB) (int, error) {
 		return 0, fmt.Errorf("webhook_deliveries.max_attempts default is %q, want a positive integer", maxAttempts)
 	}
 	return attempts, nil
-}
-
-// The quota trigger's constant, the authority on how many endpoints may be active.
-func docsWebhookEndpointQuota(db *gorm.DB) (int, error) {
-	var definition string
-	if err := db.Raw(`SELECT pg_get_functiondef('public.validate_webhook_endpoint_quota()'::regprocedure)`).
-		Scan(&definition).Error; err != nil {
-		return 0, fmt.Errorf("read the webhook endpoint quota trigger: %w", err)
-	}
-	match := regexp.MustCompile(`quota CONSTANT INTEGER := ([0-9]+);`).FindStringSubmatch(definition)
-	if match == nil {
-		return 0, errors.New("the webhook endpoint quota trigger states no quota constant")
-	}
-	return strconv.Atoi(match[1])
 }
 
 func docsTriggerLifecycle(db *gorm.DB, table, trigger string) ([][2]string, []string, error) {

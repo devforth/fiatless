@@ -11,96 +11,79 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
+	"gorm.io/gorm"
 )
 
-// Two explicit transactions, not goroutines: a goroutine race measures connection setup and hides the bug.
+// At one below the limit, a registration made while another transaction holds the lock waits for it, then reads what it
+// stored: a new URL is refused past the limit, and the URL just stored answers its row. The holder stays open, not
+// raced: goroutines measure connection setup and hide the bug.
 func TestWebhookEndpointQuotaIsSerialized(t *testing.T) {
 	t.Parallel()
 	const quota = 50
 	db := testutil.NewPostgresDB(t)
-	store := repositoriestest.NewExternalStore(t, db)
-
+	runtime := testutil.RuntimeRoleDB(t, db)
+	store := repositoriestest.NewExternalStore(t, runtime)
+	register := func(tx *gorm.DB, url string) (repositories.WebhookEndpointRecord, bool, error) {
+		return repositoriestest.NewExternalStore(t, tx).RegisterWebhookEndpoint(t.Context(),
+			repositories.RegisterWebhookEndpointParams{URL: url, RegisteredBy: "quota-test"})
+	}
 	for index := range quota - 1 {
-		if _, _, err := store.RegisterWebhookEndpoint(
-			t.Context(), repositories.RegisterWebhookEndpointParams{
-				URL:          fmt.Sprintf("https://quota.example.com/seed/%d", index),
-				RegisteredBy: "quota-test",
-			}); err != nil {
+		if _, _, err := register(runtime, fmt.Sprintf("https://quota.example.com/seed/%d", index)); err != nil {
 			t.Fatalf("seed endpoint %d: %v", index, err)
 		}
 	}
 
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, err := sqlDB.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer first.Close()
-	second, err := sqlDB.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer second.Close()
-
-	holder, err := first.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer holder.Rollback()
-	if _, err := holder.ExecContext(t.Context(), insertWebhookEndpointSQL,
-		uuid.New(), "https://quota.example.com/holder"); err != nil {
-		t.Fatalf("first registration: %v", err)
-	}
-
-	// lock_timeout turns blocking into an observable error; without serialization this INSERT succeeds.
-	blocked, err := second.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := blocked.ExecContext(t.Context(), "SET LOCAL lock_timeout = '2s'"); err != nil {
-		t.Fatal(err)
-	}
-	_, err = blocked.ExecContext(t.Context(), insertWebhookEndpointSQL,
-		uuid.New(), "https://quota.example.com/contender")
-	_ = blocked.Rollback()
-	var blockedErr *pgconn.PgError
-	if !errors.As(err, &blockedErr) || blockedErr.Code != "55P03" {
-		t.Fatalf("concurrent registration error = %v, want lock_not_available (55P03): "+
-			"the second insert did not wait for the first", err)
-	}
-
-	if err := holder.Commit(); err != nil {
-		t.Fatalf("commit first registration: %v", err)
-	}
-	if _, _, err := store.RegisterWebhookEndpoint(
-		t.Context(), repositories.RegisterWebhookEndpointParams{
-			URL:          "https://quota.example.com/contender",
-			RegisteredBy: "quota-test",
-		}); !isConflict(err, "webhook_endpoint_limit_reached") {
-		t.Fatalf("over-quota registration error = %v, want webhook_endpoint_limit_reached", err)
-	}
-
-	var active int64
-	if err := db.Raw(`
-		SELECT count(*) FROM webhook_endpoints
-		 WHERE status = 'active'
-	`).Scan(&active).Error; err != nil {
-		t.Fatal(err)
-	}
-	if active != quota {
-		t.Fatalf("install holds %d active endpoints, want exactly the quota %d", active, quota)
+	for _, tc := range []struct {
+		name, holds, asks string
+		bySQL             bool // the holder names the lock's key itself: a changed key would not wait for it
+	}{
+		{name: "the lock held by SQL", holds: "https://quota.example.com/a", asks: "https://quota.example.com/b", bySQL: true},
+		{name: "two URLs at once", holds: "https://quota.example.com/c", asks: "https://quota.example.com/d"},
+		{name: "one URL twice at once", holds: "https://quota.example.com/e", asks: "https://quota.example.com/e"},
+	} {
+		holder := runtime.Begin()
+		t.Cleanup(func() { holder.Rollback() })
+		var held repositories.WebhookEndpointRecord
+		if tc.bySQL {
+			held.ID = uuid.New()
+			testutil.MustExec(t, holder, `SELECT pg_advisory_xact_lock(hashtextextended('fiatless:webhook_endpoint_quota', 0))`)
+			testutil.MustExec(t, holder, `INSERT INTO webhook_endpoints (id, url) VALUES (?, ?)`, held.ID, tc.holds)
+		} else {
+			var err error
+			if held, _, err = register(holder, tc.holds); err != nil {
+				t.Fatalf("%s: the held registration: %v", tc.name, err)
+			}
+		}
+		var (
+			second  repositories.WebhookEndpointRecord
+			created bool
+			done    = make(chan error, 1)
+		)
+		go func() {
+			var err error
+			second, created, err = register(runtime, tc.asks)
+			done <- err
+		}()
+		awaitLockWait(t, db, tc.name+": the second registration")
+		if err := holder.Commit().Error; err != nil {
+			t.Fatal(err)
+		}
+		err := <-done
+		sameURL := tc.asks == tc.holds
+		if sameURL && (err != nil || created || second.ID != held.ID) {
+			t.Fatalf("%s = %+v, created %v, %v; want the first one's endpoint %s", tc.name, second, created, err, held.ID)
+		}
+		if !sameURL && !isConflict(err, "webhook_endpoint_limit_reached") {
+			t.Fatalf("%s: the registration past the limit = %v, want webhook_endpoint_limit_reached", tc.name, err)
+		}
+		if active := countRows(t, db, `SELECT count(*) FROM webhook_endpoints WHERE status = 'active'`); active != quota {
+			t.Fatalf("%s left %d active endpoints, want the limit %d", tc.name, active, quota)
+		}
+		if _, err := store.DisableWebhookEndpoint(t.Context(), held.ID, "quota-test"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
-
-const insertWebhookEndpointSQL = `
-	INSERT INTO webhook_endpoints (
-		id, url, description, secret_version, status,
-		created_at, updated_at
-	) VALUES ($1, $2, NULL, 1, 'active', now(), now())`
 
 func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 	t.Parallel()
@@ -248,6 +231,17 @@ func TestWebhookDeliveryInspectionAndIdempotentReplay(t *testing.T) {
 		fmt.Sprintf("operator:console-key %s %s %s", again.ID, replay.ID, dead.EventID),
 	}; fmt.Sprint(audit) != fmt.Sprint(want) {
 		t.Fatalf("replay audit rows = %q, want %q", audit, want)
+	}
+
+	if _, err := store.DisableWebhookEndpoint(t.Context(), fixture.Endpoint.ID, "operator-key"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ReplayWebhookDelivery(t.Context(), again.ID, "operator-key"); !isConflict(err,
+		"webhook_endpoint_disabled") {
+		t.Fatalf("a replay to a disabled endpoint = %v, want webhook_endpoint_disabled", err)
+	}
+	if got := testutil.WebhookScalar(t, fixture.DB, `SELECT count(*) FROM webhook_deliveries`); got != 3 {
+		t.Fatalf("delivery rows = %d after a replay to a disabled endpoint, want 3", got)
 	}
 
 	if _, _, err := store.ReplayWebhookDelivery(

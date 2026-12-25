@@ -21,14 +21,11 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/webhooks/destination"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
-// Error wording only: the quota trigger owns the count under a lock; counting here would race.
+// How many endpoints may be active; a registration counts them under a lock.
 const maxWebhookEndpoints = 50
-
-const pgProgramLimitExceeded = "54000"
 
 // A 409 the API names by its own code, worded for people.
 type ConflictError struct{ Code, Message string }
@@ -123,6 +120,12 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		created bool
 	)
 	register := func(tx *gorm.DB) error {
+		// First, and alone in its statement, so what follows reads what the registration it waited for stored. The key
+		// never changes.
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('fiatless:webhook_endpoint_quota', 0))`).
+			Error; err != nil {
+			return fmt.Errorf("lock the webhook endpoint limit: %w", err)
+		}
 		existing, err := loadWebhookEndpointByURL(tx, endpointURL)
 		if err != nil {
 			return err
@@ -140,6 +143,14 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 			return nil
 		}
 
+		var active int64
+		if err := tx.Raw(`SELECT count(*) FROM webhook_endpoints WHERE status = 'active'`).Scan(&active).Error; err != nil {
+			return fmt.Errorf("count the active webhook endpoints: %w", err)
+		}
+		if active >= maxWebhookEndpoints {
+			return &ConflictError{Code: "webhook_endpoint_limit_reached", Message: fmt.Sprintf(
+				"at most %d webhook endpoints can be active; disable one first", maxWebhookEndpoints)}
+		}
 		var description *string
 		if change.description != nil && *change.description != "" {
 			description = change.description
@@ -154,12 +165,6 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 				id, url, description, secret_version, status, events, created_at, updated_at
 			) VALUES (?, ?, ?, 1, 'active', ?::text[], now(), now())
 		`, endpointID, endpointURL, description, eventsValue(events)).Error; err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == pgProgramLimitExceeded &&
-				pgErr.ConstraintName == "webhook_endpoint_quota" {
-				return &ConflictError{Code: "webhook_endpoint_limit_reached", Message: fmt.Sprintf(
-					"at most %d webhook endpoints can be active; disable one first", maxWebhookEndpoints)}
-			}
 			return fmt.Errorf("register webhook endpoint: %w", err)
 		}
 		if err := auditWebhookEndpoint(tx, registeredBy, "webhook_endpoint.register", endpointID, nil,
@@ -174,7 +179,7 @@ func (s *SQLExternalAPIStore) RegisterWebhookEndpoint(
 		return nil
 	}
 	err = s.db.WithContext(ctx).Transaction(register)
-	// Another spelling of this URL committed first: once more, its row answers.
+	// A writer that takes no lock stored this URL first: once more, its row answers.
 	if isConstraint(err, "uq_webhook_endpoints_active_url") {
 		err = s.db.WithContext(ctx).Transaction(register)
 	}
@@ -476,7 +481,7 @@ func loadWebhookEndpoint(tx *gorm.DB, endpointID uuid.UUID) (*WebhookEndpointRec
 	return &records[0], nil
 }
 
-// The active endpoint at the URL. Locked so a concurrent registration of the URL waits and reads this one's change;
+// The active endpoint at the URL. Locked so a concurrent change of the endpoint commits first and is read here;
 // NO KEY UPDATE, as delivery's foreign keys take FOR KEY SHARE.
 func loadWebhookEndpointByURL(tx *gorm.DB, endpointURL string) (*WebhookEndpointRecord, error) {
 	var records []WebhookEndpointRecord
