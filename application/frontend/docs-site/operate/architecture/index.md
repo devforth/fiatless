@@ -53,8 +53,8 @@ their own, which spend many coins into the treasury at once.
 ([Payout approval](../run/money-lanes.md#payout-approval)). The family's lane claims it under a lease, reserves its
 amount against the treasury's posted balance, and signs it once, with what only one send may use: an EVM nonce, an
 XRPL sequence, Bitcoin coins. It records the signed transaction before it broadcasts it. The scanner's sighting of that
-transaction at the network's depth settles the payout; a reorg opens a case that ends when the transaction confirms
-again or is proven absent. `payout.*` events report each step.
+transaction at the network's depth settles the payout. A reorg changes no payout's status: the gateway puts the
+transaction back on the chain where the network allows it. `payout.*` events report each step.
 
 **The checks.** Deposit reconciliation reads every customer address on chain and compares it with the ledger, so money
 no decoder understood becomes a case for an operator, never a silent loss. Treasury custody does the same for each
