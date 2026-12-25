@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin/runtimeassets"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
@@ -106,6 +107,9 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 			return LoadAssets(ctx, db, source, network, config)
 		},
 		Preflight: core.preflightPrevouts,
+		Rewound: func(tx *gorm.DB, first int64) error {
+			return bitcoinutxo.RewindTo(tx, network.BlockchainID, first)
+		},
 	}, chainruntime.Network{
 		BlockchainID: network.BlockchainID, Reference: network.Reference,
 		Signer: network.Signer,

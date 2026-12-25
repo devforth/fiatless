@@ -58,7 +58,8 @@ const waitingTransactions = `
 // key: a plain probe on stale statistics tied with an index that leads with the network and read its every row.
 const landedByHash = `
 	 CROSS JOIN LATERAL (
-	       SELECT landed.id, landed.blockchain_id, landed.tx_hash, landed.state, landed.inclusion_position
+	       SELECT landed.id, landed.blockchain_id, landed.tx_hash, landed.state, landed.inclusion_position,
+	              landed.succeeded
 	         FROM chain_transactions AS landed
 	        WHERE (landed.blockchain_id, landed.tx_hash) >= (@network, intent.tx_hash)
 	        ORDER BY landed.blockchain_id, landed.tx_hash LIMIT 1) AS landed
@@ -68,12 +69,12 @@ const landedByHash = `
 // What the network's open and failed withdrawals signed that landed at or below the position, each arm by an index of
 // its own (idx_withdrawals_open, idx_withdrawals_failed): never its confirmed ones.
 const openOrFailedLandings = `
-	SELECT signed.id AS withdrawal_id, signed.kind, signed.status, signed.failure_code, signed.chain_asset_id,
-	       landed.id AS transaction_id
-	  FROM (SELECT id, kind, status, failure_code, chain_asset_id FROM withdrawals
+	SELECT signed.id AS withdrawal_id, signed.kind, signed.status, signed.chain_asset_id, landed.id AS transaction_id,
+	       landed.succeeded
+	  FROM (SELECT id, kind, status, chain_asset_id FROM withdrawals
 	         WHERE blockchain_id = @network AND status IN ('queued', 'signing', 'broadcast', 'confirming')
 	        UNION ALL
-	        SELECT id, kind, status, failure_code, chain_asset_id FROM withdrawals
+	        SELECT id, kind, status, chain_asset_id FROM withdrawals
 	         WHERE blockchain_id = @network AND status = 'failed') AS signed
 	 CROSS JOIN LATERAL (
 	       SELECT intent.tx_hash FROM signed_transaction_intents AS intent WHERE intent.withdrawal_id = signed.id
@@ -174,9 +175,9 @@ func unsettled(
 		return ReasonReadingOrphaned, nil
 	}
 
-	// A landed payout is settled once it posted; a protocol failure posts only a fee, and a free one nothing. A payout
-	// confirms in the transaction that posts it, so only the open and the failed ones are read, a failed one however old:
-	// what it signed can still land.
+	// A payout confirms in the transaction that posts it, so an open one that landed waits. A failed one, however old and
+	// whatever it posted, waits while its landing paid: until its failed_payout_landed incident, which reads the same
+	// outcome, is acknowledged; a Count then takes the payment in.
 	var payouts struct {
 		Failed    bool `gorm:"column:failed"`
 		Unsettled bool `gorm:"column:unsettled"`
@@ -185,10 +186,13 @@ func unsettled(
 		SELECT COALESCE(bool_or(payout.status = 'failed'), FALSE) AS failed, count(*) > 0 AS unsettled
 		  FROM (`+openOrFailedLandings+`) AS payout
 		 WHERE payout.kind = 'payout' AND (payout.chain_asset_id = @asset OR @native)
-		   AND NOT (payout.status = 'failed' AND payout.failure_code = 'protocol_execution_failed')
-		   AND NOT EXISTS (
-		       SELECT 1 FROM ledger_postings AS settled
-		        WHERE settled.withdrawal_id = payout.withdrawal_id AND settled.source_type = 'withdrawal_settlement')`,
+		   -- Cheapest first: the outcome is asked only of a landing that succeeded and nobody acknowledged.
+		   AND (payout.status <> 'failed' OR payout.succeeded IS NOT FALSE
+		        AND NOT EXISTS (
+		            SELECT 1 FROM treasury_incidents AS incident
+		             WHERE incident.chain_transaction_id = payout.transaction_id
+		               AND incident.kind = 'failed_payout_landed' AND incident.acknowledged_at IS NOT NULL)
+		        AND public.withdrawal_transaction_outcome(payout.withdrawal_id, payout.transaction_id) IS DISTINCT FROM FALSE)`,
 		map[string]any{"network": blockchainID, "asset": assetID, "native": t.Native, "position": position}).
 		Scan(&payouts).Error; err != nil {
 		return "", fmt.Errorf("check the payouts landed at the reading: %w", err)

@@ -228,9 +228,19 @@ func TestAPayingSpendIsCountedAgainEachTimeItLandsAgain(t *testing.T) {
 	}
 }
 
-// A Count read the treasury at or above the spend: its movement is in the pin, and the door posts none of it.
+// A Count read the treasury at or above the spend: its movement is in the pin, and the door posts none of it. A Count
+// from before the spend, of a block a reorg took since, never saw it.
 func TestTheSpentCoinsDoorPostsNothingACountCounted(t *testing.T) {
 	t.Parallel()
+	for name, want := range map[string]string{"a Count that saw it": "0/1", "a Count of a block a reorg took": "2/0.99498"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			doorAfterACount(t, want != "0/1", want)
+		})
+	}
+}
+
+func doorAfterACount(t *testing.T, replaced bool, want string) {
 	f := newOutboundFixture(t)
 	coin := nonPalindromicTxID
 	f.broadcastSigned(t, coin)
@@ -243,15 +253,20 @@ func TestTheSpentCoinsDoorPostsNothingACountCounted(t *testing.T) {
 		audit, f.assetID.String())
 	mustExec(t, f.db, `
 		INSERT INTO treasury_counts (
-			blockchain_id, chain_asset_id, position, custody_balance, counted, gap, console_audit_event_id,
-			reason, created_by)
-		SELECT ?, ?, inclusion_position, 0, 0, 0, ?, 'counted', 'owner@example.test'
-		  FROM chain_transactions WHERE id = ?`, f.blockchainID, f.assetID, audit, spend)
-	if settled, err := f.settleSpent(t, true); err != nil || settled.PostedEffects != 0 {
-		t.Fatalf("door = %+v, %v; want nothing posted below the pin", settled, err)
+			blockchain_id, chain_asset_id, position, block_hash, custody_balance, counted, gap, console_audit_event_id,
+			reason, created_by, created_at)
+		SELECT ?, ?, inclusion_position, CASE WHEN ? THEN repeat('ab', 32) ELSE inclusion_block_hash END, 0, 0, 0, ?,
+		       'counted', 'owner@example.test', CASE WHEN ? THEN created_at - interval '1 minute' ELSE clock_timestamp() END
+		  FROM chain_transactions WHERE id = ?`, f.blockchainID, f.assetID, replaced, audit, replaced, spend)
+	mustExec(t, f.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		SELECT gen_random_uuid(), blockchain_id, inclusion_position, repeat('ab', 32), repeat('77', 32), now(), 'orphaned'
+		  FROM chain_transactions WHERE id = ?`, spend)
+	if _, err := f.settleSpent(t, true); err != nil {
+		t.Fatalf("the door: %v", err)
 	}
-	if got := f.branchPostings(t, spend) + "/" + f.ledgerBalance(t); got != "0/1" {
-		t.Fatalf("after the door: %s, want 0/1", got)
+	if got := f.branchPostings(t, spend) + "/" + f.ledgerBalance(t); got != want {
+		t.Fatalf("after the door: %s, want %s", got, want)
 	}
 }
 
@@ -372,9 +387,23 @@ func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
 	both := newOutboundFixture(t)
 	second := strings.Repeat("7d", 32)
 	both.broadcastSigned(t, coin, second)
+	// The second coin was made above the block that spent the first.
+	both.spends = 5
+	both.recordSpend(t, second, nil)
+	testutil.WithTriggersDisabled(t, both.db, "bitcoin_utxos", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE bitcoin_utxos SET chain_transaction_id = (
+			SELECT id FROM chain_transactions WHERE tx_hash = txid) WHERE txid = ?`, second)
+	})
+	both.spends = 0
 	both.observeSpend(t, foreignSpend, []string{coin + ":0"})
+	both.spends = 6
 	both.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: second + ":0", address: both.treasury,
 		sats: 449_999}}, 0)
+	if got := both.scalar(t, `SELECT concat(bitcoin_payout_coin_spender(id, blockchain_id), '/',
+		bitcoin_payout_paid_by(id, blockchain_id)) FROM withdrawals WHERE id = ?`, both.withdrawalID); got !=
+		foreignSpend+"/"+paidElsewhere {
+		t.Fatalf("the coins read spent by/paid by %s", got)
+	}
 	testutil.WithPostgresRole(t, both.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		err := runtime.Exec(`
 			UPDATE withdrawal_reservations

@@ -84,9 +84,9 @@ func (n *totalsNetwork) waitsFor(t *testing.T, position int64) string {
 	return reason
 }
 
-// The evaluation waits for a payout landed at or below the reading and not settled, unless the chain dropped it or
-// failed it; one that landed after its payout failed needs a person, however long ago it failed; any asset's payout
-// waits on the native reading, which pays its fee.
+// The evaluation waits for a payout landed at or below the reading and not settled, unless the chain dropped it; one that
+// paid after its payout failed, however long ago and however it failed, needs a person's acknowledgement; any asset's
+// payout waits on the native reading, which pays its fee.
 func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 	n := seedTotalsNetwork(t, "tron", "TLandingsTreasury000000000000000001", []string{"TLandingsDeposit00000000000000001"},
 		"TLandingsStranger00000000000000001", 145)
@@ -131,12 +131,11 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 		if got := n.waitsFor(t, 30); got != ReasonPayoutUnsettled {
 			t.Fatalf("a payout landed again: reason %q, want %q", got, ReasonPayoutUnsettled)
 		}
-		testutil.MustExec(t, runtime, `
-			INSERT INTO ledger_postings (
-				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
-				source_type, withdrawal_id, created_by, effective_at)
-			VALUES (gen_random_uuid(), ?, ?, ?, 'debit', 1, 'network_fee', 'withdrawal_settlement', ?,
-			        'landings-test', now())`, n.account, n.network, n.native, payout)
+		testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `
+				UPDATE withdrawals SET status = 'confirmed', completed_at = now(),
+				       chain_transaction_id = (SELECT id FROM chain_transactions WHERE tx_hash = ?) WHERE id = ?`, hash, payout)
+		})
 		if got := n.waitsFor(t, 40); got != "" {
 			t.Fatalf("a settled payout: reason %q, want none", got)
 		}
@@ -144,7 +143,7 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 		// Landed before its intent was written, as a recovery writes one: found by its hash.
 		failed := uuid.New()
 		failedHash := fmt.Sprintf("%064x", 0xfa11ed)
-		n.land(t, runtime, failedHash, 30)
+		failedLanding := n.land(t, runtime, failedHash, 30)
 		testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO withdrawals (
@@ -161,12 +160,46 @@ func TestAReadingWaitsForEachLandedPayoutUntilItSettles(t *testing.T) {
 		if got := n.waitsFor(t, 30); got != ReasonPayoutLandedAfterFailure {
 			t.Fatalf("a payout that landed a month after it failed: reason %q, want %q", got, ReasonPayoutLandedAfterFailure)
 		}
+		succeeded := func(succeeded any) {
+			testutil.WithTriggersDisabled(t, n.db, "chain_transactions", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `UPDATE chain_transactions SET succeeded = ? WHERE id = ?`, succeeded, failedLanding)
+			})
+		}
+		succeeded(false)
+		if got := n.waitsFor(t, 30); got != "" {
+			t.Fatalf("a payout the chain failed: reason %q, want none", got)
+		}
+		succeeded(nil)
+		if got := n.waitsFor(t, 30); got != ReasonPayoutLandedAfterFailure {
+			t.Fatalf("a landing whose outcome nobody recorded: reason %q, want %q", got, ReasonPayoutLandedAfterFailure)
+		}
+		succeeded(true)
 		testutil.WithTriggersDisabled(t, n.db, "withdrawals", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `UPDATE withdrawals SET failure_code = 'protocol_execution_failed' WHERE id = ?`,
 				failed)
 		})
+		if got := n.waitsFor(t, 30); got != ReasonPayoutLandedAfterFailure {
+			t.Fatalf("a payout the chain failed and paid after all: reason %q, want %q", got, ReasonPayoutLandedAfterFailure)
+		}
+		testutil.MustExec(t, n.db, `
+			INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+			SELECT @network, @landing, wallet.id, @asset, -1, kind
+			  FROM unnest(ARRAY['failed_payout_landed', 'outside_outflow']) AS kind,
+			       (SELECT id FROM wallets WHERE address = @treasury) AS wallet`,
+			map[string]any{"network": n.network, "landing": failedLanding, "asset": n.native, "treasury": n.mainWallet})
+		acknowledge := func(kind string) {
+			testutil.MustExec(t, n.db, `
+				UPDATE treasury_incidents
+				   SET acknowledged_at = now(), acknowledged_by = 'landings-test', acknowledgement_reason = 'settled'
+				 WHERE chain_transaction_id = ? AND kind = ?`, failedLanding, kind)
+		}
+		acknowledge("outside_outflow")
+		if got := n.waitsFor(t, 30); got != ReasonPayoutLandedAfterFailure {
+			t.Fatalf("its incident not acknowledged: reason %q, want %q", got, ReasonPayoutLandedAfterFailure)
+		}
+		acknowledge("failed_payout_landed")
 		if got := n.waitsFor(t, 30); got != "" {
-			t.Fatalf("a payout the chain failed: reason %q, want none", got)
+			t.Fatalf("its incident acknowledged: reason %q, want none", got)
 		}
 
 		// A transaction whose hash a writer changed past its guard leaves the payout it no longer names.

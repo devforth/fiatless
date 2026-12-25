@@ -923,6 +923,24 @@ func TestTheCatchUpPostsTheWholeBacklogInOneTransactionInChainOrder(t *testing.T
 	}
 }
 
+// A walk that stores an old outflow after the gate opened books it and names no incident: no reorg brought it.
+func TestAnOldOutflowAWalkStoresLateIsNoIncident(t *testing.T) {
+	t.Parallel()
+	f := seedTreasuryNetwork(t, tronTreasury)
+	f.record(t, treasuryTransaction{position: 30, history: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "100"},
+	}})
+	f.completeHistory(t, 1, f.assetID)
+	f.drain(t)
+	late, _ := f.record(t, treasuryTransaction{position: 20, pending: true, history: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "-3"},
+	}})
+	f.drain(t)
+	if posted, incidents := f.posted(t, late), f.incidents(t); len(posted) != 1 || len(incidents) != 0 {
+		t.Fatalf("posted %q, incidents %+v; want the outflow booked and none raised", posted, incidents)
+	}
+}
+
 // A backlog over the bound stays closed and says so; its refusal is not recounted on every idle pass.
 func TestACatchUpOverTheBoundIsRefusedOnceAndSaysSo(t *testing.T) {
 	f := seedTreasuryNetwork(t, tronTreasury)

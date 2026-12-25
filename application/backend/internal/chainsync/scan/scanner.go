@@ -129,6 +129,8 @@ type Config struct {
 	ReadWithinLease bool
 	// The family's check of a block against its parent's stored metadata; its error fails the step, the block unread.
 	FollowsParent func(parent json.RawMessage, child BlockHeader) error
+	// Takes the family's own cursors back to the first replaced position, in the rewind's transaction; nil has none.
+	Rewound func(tx *gorm.DB, first int64) error
 	// Transactions plus effects a step's own read keeps, zero for any; past it the read fails as ForegroundRefusal.
 	ForegroundBudget  int
 	ForegroundRefusal string
@@ -985,6 +987,13 @@ func (s *Scanner[O]) rewind(
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockLease(tx, lease, rewindLock); err != nil {
 			return err
+		}
+		if s.config.Rewound != nil {
+			// Before the blocks: a family's lane holds its cursor while it locks them.
+			// The checkpoint, then this cursor, as a history page locks them; a 40P01 here rolls back whole and is retried.
+			if err := s.config.Rewound(tx, ancestor.Position+1); err != nil {
+				return err
+			}
 		}
 		var lockedAncestor models.ChainBlock
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).

@@ -118,6 +118,8 @@ type Spec[O any] struct {
 	SlowerThanLease string
 	// scan.Config.FollowsParent: the family's check of each block against its parent; nil checks nothing.
 	FollowsParent func(parent json.RawMessage, child scan.BlockHeader) error
+	// scan.Config.Rewound: the family's own cursors go back with the scanner; nil has none.
+	Rewound func(tx *gorm.DB, first int64) error
 }
 
 type Bundle[O any] struct {
@@ -206,6 +208,7 @@ func (b *Bundle[O]) Provision(ctx context.Context) error {
 		HeadsReuse:      b.config.LiveHeadsReuse,
 		ReadWithinLease: true,
 		FollowsParent:   b.spec.FollowsParent,
+		Rewound:         b.spec.Rewound,
 
 		ForegroundBudget: budget, ForegroundRefusal: refusal,
 	})

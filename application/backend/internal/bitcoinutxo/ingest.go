@@ -188,7 +188,8 @@ func (i *Ingester) replay(tx *gorm.DB, cursor cursorPositions) (IngestResult, er
 }
 
 // Call inside the transaction that commits the imported rows.
-// LEAST, never an assignment: concurrent pages each name their oldest position, and the lane owes the deepest.
+// LEAST, never an assignment: concurrent pages each name their oldest position, and the lane owes the deepest. Without a
+// condition on the position, so it waits for a run in flight that is about to raise it.
 func ReplayFrom(tx *gorm.DB, blockchainID uuid.UUID, position int64) error {
 	if tx == nil || blockchainID == uuid.Nil || position < 0 {
 		return errors.New(
@@ -200,10 +201,27 @@ func ReplayFrom(tx *gorm.DB, blockchainID uuid.UUID, position int64) error {
 	}
 	if err := tx.Exec(`
 		UPDATE bitcoin_utxo_ingestion_cursors
-		   SET replay_position = ?, updated_at = clock_timestamp()
-		 WHERE blockchain_id = ? AND replay_position > ?
-	`, position, blockchainID, position).Error; err != nil {
+		   SET replay_position = LEAST(replay_position, ?), updated_at = clock_timestamp()
+		 WHERE blockchain_id = ?
+	`, position, blockchainID).Error; err != nil {
 		return fmt.Errorf("pull back the bitcoin UTXO replay cursor: %w", err)
+	}
+	return nil
+}
+
+// Both cursors, in the transaction of the scanner's rewind: the new branch may hold our transactions below them.
+// Without a condition on the position, so it waits for a run in flight that is about to raise them.
+func RewindTo(tx *gorm.DB, blockchainID uuid.UUID, position int64) error {
+	if err := ensureCursor(tx, blockchainID); err != nil {
+		return err
+	}
+	if err := tx.Exec(`
+		UPDATE bitcoin_utxo_ingestion_cursors
+		   SET next_position = LEAST(next_position, ?), replay_position = LEAST(replay_position, ?),
+		       updated_at = clock_timestamp()
+		 WHERE blockchain_id = ?
+	`, position, position, blockchainID).Error; err != nil {
+		return fmt.Errorf("take the bitcoin UTXO cursor back: %w", err)
 	}
 	return nil
 }

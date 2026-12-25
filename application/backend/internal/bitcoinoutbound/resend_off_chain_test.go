@@ -3,6 +3,7 @@ package bitcoinoutbound
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
@@ -103,7 +104,7 @@ func TestTheBitcoinResendReadLeavesTheSettledPayoutsAlone(t *testing.T) {
 				return err
 			}
 			read := testutil.RowsRead(t, tx, tables...) - before
-			if len(payouts) != 1 || payouts[0].WithdrawalID != f.withdrawalID || read > 40 {
+			if len(payouts) != 1 || payouts[0].ID != f.withdrawalID || read > 40 {
 				t.Errorf("statistics %s: %d payouts from %d rows, want the reorged one beside %d settled", statistics,
 					len(payouts), read, settled)
 			}
@@ -152,27 +153,33 @@ func TestTheNodesAnswerToAReorgedBitcoinPayoutChangesNothing(t *testing.T) {
 	}
 }
 
+func (f *outboundFixture) holdPayoutSends(t *testing.T) {
+	t.Helper()
+	auditID := uuid.New()
+	mustExec(t, f.db, `INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata,
+		occurred_at) VALUES (?, 'admin_user', 'cli:alice', 'payout_sends.held', 'payout_send_holds', 'singleton', '{}',
+		now())`, auditID)
+	mustExec(t, f.db, `INSERT INTO payout_send_holds (held_by, hold_reason, audit_event_id)
+		VALUES ('cli:alice', 'a backup', ?)`, auditID)
+}
+
+func (f *outboundFixture) openRecoveryHold(t *testing.T) {
+	t.Helper()
+	opened, holdID := uuid.New(), uuid.New()
+	mustExec(t, f.db, `INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata,
+		occurred_at) VALUES (?, 'admin_user', 'cli:bob', 'recovery.opened', 'recovery_hold', ?, '{}', now())`,
+		opened, holdID.String())
+	mustExec(t, f.db, `INSERT INTO recovery_holds (id, cause, restored_through, opened_by, open_reason,
+		open_audit_event_id) VALUES (?, 'declared', now() - interval '1 minute', 'cli:bob', 'a restore', ?)`,
+		holdID, opened)
+}
+
 // What holds payouts back holds these too; a payout reported failed, and bytes that are not the signed ones, never go out.
 func TestAReorgedBitcoinPayoutIsNotSent(t *testing.T) {
 	t.Parallel()
 	for name, hold := range map[string]func(*testing.T, *outboundFixture){
-		"while an operator holds payout sends": func(t *testing.T, f *outboundFixture) {
-			auditID := uuid.New()
-			mustExec(t, f.db, `INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata,
-				occurred_at) VALUES (?, 'admin_user', 'cli:alice', 'payout_sends.held', 'payout_send_holds', 'singleton', '{}',
-				now())`, auditID)
-			mustExec(t, f.db, `INSERT INTO payout_send_holds (held_by, hold_reason, audit_event_id)
-				VALUES ('cli:alice', 'a backup', ?)`, auditID)
-		},
-		"while a recovery is open": func(t *testing.T, f *outboundFixture) {
-			opened, holdID := uuid.New(), uuid.New()
-			mustExec(t, f.db, `INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata,
-				occurred_at) VALUES (?, 'admin_user', 'cli:bob', 'recovery.opened', 'recovery_hold', ?, '{}', now())`,
-				opened, holdID.String())
-			mustExec(t, f.db, `INSERT INTO recovery_holds (id, cause, restored_through, opened_by, open_reason,
-				open_audit_event_id) VALUES (?, 'declared', now() - interval '1 minute', 'cli:bob', 'a restore', ?)`,
-				holdID, opened)
-		},
+		"while an operator holds payout sends": func(t *testing.T, f *outboundFixture) { f.holdPayoutSends(t) },
+		"while a recovery is open":             func(t *testing.T, f *outboundFixture) { f.openRecoveryHold(t) },
 		"once it is reported failed": func(t *testing.T, f *outboundFixture) {
 			f.observeSpend(t, foreignSpend, []string{nonPalindromicTxID + ":0"})
 			if _, err := f.failSpent(t, true); err != nil {
@@ -200,6 +207,129 @@ func TestAReorgedBitcoinPayoutIsNotSent(t *testing.T) {
 				t.Fatalf("it was sent %d times", len(node.wires))
 			}
 		})
+	}
+}
+
+// A confirmed consolidation a reorg took goes out again each cycle, whatever the node answered the last time, under the
+// payouts' holds; nothing is signed and nothing is written.
+func TestAReorgedBitcoinConsolidationIsSentAsAPayoutIs(t *testing.T) {
+	t.Parallel()
+	refused, unreachable := errors.New("-26: min relay fee not met"), errors.New("dial tcp: connection refused")
+	for name, sent := range map[string]struct {
+		outcome SendOutcome
+		err     error
+		hold    func(*testing.T, *outboundFixture)
+		wires   int
+	}{
+		"the node takes it":              {outcome: SendAccepted, wires: 2},
+		"the node refuses it":            {outcome: SendRejected, err: refused, wires: 2},
+		"the node does not answer":       {outcome: SendAmbiguous, err: unreachable, wires: 2},
+		"an operator holds payout sends": {hold: func(t *testing.T, f *outboundFixture) { f.holdPayoutSends(t) }},
+		"a recovery is open":             {hold: func(t *testing.T, f *outboundFixture) { f.openRecoveryHold(t) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newOutboundFixture(t)
+			runID, txid := f.settledConsolidation(t)
+			if err := f.rewind(t, uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`,
+				txid))); err != nil {
+				t.Fatal(err)
+			}
+			if sent.hold != nil {
+				sent.hold(t, f)
+			}
+			written := func() string {
+				return f.scalar(t, `
+					SELECT run::text || (SELECT count(*) FROM bitcoin_sweep_broadcast_attempts) || '/' ||
+					       (SELECT count(*) FROM bitcoin_sweep_intents) || '/' || (SELECT count(*) FROM ledger_postings)
+					  FROM bitcoin_sweep_runs AS run WHERE id = ?`, runID)
+			}
+			before := written()
+			node := &wireNode{outcome: sent.outcome, err: sent.err}
+			f.asRuntime(t, node, &stubFees{rate: 40}, func(worker *Worker) { f.sweepCycles(t, worker, 2) })
+			if len(node.wires) != sent.wires {
+				t.Fatalf("two cycles sent it %d times, want %d", len(node.wires), sent.wires)
+			}
+			for _, wire := range node.wires {
+				if got := f.scalar(t, `SELECT COALESCE(max(txid), 'none') FROM bitcoin_sweep_intents
+					 WHERE signed_transaction_bytes = ?`, wire); got != txid {
+					t.Fatalf("the lane sent the bytes of %s, want %s", got, txid)
+				}
+			}
+			if after := written(); after != before {
+				t.Fatalf("the resend wrote:\n%s\nwas\n%s", after, before)
+			}
+		})
+	}
+}
+
+// Both run every cycle of the consolidation lane: on statistics from before the settled consolidations, or on none, each
+// read the settled ones whole.
+func TestTheConsolidationLaneLeavesTheSettledRunsAlone(t *testing.T) {
+	t.Parallel()
+	const settled = 500
+	f := newOutboundFixture(t)
+	runID, txid := f.settledConsolidation(t)
+	mustExec(t, f.db, `ANALYZE`)
+	const hash = `encode(sha256(convert_to('copy-' || i, 'UTF8')), 'hex')`
+	for _, copied := range []struct{ table, key, own string }{
+		{"chain_transactions", "tx_hash = @txid", `'id', md5('t' || i)::uuid, 'tx_hash', ` + hash},
+		{"bitcoin_utxo_reservations", "id = (SELECT reservation_id FROM bitcoin_sweep_runs WHERE id = @run)",
+			`'id', md5('r' || i)::uuid, 'reservation_token', md5('k' || i)::uuid`},
+		{"bitcoin_sweep_runs", "id = @run", `'id', md5('n' || i)::uuid, 'reservation_id', md5('r' || i)::uuid`},
+		{"bitcoin_sweep_intents", "txid = @txid", `'id', md5('v' || i)::uuid, 'run_id', md5('n' || i)::uuid,
+			'reservation_id', md5('r' || i)::uuid, 'txid', ` + hash},
+		{"bitcoin_sweep_transaction_links", "tx_hash = @txid AND is_treasury", `'id', md5('l' || i)::uuid,
+			'run_id', md5('n' || i)::uuid, 'sweep_intent_id', md5('v' || i)::uuid,
+			'chain_transaction_id', md5('t' || i)::uuid, 'tx_hash', ` + hash},
+	} {
+		columns := f.scalar(t, `SELECT string_agg(attname, ', ') FROM pg_attribute
+			WHERE attrelid = ?::regclass AND attnum > 0 AND NOT attisdropped AND attgenerated = ''`, copied.table)
+		testutil.WithTriggersDisabled(t, f.db, copied.table, func(tx *gorm.DB) {
+			mustExec(t, tx, `
+				INSERT INTO `+copied.table+` (`+columns+`)
+				SELECT `+columns+` FROM (
+				    SELECT (jsonb_populate_record(one, jsonb_build_object(`+copied.own+`))).*
+				      FROM `+copied.table+` AS one, generate_series(1, @count) AS i WHERE one.`+copied.key+`) AS copy`,
+				map[string]any{"count": settled, "run": runID, "txid": txid})
+		})
+	}
+	if err := f.rewind(t, uuid.MustParse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`,
+		txid))); err != nil {
+		t.Fatal(err)
+	}
+	tables := []string{"bitcoin_sweep_runs", "bitcoin_sweep_intents", "bitcoin_sweep_transaction_links", "chain_transactions"}
+	for _, statistics := range []string{"from before the consolidations", "none"} {
+		if statistics == "none" {
+			mustExec(t, f.db, `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
+				WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`)
+		}
+		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			store, err := NewStore(tx)
+			if err != nil {
+				return err
+			}
+			before := testutil.RowsRead(t, tx, tables...)
+			runs, err := store.offChainSweeps(t.Context(), []uuid.UUID{f.blockchainID})
+			if err != nil {
+				return err
+			}
+			if read := testutil.RowsRead(t, tx, tables...) - before; len(runs) != 1 || runs[0].ID != runID || read > 40 {
+				t.Errorf("statistics %s: %d consolidations from %d rows, want the reorged one beside %d settled", statistics,
+					len(runs), read, settled)
+			}
+			before = testutil.RowsRead(t, tx, tables...)
+			if err := store.LinkSweepTransaction(t.Context(), "sweep-worker", []uuid.UUID{f.blockchainID}); !errors.Is(err,
+				ErrSweepNotSettled) {
+				return fmt.Errorf("the link with nothing to link: %w", err)
+			}
+			if read := testutil.RowsRead(t, tx, tables...) - before; read > 40 {
+				t.Errorf("statistics %s: the link read %d rows with nothing to link beside %d settled", statistics, read, settled)
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("statistics %s: %v", statistics, err)
+		}
 	}
 }
 

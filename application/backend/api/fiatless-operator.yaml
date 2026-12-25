@@ -3390,7 +3390,7 @@ components:
         awaiting_new_reading: A Count already counted this reading; the next reading settles.
         not_covered: The scanner has not reached the reading's block.
         reading_orphaned: The block the treasury was read at left the chain.
-        payout_landed_after_failure: A payout marked failed landed on chain; a person settles it.
+        payout_landed_after_failure: A payout marked failed was paid after all; a person settles it and acknowledges its incident.
         payout_off_chain: A reorg undid a payout of the asset, so the treasury holds money the ledger has paid; it waits until the payout lands again or is failed.
         movement_unconfirmed: A treasury movement at or below the reading still confirms.
         payout_unsettled: A payout at or below the reading is not settled yet.

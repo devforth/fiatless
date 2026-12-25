@@ -121,6 +121,18 @@ func TestACountCreditsTheGapOnceAndPinsIt(t *testing.T) {
 		t.Fatalf("evaluation = %+v, want settled with nothing counted", got)
 	}
 
+	// One reorg before the Count took the block at 20, one after it the counted block, and neither one below them.
+	replaced := func(position int64) {
+		mustExec(t, f.db, `
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (gen_random_uuid(), ?, ?, 'taken by a reorg', ?, now(), 'orphaned')`,
+			f.blockchainID, position, f.blockHash(position-1))
+	}
+	replaced(20)
+	// Still unconfirmed when the Count comes.
+	spend, _ := f.record(t, treasuryTransaction{position: 55, pending: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "-1"},
+	}})
 	count, err := f.countTreasury(t, f.assetID, 50, "100")
 	if err != nil {
 		t.Fatalf("count: %v", err)
@@ -133,13 +145,21 @@ func TestACountCreditsTheGapOnceAndPinsIt(t *testing.T) {
 		t.Fatalf("gate = %d/%t, want the first Count to open it at 50", position, opened)
 	}
 
+	replaced(50)
+	// What a walk stores below the pin after the Count was in the balance it read.
+	walked, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "3"},
+	}})
 	f.drain(t)
 	f.requireIdle(t)
-	if got := f.posted(t, before); len(got) != 0 {
+	if got := append(f.posted(t, before), f.posted(t, walked)...); len(got) != 0 {
 		t.Fatalf("the branch posted %q below the pin", got)
 	}
-	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(100)) {
-		t.Fatalf("balance = %s, want the 100 counted once", got)
+	if incidents := f.incidents(t); len(incidents) != 1 || incidents[0].TransactionID != spend {
+		t.Fatalf("incidents = %+v, want the spend above the pin named", incidents)
+	}
+	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(99)) {
+		t.Fatalf("balance = %s, want the 100 counted once, less the 1 spent", got)
 	}
 
 	after, _ := f.record(t, treasuryTransaction{position: 60, pending: true, effects: []treasuryEffect{
@@ -149,13 +169,13 @@ func TestACountCreditsTheGapOnceAndPinsIt(t *testing.T) {
 	if got := f.posted(t, after); len(got) != 1 {
 		t.Fatalf("postings above the pin = %q, want the branch to post the 7", got)
 	}
-	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(107)) {
-		t.Fatalf("balance = %s, want 100 + 7", got)
+	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(106)) {
+		t.Fatalf("balance = %s, want 100 - 1 + 7", got)
 	}
-	f.readTreasury(t, f.assetID, 70, "107")
+	f.readTreasury(t, f.assetID, 70, "106")
 	f.requireIdle(t)
-	if got := f.evaluation(t, f.assetID); got.Reason != nil || got.Counted == nil || *got.Counted != "107" {
-		t.Fatalf("evaluation = %+v, want the counted 100 and the posted 7 at 70", got)
+	if got := f.evaluation(t, f.assetID); got.Reason != nil || got.Counted == nil || *got.Counted != "106" {
+		t.Fatalf("evaluation = %+v, want the counted 100, the posted 1 and 7 at 70", got)
 	}
 	_, err = f.countTreasury(t, f.assetID, 70, "1")
 	requireCountRefusal(t, err, ops.CountNothingToCount, "")

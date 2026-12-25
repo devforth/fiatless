@@ -14,6 +14,21 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 )
 
+// The addresses of our spent coins a transaction on chain (its id, as SQL) takes, as the chain names them: a coin keeps
+// the first transaction that ever spent it, so past a reorg the recorded one can be another.
+const coinsTaken = `
+	SELECT coin.address
+	  FROM (SELECT id, blockchain_id FROM chain_events
+	         WHERE chain_transaction_id = %s AND status = 'canonical' OFFSET 0) AS event
+	 CROSS JOIN LATERAL (
+	       SELECT effect_key FROM chain_effects
+	        WHERE event_id = event.id AND left(effect_key, 3) = 'in:' OFFSET 0) AS taken
+	 CROSS JOIN LATERAL (
+	       SELECT address, status FROM bitcoin_utxos
+	        WHERE blockchain_id = event.blockchain_id AND txid = split_part(taken.effect_key, ':', 2)
+	          AND vout::text = split_part(taken.effect_key, ':', 3) OFFSET 0) AS coin
+	 WHERE coin.status = 'spent'`
+
 // Lets the confirmation worker attribute the treasury output. Idempotent per (transaction, address).
 func (s *Store) LinkSweepTransaction(
 	ctx context.Context, owner string, networkIDs []uuid.UUID,
@@ -36,30 +51,34 @@ func (s *Store) LinkSweepTransaction(
 			       run.blockchain_id, run.reservation_id, run.treasury_address,
 			       transaction.id AS transaction_id, transaction.tx_hash
 			  FROM bitcoin_sweep_runs AS run
-			  JOIN bitcoin_sweep_intents AS intent
-			    ON intent.run_id = run.id
-			   AND intent.blockchain_id = run.blockchain_id
-			  JOIN chain_transactions AS transaction
-			    ON transaction.blockchain_id = run.blockchain_id
+			 -- Each step by key alone (OFFSET 0), the transaction as the first at or after its unique key: on stale
+			 -- statistics plain joins read every settled consolidation.
+			 CROSS JOIN LATERAL (
+			       SELECT id, blockchain_id, txid FROM bitcoin_sweep_intents WHERE run_id = run.id OFFSET 0) AS intent
+			 CROSS JOIN LATERAL (
+			       SELECT id, blockchain_id, tx_hash, state FROM chain_transactions
+			        WHERE (blockchain_id, tx_hash) >= (run.blockchain_id, intent.txid)
+			        ORDER BY blockchain_id, tx_hash LIMIT 1) AS transaction
+			 WHERE run.blockchain_id IN ? AND transaction.blockchain_id = run.blockchain_id
 			   AND transaction.tx_hash = intent.txid
-			 WHERE run.blockchain_id IN ?
 			   -- A run mid-resend or awaiting adoption links too: the credit posts only if the link came first.
-			   AND (run.status IN ('signing', 'broadcast')
+			   AND run.status IN ('signing', 'broadcast', 'failed')
+			   AND (run.status <> 'failed'
 			        -- A retired run's version that landed anyway, once its spend is ingested and no live run signed it.
-			        OR (run.status = 'failed'
-			            AND EXISTS (
+			        OR (EXISTS (`+fmt.Sprintf(coinsTaken, "transaction.id")+`)
+			            OR EXISTS (
 			                SELECT 1 FROM bitcoin_utxos AS coin
-			                 WHERE coin.blockchain_id = run.blockchain_id AND coin.spent_by_txid = intent.txid)
-			            AND NOT EXISTS (
-			                SELECT 1 FROM bitcoin_sweep_intents AS twin
-			                  JOIN bitcoin_sweep_runs AS live ON live.id = twin.run_id AND live.status <> 'failed'
-			                 WHERE twin.blockchain_id = intent.blockchain_id AND twin.txid = intent.txid)))
+			                 WHERE coin.blockchain_id = run.blockchain_id AND coin.spent_by_txid = intent.txid))
+			           AND NOT EXISTS (
+			               SELECT 1 FROM bitcoin_sweep_intents AS twin
+			                 JOIN bitcoin_sweep_runs AS live ON live.id = twin.run_id AND live.status <> 'failed'
+			                WHERE twin.blockchain_id = intent.blockchain_id AND twin.txid = intent.txid))
 			   AND transaction.state IN ('detected', 'confirming', 'confirmed')
 			   AND NOT EXISTS (
 			       SELECT 1 FROM bitcoin_sweep_transaction_links AS existing
 			        WHERE existing.chain_transaction_id = transaction.id
 			          AND existing.blockchain_id = transaction.blockchain_id
-			   )
+			       OFFSET 0)
 			 ORDER BY run.created_at
 			 LIMIT 1
 			   FOR UPDATE OF run SKIP LOCKED
@@ -82,15 +101,16 @@ func (s *Store) LinkSweepTransaction(
 			return fmt.Errorf("grant Bitcoin sweep transaction visibility: %w", err)
 		}
 
-		// Sources come from the reservation's coins, what this lane committed to spend, not from parsed inputs.
+		// The reservation's coins, what this lane committed to spend, and those the chain says went: a retired run may hold none.
 		var sources []string
 		if err := tx.Raw(`
-			SELECT DISTINCT address FROM bitcoin_utxos
+			SELECT address FROM bitcoin_utxos
 			 WHERE blockchain_id = ?
-			   AND (reserved_by_reservation_id = ? OR spent_by_txid = ?)
+			   AND (reserved_by_reservation_id = ? OR spent_by_reservation_id = ? OR spent_by_txid = ?)
+			 UNION`+fmt.Sprintf(coinsTaken, "?")+`
 			 ORDER BY address
-		`, candidate.BlockchainID, candidate.ReservationID,
-			candidate.TxHash).Scan(&sources).Error; err != nil {
+		`, candidate.BlockchainID, candidate.ReservationID, candidate.ReservationID,
+			candidate.TxHash, candidate.TransactionID).Scan(&sources).Error; err != nil {
 			return fmt.Errorf("load the swept addresses: %w", err)
 		}
 		if len(sources) == 0 {

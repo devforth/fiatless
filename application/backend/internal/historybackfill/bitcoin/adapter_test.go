@@ -21,8 +21,9 @@ import (
 
 // Real signet addresses: the UTXO lane decodes them to derive locking scripts.
 const (
-	walletAddress  = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
-	foreignAddress = "tb1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszltzre5"
+	walletAddress       = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+	secondWalletAddress = "tb1qqurswpc8qurswpc8qurswpc8qurswpc800zzll"
+	foreignAddress      = "tb1qqgpqyqszqgpqyqszqgpqyqszqgpqyqszltzre5"
 	// treasuryAddress is the main wallet; it appears in no fixture block, so every coin is the deposit wallet's.
 	treasuryAddress = "tb1qqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcr7mrzn4"
 )

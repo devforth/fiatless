@@ -12,6 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
@@ -364,9 +365,9 @@ func postSpenderTreasuryMovement(tx *gorm.DB, spender uuid.UUID, operator string
 		 WHERE spender.id = ?
 		   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
 		   AND effect.wallet_id IS NULL AND effect.kind IN ('balance_delta', 'fee')
-		   AND spender.inclusion_position > COALESCE((
-		       SELECT max(pin.position) FROM treasury_counts AS pin
-		        WHERE pin.blockchain_id = effect.blockchain_id AND pin.chain_asset_id = effect.chain_asset_id), -1)
+		   AND spender.inclusion_position > `+
+		sqlfrag.CountedThrough("effect.blockchain_id", "effect.chain_asset_id", "spender.inclusion_position",
+			"spender.created_at")+`
 		ON CONFLICT DO NOTHING`, operator, spender)
 	if posted.Error != nil {
 		return 0, fmt.Errorf("post the treasury movement of the transaction that paid the payout: %w", posted.Error)

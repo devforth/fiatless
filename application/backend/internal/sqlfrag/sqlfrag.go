@@ -93,6 +93,25 @@ const NoLaneOfOursMade = `NOT EXISTS (
 		             AND NOT EXISTS (
 		                 SELECT 1 FROM bitcoin_sweep_transaction_links link WHERE link.chain_transaction_id = transaction.id)`
 
+// ReorgBroughtSince is true for a transaction at position, first stored at stored, that came after since in a block a
+// reorg replaced after since; an old payment a history walk stores late is none. SQL expressions all; the block is read
+// by its key (OFFSET 0 keeps the probe from hashing every block).
+func ReorgBroughtSince(since, network, position, stored string) string {
+	return `(` + stored + ` > ` + since + ` AND EXISTS (
+	    SELECT 1 FROM chain_blocks AS replaced
+	     WHERE replaced.blockchain_id = ` + network + ` AND replaced.position = ` + position + `
+	       AND replaced.status = 'orphaned' AND replaced.updated_at > ` + since + ` OFFSET 0))`
+}
+
+// CountedThrough is the last position a Count of the asset took in, -1 with none, for that transaction: a Count never
+// saw what a reorg brought since.
+func CountedThrough(network, asset, position, stored string) string {
+	return `COALESCE((
+	    SELECT max(pin.position) FROM treasury_counts AS pin
+	     WHERE pin.blockchain_id = ` + network + ` AND pin.chain_asset_id = ` + asset + `
+	       AND NOT ` + ReorgBroughtSince("pin.created_at", network, position, stored) + `), -1)`
+}
+
 // The internal move (a sweep or a gas top-up) whose signed intent names the transaction id expression: its sender (a
 // top-up's is the treasury) and receiver, as effects spell them; no row for any other transaction. The intent is written
 // before the send, so a first confirmation reads it. Each step by key, fenced.

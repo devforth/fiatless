@@ -32,6 +32,7 @@ var treasuryCatchUpLimit = 5000
 func treasuryEffectsQuery(scope, extra string) string {
 	return treasuryBranch(fmt.Sprintf(`
 		          SELECT DISTINCT transaction.id, transaction.blockchain_id, transaction.inclusion_position,
+		                 transaction.created_at AS stored_at,
 		                 treasury.meta_id, treasury.address AS treasury_address,
 		                 treasury.wallet_id AS treasury_wallet_id, treasury.namespace
 		            FROM treasury_funding_networks treasury
@@ -58,6 +59,7 @@ func treasuryEffectsQuery(scope, extra string) string {
 func treasuryEffectsOfTransactions(scope, extra string) string {
 	return treasuryBranch(fmt.Sprintf(`
 		          SELECT transaction.id, transaction.blockchain_id, transaction.inclusion_position,
+		                 transaction.created_at AS stored_at,
 		                 treasury.meta_id, treasury.address AS treasury_address,
 		                 treasury.wallet_id AS treasury_wallet_id, treasury.namespace
 		            FROM (SELECT transaction.* FROM chain_transactions transaction WHERE %s OFFSET 0) transaction
@@ -90,7 +92,7 @@ func treasuryBranch(moved, extra string) string {
 		           effect.amount::text AS amount, effect.kind,
 		           COALESCE(event.event_time, clock_timestamp()) AS effective_at,
 		           effect.effect_index, moved.id AS chain_transaction_id,
-		           moved.inclusion_position, moved.treasury_wallet_id,
+		           moved.inclusion_position, moved.stored_at, moved.treasury_wallet_id,
 		           effect.address = moved.treasury_address AS at_treasury,
 		           EXISTS (SELECT 1 FROM ledger_postings posted WHERE posted.chain_effect_id = effect.id) AS posted
 		      FROM (%[1]s
@@ -119,9 +121,7 @@ func treasuryBranch(moved, extra string) string {
 		       -- The pin: a Count credited the treasury's side at or below its position, never our other address's.
 		       AND (EXISTS (SELECT 1 FROM ledger_postings posted WHERE posted.chain_effect_id = effect.id)
 		            OR effect.address <> moved.treasury_address
-		            OR moved.inclusion_position > COALESCE((
-		                SELECT max(pin.position) FROM treasury_counts pin
-		                 WHERE pin.blockchain_id = effect.blockchain_id AND pin.chain_asset_id = effect.chain_asset_id), -1))
+		            OR moved.inclusion_position > %[3]s)
 		       %[2]s
 		), tracking AS MATERIALIZED (
 		    -- Once per address and asset, not per effect: the block of its first live posting (reversals even in number).
@@ -143,13 +143,14 @@ func treasuryBranch(moved, extra string) string {
 		)
 		SELECT candidate.effect_id, candidate.blockchain_id, candidate.chain_asset_id, candidate.amount,
 		       candidate.kind, candidate.effective_at, candidate.effect_index, candidate.chain_transaction_id,
-		       candidate.inclusion_position, candidate.treasury_wallet_id, candidate.at_treasury
+		       candidate.inclusion_position, candidate.stored_at, candidate.treasury_wallet_id, candidate.at_treasury
 		  FROM candidate
 		  LEFT JOIN tracking
 		    ON tracking.chain_asset_id = candidate.chain_asset_id AND tracking.address = candidate.address
 		 WHERE candidate.at_treasury OR candidate.posted
 		    OR (candidate.amount::numeric < 0 AND tracking.since <= candidate.inclusion_position)`,
-		moved, extra)
+		moved, extra, sqlfrag.CountedThrough("effect.blockchain_id", "effect.chain_asset_id", "moved.inclusion_position",
+			"moved.stored_at"))
 }
 
 // An open gate is the asset's coverage certificate: its effects post whatever the treasury's walk does next.
@@ -192,9 +193,9 @@ func treasuryEffects(tx *gorm.DB, transactionID uuid.UUID) ([]confirmedEffectRow
 	return effects, nil
 }
 
-// One incident per asset for a posted debit, or a spend of a coin our lanes reserved, above the gate's block. Built on
-// the branch's posted rows, so it never names money the ledger kept; the catch-up never raises one. It states the
-// treasury's own movement: our other address's side of the move is left out.
+// One incident per asset for a posted debit, or a spend of a coin our lanes reserved, above the gate's block or brought
+// by a reorg since it opened. Built on the branch's posted rows, so it never names money the ledger kept; the catch-up
+// never raises one. It states the treasury's own movement: our other address's side of the move is left out.
 func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 	query := fmt.Sprintf(`
 		INSERT INTO treasury_incidents (
@@ -222,12 +223,14 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 		            AND (coin.reserved_by_reservation_id IS NOT NULL
 		                 OR coin.spent_by_reservation_id IS NOT NULL)) AS spent
 		 ) reserved
-		 WHERE outside.at_treasury AND outside.inclusion_position > gate.opened_position
+		 WHERE outside.at_treasury
+		   AND (outside.inclusion_position > gate.opened_position OR %s)
 		 GROUP BY outside.blockchain_id, outside.chain_transaction_id, outside.treasury_wallet_id,
 		          outside.chain_asset_id, reserved.spent
 		HAVING reserved.spent OR bool_or(outside.amount::numeric < 0)
 		ON CONFLICT (chain_transaction_id, chain_asset_id, kind) DO NOTHING`,
-		treasuryEffectsOfTransactions("transaction.id = ?", treasuryGateOpen))
+		treasuryEffectsOfTransactions("transaction.id = ?", treasuryGateOpen), sqlfrag.ReorgBroughtSince("gate.opened_at",
+			"outside.blockchain_id", "outside.inclusion_position", "outside.stored_at"))
 	if err := tx.Exec(query, transactionID, transactionID).Error; err != nil {
 		return fmt.Errorf("raise treasury incidents: %w", err)
 	}
@@ -256,8 +259,7 @@ func raisePayoutLandedOtherwise(tx *gorm.DB, transactionID uuid.UUID) error {
 		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.kind = 'payout'
 		     WHERE landed.id = ? AND landed.state = 'confirmed' AND intent.blockchain_id = landed.blockchain_id
 		       AND CASE withdrawal.status
-		           WHEN 'failed' THEN withdrawal.chain_transaction_id IS DISTINCT FROM landed.id
-		                OR public.withdrawal_transaction_outcome(withdrawal.id, landed.id)
+		           WHEN 'failed' THEN public.withdrawal_transaction_outcome(withdrawal.id, landed.id) IS DISTINCT FROM FALSE
 		           WHEN 'confirmed' THEN withdrawal.chain_transaction_id = landed.id
 		                AND NOT public.withdrawal_transaction_outcome(withdrawal.id, landed.id)
 		           END

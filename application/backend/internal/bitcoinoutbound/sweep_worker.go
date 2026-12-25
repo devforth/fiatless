@@ -134,6 +134,9 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		applog.L().Error("bitcoin consolidation retirement failed; continuing",
 			"error", err)
 	}
+	if err := w.resendOffChainSweeps(ctx); err != nil {
+		applog.L().Error("sending the reorged Bitcoin consolidations again failed; continuing to claim", "error", err)
+	}
 
 	run, err := w.store.ClaimSweep(ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration)
 	if errors.Is(err, ErrNoSweepWork) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -63,6 +64,12 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 				effects: []treasuryEffect{
 					{address: f.network.treasury, amount: "-2.5"}, {address: f.network.foreign, amount: "2.5"},
 				}})
+			if test.protocol == "bitcoin" {
+				// An outcome nobody recorded is named too: only one known to have failed is not.
+				testutil.WithTriggersDisabled(t, f.db, "chain_transactions", func(tx *gorm.DB) {
+					mustExec(t, tx, `UPDATE chain_transactions SET succeeded = NULL WHERE id = ?`, landed)
+				})
+			}
 			f.drain(t)
 			want := treasuryIncident{TransactionID: landed, WalletID: f.walletID, AssetID: f.assetID,
 				Amount: decimal.RequireFromString("-2.5"), Kind: "failed_payout_landed"}

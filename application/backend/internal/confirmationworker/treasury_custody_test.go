@@ -24,7 +24,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
-	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -281,43 +280,40 @@ func TestCountedAttributesEachRootToItsPosition(t *testing.T) {
 	}
 }
 
-// A landed payout the ledger has not settled waits; one that landed while its withdrawal failed needs a person,
-// unless the chain failed it: then it moved no principal and posts only its fee.
+// A landed payout the ledger has not settled waits; one that paid after its withdrawal failed needs a person, unless the
+// landing itself failed or moved nothing: then it posts only its fee.
 func TestAPayoutInFlightBlocksTheCountAndNamesItself(t *testing.T) {
 	t.Parallel()
+	inFlight := func(t *testing.T, lane *tronReorgFixture) {
+		lane.transactionID = observeTronInclusion(t, *lane, lane.broadcastPayout(t), 420_000)
+	}
 	for _, test := range []struct {
-		name, failure, want string
+		name string
+		land func(t *testing.T, lane *tronReorgFixture)
+		want string
 	}{
-		{"landed and unsettled", "", treasurycustody.ReasonPayoutUnsettled},
-		{"landed after its withdrawal failed", "attempts_exhausted", treasurycustody.ReasonPayoutLandedAfterFailure},
-		{"failed on chain", "protocol_execution_failed", ""},
+		{"landed and unsettled", inFlight, treasurycustody.ReasonPayoutUnsettled},
+		{"landed after its withdrawal failed", func(t *testing.T, lane *tronReorgFixture) {
+			inFlight(t, lane)
+			mustExec(t, lane.db, `
+				UPDATE withdrawals
+				   SET status = 'failed', failure_code = 'attempts_exhausted', failure_message = 'it failed',
+				       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+				 WHERE id = ?`, lane.withdrawalID)
+		}, treasurycustody.ReasonPayoutLandedAfterFailure},
+		{"failed on chain", func(t *testing.T, lane *tronReorgFixture) {
+			settleTronPayout(t, lane, 42, 420_000, false)
+		}, ""},
+		{"moved nothing", func(t *testing.T, lane *tronReorgFixture) {
+			settleTronPayoutMoving(t, lane, "0")
+			writeAsScanner(t, lane.db, lane.blockchainID, lane.payoutMovingAt(t, 45, 420_000, true, "0"))
+			lane.confirmAt(t, 45)
+		}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			lane := seedTronNetwork(t)
-			execution, err := lane.store.Claim(t.Context(), "tron-worker", []uuid.UUID{lane.blockchainID}, time.Minute)
-			if err != nil || execution == nil {
-				t.Fatalf("claim the payout: %v", err)
-			}
-			prepared, err := lane.store.PrepareSignedTransaction(t.Context(), execution.Lease, lane.signer,
-				tronSigningRequest(time.Minute))
-			if err != nil {
-				t.Fatalf("sign the payout: %v", err)
-			}
-			if _, err := lane.store.Broadcast(t.Context(), prepared,
-				func(context.Context, []byte) (tronoutbound.SendOutcome, string, error) {
-					return tronoutbound.SendAccepted, "node-1", nil
-				}); err != nil {
-				t.Fatalf("broadcast the payout: %v", err)
-			}
-			lane.transactionID = observeTronInclusion(t, lane, prepared.TxHash, 420_000)
+			test.land(t, &lane)
 			f := treasuryOnLane(t, lane)
-			if test.failure != "" {
-				mustExec(t, f.db, `
-					UPDATE withdrawals
-					   SET status = 'failed', failure_code = ?, failure_message = 'it failed',
-					       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-					 WHERE id = ?`, test.failure, lane.withdrawalID)
-			}
 			var evaluation treasurycustody.Evaluation
 			if err := f.db.Transaction(func(tx *gorm.DB) error {
 				var err error

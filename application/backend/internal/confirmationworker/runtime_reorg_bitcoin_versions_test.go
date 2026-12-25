@@ -19,6 +19,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -91,12 +92,179 @@ func TestABitcoinPayoutEndsByWhicheverVersionLandsAcrossAReorg(t *testing.T) {
 	}
 }
 
+// The coin lane has read a payout's version, and nothing settled it, when a reorg takes it and a transaction made
+// outside with the treasury's key takes its coins, in the block that makes them. Once that one confirms, the door for
+// what it paid ends the payout, the other refuses, and the ledger lost what the chain did.
+func TestAPayoutWhoseCoinsAnotherTransactionTakesAfterAReorgEndsThroughItsDoor(t *testing.T) {
+	t.Parallel()
+	spender := strings.Repeat("f7", 32)
+	for name, paid := range map[string]bool{"it pays the destination": true, "it pays another address": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			lane := seedTwoBitcoinVersions(t)
+			lane.armBelowTheRace(t)
+			bundle := lane.runtime(t)
+			live := func() { mustRunBitcoinTask(t, bundle, "canonical-bitcoin-live"); lane.ingest(t) }
+			confirm := func() { mustRunBitcoinTask(t, bundle, "canonical-bitcoin-confirmation"); lane.ingest(t) }
+			// An earlier payout's change and a deposit: the two coins.
+			deposit := lane.outsidePayment(strings.Repeat("d", 64), 450_000, lane.treasury)
+			for branch := range uint64(2) {
+				lane.node.put(branch, versionRaceBlock, lane.txJSON[1])
+				lane.node.put(branch, versionRaceBlock, deposit)
+			}
+			lane.node.head = versionRaceBlock + 1
+			live()
+			confirm()
+			if err := lane.worker.SettleNext(t.Context()); err != nil {
+				t.Fatalf("settle the earlier payout: %v", err)
+			}
+			lane.countFirst(t) // of a block the reorg takes, above where the taking one lands
+			owned := lane.ledger(t)
+			mined, txid, _ := lane.sendAnotherPayout(t)
+			var destination string
+			var lost int64
+			if err := lane.db.Raw(`
+				SELECT withdrawal.id, withdrawal.destination_address, version.recipient_sat + version.fee_sat
+				  FROM withdrawals AS withdrawal JOIN bitcoin_transaction_intents AS version
+				    ON version.withdrawal_id = withdrawal.id WHERE version.txid = ?`, txid).
+				Row().Scan(&lane.withdrawalID, &destination, &lost); err != nil {
+				t.Fatal(err)
+			}
+			taking := strings.Replace(mined, txid, spender, 1)
+			if !paid {
+				taking = strings.Replace(taking, destination, bitcoinMinerAddress, 1)
+			}
+			lane.node.put(0, versionRaceBlock+2, mined)
+			lane.node.put(1, versionRaceBlock, taking)
+			lane.node.head = versionRaceBlock + 3
+			live()
+			confirm()
+
+			fail := func() error {
+				_, err := ops.FailSpentPayout(t.Context(), lane.db, ops.FailSpentPayoutRequest{WithdrawalID: lane.withdrawalID,
+					SpenderIsNotThisPayout: true, Operator: "owner@example.test", Reason: "the coins went elsewhere"})
+				return err
+			}
+			settle := func() error {
+				_, err := ops.SettleSpentPayout(t.Context(), lane.db, ops.SettleSpentPayoutRequest{
+					WithdrawalID: lane.withdrawalID, SpenderIsThisPayout: true, Operator: "owner@example.test",
+					Reason: "it paid the customer"})
+				return err
+			}
+			refuses := func(when string, door func() error, code string) {
+				t.Helper()
+				var refusal *ops.SpentPayoutRefusal
+				if err := door(); !errors.As(err, &refusal) || refusal.Code != code {
+					t.Fatalf("%s: the door = %v, want %s", when, err, code)
+				}
+			}
+			bundle = lane.haltedAndRaised(t, bundle, versionRaceBlock, 4)
+			live()
+			refuses("before the taking one confirms", fail, ops.SpentCoinsNotProven)
+			refuses("before the taking one confirms", settle, ops.SpenderNotProvenPaid)
+			lane.node.head += 2
+			live()
+			confirm()
+			right, wrong, code, want := fail, settle, ops.SpenderNotProvenPaid, "failed tx="+txid
+			if paid {
+				right, wrong, code, want = settle, fail, ops.SpentPayoutPaid, "confirmed tx="+spender
+			}
+			refuses("the door for the other outcome", wrong, code)
+			if err := right(); err != nil {
+				t.Fatalf("the payout's door: %v", err)
+			}
+			if got := lane.payout(t); got != want+" account=active" {
+				t.Fatalf("the payout ended as %q, want %q", got, want)
+			}
+			if got, want := lane.lost(t, owned)+", count "+lane.count(t), fmt.Sprintf("%d sat lost, count open", lost); got != want {
+				t.Fatalf("the books: %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+// The treasury's first Count, at the last block scanned: what moves above it from outside is booked and named.
+func (l versionsLane) countFirst(t *testing.T) {
+	t.Helper()
+	root := uuid.New()
+	testutil.SeedCustodyRoot(t, l.db, root, l.blockchainID, l.treasury)
+	confirmationworker.MustExec(t, l.db, `
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+		VALUES (?, ?, ?, 0, 'm/86h/1h/0h/0/0')`, uuid.New(), l.treasury, root)
+	if err := countAtTheHead(t, l.db, l.blockchainID, l.assetID, "0.00000001"); err != nil {
+		t.Fatalf("count the treasury: %v", err)
+	}
+}
+
+// A reorg from below a Count's block: what is new on the branch that wins is booked and an outflow named, at whatever
+// height, and what the Count took in is not booked again.
+func TestAReorgBelowACountBooksWhatTheCountNeverSaw(t *testing.T) {
+	t.Parallel()
+	const below = versionRaceBlock + 1
+	coin, outflow, payment := strings.Repeat("d", 64), strings.Repeat("e", 64), strings.Repeat("a", 64)
+	for name, branch := range map[string]struct {
+		mine      func(lane versionsLane, outflowTx string)
+		moved     int64
+		incidents string
+	}{
+		"an outflow": {mine: func(lane versionsLane, outflowTx string) { lane.node.put(1, below, outflowTx) },
+			moved: -900_000, incidents: "outside_outflow -0.009"},
+		"an outflow beside an equal payment": {mine: func(lane versionsLane, outflowTx string) {
+			lane.node.put(1, below, outflowTx)
+			lane.node.put(1, below, lane.outsidePayment(payment, 900_000, lane.treasury))
+		}, incidents: "outside_outflow -0.009"},
+		"a payment the Count took in, a block higher": {mine: func(lane versionsLane, _ string) {
+			lane.node.put(0, below, lane.outsidePayment(payment, 900_000, lane.treasury))
+			lane.node.put(1, below+1, lane.outsidePayment(payment, 900_000, lane.treasury))
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			lane := seedTwoBitcoinVersions(t)
+			lane.armBelowTheRace(t)
+			lane.node.put(0, versionRaceBlock, lane.txJSON[1])
+			lane.node.put(0, versionRaceBlock, lane.outsidePayment(coin, 900_000, lane.treasury))
+			branch.mine(lane, fmt.Sprintf(`{"txid":%q,"vin":[{"txid":%q,"vout":0,"prevout":{"value":0.00900000,`+
+				`"scriptPubKey":{"address":%q}}}],"vout":[{"value":0.00890000,"n":0,"scriptPubKey":{"address":%q}}]}`,
+				outflow, coin, lane.treasury, bitcoinMinerAddress))
+			bundle := lane.runtime(t)
+			follow := func(head uint64) {
+				lane.node.head = head
+				mustRunBitcoinTask(t, bundle, "canonical-bitcoin-live")
+				mustRunBitcoinTask(t, bundle, "canonical-bitcoin-confirmation")
+				lane.ingest(t)
+			}
+			follow(below + 2)
+			if err := lane.worker.SettleNext(t.Context()); err != nil {
+				t.Fatalf("settle the payout: %v", err)
+			}
+			lane.countFirst(t)
+			counted := lane.ledger(t)
+			follow(below + 4)
+			bundle = lane.haltedAndRaised(t, bundle, below, 5)
+			follow(below + 8)
+			var incidents string
+			if err := lane.db.Raw(`SELECT COALESCE(string_agg(kind || ' ' || trim_scale(amount), ','), '')
+				  FROM treasury_incidents`).Row().Scan(&incidents); err != nil {
+				t.Fatal(err)
+			}
+			if moved := lane.ledger(t) - counted; moved != branch.moved || incidents != branch.incidents ||
+				lane.count(t) != "open" {
+				t.Fatalf("the ledger moved %d sat, incidents %q, count %s; want %d, %q, open", moved, incidents,
+					lane.count(t), branch.moved, branch.incidents)
+			}
+		})
+	}
+}
+
 const versionRaceBlock = 11
 
-// A fork node whose blocks also carry the transactions put at (branch, position).
+// A fork node whose blocks also carry the transactions put at (branch, position); of a withheld one it has only
+// the header.
 type versionsNode struct {
 	*bitcoinForkNode
-	extra map[string][]string
+	extra    map[string][]string
+	withheld uint64
 }
 
 func (n *versionsNode) branchOf(position uint64) uint64 {
@@ -112,6 +280,9 @@ func (n *versionsNode) put(branch, position uint64, tx string) {
 }
 
 func (n *versionsNode) StreamBlock(ctx context.Context, hash string, read func(*httpclient.JSONStream) error) error {
+	if n.withheld > 0 && n.nodeHash(n.withheld) == hash {
+		return fmt.Errorf("block %d is not downloaded yet", n.withheld)
+	}
 	raw, err := n.Block(ctx, hash, 3)
 	return bitcointest.Stream(raw, err, read)
 }
@@ -141,9 +312,11 @@ func (n *versionsNode) Block(_ context.Context, hash string, _ int) (json.RawMes
 type versionsSend struct {
 	outcome bitcoinoutbound.SendOutcome
 	err     error
+	wires   [][]byte
 }
 
-func (s *versionsSend) SendRaw(context.Context, []byte) (bitcoinoutbound.SendOutcome, string, error) {
+func (s *versionsSend) SendRaw(_ context.Context, wire []byte) (bitcoinoutbound.SendOutcome, string, error) {
+	s.wires = append(s.wires, wire)
 	return s.outcome, "", s.err
 }
 

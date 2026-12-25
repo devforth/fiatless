@@ -6,22 +6,39 @@ CREATE OR REPLACE FUNCTION public.bitcoin_payout_paid_by(checked_withdrawal_id u
     LANGUAGE sql STABLE
     SET search_path TO 'pg_catalog', 'public'
     AS $$
-    SELECT min(coin.spent_by_txid)
-      FROM public.bitcoin_transaction_intents AS version
-      JOIN public.bitcoin_utxos AS coin
-        ON coin.spent_by_reservation_id = version.reservation_id
-       AND coin.blockchain_id = version.blockchain_id
-      JOIN public.chain_transactions AS spender
-        ON spender.blockchain_id = coin.blockchain_id
-       AND spender.tx_hash = coin.spent_by_txid
-       AND spender.state = 'confirmed'
-     WHERE version.withdrawal_id = checked_withdrawal_id
-       AND version.blockchain_id = checked_blockchain_id
-       AND NOT EXISTS (
+    SELECT min(spender.tx_hash)
+      FROM (
+          SELECT later.id, later.tx_hash
+            FROM (
+                SELECT array_agg('in:' || coin.txid || ':' || coin.vout) AS keys,
+                       min((SELECT inclusion_position FROM public.chain_transactions
+                             WHERE id = coin.chain_transaction_id)) AS created_at_position
+                  FROM public.bitcoin_utxos AS coin
+                 -- Every version spends the one reservation.
+                 WHERE coin.blockchain_id = checked_blockchain_id AND coin.spent_by_reservation_id = (
+                       SELECT version.reservation_id FROM public.bitcoin_transaction_intents AS version
+                        WHERE version.withdrawal_id = checked_withdrawal_id
+                          AND version.blockchain_id = checked_blockchain_id
+                        LIMIT 1)
+                HAVING count(*) > 0) AS spent
+           -- A coin keeps its first spender for ever, one a reorg took too, so the chain names the one that stands: from
+           -- the block that made the coins on, each step by key alone (ORDER BY its index, OFFSET 0).
+           CROSS JOIN LATERAL (
+               SELECT id, tx_hash FROM public.chain_transactions
+                WHERE blockchain_id = checked_blockchain_id AND state = 'confirmed'
+                  AND inclusion_position >= spent.created_at_position
+                ORDER BY inclusion_position) AS later
+           CROSS JOIN LATERAL (
+               SELECT id FROM public.chain_events WHERE chain_transaction_id = later.id OFFSET 0) AS event
+           WHERE EXISTS (
+               SELECT 1 FROM public.chain_effects
+                WHERE event_id = event.id AND effect_key = ANY (spent.keys) OFFSET 0)
+          OFFSET 0) AS spender
+     WHERE NOT EXISTS (
            SELECT 1
              FROM public.bitcoin_transaction_intents AS own
             WHERE own.withdrawal_id = checked_withdrawal_id
-              AND own.txid = coin.spent_by_txid)
+              AND own.txid = spender.tx_hash)
        AND public.withdrawal_transfer_movement(checked_withdrawal_id, spender.id) = 'paid';
 $$;
 

@@ -19,17 +19,19 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 		args []any
 	}{
 		// The lane's rows: the run's coins, then the treasury. No coins, or a coin naming the treasury, is its conflict.
+		// A run another version settled links too: a reorg took that one, and the coins keep it as their spender.
 		{"Bitcoin consolidation", `
 			WITH run AS (
 			    SELECT run.id AS run_id, intent.id AS intent_id, run.reservation_id, run.treasury_address
 			      FROM bitcoin_sweep_intents AS intent
 			      JOIN bitcoin_sweep_runs AS run ON run.id = intent.run_id AND run.blockchain_id = intent.blockchain_id
-			     WHERE intent.blockchain_id = ? AND intent.txid = ? AND run.status IN ('signing', 'broadcast')
+			     WHERE intent.blockchain_id = ? AND intent.txid = ? AND run.status IN ('signing', 'broadcast', 'confirmed')
 			), swept AS (
 			    SELECT DISTINCT coin.address
 			      FROM bitcoin_utxos AS coin, run
 			     WHERE coin.blockchain_id = ?
-			       AND (coin.reserved_by_reservation_id = run.reservation_id OR coin.spent_by_txid = ?)
+			       AND (coin.reserved_by_reservation_id = run.reservation_id
+			            OR coin.spent_by_reservation_id = run.reservation_id)
 			), linkable AS (
 			    SELECT run.* FROM run
 			     WHERE EXISTS (SELECT 1 FROM swept)
@@ -50,7 +52,7 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 			     UNION ALL
 			     SELECT linkable.treasury_address, TRUE) AS owned
 			ON CONFLICT DO NOTHING`,
-			[]any{network, hash, network, hash, id, network, now, id, network, hash, linkedBy}},
+			[]any{network, hash, network, id, network, now, id, network, hash, linkedBy}},
 		// As the EVM payout lane links one: the confirmation guard needs the visibility row at COMMIT.
 		{"EVM payout", `
 			WITH linked AS (

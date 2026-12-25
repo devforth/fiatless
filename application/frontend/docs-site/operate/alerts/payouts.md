@@ -217,7 +217,8 @@ SELECT allocation.nonce, intent.tx_hash, proof.block_position,
 
 ### Another transaction spent its coins (Bitcoin) {#coins-spent}
 
-The other transaction's hash is the coin's `bitcoin_utxos.spent_by_txid`. Did it pay the payout's destination the amount?
+The other transaction's hash is the coin's `bitcoin_utxos.spent_by_txid`. If that is one of the payout's own versions, a
+reorg took it: look up on an explorer what spent the coin instead. Did it pay the payout's destination the amount?
 
 - **Yes.** It is this payout, changed on its way or made by hand with the treasury's key. Confirm it:
 
@@ -366,8 +367,9 @@ SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id
  WHERE incident.kind = 'failed_payout_landed' AND incident.acknowledged_at IS NULL;
 ```
 
-No button corrects the ledger. Escalate it to whoever owns the deployment's funds, settle the amount with the merchant,
-then acknowledge the incident with what was done.
+Escalate it to whoever owns the deployment's funds, settle the amount with the merchant, then acknowledge the incident
+with what was done. **Count** of that treasury is refused until you acknowledge it, and the next **Count** then takes the
+payment off the gap it adds; while the ledger counts more than the treasury holds, no button corrects it.
 
 ## TreasuryIncidentsUnacknowledged {#treasuryincidentsunacknowledged}
 
@@ -482,3 +484,13 @@ nothing is overspent.
 Unless you made that transaction, treat it as [a leaked seed](../incidents/compromise.md#seed). Look up on an explorer
 whether it paid the payout's destination, since the merchant still reads the payout as paid. Then acknowledge the
 `reserved_input_spent` incident.
+
+The spent coin can also be the change of the gateway's own earlier payout, and then no key leaked: the reorg swapped one
+version of that payout for another, and the first one's change is gone. No incident is raised, and the node refuses the
+later payout for good. One that had not confirmed yet stays `broadcast` ([PayoutNotOnChain](#payoutnotonchain)).
+
+A consolidation can lose a deposit's coin the same way. One that had not confirmed yet never ends, so no other run opens:
+[BitcoinConsolidationStalled](sweeps.md#bitcoinconsolidationstalled) or
+[BitcoinConsolidationNotConfirming](sweeps.md#bitcoinconsolidationnotconfirming) fires. For a confirmed one no alert
+fires, and only the log says, each cycle, that the node refused it. No command ends either: escalate it to whoever owns
+the deployment's funds.

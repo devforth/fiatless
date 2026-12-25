@@ -246,6 +246,78 @@ func TestTheCoinSetConvergesWhateverLaneImportedIt(t *testing.T) {
 	}
 }
 
+// A run of the coin lane over the first wallet's history is in flight as the second wallet's page commits: the page waits
+// for it, since the run is about to take the cursor past the page's deposit.
+func TestASecondWalletsPageBesideACoinRunInFlightBecomesACoin(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	networkID, _ := seedBitcoinNetwork(t, db)
+	first := seedDepositWallet(t, db, networkID)
+	seedLiveCheckpoint(t, db, networkID)
+	advanceUTXOCursor(t, db, networkID, 1001)
+	blocks := &stubBlocks{blocks: map[uint64]scan.BlockEnvelope[chainbitcoin.Observation]{
+		800: blockWith(800, deposit(800, 1, 700_000)),
+		900: blockWith(900, deposit(900, 2, 400_000)),
+		950: blockWith(950, deposit(950, 3, 500_000)),
+	}}
+	blocks.blocks[900].Observations[1].Outputs[0].Address = secondWalletAddress
+	historyOf := func(found ...DiscoveredTransaction) *historybackfill.Worker {
+		return newHistoryWorker(t, db, networkID, &stubDiscovery{claimed: int64(len(found)), tip: 2000,
+			pages: []DiscoveryPage{{Transactions: found, Exhausted: true}}}, blocks)
+	}
+	enrollDepositWallet(t, db, networkID, first)
+	if _, err := historyOf(DiscoveredTransaction{TxID: testHash(3), Height: 950, Confirmed: true},
+		DiscoveredTransaction{TxID: testHash(1), Height: 800, Confirmed: true}).RunOnce(t.Context()); err != nil {
+		t.Fatalf("the first wallet's page: %v", err)
+	}
+	confirmImportedTransactions(t, db, networkID)
+
+	second := uuid.New()
+	testutil.MustExec(t, db, `
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+		SELECT ?, ?, meta_id, 2, 'm/84''/1''/0''/0/2' FROM wallets WHERE id = ?`, second, secondWalletAddress, first)
+	testutil.MustExec(t, db, `
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+		       history_sync_status, requested_by)
+		VALUES (?, ?, ?, 'second', 'bech32', ?, 'active', 'pending', 'history-reachability-test')`,
+		second, networkID, second, secondWalletAddress)
+	enrollDepositWallet(t, db, networkID, second)
+	secondPage := historyOf(DiscoveredTransaction{TxID: testHash(2), Height: 900, Confirmed: true})
+	ingester, err := bitcoinutxo.NewIngester(db, networkID, &chaincfg.SigNetParams, bitcoinutxo.IngestConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	busy := db.Begin()
+	t.Cleanup(func() { busy.Rollback() })
+	testutil.MustExec(t, busy, `LOCK TABLE bitcoin_utxos IN SHARE MODE`)
+	ran, paged := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := ingester.RunOnce(t.Context())
+		ran <- err
+	}()
+	testutil.WaitForLockWait(t, db, "INSERT INTO bitcoin_utxos")
+	go func() {
+		_, err := secondPage.RunOnce(t.Context())
+		paged <- err
+	}()
+	testutil.WaitForLockWait(t, db, "SET replay_position = LEAST")
+	if err := busy.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ran; err != nil {
+		t.Fatalf("the coin run: %v", err)
+	}
+	if err := <-paged; err != nil {
+		t.Fatalf("the second wallet's page: %v", err)
+	}
+	confirmImportedTransactions(t, db, networkID)
+	drainUTXOLane(t, db, networkID, ingester)
+	for seed, sats := range map[byte]int64{1: 700_000, 2: 400_000, 3: 500_000} {
+		assertBitcoinCoin(t, db, networkID, testHash(seed), 0, coinState{rows: 1, amountSat: sats, status: "available"})
+	}
+}
+
 // A reorg took the deposit back and the scanner keeps no row of its new block, so the walk records it: the first walk
 // already makes the deposit one coin.
 func TestTheFirstWalkReincludesARevertedDepositInABlockWithoutARow(t *testing.T) {
