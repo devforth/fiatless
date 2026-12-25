@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestADSNValueReachesTheParserAsWritten(t *testing.T) {
 // A suite on a server of another release, such as the shared one before its restart, would report that release's
 // verdicts as PostgresImage's: only PostgresImage's own release is served.
 func TestATestServerOfAnotherReleaseIsRefused(t *testing.T) {
-	major, minor, err := postgresImageRelease()
+	major, minor, err := postgresRelease(PostgresImage)
 	if err != nil || major < oldestAdmittedPostgresMajor {
 		t.Fatalf("%s reads as release %d.%d (%v)", PostgresImage, major, minor, err)
 	}
@@ -54,7 +55,7 @@ func TestASuiteStopsAtItsStartOnAServerOfAnotherRelease(t *testing.T) {
 	ctx := context.Background()
 	container, err := tcpostgres.Run(ctx, otherReleaseImage, tcpostgres.WithDatabase(adminDBName),
 		tcpostgres.WithUsername(testDBUser), tcpostgres.WithPassword(testDBPassword),
-		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw"}),
+		InMemory(otherReleaseImage),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	if err != nil {
@@ -77,6 +78,26 @@ func TestASuiteStopsAtItsStartOnAServerOfAnotherRelease(t *testing.T) {
 	if err := server.Raw(`SELECT (SELECT count(*) FROM pg_roles WHERE rolname = ?) +
 		(SELECT count(*) FROM pg_database WHERE datname LIKE 't\_%')`, PostgresSchemaOwner).Scan(&made).Error; err != nil || made != 0 {
 		t.Fatalf("the refused suite left %d roles and databases (%v), want none", made, err)
+	}
+}
+
+// Data in swap is data on the disk, and so is a volume the image mounts over the tmpfs.
+func TestATestServersDataNeverReachesTheDisk(t *testing.T) {
+	for _, image := range []string{PostgresImage, otherReleaseImage} {
+		server, err := gorm.Open(postgres.Open(StartPostgresRelease(t, image)), gormConfig())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer closeGorm(server)
+		var mounts, swap string
+		if err := server.Raw(`SELECT pg_read_file('/proc/mounts'), pg_read_file('/sys/fs/cgroup/memory.swap.max')`).
+			Row().Scan(&mounts, &swap); err != nil {
+			t.Fatal(err)
+		}
+		data := regexp.MustCompile(`(?m)^\S+ /var/lib/postgresql\S* \S+`).FindAllString(mounts, -1)
+		if len(data) != 1 || !strings.HasSuffix(data[0], " tmpfs") || swap != "0\n" {
+			t.Errorf("%s keeps its data on %q and may swap %q bytes, want one tmpfs and 0", image, data, swap)
+		}
 	}
 }
 

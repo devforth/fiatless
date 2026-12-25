@@ -44,9 +44,9 @@ func majorBelow(major string, oldest int) bool {
 	return err == nil && n < oldest
 }
 
-// A tag moves under a suite: the 18-alpine tag ran 18.3 on one host while deploys ran 18.6. Every server a test,
-// script or CI job starts is PostgresImage, pinned by digest, and so are the image's embedded server and the demo stack.
-func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
+// The text of each file that names a PostgreSQL image, by its path in the repository.
+func postgresFiles(t *testing.T) map[string]string {
+	t.Helper()
 	root := repositoryFile(t)
 	var files []string
 	for _, pattern := range []string{"scripts/*.sh", "scripts/*/*.sh", ".github/ci/*.sh",
@@ -66,7 +66,7 @@ func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	found := 0
+	texts := map[string]string{}
 	for _, file := range files {
 		text, err := os.ReadFile(file)
 		if err != nil {
@@ -76,7 +76,17 @@ func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		pins, problems := postgresPinProblems(filepath.ToSlash(relative), string(text))
+		texts[filepath.ToSlash(relative)] = string(text)
+	}
+	return texts
+}
+
+// A tag moves under a suite: the 18-alpine tag ran 18.3 on one host while deploys ran 18.6. Every server a test,
+// script or CI job starts is PostgresImage, pinned by digest, and so are the image's embedded server and the demo stack.
+func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
+	files, found := postgresFiles(t), 0
+	for file, text := range files {
+		pins, problems := postgresPinProblems(file, text)
 		found += pins
 		for _, problem := range problems {
 			t.Error(problem)
@@ -118,5 +128,69 @@ func TestThePinCheckRefusesATagThatMovesAndAnotherRelease(t *testing.T) {
 	}
 	if pins, _ := postgresPinProblems("scripts/a.sh", "chown postgres:postgres /x; psql postgres://postgres:p@db/x"); pins != 0 {
 		t.Errorf("a chown and a DSN read as %d images, want none", pins)
+	}
+}
+
+// A container a script or an e2e harness starts, continuation lines included, or a workflow's service container.
+var startedContainer = regexp.MustCompile(`docker (?:run|create) (?:[^\\\n]|\\[\s\S])*|docker\(\s*"(?:run|create)"[^;]*;|image: postgres:.*`)
+
+var dataInMemory = regexp.MustCompile(`--tmpfs /var/lib/postgresql\S* .*--memory (\S+) --memory-swap (\S+) `)
+
+// The PostgreSQL servers one file starts (the image needs POSTGRES_PASSWORD), and those whose data can reach the disk.
+func postgresOnDisk(file, text string) (servers int, problems []string) {
+	if strings.HasSuffix(file, ".go") {
+		for _, call := range strings.Split(text, "postgres.Run(")[1:] {
+			servers++
+			if call, _, _ = strings.Cut(call, "\n\tif err"); !strings.Contains(call, "InMemory(") {
+				problems = append(problems, file+": a server without testutil.InMemory: "+call)
+			}
+		}
+		return servers, problems
+	}
+	for _, command := range startedContainer.FindAllString(text, -1) {
+		if !strings.Contains(command, "POSTGRES_PASSWORD") && !strings.HasPrefix(command, "image:") {
+			continue
+		}
+		servers++
+		words := strings.Join(strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(" \t\n\\\"',()", r) }), " ")
+		if limits := dataInMemory.FindStringSubmatch(words); limits == nil || limits[1] != limits[2] {
+			problems = append(problems, file+": a server without its data on a tmpfs and --memory equal to --memory-swap: "+words)
+		}
+	}
+	return servers, problems
+}
+
+// Three tests with their data on the disk wrote 184 GB to an SSD in two hours. The demo stack keeps its data.
+func TestEveryTestPostgresKeepsItsDataInMemory(t *testing.T) {
+	found := 0
+	for file, text := range postgresFiles(t) {
+		if strings.HasPrefix(file, "application/deploy/") {
+			continue
+		}
+		servers, problems := postgresOnDisk(file, text)
+		found += servers
+		for _, problem := range problems {
+			t.Error(problem)
+		}
+	}
+	if found < 8 {
+		t.Errorf("found %d servers, want the harness's, the tests', the scripts' and the console e2e's", found)
+	}
+	// Split, so this file's own text starts no server.
+	run, start := "tcpostgres"+".Run(ctx, image,\n", "docker"+" run -d -e POSTGRES_PASSWORD=x \\\n    "
+	for _, c := range []struct {
+		file, text string
+		kept       bool
+	}{
+		{"a_test.go", run + "\t\ttestutil.InMemory(image))\n\tif err", true},
+		{"a_test.go", run + "\t\ttcpostgres.WithUsername(\"u\"))\n\tif err != nil // InMemory(", false},
+		{"a.sh", start + "--tmpfs /var/lib/postgresql:rw --memory 8g --memory-swap 8g i\n", true},
+		{"a.sh", start + "--tmpfs /var/lib/postgresql:rw --memory 8g --memory-swap 9g i\n", false},
+		{"a.sh", start + "--tmpfs /var/lib/postgresql:rw i\n--memory 8g --memory-swap 8g ", false},
+		{"a.sh", start + "--memory 8g --memory-swap 8g i\n", false},
+	} {
+		if servers, problems := postgresOnDisk(c.file, c.text); servers != 1 || (len(problems) == 0) != c.kept {
+			t.Errorf("%q: %d servers, problems %q", c.text, servers, problems)
+		}
 	}
 }

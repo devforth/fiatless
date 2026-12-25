@@ -28,7 +28,7 @@ func TestTheRoleBootstrapTakesBackWhatARoleWasGrantedOnAReusedDatabase(t *testin
 	// Its own server: the bootstrap resets the cluster-wide roles every suite on a shared server logs in as.
 	container, err := tcpostgres.Run(ctx, testutil.PostgresImage,
 		tcpostgres.WithDatabase("postgres"), tcpostgres.WithUsername("bootstrap"), tcpostgres.WithPassword(password),
-		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
+		testutil.InMemory(testutil.PostgresImage),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	if err != nil {

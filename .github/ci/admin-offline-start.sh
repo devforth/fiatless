@@ -44,8 +44,9 @@ isolation admin flags console_words
 echo "the console runs with: ${flags[*]}"
 
 # A namespace whose only interface is loopback: the console joins it, so it reaches the database and nothing else.
-docker run -d --name "$run-pg" --network none --tmpfs /var/lib/postgresql:rw -e POSTGRES_USER=bootstrap \
-    -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=postgres "$postgres" >/dev/null
+# The data is in memory, which equal limits keep out of swap.
+docker run -d --name "$run-pg" --network none --tmpfs /var/lib/postgresql:rw --memory 8g --memory-swap 8g \
+    -e POSTGRES_USER=bootstrap -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=postgres "$postgres" >/dev/null
 for _ in $(seq 60); do
     docker exec "$run-pg" pg_isready -q -h 127.0.0.1 -U bootstrap -d postgres 2>/dev/null && break
     sleep 1

@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -85,7 +86,7 @@ func StartSharedPostgres() (func(), error) {
 	if testing.Short() {
 		return func() {}, nil
 	}
-	start := func() (*sharedState, func(), error) { return startPostgresContainer(true) }
+	start := startPostgresContainer
 	if dsn := strings.TrimSpace(os.Getenv(postgresDSNEnv)); dsn != "" {
 		start = func() (*sharedState, func(), error) { return useRunningPostgres(dsn) }
 	}
@@ -122,43 +123,7 @@ func StartOwnPostgres(t *testing.T) {
 	if strings.TrimSpace(os.Getenv(postgresDSNEnv)) == "" {
 		return
 	}
-	useOwnPostgres(t, true)
-}
-
-// For a test whose data is too big for a server in memory, above about 4 GB: a server of its own whose data sits on the
-// container's volume; Terminate removes both. Not from a parallel test.
-func StartOwnDiskPostgres(t *testing.T) {
-	t.Helper()
-	NeedsPostgres(t)
-	useOwnPostgres(t, false)
-}
-
-// A server of another release, image pinned by digest, for a test of its refusal: in memory, empty, and its
-// superuser's plaintext connection string returned. Terminate removes it.
-func StartPostgresRelease(t *testing.T, image string) string {
-	t.Helper()
-	NeedsPostgres(t)
-	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, image, tcpostgres.WithDatabase("fiatless"),
-		tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("release-check"),
-		// From 18 the data lives under /var/lib/postgresql, and a mount at its data/ is refused.
-		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
-	if err != nil {
-		t.Fatalf("start %s: %v", image, err)
-	}
-	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
-	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return dsn
-}
-
-func useOwnPostgres(t *testing.T, inMemory bool) {
-	t.Helper()
-	s, stop, err := startPostgresContainer(inMemory)
+	s, stop, err := startPostgresContainer()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,10 +139,45 @@ func useOwnPostgres(t *testing.T, inMemory bool) {
 	})
 }
 
-func startPostgresContainer(inMemory bool) (*sharedState, func(), error) {
+// Nothing a test writes must outlive its server, so the data stays in memory; equal limits keep it out of swap.
+func InMemory(image string) testcontainers.CustomizeRequestOption {
+	dataDir := "/var/lib/postgresql"
+	// Before 18 data/ is the image's own volume, on the disk; from 18 a mount there is refused.
+	if major, _, err := postgresRelease(image); err == nil && major < 18 {
+		dataDir += "/data"
+	}
+	return testcontainers.WithHostConfigModifier(func(host *container.HostConfig) {
+		host.Tmpfs = map[string]string{dataDir: "rw"}
+		host.Memory, host.MemorySwap = 8<<30, 8<<30
+	})
+}
+
+// A server of another release, image pinned by digest, for a test of its refusal: in memory, empty, and its
+// superuser's plaintext connection string returned. Terminate removes it.
+func StartPostgresRelease(t *testing.T, image string) string {
+	t.Helper()
+	NeedsPostgres(t)
+	ctx := context.Background()
+	container, err := tcpostgres.Run(ctx, image, tcpostgres.WithDatabase("fiatless"),
+		tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("release-check"),
+		InMemory(image),
+		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
+			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
+	if err != nil {
+		t.Fatalf("start %s: %v", image, err)
+	}
+	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
+	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dsn
+}
+
+func startPostgresContainer() (*sharedState, func(), error) {
 	ctx := context.Background()
 
-	options := []testcontainers.ContainerCustomizer{
+	container, err := tcpostgres.Run(ctx, PostgresImage,
 		tcpostgres.WithDatabase(adminDBName),
 		tcpostgres.WithUsername(testDBUser),
 		tcpostgres.WithPassword(testDBPassword),
@@ -185,14 +185,10 @@ func startPostgresContainer(inMemory bool) (*sharedState, func(), error) {
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).
-				WithStartupTimeout(60 * time.Second),
+				WithStartupTimeout(60*time.Second),
 		),
-	}
-	if inMemory {
-		// Nothing a test writes must outlive the container, so it never reaches the disk.
-		options = append(options, testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql": "rw"}))
-	}
-	container, err := tcpostgres.Run(ctx, PostgresImage, options...)
+		InMemory(PostgresImage),
+	)
 	if err != nil {
 		return nil, nil, fmt.Errorf("start postgres test container: %w", err)
 	}
@@ -309,15 +305,15 @@ func (s *sharedState) prepare(adminDB string) error {
 	return nil
 }
 
-// The release PostgresImage's tag names: 19.0-alpine3.25 is 19 and 0.
-func postgresImageRelease() (major, minor int, err error) {
-	_, err = fmt.Sscanf(strings.TrimPrefix(PostgresImage, "postgres:"), "%d.%d-", &major, &minor)
+// The release an image's tag names: 19.0-alpine3.25 is 19 and 0.
+func postgresRelease(image string) (major, minor int, err error) {
+	_, err = fmt.Sscanf(strings.TrimPrefix(image, "postgres:"), "%d.%d-", &major, &minor)
 	return major, minor, err
 }
 
 // A server's server_version_num must be PostgresImage's release: a shared server keeps the one it started with.
 func sameRelease(version int) error {
-	major, minor, err := postgresImageRelease()
+	major, minor, err := postgresRelease(PostgresImage)
 	if err != nil {
 		return fmt.Errorf("read the release of %s: %w", PostgresImage, err)
 	}

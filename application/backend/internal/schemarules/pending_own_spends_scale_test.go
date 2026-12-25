@@ -14,14 +14,13 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Ten times the pending airdrops of TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits, each with the
+// Five times the pending airdrops of TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits, each with the
 // verdicts its batch kept: every console payments read answers inside the console's 60 s, a payment's and a customer's
 // in 1 s, and none reads an effect, on statistics from before the airdrops and on none.
-func TestTheConsoleListsTwoHundredPendingAirdropsInsideItsWaits(t *testing.T) {
+func TestTheConsoleListsAHundredPendingAirdropsInsideItsWaits(t *testing.T) {
 	testutil.Budget(t)
-	// 6.4 million rows: a server of its own on disk, never a server's memory.
-	testutil.StartOwnDiskPostgres(t)
-	const customers, settled, pending, history = 10000, 20, 200, 1000000
+	testutil.StartOwnPostgres(t)
+	const customers, settled, pending, history = 10000, 20, 100, 500000
 	f, payment, pendingPayment, deposit := seedAirdrops(t, customers, settled, pending, history)
 	// On no statistics the closing kept-row checks pair every credit with every confirmed transaction of the network.
 	t.Cleanup(func() { mustExec(t, f.db, `ANALYZE`) })

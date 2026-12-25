@@ -44,14 +44,23 @@ fail() {
     exit 1
 }
 
-# start <name> <volume or ''> [docker run options...]: detached, with no network, as root, as the quick start runs it.
+# start <name> <volume or ''> [docker run options...]: detached, with no network, as root, as the quick start runs it,
+# its volume in memory and out of swap. A tmpfs volume empties when its last container stops, so a holder mounts it too,
+# at a path of its own: the first start still fills it from the image.
 start() {
     local name=$1 volume=$2
     shift 2
     names+=("$name")
     local -a mount=()
     [[ -n $volume ]] && mount=(-v "$run-$volume:/var/lib/fiatless")
-    docker run -d --name "$run-$name" --network none "${mount[@]}" --user 0 "$@" "$image" >/dev/null
+    if [[ $name == "$volume" ]]; then
+        names+=("$name-holder")
+        docker volume create --opt type=tmpfs --opt device=tmpfs --opt o=size=2g,noswap "$run-$volume" >/dev/null
+        docker run -d --name "$run-$name-holder" --network none -v "$run-$volume:/held" --entrypoint sleep "$image" \
+            infinity >/dev/null
+    fi
+    docker run -d --name "$run-$name" --network none --memory 8g --memory-swap 8g "${mount[@]}" --user 0 "$@" \
+        "$image" >/dev/null
 }
 
 # state <name>: healthy, unhealthy, starting, or exited:<code>.
@@ -414,6 +423,6 @@ argv_holds_none external "$password"
 echo "ok   migrate reads its own database's URL from its environment, on no command line"
 held=$(docker run --rm --network none --user 0 --entrypoint ls -v "$run-external:/var/lib/fiatless" "$image" \
     -A /var/lib/fiatless)
-[[ $held != *postgres* && $(logs external) != *'listening on Unix socket'* ]] ||
+[[ $held == *secrets* && $held != *postgres* && $(logs external) != *'listening on Unix socket'* ]] ||
     fail "DATABASE_URL set, yet an embedded server started: the volume holds $held"
 echo "ok   DATABASE_URL set: no embedded server"

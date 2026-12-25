@@ -180,17 +180,12 @@ function serveDatabaseTls() {
     "-out",
     file("server.crt"),
   );
-  for (const name of ["server.crt", "server.key"]) docker("cp", file(name), `${RUN}-pg:/var/lib/postgresql/${name}`);
-  docker(
-    "exec",
-    `${RUN}-pg`,
-    "sh",
-    "-c",
-    "chown postgres:postgres /var/lib/postgresql/server.* && chmod 0600 /var/lib/postgresql/server.key",
-  );
+  // Not under the data's tmpfs, where docker cp writes nothing.
+  for (const name of ["server.crt", "server.key"]) docker("cp", file(name), `${RUN}-pg:/${name}`);
+  docker("exec", `${RUN}-pg`, "sh", "-c", "chown postgres:postgres /server.* && chmod 0600 /server.key");
   for (const statement of [
-    "ALTER SYSTEM SET ssl_cert_file = '/var/lib/postgresql/server.crt'",
-    "ALTER SYSTEM SET ssl_key_file = '/var/lib/postgresql/server.key'",
+    "ALTER SYSTEM SET ssl_cert_file = '/server.crt'",
+    "ALTER SYSTEM SET ssl_key_file = '/server.key'",
     "ALTER SYSTEM SET ssl = on",
     "SELECT pg_reload_conf()",
   ])
@@ -229,6 +224,13 @@ before(async () => {
     `${RUN}-net`,
     "-p",
     "127.0.0.1::5432",
+    // The data is in memory, which equal limits keep out of swap.
+    "--tmpfs",
+    "/var/lib/postgresql:rw",
+    "--memory",
+    "8g",
+    "--memory-swap",
+    "8g",
     "-e",
     "POSTGRES_USER=bootstrap",
     "-e",

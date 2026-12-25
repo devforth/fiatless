@@ -47,7 +47,7 @@ func TestTheBaselineRefusesAServerOlderThanPostgreSQL18(t *testing.T) {
 	ctx := context.Background()
 	container, err := tcpostgres.Run(ctx, postgres17Image,
 		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("version-guard"),
-		testcontainers.WithTmpfs(map[string]string{"/var/lib/postgresql/data": "rw"}),
+		testutil.InMemory(postgres17Image),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
 	if err != nil {

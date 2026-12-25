@@ -311,7 +311,7 @@ func TestTheTransactionsListAnswersEveryPairOfFiltersAtScale(t *testing.T) {
 	list.seed(t, db, newest, list.transactions-1999, list.transactions)
 	testutil.MustExec(t, db, `ANALYZE`)
 	list.seed(t, db, newest, 1, list.transactions-2000)
-	// The first read of a row marks it committed, on disk; an install never meets a million unread ones in one request.
+	// The first read of a row marks it committed; an install never meets a million unread ones in one request.
 	for _, table := range []string{"chain_transactions", "ledger_chain_transaction_roles", "chain_events", "chain_effects"} {
 		testutil.MustExec(t, db, `SELECT count(*) FROM `+table)
 	}
