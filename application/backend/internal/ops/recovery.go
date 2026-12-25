@@ -300,6 +300,14 @@ func BeginRecovery(ctx context.Context, db *gorm.DB, request BeginRecoveryReques
 const effectAtTreasury = `CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
 	          THEN lower(effect.address) = lower(signer.main_address) ELSE effect.address = signer.main_address END`
 
+// The events and effects of the row aliased transaction, each probe by key alone: a network the query joins or filters
+// on let stale statistics AND the network's whole event index into every transaction's probe.
+const effectsByTheirKeys = `(SELECT event.id, event.blockchain_id, event.status FROM chain_events AS event
+	                WHERE event.chain_transaction_id = transaction.id OFFSET 0) AS event
+	        CROSS JOIN LATERAL (
+	              SELECT effect.blockchain_id, effect.address, effect.amount FROM chain_effects AS effect
+	               WHERE effect.event_id = event.id OFFSET 0) AS effect`
+
 // The treasury's debits the restored database did not know: rows read since a margin before what it had read, named
 // by no intent, sweep link, gap fill or payout link of ours. The margin may show older ones; nothing newer hides.
 const unknownOutflowsSQL = `
@@ -316,15 +324,9 @@ const unknownOutflowsSQL = `
 	  LEFT JOIN audit_events AS decided ON decided.id = decision.audit_event_id
 	 WHERE hold.id = ?
 	   AND transaction.state <> 'reverted'
-	   -- Each probe by key alone: a network a caller joins or filters on let stale statistics AND the network's whole
-	   -- event index into every transaction's probe.
 	   AND EXISTS (
 	       SELECT 1
-	         FROM (SELECT event.id, event.blockchain_id, event.status FROM chain_events AS event
-	                WHERE event.chain_transaction_id = transaction.id OFFSET 0) AS event
-	        CROSS JOIN LATERAL (
-	              SELECT effect.blockchain_id, effect.address, effect.amount FROM chain_effects AS effect
-	               WHERE effect.event_id = event.id OFFSET 0) AS effect
+	         FROM ` + effectsByTheirKeys + `
 	        WHERE event.blockchain_id = transaction.blockchain_id AND effect.blockchain_id = event.blockchain_id
 	          AND event.status <> 'orphaned' AND effect.amount < 0 AND ` + effectAtTreasury + `)
 	   AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS intent

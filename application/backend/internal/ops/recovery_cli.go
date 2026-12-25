@@ -405,11 +405,10 @@ func printDepositSpends(tx *gorm.DB, hold RecoveryHold, out io.Writer) error {
 		 WHERE hold.id = ? AND transaction.state = 'confirmed'
 		   AND EXISTS (
 		       SELECT 1
-		         FROM chain_events AS event
-		         JOIN chain_effects AS effect ON effect.event_id = event.id AND effect.blockchain_id = event.blockchain_id
+		         FROM `+effectsByTheirKeys+`
 		         JOIN deposit_wallets AS deposit
 		           ON lower(deposit.address) = lower(effect.address) AND deposit.blockchain_id = effect.blockchain_id
-		        WHERE event.chain_transaction_id = transaction.id AND event.blockchain_id = transaction.blockchain_id
+		        WHERE event.blockchain_id = transaction.blockchain_id AND effect.blockchain_id = event.blockchain_id
 		          AND event.status = 'canonical' AND effect.amount < 0)
 		   AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
 		                    WHERE intent.blockchain_id = transaction.blockchain_id AND intent.tx_hash = transaction.tx_hash)
