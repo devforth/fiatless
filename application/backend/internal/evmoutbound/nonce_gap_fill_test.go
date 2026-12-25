@@ -244,10 +244,8 @@ func TestTheGapFillDoorLeavesADepositAddresssGapToAnOperator(t *testing.T) {
 			  FROM deposit_wallets AS wallet
 			 WHERE wallet.id = ? AND withdrawals.id = ?`, wallet, prepared.WithdrawalID)
 	})
-	testutil.WithTriggersDisabled(t, fixture.db, "outbox_events", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `UPDATE outbox_events SET payload = payload || '{"fixture": true}'
-			WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?`, prepared.WithdrawalID.String())
-	})
+	testutil.MustExec(t, fixture.db, `UPDATE outbox_events SET payload = payload || '{"fixture": true}'
+		WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?`, prepared.WithdrawalID.String())
 	_, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
 	requireGapFillRefusal(t, err, ops.GapFillNotTheTreasury)
 	var fills int64
