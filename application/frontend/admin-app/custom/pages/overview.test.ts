@@ -44,6 +44,13 @@ test("Home's treasury chart: its own total at each day's close, a mark a day ope
   await button(page, "7 days")!.trigger("click");
   await settle();
   assert.ok(sent.some((request) => request.route === "GET /holdings?days=7"));
+
+  const unlisted = await mountPage("pages/Overview.vue", { keys: ["custom:balances.read"], routes: month });
+  assert.equal(
+    unlisted.findAll('[aria-labelledby="home-chart"] a[data-cell]').length,
+    0,
+    "no list of movements to open",
+  );
 });
 
 // A phone's plot gives 30 days under 9 px each: a mark takes a week ending today, the two oldest days joined to the

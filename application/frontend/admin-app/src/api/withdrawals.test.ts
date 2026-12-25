@@ -515,7 +515,7 @@ test("the payout shortfall needs withdrawals:show, a payout id, and the balances
     "a blind read reached the balances or the holders",
   );
   assert.deepEqual(
-    c.fetched.map((request) => request.url.pathname),
+    c.fetched.map((request) => request.path),
     [`/api/v1/payouts/${PAYOUT_ID}`],
     "a blind read reached the treasury overview",
   );

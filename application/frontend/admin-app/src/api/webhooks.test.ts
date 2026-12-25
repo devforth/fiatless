@@ -114,7 +114,7 @@ test("the private-address setting is its own key's: the seeded operator's and me
   assert.equal(row.actor_id, "ops@example.com");
   assert.deepEqual(row.after_state, body);
   assert.deepEqual(
-    [h.fetched[0].method, h.fetched[0].url.pathname, h.fetched[0].body],
+    [h.fetched[0].method, h.fetched[0].path, h.fetched[0].body],
     ["POST", "/api/v1/admin/webhooks/private-addresses", body],
   );
   for (const bad of [
@@ -147,7 +147,7 @@ test("an endpoint is added after its audit row names the person: url, descriptio
   assert.ok(!JSON.stringify(row).includes("whsec_"), "a secret reached the audit trail");
   // RegisterWebhookEndpointRequest takes no null description, so an empty one is left out.
   assert.deepEqual(
-    [h.fetched[0].method, h.fetched[0].url.pathname, h.fetched[0].body],
+    [h.fetched[0].method, h.fetched[0].path, h.fetched[0].body],
     ["POST", "/api/v1/webhook-endpoints", { url: "https://shop.example/hooks", events: ["payout.failed"] }],
   );
   assert.equal(reply.body.secret, SECRET);
@@ -211,7 +211,7 @@ test("a change names its endpoint or delivery, and a path that is not an id neve
       [h.audited[before].action, h.audited[before].target_type, h.audited[before].target_id],
       [action, target, req.params.id],
     );
-    assert.equal(h.fetched.at(-1)!.url.pathname, path);
+    assert.equal(h.fetched.at(-1)!.path, path);
     for (const id of ["", "not-an-id", `${req.params.id}/../../payouts`]) {
       assert.equal(
         (await h.call(route, { ...req, params: { id }, adminUser: session([MANAGE]) })).status,
@@ -248,7 +248,7 @@ test("the pages read by any one of the three keys: endpoints, the catalog the ba
   assert.deepEqual(
     h.fetched
       .slice(0, 3)
-      .map(({ method, url }) => `${method} ${url.pathname}${url.search}`)
+      .map(({ method, path }) => `${method} ${path}`)
       .sort(),
     [
       "GET /api/v1/admin/webhooks/private-addresses",

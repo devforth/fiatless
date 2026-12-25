@@ -237,7 +237,7 @@ test("a short treasury names the exact shortfall per network and asset, and who 
   assert.equal(reply.body.can_top_up, false);
   assert.deepEqual(h.paramsOf(QUEUED_SQL), [TREASURY_FUNDS_CODES]);
   assert.deepEqual(
-    h.fetched.map(({ url }) => url.pathname),
+    h.fetched.map(({ path }) => path),
     ["/api/v1/admin/treasury"],
   );
   // A Tron or EVM payout the treasury cannot fund reads as the code the other lanes write on the payout.

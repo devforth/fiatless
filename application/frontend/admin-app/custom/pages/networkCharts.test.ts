@@ -1,7 +1,9 @@
-import { button, mountPage, settle } from "../standin/mount.js";
+import { button, mountPage, narrowPlot, settle } from "../standin/mount.js";
 
 import assert from "node:assert/strict";
 import test from "node:test";
+
+import { listHref } from "../lib/chartMarks.js";
 
 const NET = "b5b50000-0000-4000-8000-0000000000e1";
 
@@ -130,6 +132,25 @@ async function mountMonth(): Promise<{ page: Awaited<ReturnType<typeof mountPage
   });
   return { page, days };
 }
+
+// On a narrow plot a mark takes a week: its in counts the week's payments and opens them all; its out opens nothing to a
+// viewer who may not list payouts.
+test("a network's in and out marks sum a week, and open a list only to a viewer who may list it", async () => {
+  const observer = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = narrowPlot(270);
+  try {
+    const { page, days } = await mountMonth();
+    const [came, left] = page.find('[aria-labelledby="network-flow"]').findAll("[data-cell]").slice(6);
+    assert.equal(
+      came.attributes("href"),
+      `/admin${listHref("payments", { from: days[23], to: days[29] }, { network: NET, status: "confirmed", scope: {} })}`,
+    );
+    assert.match(came.attributes("aria-label")!, /: in ≈ \$15\. Open 3 payments$/);
+    assert.equal(left.element.tagName, "SPAN", "no payouts list to open");
+  } finally {
+    globalThis.ResizeObserver = observer;
+  }
+});
 
 // The plot is measured after it is drawn, so a pointer resting there (as after Back from a mark's list) has already lit a
 // day when the marks become weeks: the chart must redraw, not break on a mark that is gone.

@@ -28,7 +28,7 @@ test("sweep now is audited against the human before the backend is called", asyn
   assert.equal(h.audited[0].target_type, "blockchain");
   assert.equal(h.audited[0].target_id, NETWORK);
   assert.equal(h.fetched.length, 1);
-  assert.equal(h.fetched[0].url.pathname, "/api/v1/sweeps/sessions");
+  assert.equal(h.fetched[0].path, "/api/v1/sweeps/sessions");
   assert.equal(h.fetched[0].method, "POST");
   assert.deepEqual(h.fetched[0].body, { network_id: NETWORK });
   assert.equal(captured.status, 200);
@@ -74,7 +74,7 @@ test("a sweep policy is audited with its thresholds and reason, then forwarded t
     retain_amount: "0.5",
     reason: "consolidate above 10",
   });
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/sweeps/assets/${ASSET}`);
+  assert.equal(h.fetched[0].path, `/api/v1/sweeps/assets/${ASSET}`);
   assert.equal(captured.status, 200);
 
   const bad = await h.call("POST /sweeps/assets/:chainAssetId", {
@@ -174,7 +174,7 @@ test("the auto sweep switch is audited with its verdict and reason, then forward
   assert.equal(h.audited[0].target_type, "blockchain");
   assert.equal(h.audited[0].target_id, NETWORK);
   assert.deepEqual(h.audited[0].after_state, { auto_sweep: false, reason: "fee spike" });
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/sweeps/networks/${NETWORK}`);
+  assert.equal(h.fetched[0].path, `/api/v1/sweeps/networks/${NETWORK}`);
   assert.equal(h.fetched[0].method, "POST");
   assert.deepEqual(h.fetched[0].body, { enabled: false, reason: "fee spike" });
 });
@@ -212,7 +212,7 @@ test("the auto sweep interval is audited with its minutes and reason, then forwa
   assert.deepEqual(h.order, ["audit", "backend"], "the audit row must land before the proxy call");
   assert.equal(h.audited[0].action, "admin_console.sweeps.interval");
   assert.deepEqual(h.audited[0].after_state, { interval_minutes: 90, reason: "fees" });
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/sweeps/networks/${NETWORK}`);
+  assert.equal(h.fetched[0].path, `/api/v1/sweeps/networks/${NETWORK}`);
   assert.deepEqual(h.fetched[0].body, { interval_minutes: 90, reason: "fees" });
 
   const refused = await pressInterval(
@@ -241,8 +241,7 @@ test("the reads forward the network id and need only blockchains:show", async ()
   for (const path of ["", "/assets"]) {
     const captured = await h.call(`GET /sweeps${path}`, { adminUser: observer, query: { network_id: NETWORK } });
     assert.equal(captured.status, 200, path);
-    assert.equal(h.fetched.at(-1)!.url.pathname, `/api/v1/sweeps${path}`);
-    assert.equal(h.fetched.at(-1)!.url.search, `?network_id=${NETWORK}`);
+    assert.equal(h.fetched.at(-1)!.path, `/api/v1/sweeps${path}?network_id=${NETWORK}`);
 
     const refused = await h.call(`GET /sweeps${path}`, { adminUser: observer, query: { network_id: "1 OR 1=1" } });
     assert.equal(refused.status, 400, path);
@@ -314,8 +313,7 @@ test("a sweep leaves the console with its listed fields and whether it was sent,
   });
   assert.doesNotMatch(JSON.stringify(sent.body), /TAcme|TTreasury|feedfeed/);
   assert.deepEqual(Object.keys(sent.body.sweeps[0]).sort(), [...SWEEP_FIELDS, "sent"].sort());
-  assert.equal(h.fetched.at(-1)!.url.pathname, `/api/v1/sweeps`);
-  assert.equal(h.fetched.at(-1)!.url.search, `?network_id=${NETWORK}`);
+  assert.equal(h.fetched.at(-1)!.path, `/api/v1/sweeps?network_id=${NETWORK}`);
   // A refusal that happens to carry a list is still a refusal.
   for (const [body, status] of [
     [{ error: "private detail" }, 500],

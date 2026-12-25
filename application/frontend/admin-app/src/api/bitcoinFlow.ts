@@ -53,12 +53,7 @@ function entriesOf(value: unknown): BitcoinFlowEntry[] | null {
   return entries;
 }
 
-export function initBitcoinFlowApi(
-  app: express.Application,
-  admin: AdminForth,
-  mode: AdminRuntimeMode,
-  client: typeof callFiatless = callFiatless,
-) {
+export function initBitcoinFlowApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
   // Each record answers to its own resource's show key; any of the three passes the route's gate.
   route(app, admin, {
     method: "get",
@@ -123,7 +118,10 @@ export function initBitcoinFlowApi(
           res.status(503).json({ error: "Transaction hash is unavailable" });
           return;
         }
-        const upstream = await client(`/api/v1/transactions/${encodeURIComponent(canonicalId)}/bitcoin-flow`, "GET");
+        const upstream = await callFiatless(
+          `/api/v1/transactions/${encodeURIComponent(canonicalId)}/bitcoin-flow`,
+          "GET",
+        );
         if (!upstream.ok) {
           res.status(upstream.status).json({ error: upstream.error });
           return;

@@ -79,7 +79,7 @@ test("the read is the backend's treasury overview, field by field, never cached"
     "the exact amounts or a field changed on the way, or a field nobody reads rode along",
   );
   assert.equal(h.fetched.length, 1);
-  assert.equal(h.fetched[0].url.pathname, "/api/v1/admin/treasury");
+  assert.equal(h.fetched[0].path, "/api/v1/admin/treasury");
   assert.equal(h.fetched[0].method, "GET");
   assert.deepEqual(h.order, ["backend"], "a read writes no audit row");
 });
@@ -114,7 +114,7 @@ test("a Count records the person first, then sends that record's id with exactly
   });
 
   assert.equal(h.fetched.length, 1);
-  assert.equal(h.fetched[0].url.pathname, "/api/v1/admin/treasury/counts");
+  assert.equal(h.fetched[0].path, "/api/v1/admin/treasury/counts");
   assert.equal(h.fetched[0].method, "POST");
   // The backend refuses unknown fields and takes the person from this audit row, so both matter; the asset names its network.
   assert.deepEqual(h.fetched[0].body, { ...sent, console_audit_event_id: row.id });

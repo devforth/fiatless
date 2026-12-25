@@ -107,7 +107,7 @@ test("the audit row comes first, names the person, and records what the backend 
   // A key naming a hash would be redacted, and the backend would find another credit recorded.
   assert.deepEqual(row.after_state, { expected_delta: "0.25", reason: valid.reason, transaction: HASH });
 
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/admin/deposit-gaps/${GAP}/credit`);
+  assert.equal(h.fetched[0].path, `/api/v1/admin/deposit-gaps/${GAP}/credit`);
   assert.equal(h.fetched[0].method, "POST");
   // The backend refuses unknown fields: typed_amount never leaves the console.
   assert.deepEqual(h.fetched[0].body, {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import { parse } from "yaml";
 
@@ -336,4 +336,71 @@ test("a refusal is the backend's envelope on every route; anything else is its s
   for (const body of [{ error: "unauthorized", request_id: "r1" }, null, "bad gateway", { error: null }]) {
     assert.deepEqual(refusalOf("listRates", 502, body), { error: "The backend answered 502" }, JSON.stringify(body));
   }
+});
+
+// ---- The inventory: no console file outside the adapter reads the published API ----
+
+const ROOT = new URL("../../", import.meta.url);
+const ADAPTER = "src/api/publicApi.ts";
+
+function consoleSources(): Array<{ path: string; text: string }> {
+  const sources: Array<{ path: string; text: string }> = [];
+  for (const dir of ["src/", "custom/"]) {
+    for (const name of readdirSync(new URL(dir, ROOT), { recursive: true, encoding: "utf8" })) {
+      if (!/\.(ts|vue)$/.test(name) || /\.(test|e2e)\.ts$/.test(name) || name.startsWith("standin/")) continue;
+      sources.push({ path: dir + name, text: readFileSync(new URL(dir + name, ROOT), "utf8") });
+    }
+  }
+  return sources;
+}
+
+// A spec path as a pattern over console source: a {param} or a ${...} hole matches any one segment.
+const HOLE = String.raw`(?:\$\{[^}]+\}|[^/?$]+)`;
+const pathPattern = (path: string) =>
+  new RegExp(
+    "^" +
+      path
+        .split(/\{[^}]+\}/)
+        .map((part) => part.replace(/[.*+?^$()|[\]\\]/g, "\\$&"))
+        .join(HOLE) +
+      "(?:\\?|$)",
+  );
+
+// The adapter owns every merchant operation and each operator operation it lists; the operator's other doors the
+// console still proxies itself.
+function adapterPaths(): string[] {
+  const [merchant, operator] = loadSpecs();
+  const listed = new Set<string>(Object.values(OPERATIONS).map(({ path }) => path));
+  return [...Object.keys(merchant.paths), ...Object.keys(operator.paths).filter((path) => listed.has(path))];
+}
+
+test("only the adapter calls an operation of the published API", () => {
+  const published = adapterPaths().map(pathPattern);
+  const calls: string[] = [];
+  const outside: string[] = [];
+  for (const { path, text } of consoleSources()) {
+    for (const [, called] of text.matchAll(/\/api\/v1(\/[^`"'\s]*)/g)) {
+      calls.push(`${path}: ${called}`);
+      if (path !== ADAPTER && published.some((pattern) => pattern.test(called))) outside.push(`${path}: ${called}`);
+    }
+  }
+  // Anti-vacuity: the sweep and listing doors the adapter does not list are found too, and stay where they are.
+  assert.ok(
+    calls.some((call) => call.startsWith("src/api/sweeps.ts: /sweeps/")),
+    `the scan found ${calls.length} calls`,
+  );
+  assert.ok(
+    published.some((pattern) => pattern.test("/admin/payouts/${id}/fail")),
+    "the pattern misses a hole",
+  );
+  assert.ok(
+    !published.some((pattern) => pattern.test("/transactions/${id}/bitcoin-flow")),
+    "the pattern runs past a segment",
+  );
+  assert.deepEqual(outside, [], `published operations called outside ${ADAPTER}:\n  ${outside.join("\n  ")}`);
+  assert.doesNotMatch(
+    readFileSync(new URL(ADAPTER, ROOT), "utf8"),
+    /proxyToFiatless/,
+    "the adapter hands an answer on unread",
+  );
 });

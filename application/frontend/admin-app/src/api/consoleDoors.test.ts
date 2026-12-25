@@ -113,7 +113,7 @@ test("the audit row comes first and names the person; the backend gets exactly w
     );
     assert.equal(row.target_id, door.params[Object.keys(door.params)[0]] ?? "every network");
     assert.deepEqual(row.after_state, door.after, door.route);
-    assert.equal(h.fetched[0].url.pathname, door.backendPath);
+    assert.equal(h.fetched[0].path, door.backendPath);
     assert.equal(h.fetched[0].method, "POST");
     // The backend refuses unknown fields, compares these with the row, and finds the person through the row's id.
     assert.deepEqual(h.fetched[0].body, { ...door.after, console_audit_event_id: row.id }, door.route);
@@ -173,7 +173,7 @@ test("who held sends is an email: payout readers see the hold, audit readers alo
   assert.equal(reader.reply.status, 200);
   assert.deepEqual(reader.reply.body, { ...hold, by: null });
   assert.deepEqual(reader.h.order, ["backend"], "a read writes no audit row");
-  assert.equal(reader.h.fetched[0].url.pathname, "/api/v1/admin/payout-sends");
+  assert.equal(reader.h.fetched[0].path, "/api/v1/admin/payout-sends");
   assert.equal(reader.h.fetched[0].method, "GET");
 
   assert.deepEqual((await read(["withdrawals:list", "audit_events:list"])).reply.body, hold);

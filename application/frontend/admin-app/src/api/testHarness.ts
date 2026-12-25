@@ -8,7 +8,7 @@ import type { RouteHandler } from "./route.js";
 
 export type Row = Record<string, unknown>;
 type Query = { resource: string; sql: string; params?: unknown[] };
-type BackendCall = { method: string; url: URL; headers: Record<string, string>; body?: any };
+type BackendCall = { method: string; url: URL; path: string; headers: Record<string, string>; body?: any };
 type Event = { audit: Row } | { query: Query } | { backend: BackendCall };
 
 export type Fakes = {
@@ -71,9 +71,11 @@ export function harness(register: (app: express.Application, admin: AdminForth) 
 
   const backend = async (url: string, init: RequestInit = {}) => {
     const { method = "GET", headers, body } = init;
+    const at = new URL(url);
     const made = {
       method,
-      url: new URL(url),
+      url: at,
+      path: at.pathname + at.search,
       headers: headers as Record<string, string>,
       body: typeof body === "string" ? JSON.parse(body) : body,
     };

@@ -94,7 +94,7 @@ function consoleWith(
 }
 
 const asked = (c: ReturnType<typeof consoleWith>) =>
-  c.fetched.map(({ method, url, body }) => ({ path: url.pathname, method, body }));
+  c.fetched.map(({ method, path, body }) => ({ path, method, body }));
 
 test("the one read route is authorized and sits under the admin cookie prefix", async () => {
   const c = consoleWith();
@@ -289,7 +289,7 @@ test("a payment reads its own record and reveals each side only by its own payme
       filters: [{ field: "id", operator: "eq", value: MOVEMENT_ID }],
     });
     assert.deepEqual(
-      c.fetched.map(({ url }) => url.pathname),
+      c.fetched.map(({ path }) => path),
       [`/api/v1/transactions/${CANONICAL_ID}/bitcoin-flow`],
     );
     assert.equal(answer.body.inputs_visible, inputsVisible);

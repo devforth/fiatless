@@ -104,7 +104,7 @@ test("every balance reader learns which network is halted; only the re-bind key 
     assert.equal(shown.networks[1].last_rebind?.previous_address, BOUND);
   }
   assert.equal((await h.call(LIST, { adminUser: session([DOOR]) })).status, 403, "reading balances is its own key");
-  assert.deepEqual(new Set(h.fetched.map((call) => call.url.pathname)), new Set(["/api/v1/admin/treasury-bindings"]));
+  assert.deepEqual(new Set(h.fetched.map((call) => call.path)), new Set(["/api/v1/admin/treasury-bindings"]));
 });
 
 test("the audit row comes first, names the person, and records the name typed and the reason", async () => {
@@ -127,7 +127,7 @@ test("the audit row comes first, names the person, and records the name typed an
     ["admin_console.treasury.start_over", "ops@example.com", "blockchain", NETWORK],
   );
   assert.deepEqual(row.after_state, valid);
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/admin/treasury-bindings/${NETWORK}/start-over`);
+  assert.equal(h.fetched[0].path, `/api/v1/admin/treasury-bindings/${NETWORK}/start-over`);
   // Nothing the browser sent rides along: the address is the backend's own.
   assert.deepEqual(h.fetched[0].body, { ...valid, console_audit_event_id: row.id });
 });

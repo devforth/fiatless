@@ -70,8 +70,10 @@ test("describing a contract is a read of the chain: no audit row, the address fo
   });
   assert.deepEqual(h.order, ["backend"], "a read wrote an audit row");
   assert.equal(h.fetched[0].method, "GET");
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/networks/${NETWORK}/assets/describe`);
-  assert.equal(h.fetched[0].url.search, `?contract=${encodeURIComponent(CONTRACT)}`);
+  assert.equal(
+    h.fetched[0].path,
+    `/api/v1/networks/${NETWORK}/assets/describe?contract=${encodeURIComponent(CONTRACT)}`,
+  );
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, described);
 
@@ -131,7 +133,7 @@ test("the reads need only their read key; a network's assets come from the conso
     { data: [{ id: "c1", code: "usdt", name: "Tether", symbol: "USDT" }] },
     "the adapter copies what the listing dialogs read",
   );
-  assert.equal(h.fetched.at(-1)!.url.pathname, "/api/v1/coins");
+  assert.equal(h.fetched.at(-1)!.path, "/api/v1/coins");
   assert.equal(h.fetched.at(-1)!.method, "GET");
 
   const nobody = await h.call(COINS, { adminUser: unknown, query: {} });
@@ -152,7 +154,7 @@ test("creating a coin through the door is audited as the native hook's action, t
   // Every field, so the backend matches the row to the body it is sent; and the row's id, which names the person.
   const whole = { ...coinBody, logo_url: "" };
   assert.deepEqual(h.audited[0].after_state, whole);
-  assert.equal(h.fetched[0].url.pathname, "/api/v1/coins");
+  assert.equal(h.fetched[0].path, "/api/v1/coins");
   assert.equal(h.fetched[0].method, "POST");
   assert.deepEqual(h.fetched[0].body, { ...whole, console_audit_event_id: h.audited[0].id });
   assert.equal(captured.status, 201);
@@ -205,7 +207,7 @@ test("admitting a token is audited against the network, then forwarded to it wit
     actor_role: "operator",
     actor_account_id: "9f6c1d20-0000-4000-8000-000000000001",
   });
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/networks/${NETWORK}/assets`);
+  assert.equal(h.fetched[0].path, `/api/v1/networks/${NETWORK}/assets`);
   assert.equal(h.fetched[0].method, "POST");
   assert.deepEqual(h.fetched[0].body, { ...admitBody, console_audit_event_id: h.audited[0].id });
   assert.equal(captured.status, 202);
@@ -248,7 +250,7 @@ test("enabling an asset is audited against the asset, then forwarded under its n
   assert.equal(h.audited[0].target_type, "chain_asset");
   assert.equal(h.audited[0].target_id, ASSET);
   assert.deepEqual(h.audited[0].after_state, enableBody);
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/networks/${NETWORK}/assets/${ASSET}/enable`);
+  assert.equal(h.fetched[0].path, `/api/v1/networks/${NETWORK}/assets/${ASSET}/enable`);
   assert.deepEqual(h.fetched[0].body, { ...enableBody, console_audit_event_id: h.audited[0].id });
   assert.equal(captured.status, 200);
   assert.deepEqual(captured.body, enabled);
@@ -310,8 +312,7 @@ test("on mainnet every door works as on testnet: a change is audited first, then
     const captured = await h.call(route, req);
     assert.equal(captured.status, 200, route);
     assert.deepEqual(h.order, audited ? ["audit", "backend"] : ["backend"], route);
-    const { pathname, search } = h.fetched[0].url;
-    assert.equal(pathname + search, path, route);
+    assert.equal(h.fetched[0].path, path, route);
   }
 
   // The network's asset list is the console's own read of this mode's networks.
@@ -398,7 +399,7 @@ test("a coin's price sources are audited against the coin, then forwarded to it 
   assert.equal(h.audited[0].target_type, "coin");
   assert.equal(h.audited[0].target_id, COIN);
   assert.deepEqual(h.audited[0].after_state, pricesBody, "a blank instrument is what removes its provider: it is kept");
-  assert.equal(h.fetched[0].url.pathname, `/api/v1/coins/${COIN}/rate-sources`);
+  assert.equal(h.fetched[0].path, `/api/v1/coins/${COIN}/rate-sources`);
   assert.equal(h.fetched[0].method, "POST");
   assert.deepEqual(h.fetched[0].body, { ...pricesBody, console_audit_event_id: h.audited[0].id });
   assert.equal(captured.status, 200);

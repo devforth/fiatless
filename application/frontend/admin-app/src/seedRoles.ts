@@ -4,7 +4,6 @@ import { AdminForthFilterOperators, type IAdminForth } from "adminforth";
 import { guardWithAudit, type ConsoleAuditSink } from "./consoleAudit.js";
 import { validateGrants } from "./resources/admin_roles.js";
 import {
-  DOORS,
   MUTATING_ACTIONS,
   RESOURCE_ACTIONS,
   SENSITIVE_FIELDS,
@@ -148,12 +147,6 @@ export function seedRoleGrants(input: CatalogInput): SeedRole[] {
       permissions: [...APPROVER_KEYS],
     },
   ];
-}
-
-/** Every door exists in the vocabulary; this catches a typo in the list above. */
-export function unknownDoorsIn(names: readonly string[]): string[] {
-  const known = new Set(DOORS.map((door) => door.door));
-  return names.filter((name) => !known.has(name));
 }
 
 // No human starts the console: its own writes are attributed to this actor.
