@@ -124,17 +124,25 @@ func AdoptLanded(tx *gorm.DB, withdrawalID uuid.UUID, txHash string) error {
 	return nil
 }
 
-// MarkBroadcast leaves `signing`, so no second signing can be claimed.
 func (s *Store) MarkBroadcast(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, txHash string) error {
+	if err := MarkBroadcast(tx, withdrawalID, fence, txHash, nil); err != nil {
+		return fmt.Errorf("mark %s withdrawal broadcast: %w", s.lane.Name, err)
+	}
+	return nil
+}
+
+// MarkBroadcast leaves `signing`, so no second signing can be claimed. at is the time a lane's other evidence of the
+// send carries, nil for now.
+func MarkBroadcast(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, txHash string, at *time.Time) error {
 	moved := tx.Exec(`
 		UPDATE withdrawals
-		   SET status = 'broadcast', tx_hash = ?, broadcast_at = clock_timestamp(),
+		   SET status = 'broadcast', tx_hash = ?, broadcast_at = COALESCE(?, clock_timestamp()),
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, txHash, withdrawalID, fence)
+	`, txHash, at, withdrawalID, fence)
 	if moved.Error != nil {
-		return fmt.Errorf("mark %s withdrawal broadcast: %w", s.lane.Name, moved.Error)
+		return moved.Error
 	}
 	if moved.RowsAffected != 1 {
 		return ErrStateConflict

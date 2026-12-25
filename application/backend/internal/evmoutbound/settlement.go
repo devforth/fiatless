@@ -14,7 +14,6 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -65,6 +64,9 @@ func (s *Store) processNextCanonicalWithdrawal(
 		refused, err = outbound.SettleOrRecordRefusal(tx, candidate.WithdrawalID, func(tx *gorm.DB) error {
 			settled, err := settleCanonicalWithdrawal(tx, candidate, workerID)
 			result = settled
+			if errors.Is(err, outbound.ErrStateConflict) {
+				return fmt.Errorf("%w: %w", ErrCanonicalSettlementConflict, err)
+			}
 			return err
 		})
 		return err
@@ -97,8 +99,9 @@ func settleCanonicalWithdrawal(
 		return result, err
 	}
 	if candidate.WithdrawalStatus == string(models.WithdrawalStatusBroadcast) {
-		if err := linkCanonicalWithdrawal(tx, candidate, now); err != nil {
-			return result, err
+		if err := outbound.LinkConfirming(tx, candidate.WithdrawalID, candidate.TransactionID,
+			candidate.WithdrawalTxHash, true, now); err != nil {
+			return result, fmt.Errorf("link canonical EVM withdrawal transaction: %w", err)
 		}
 		result.Linked = true
 		result.Status = models.WithdrawalStatusConfirming
@@ -122,39 +125,23 @@ func settleCanonicalWithdrawal(
 		return result, err
 	}
 	if candidate.Kind != string(models.WithdrawalKindPayout) {
-		return settleInternalMove(tx, candidate, result, workerID, now)
-	}
-	reservations, err := lockCanonicalReservations(tx, candidate)
-	if err != nil {
-		return result, err
-	}
-	if err := finishCanonicalWithdrawal(tx, candidate, now); err != nil {
-		return result, err
-	}
-	if candidate.TransactionOutcome {
-		if err := outbound.RaiseTransferShortfall(tx, candidate.WithdrawalID, candidate.TransactionID); err != nil {
+		// It posts nothing: its legs and fee post from chain effects once its sweep role, linked above, names the
+		// transaction. It waits while the fee is unposted.
+		released, err := outbound.ReleaseInternalMoveHolds(
+			tx, candidate.WithdrawalID, candidate.TransactionID, candidate.TransactionFee, workerID, now)
+		if err != nil || !released {
 			return result, err
 		}
-		if err := consumeCanonicalReservation(
-			tx, candidate, reservations.principal, models.LedgerPostingRolePrincipal,
-			candidate.WithdrawalAmount, workerID, now,
-		); err != nil {
-			return result, err
-		}
-	} else if err := releaseCanonicalPrincipal(tx, reservations.principal, workerID, now); err != nil {
+	} else if err := settlePayoutHolds(tx, candidate, workerID, now); err != nil {
 		return result, err
 	}
-	if err := outbound.RaiseFeeHoldOverrun(
-		tx, candidate.TransactionID, reservations.fee.ChainAssetID,
-		reservations.fee.Amount, candidate.TransactionFee,
-	); err != nil {
-		return result, err
+	failureMessage := "transaction execution reverted"
+	if candidate.TransactionSucceeded {
+		failureMessage = outbound.UndeliveredMessage(candidate.Ruled)
 	}
-	if err := consumeCanonicalReservation(
-		tx, candidate, reservations.fee, models.LedgerPostingRoleNetworkFee,
-		candidate.TransactionFee, workerID, now,
-	); err != nil {
-		return result, err
+	if err := outbound.FinishWithdrawal(tx, candidate.WithdrawalID, candidate.TransactionID,
+		candidate.TransactionOutcome, failureMessage, now); err != nil {
+		return result, fmt.Errorf("finish canonical EVM withdrawal: %w", err)
 	}
 	if err := confirmCanonicalNonceAllocation(tx, candidate, now); err != nil {
 		return result, err
@@ -168,27 +155,21 @@ func settleCanonicalWithdrawal(
 	return result, nil
 }
 
-// A sweep or gas top-up posts nothing: its legs and fee post from chain effects once its sweep role names the
-// transaction. Linked and named already, it waits while the fee is unposted; then every hold is released.
-func settleInternalMove(
-	tx *gorm.DB, candidate canonicalSettlementCandidate, result CanonicalSettlementResult, workerID string, now time.Time,
-) (CanonicalSettlementResult, error) {
-	released, err := outbound.ReleaseInternalMoveHolds(
-		tx, candidate.WithdrawalID, candidate.TransactionID, candidate.TransactionFee, workerID, now)
-	if err != nil || !released {
-		return result, err
+func settlePayoutHolds(
+	tx *gorm.DB, candidate canonicalSettlementCandidate, workerID string, now time.Time,
+) error {
+	holds, err := lockCanonicalReservations(tx, candidate)
+	if err != nil {
+		return err
 	}
-	if err := finishCanonicalWithdrawal(tx, candidate, now); err != nil {
-		return result, err
-	}
-	if err := confirmCanonicalNonceAllocation(tx, candidate, now); err != nil {
-		return result, err
-	}
-	result.Status, result.Settled = models.WithdrawalStatusConfirmed, true
-	if !candidate.TransactionOutcome {
-		result.Status = models.WithdrawalStatusFailed
-	}
-	return result, nil
+	return outbound.SettleHolds(tx, holds, outbound.Settlement{
+		Lane: "EVM", WithdrawalID: candidate.WithdrawalID, BlockchainID: candidate.BlockchainID,
+		TransactionID: candidate.TransactionID, Delivered: candidate.TransactionOutcome, Fee: candidate.TransactionFee,
+		PostingID: func(role models.LedgerPostingRole) uuid.UUID {
+			return canonicalSettlementUUID(string(role), candidate.WithdrawalID)
+		},
+		Owner: workerID, At: now,
+	})
 }
 
 type canonicalSettlementCandidate struct {
@@ -284,26 +265,6 @@ func lockNextCanonicalWithdrawal(
 	return candidate, nil
 }
 
-func linkCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandidate, now time.Time) error {
-	result := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'confirming', chain_transaction_id = ?, updated_at = ?
-		 WHERE id = ?
-		   AND blockchain_id = ?
-		   AND status = 'broadcast'
-		   AND tx_hash = ?
-		   AND chain_transaction_id IS NULL
-	`, candidate.TransactionID, now, candidate.WithdrawalID,
-		candidate.BlockchainID, candidate.WithdrawalTxHash)
-	if result.Error != nil {
-		return fmt.Errorf("link canonical EVM withdrawal transaction: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrCanonicalSettlementConflict
-	}
-	return nil
-}
-
 func validateConfirmedSettlementCandidate(candidate canonicalSettlementCandidate) error {
 	if !candidate.TransactionHasOutcome || candidate.TransactionConfirmedAt == nil ||
 		candidate.TransactionSender == nil ||
@@ -323,126 +284,20 @@ func validateConfirmedSettlementCandidate(candidate canonicalSettlementCandidate
 	return nil
 }
 
-type canonicalReservations struct {
-	principal outbound.ActiveHold
-	fee       outbound.ActiveHold
-}
-
-func lockCanonicalReservations(tx *gorm.DB, candidate canonicalSettlementCandidate) (canonicalReservations, error) {
+// A payout's two holds, exactly: the principal's is of the payout's asset and amount. It goes first, so its posting
+// locks its ledger account before the fee's.
+func lockCanonicalReservations(tx *gorm.DB, candidate canonicalSettlementCandidate) ([]outbound.ActiveHold, error) {
 	holds, err := outbound.LockActiveHolds(tx, candidate.WithdrawalID)
 	if err != nil {
-		return canonicalReservations{}, fmt.Errorf("lock canonical EVM withdrawal reservations: %w", err)
+		return nil, fmt.Errorf("lock canonical EVM withdrawal reservations: %w", err)
 	}
-	if len(holds) != 2 {
-		return canonicalReservations{}, ErrCanonicalSettlementConflict
+	// Locked in the order of their purposes: network_fee, principal.
+	if len(holds) != 2 || holds[0].Purpose != string(models.WithdrawalReservationPurposeNetworkFee) ||
+		holds[1].Purpose != string(models.WithdrawalReservationPurposePrincipal) ||
+		holds[1].ChainAssetID != candidate.ChainAssetID || holds[1].Amount != candidate.WithdrawalAmount {
+		return nil, ErrCanonicalSettlementConflict
 	}
-	var reservations canonicalReservations
-	for _, hold := range holds {
-		switch hold.Purpose {
-		case string(models.WithdrawalReservationPurposePrincipal):
-			reservations.principal = hold
-		case string(models.WithdrawalReservationPurposeNetworkFee):
-			reservations.fee = hold
-		default:
-			return canonicalReservations{}, ErrCanonicalSettlementConflict
-		}
-	}
-	if reservations.principal.ID == uuid.Nil || reservations.fee.ID == uuid.Nil ||
-		reservations.principal.ChainAssetID != candidate.ChainAssetID ||
-		reservations.principal.Amount != candidate.WithdrawalAmount {
-		return canonicalReservations{}, ErrCanonicalSettlementConflict
-	}
-	// A fee past its hold still settles, beside the incident RaiseFeeHoldOverrun writes.
-	if _, err := ledger.ParseExactAmount(reservations.fee.Amount); err != nil {
-		return canonicalReservations{}, ErrCanonicalSettlementConflict
-	}
-	return reservations, nil
-}
-
-func finishCanonicalWithdrawal(tx *gorm.DB, candidate canonicalSettlementCandidate, now time.Time) error {
-	updates := map[string]any{
-		"completed_at": now, "updated_at": now,
-	}
-	status := models.WithdrawalStatusConfirmed
-	if !candidate.TransactionOutcome {
-		status = models.WithdrawalStatusFailed
-		updates["failure_code"] = "protocol_execution_failed"
-		updates["failure_message"] = "transaction execution reverted"
-		if candidate.TransactionSucceeded {
-			updates["failure_message"] = outbound.UndeliveredMessage(candidate.Ruled)
-		}
-	}
-	updates["status"] = status
-	result := tx.Table("withdrawals").Where(
-		"id = ? AND blockchain_id = ? AND chain_transaction_id = ? AND status = 'confirming'",
-		candidate.WithdrawalID, candidate.BlockchainID, candidate.TransactionID,
-	).Updates(updates)
-	if result.Error != nil {
-		return fmt.Errorf("finish canonical EVM withdrawal: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrCanonicalSettlementConflict
-	}
-	return nil
-}
-
-func consumeCanonicalReservation(
-	tx *gorm.DB,
-	candidate canonicalSettlementCandidate,
-	reservation outbound.ActiveHold,
-	role models.LedgerPostingRole,
-	amountText string,
-	workerID string,
-	now time.Time,
-) error {
-	amount, err := ledger.ParseExactAmount(amountText)
-	if err != nil || amount.IsZero() {
-		return ErrCanonicalSettlementConflict
-	}
-	postingID := canonicalSettlementUUID(string(role), candidate.WithdrawalID)
-	posting := models.LedgerPosting{
-		ID: postingID, LedgerAccountID: reservation.LedgerAccountID,
-		BlockchainID: candidate.BlockchainID, ChainAssetID: reservation.ChainAssetID,
-		Direction: models.LedgerPostingDirectionDebit, Amount: amount,
-		Role: role, SourceType: models.LedgerPostingSourceWithdrawalSettlement,
-		WithdrawalID: &candidate.WithdrawalID, CreatedBy: workerID,
-		EffectiveAt: now, CreatedAt: now,
-	}
-	if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
-		return fmt.Errorf("append canonical EVM withdrawal %s posting: %w", role, err)
-	}
-	result := tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'consumed', settlement_posting_id = ?, terminal_at = ?, updated_at = ?
-		 WHERE id = ?
-		   AND withdrawal_id = ?
-		   AND blockchain_id = ?
-		   AND status = 'active'
-	`, postingID, now, now, reservation.ID, candidate.WithdrawalID,
-		candidate.BlockchainID)
-	if result.Error != nil {
-		return fmt.Errorf("consume canonical EVM withdrawal %s reservation: %w", role, result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrCanonicalSettlementConflict
-	}
-	return nil
-}
-
-func releaseCanonicalPrincipal(tx *gorm.DB, reservation outbound.ActiveHold, workerID string, now time.Time) error {
-	result := tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'released', release_reason_code = 'protocol_execution_failed',
-		       released_by = ?, terminal_at = ?, updated_at = ?
-		 WHERE id = ? AND status = 'active' AND purpose = 'principal'
-	`, workerID, now, now, reservation.ID)
-	if result.Error != nil {
-		return fmt.Errorf("release failed canonical EVM withdrawal principal: %w", result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return ErrCanonicalSettlementConflict
-	}
-	return nil
+	return []outbound.ActiveHold{holds[1], holds[0]}, nil
 }
 
 func confirmCanonicalNonceAllocation(tx *gorm.DB, candidate canonicalSettlementCandidate, now time.Time) error {

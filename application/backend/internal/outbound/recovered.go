@@ -97,14 +97,8 @@ func SettleRecovered(tx *gorm.DB, lease Lease, transactionID uuid.UUID) error {
 		now); err != nil {
 		return err
 	}
-	linked := tx.Exec(`
-		UPDATE withdrawals SET status = 'confirming', chain_transaction_id = ?, updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'broadcast'`, transactionID, lease.WithdrawalID)
-	if linked.Error != nil {
-		return fmt.Errorf("link the recovered payout: %w", linked.Error)
-	}
-	if linked.RowsAffected != 1 {
-		return ErrStateConflict
+	if err := LinkConfirming(tx, lease.WithdrawalID, transactionID, landed.TxHash, true, now); err != nil {
+		return fmt.Errorf("link the recovered payout: %w", err)
 	}
 	candidate := settlementCandidate{
 		WithdrawalID: lease.WithdrawalID, BlockchainID: lease.BlockchainID, TransactionID: transactionID,

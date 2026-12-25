@@ -5,15 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
-	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -64,7 +61,7 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 			ErrUnrecognisedSpend, candidate.ReservationID, candidate.DistinctTxIDs)
 	}
 
-	feeSat, err := intentFeeFor(tx, candidate)
+	fee, err := intentFeeFor(tx, candidate)
 	if err != nil {
 		return err
 	}
@@ -78,7 +75,7 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 		return err
 	}
 	if err := outbound.LinkConfirming(tx, candidate.WithdrawalID, candidate.SpendingChainTxID, candidate.SpentByTxID,
-		now); err != nil {
+		false, now); err != nil {
 		return fmt.Errorf("link the Bitcoin withdrawal to its transaction: %w", err)
 	}
 	// The schema's outcome: an output of the amount to the destination, or an operator's ruling where it has none.
@@ -94,17 +91,24 @@ func settleCandidate(tx *gorm.DB, candidate settlementCandidate, owner string) e
 	if delivered == nil {
 		return fmt.Errorf("%w: the Bitcoin payout's transaction has no outcome", ErrStateConflict)
 	}
-	if err := settleHolds(tx, candidate, feeSat, owner, now, *delivered); err != nil {
+	holds, err := outbound.LockActiveHolds(tx, candidate.WithdrawalID)
+	if err != nil {
+		return fmt.Errorf("lock the Bitcoin withdrawal holds: %w", err)
+	}
+	if err := outbound.SettleHolds(tx, holds, outbound.Settlement{
+		Lane: "Bitcoin", WithdrawalID: candidate.WithdrawalID, BlockchainID: candidate.BlockchainID,
+		TransactionID: candidate.SpendingChainTxID, Delivered: *delivered, Fee: fee, Owner: owner, At: now,
+	}); err != nil {
 		return err
 	}
-	if err := outbound.FinishWithdrawal(tx, candidate.WithdrawalID, *delivered, outbound.UndeliveredMessage(ruled),
-		now); err != nil {
+	if err := outbound.FinishWithdrawal(tx, candidate.WithdrawalID, candidate.SpendingChainTxID, *delivered,
+		outbound.UndeliveredMessage(ruled), now); err != nil {
 		return fmt.Errorf("finish the Bitcoin withdrawal: %w", err)
 	}
 	return nil
 }
 
-// An aggregate takes no row lock: a second worker loses in settleHolds, which finds no active hold.
+// An aggregate takes no row lock: a second worker loses in SettleHolds, which finds no active hold.
 func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 	var candidate settlementCandidate
 	result := tx.Raw(`
@@ -156,110 +160,27 @@ func claimSettlement(tx *gorm.DB) (settlementCandidate, error) {
 }
 
 // By txid: after a fee bump the landed intent may be an earlier, cheaper one.
-func intentFeeFor(tx *gorm.DB, candidate settlementCandidate) (int64, error) {
+func intentFeeFor(tx *gorm.DB, candidate settlementCandidate) (string, error) {
 	var row struct {
-		FeeSat int64 `gorm:"column:fee_sat"`
+		FeeSat   int64 `gorm:"column:fee_sat"`
+		Decimals int   `gorm:"column:decimals"`
 	}
 	result := tx.Raw(`
-		SELECT fee_sat FROM bitcoin_transaction_intents
-		 WHERE withdrawal_id = ? AND reservation_id = ? AND txid = ?
+		SELECT version.fee_sat, native.decimals
+		  FROM bitcoin_transaction_intents AS version
+		  JOIN chain_assets AS native ON native.blockchain_id = version.blockchain_id AND native.standard = 'native'
+		 WHERE version.withdrawal_id = ? AND version.reservation_id = ? AND version.txid = ?
 	`, candidate.WithdrawalID, candidate.ReservationID, candidate.SpentByTxID).Scan(&row)
 	if result.Error != nil {
-		return 0, fmt.Errorf("load the settled Bitcoin intent: %w", result.Error)
+		return "", fmt.Errorf("load the settled Bitcoin intent: %w", result.Error)
 	}
 	if result.RowsAffected != 1 {
-		return 0, fmt.Errorf("%w: %s spent reservation %s",
+		return "", fmt.Errorf("%w: %s spent reservation %s",
 			ErrUnrecognisedSpend, candidate.SpentByTxID, candidate.ReservationID)
 	}
-	return row.FeeSat, nil
-}
-
-// Principal posts at the held amount, the network fee at what was actually paid; undelivered, the principal goes back.
-func settleHolds(
-	tx *gorm.DB,
-	candidate settlementCandidate,
-	feeSat int64,
-	owner string,
-	now time.Time,
-	delivered bool,
-) error {
-	var holds []struct {
-		ID              uuid.UUID `gorm:"column:id"`
-		LedgerAccountID uuid.UUID `gorm:"column:ledger_account_id"`
-		ChainAssetID    uuid.UUID `gorm:"column:chain_asset_id"`
-		Purpose         string    `gorm:"column:purpose"`
-		Amount          string    `gorm:"column:amount"`
-		Decimals        int       `gorm:"column:decimals"`
+	fee, err := ledger.ExactAmountFromAtomic(big.NewInt(row.FeeSat), uint32(row.Decimals)) //nolint:gosec // G115: chain_assets holds 0..255
+	if err != nil {
+		return "", fmt.Errorf("scale the settled Bitcoin fee: %w", err)
 	}
-	if err := tx.Raw(`
-		SELECT hold.id, hold.ledger_account_id, hold.chain_asset_id,
-		       hold.purpose, hold.amount::text AS amount, asset.decimals
-		  FROM withdrawal_reservations AS hold
-		  JOIN chain_assets AS asset ON asset.id = hold.chain_asset_id
-		 WHERE hold.withdrawal_id = ? AND hold.status = 'active'
-		 ORDER BY hold.purpose
-		   FOR UPDATE OF hold
-	`, candidate.WithdrawalID).Scan(&holds).Error; err != nil {
-		return fmt.Errorf("lock the Bitcoin withdrawal holds: %w", err)
-	}
-	if len(holds) == 0 {
-		return ErrStateConflict
-	}
-
-	for _, hold := range holds {
-		amountText := hold.Amount
-		role := models.LedgerPostingRolePrincipal
-		if !delivered && hold.Purpose != "network_fee" {
-			released := tx.Exec(`
-				UPDATE withdrawal_reservations
-				   SET status = 'released', release_reason_code = ?, released_by = ?,
-				       terminal_at = ?, updated_at = ?
-				 WHERE id = ? AND status = 'active'
-			`, outbound.ProtocolExecutionFailed, owner, now, now, hold.ID)
-			if released.Error != nil {
-				return fmt.Errorf("release the undelivered Bitcoin %s hold: %w", hold.Purpose, released.Error)
-			}
-			if released.RowsAffected != 1 {
-				return ErrStateConflict
-			}
-			continue
-		}
-		if hold.Purpose == "network_fee" {
-			role = models.LedgerPostingRoleNetworkFee
-			paid, err := ledger.ExactAmountFromAtomic(big.NewInt(feeSat), uint32(hold.Decimals)) //nolint:gosec // G115: chain_assets holds 0..255
-			if err != nil {
-				return fmt.Errorf("scale the settled Bitcoin fee: %w", err)
-			}
-			amountText = paid.String()
-		}
-		amount, err := ledger.ParseExactAmount(amountText)
-		if err != nil || amount.IsZero() {
-			return fmt.Errorf("invalid settled Bitcoin %s amount %q", hold.Purpose, amountText)
-		}
-		postingID := uuid.New()
-		posting := models.LedgerPosting{
-			ID: postingID, LedgerAccountID: hold.LedgerAccountID,
-			BlockchainID: candidate.BlockchainID, ChainAssetID: hold.ChainAssetID,
-			Direction: models.LedgerPostingDirectionDebit, Amount: amount,
-			Role: role, SourceType: models.LedgerPostingSourceWithdrawalSettlement,
-			WithdrawalID: &candidate.WithdrawalID, CreatedBy: owner,
-			EffectiveAt: now, CreatedAt: now,
-		}
-		if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
-			return fmt.Errorf("append the Bitcoin %s posting: %w", hold.Purpose, err)
-		}
-		result := tx.Exec(`
-			UPDATE withdrawal_reservations
-			   SET status = 'consumed', settlement_posting_id = ?,
-			       terminal_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'active'
-		`, postingID, now, now, hold.ID)
-		if result.Error != nil {
-			return fmt.Errorf("consume the Bitcoin %s hold: %w", hold.Purpose, result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrStateConflict
-		}
-	}
-	return nil
+	return fee.String(), nil
 }

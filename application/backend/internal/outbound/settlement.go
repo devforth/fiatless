@@ -188,7 +188,7 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			if err != nil {
 				return err
 			}
-			if err := LinkConfirming(tx, candidate.WithdrawalID, candidate.TransactionID, candidate.TxHash,
+			if err := LinkConfirming(tx, candidate.WithdrawalID, candidate.TransactionID, candidate.TxHash, false,
 				now); err != nil {
 				return fmt.Errorf("link the %s withdrawal: %w", s.lane.Name, err)
 			}
@@ -219,14 +219,18 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 }
 
 // Before posting: the posting validator reads the transaction through withdrawal.chain_transaction_id. The hash becomes
-// the landed one's: validate_withdrawal_confirmation_ledger_link requires a match.
-func LinkConfirming(tx *gorm.DB, withdrawalID, transactionID uuid.UUID, txHash string, now time.Time) error {
+// the landed one's: validate_withdrawal_confirmation_ledger_link requires a match. ownHash links only a broadcast row
+// not linked yet whose own hash landed.
+func LinkConfirming(
+	tx *gorm.DB, withdrawalID, transactionID uuid.UUID, txHash string, ownHash bool, now time.Time,
+) error {
 	linked := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'confirming', chain_transaction_id = ?, tx_hash = ?,
 		       updated_at = ?
 		 WHERE id = ? AND status IN ('broadcast', 'confirming')
-	`, transactionID, txHash, now, withdrawalID)
+		   AND (NOT ? OR (status = 'broadcast' AND chain_transaction_id IS NULL AND tx_hash = ?))
+	`, transactionID, txHash, now, withdrawalID, ownHash, txHash)
 	if linked.Error != nil {
 		return linked.Error
 	}
@@ -320,12 +324,14 @@ func raiseHoldOverrun(
 		SELECT spent.blockchain_id, spent.id, payer.id, ?, ?::numeric - ?::numeric, ?
 		  FROM chain_transactions AS spent
 		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = spent.blockchain_id
+		  -- A Bitcoin transaction names no sender: its payer is the network's treasury.
+		  LEFT JOIN chain_signer_bindings AS signer ON signer.blockchain_id = spent.blockchain_id
 		  JOIN wallet_meta AS meta ON meta.blockchain_id = spent.blockchain_id
 		  JOIN wallets AS payer
 		    ON payer.meta_id = meta.id
 		   AND CASE WHEN runtime.namespace IS NULL OR runtime.namespace = 'eip155'
-		            THEN lower(payer.address) = lower(spent.sender_address)
-		            ELSE payer.address = spent.sender_address END
+		            THEN lower(payer.address) = lower(COALESCE(spent.sender_address, signer.main_address))
+		            ELSE payer.address = COALESCE(spent.sender_address, signer.main_address) END
 		 WHERE spent.id = ? AND ?::numeric > ?::numeric
 		 ORDER BY payer.derivation_index, payer.id
 		 LIMIT 1
@@ -469,24 +475,17 @@ func ReleaseInternalMoveHolds(
 		return false, ErrStateConflict
 	}
 	for _, hold := range holds {
-		if hold.Purpose == "network_fee" && !charged.IsZero() {
+		code := PostedFromChainEffects
+		if hold.Purpose == "network_fee" && charged.IsZero() {
+			code = FeeNotCharged
+		} else if hold.Purpose == "network_fee" {
 			if err := RaiseFeeHoldOverrun(tx, transactionID, hold.ChainAssetID, hold.Amount, charged.String()); err != nil {
 				return false, err
 			}
 		}
-	}
-	released := tx.Exec(`
-		UPDATE withdrawal_reservations
-		   SET status = 'released',
-		       release_reason_code = CASE WHEN purpose = 'network_fee' AND ? THEN ? ELSE ? END,
-		       released_by = ?, terminal_at = ?, updated_at = ?
-		 WHERE withdrawal_id = ? AND status = 'active'`,
-		charged.IsZero(), FeeNotCharged, PostedFromChainEffects, owner, now, now, withdrawalID)
-	if released.Error != nil {
-		return false, fmt.Errorf("release the internal move's holds: %w", released.Error)
-	}
-	if released.RowsAffected != int64(len(holds)) {
-		return false, ErrStateConflict
+		if err := releaseHold(tx, "internal move", hold, code, owner, now); err != nil {
+			return false, err
+		}
 	}
 	return true, nil
 }
@@ -497,7 +496,8 @@ func (s *Store) finishWithdrawal(
 	if candidate.ReceiptSucceeded {
 		failureMessage = UndeliveredMessage(candidate.Ruled)
 	}
-	if err := FinishWithdrawal(tx, candidate.WithdrawalID, candidate.Succeeded, failureMessage, now); err != nil {
+	if err := FinishWithdrawal(tx, candidate.WithdrawalID, candidate.TransactionID, candidate.Succeeded,
+		failureMessage, now); err != nil {
 		return fmt.Errorf("finish the %s withdrawal: %w", s.lane.Name, err)
 	}
 	return nil
@@ -506,22 +506,22 @@ func (s *Store) finishWithdrawal(
 // A failed inclusion is terminal: it consumed the sequence, window or fee, so a retry would be a new payment.
 // failureMessage is read only for a failed one.
 func FinishWithdrawal(
-	tx *gorm.DB, withdrawalID uuid.UUID, succeeded bool, failureMessage string, now time.Time,
+	tx *gorm.DB, withdrawalID, transactionID uuid.UUID, succeeded bool, failureMessage string, now time.Time,
 ) error {
 	statement := `
 		UPDATE withdrawals
 		   SET status = 'confirmed', completed_at = ?, updated_at = ?
-		 WHERE id = ? AND status = 'confirming'
+		 WHERE id = ? AND status = 'confirming' AND chain_transaction_id = ?
 	`
-	arguments := []any{now, now, withdrawalID}
+	arguments := []any{now, now, withdrawalID, transactionID}
 	if !succeeded {
 		statement = `
 			UPDATE withdrawals
 			   SET status = 'failed', failure_code = ?, failure_message = ?,
 			       completed_at = ?, updated_at = ?
-			 WHERE id = ? AND status = 'confirming'
+			 WHERE id = ? AND status = 'confirming' AND chain_transaction_id = ?
 		`
-		arguments = []any{ProtocolExecutionFailed, failureMessage, now, now, withdrawalID}
+		arguments = []any{ProtocolExecutionFailed, failureMessage, now, now, withdrawalID, transactionID}
 	}
 	finished := tx.Exec(statement, arguments...)
 	if finished.Error != nil {
@@ -533,7 +533,6 @@ func FinishWithdrawal(
 	return nil
 }
 
-// Principal posts at the held amount, fee at the scanned one, rent as charged; a failed tx posts only the fee.
 func (s *Store) settleHolds(
 	tx *gorm.DB, candidate settlementCandidate, owner string, now time.Time,
 ) error {
@@ -541,11 +540,37 @@ func (s *Store) settleHolds(
 	if err != nil {
 		return fmt.Errorf("lock the %s withdrawal holds: %w", s.lane.Name, err)
 	}
+	return SettleHolds(tx, holds, Settlement{
+		Lane: s.lane.Name, WithdrawalID: candidate.WithdrawalID, BlockchainID: candidate.BlockchainID,
+		TransactionID: candidate.TransactionID, Delivered: candidate.Succeeded,
+		Fee: candidate.FeeText, MayBeFree: true, Owner: owner, At: now,
+	})
+}
+
+// A payout's landed transaction, as SettleHolds posts it.
+type Settlement struct {
+	Lane          string
+	WithdrawalID  uuid.UUID
+	BlockchainID  uuid.UUID
+	TransactionID uuid.UUID
+	Delivered     bool
+	Fee           string
+	// Set where a transaction may cost nothing (Tron, Solana, XRPL); elsewhere a zero fee is refused.
+	MayBeFree bool
+	// The posting's fixed id by its role; nil gives each a random one.
+	PostingID func(models.LedgerPostingRole) uuid.UUID
+	Owner     string
+	At        time.Time
+}
+
+// Principal posts at the held amount, fee at the scanned one, rent as charged; a failed tx posts only the fee. The
+// holds are the payout's locked ones, and every one of them ends here, in the order given.
+func SettleHolds(tx *gorm.DB, holds []ActiveHold, payout Settlement) error {
 	if len(holds) == 0 {
 		return ErrStateConflict
 	}
-	if candidate.Succeeded {
-		if err := RaiseTransferShortfall(tx, candidate.WithdrawalID, candidate.TransactionID); err != nil {
+	if payout.Delivered {
+		if err := RaiseTransferShortfall(tx, payout.WithdrawalID, payout.TransactionID); err != nil {
 			return err
 		}
 	}
@@ -554,23 +579,21 @@ func (s *Store) settleHolds(
 		role := models.LedgerPostingRolePrincipal
 		releaseCode := ""
 		var consumedCode *string
-		if !candidate.Succeeded && hold.Purpose != "network_fee" {
-			releaseCode = ProtocolExecutionFailed
-		}
-		switch hold.Purpose {
-		case "network_fee":
+		switch {
+		case hold.Purpose == "network_fee":
 			role = models.LedgerPostingRoleNetworkFee
-			amountText = candidate.FeeText
-		case "account_rent":
+			amountText = payout.Fee
+			if fee, err := ledger.ParseExactAmount(amountText); err == nil && fee.IsZero() && payout.MayBeFree {
+				releaseCode = FeeNotCharged
+			}
+		case !payout.Delivered:
+			releaseCode = ProtocolExecutionFailed
+		case hold.Purpose == "account_rent":
 			// Posted as the landed transaction charged it, never as held.
 			role = models.LedgerPostingRoleRent
-			if releaseCode != "" {
-				break
-			}
-			charged, code, err := ChargedRent(
-				tx, candidate.WithdrawalID, candidate.TransactionID, hold.ChainAssetID, hold.Amount)
+			charged, code, err := ChargedRent(tx, payout.WithdrawalID, payout.TransactionID, hold.ChainAssetID, hold.Amount)
 			if err != nil {
-				return fmt.Errorf("settle the %s payout's rent: %w", s.lane.Name, err)
+				return fmt.Errorf("settle the %s payout's rent: %w", payout.Lane, err)
 			}
 			if charged.IsZero() {
 				releaseCode = RentNotCharged
@@ -578,68 +601,63 @@ func (s *Store) settleHolds(
 			amountText, consumedCode = charged.String(), code
 		}
 		if releaseCode != "" {
-			released := tx.Exec(`
-				UPDATE withdrawal_reservations
-				   SET status = 'released', release_reason_code = ?, released_by = ?,
-				       terminal_at = ?, updated_at = ?
-				 WHERE id = ? AND status = 'active' AND purpose = ?
-			`, releaseCode, owner, now, now, hold.ID, hold.Purpose)
-			if released.Error != nil {
-				return fmt.Errorf("release the %s %s hold: %w", s.lane.Name, hold.Purpose, released.Error)
-			}
-			if released.RowsAffected != 1 {
-				return ErrStateConflict
+			if err := releaseHold(tx, payout.Lane, hold, releaseCode, payout.Owner, payout.At); err != nil {
+				return err
 			}
 			continue
 		}
+		amount, err := ledger.ParseExactAmount(amountText)
+		if err != nil || amount.IsZero() {
+			return fmt.Errorf("invalid settled %s %s amount %q", payout.Lane, hold.Purpose, amountText)
+		}
 		if hold.Purpose == "network_fee" {
-			if fee, feeErr := ledger.ParseExactAmount(amountText); feeErr == nil && fee.IsZero() {
-				released := tx.Exec(`
-					UPDATE withdrawal_reservations
-					   SET status = 'released', release_reason_code = ?, released_by = ?,
-					       terminal_at = ?, updated_at = ?
-					 WHERE id = ? AND status = 'active' AND purpose = 'network_fee'
-				`, FeeNotCharged, owner, now, now, hold.ID)
-				if released.Error != nil {
-					return fmt.Errorf("release the free %s network_fee hold: %w", s.lane.Name, released.Error)
-				}
-				if released.RowsAffected != 1 {
-					return ErrStateConflict
-				}
-				continue
-			}
-			if err := RaiseFeeHoldOverrun(tx, candidate.TransactionID, hold.ChainAssetID, hold.Amount, amountText); err != nil {
+			if err := RaiseFeeHoldOverrun(tx, payout.TransactionID, hold.ChainAssetID, hold.Amount, amountText); err != nil {
 				return err
 			}
 		}
-		amount, err := ledger.ParseExactAmount(amountText)
-		if err != nil || amount.IsZero() {
-			return fmt.Errorf("invalid settled %s %s amount %q", s.lane.Name, hold.Purpose, amountText)
-		}
 		postingID := uuid.New()
+		if payout.PostingID != nil {
+			postingID = payout.PostingID(role)
+		}
 		posting := models.LedgerPosting{
 			ID: postingID, LedgerAccountID: hold.LedgerAccountID,
-			BlockchainID: candidate.BlockchainID, ChainAssetID: hold.ChainAssetID,
+			BlockchainID: payout.BlockchainID, ChainAssetID: hold.ChainAssetID,
 			Direction: models.LedgerPostingDirectionDebit, Amount: amount,
 			Role: role, SourceType: models.LedgerPostingSourceWithdrawalSettlement,
-			WithdrawalID: &candidate.WithdrawalID, CreatedBy: owner,
-			EffectiveAt: now, CreatedAt: now,
+			WithdrawalID: &payout.WithdrawalID, CreatedBy: payout.Owner,
+			EffectiveAt: payout.At, CreatedAt: payout.At,
 		}
 		if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
-			return fmt.Errorf("append the %s %s posting: %w", s.lane.Name, hold.Purpose, err)
+			return fmt.Errorf("append the %s %s posting: %w", payout.Lane, hold.Purpose, err)
 		}
 		consumed := tx.Exec(`
 			UPDATE withdrawal_reservations
 			   SET status = 'consumed', settlement_posting_id = ?, release_reason_code = ?,
 			       terminal_at = ?, updated_at = ?
 			 WHERE id = ? AND status = 'active'
-		`, postingID, consumedCode, now, now, hold.ID)
+		`, postingID, consumedCode, payout.At, payout.At, hold.ID)
 		if consumed.Error != nil {
-			return fmt.Errorf("consume the %s %s hold: %w", s.lane.Name, hold.Purpose, consumed.Error)
+			return fmt.Errorf("consume the %s %s hold: %w", payout.Lane, hold.Purpose, consumed.Error)
 		}
 		if consumed.RowsAffected != 1 {
 			return ErrStateConflict
 		}
+	}
+	return nil
+}
+
+func releaseHold(tx *gorm.DB, lane string, hold ActiveHold, code, owner string, now time.Time) error {
+	released := tx.Exec(`
+		UPDATE withdrawal_reservations
+		   SET status = 'released', release_reason_code = ?, released_by = ?,
+		       terminal_at = ?, updated_at = ?
+		 WHERE id = ? AND status = 'active'
+	`, code, owner, now, now, hold.ID)
+	if released.Error != nil {
+		return fmt.Errorf("release the %s %s hold: %w", lane, hold.Purpose, released.Error)
+	}
+	if released.RowsAffected != 1 {
+		return ErrStateConflict
 	}
 	return nil
 }

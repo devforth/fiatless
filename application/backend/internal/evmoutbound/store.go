@@ -663,29 +663,12 @@ func (s *Store) retryPreBroadcast(
 		return errors.New("invalid EVM withdrawal retry result")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := lockPreBroadcast(tx, lease); err != nil {
+		if err := lockPreBroadcast(tx, lease); err != nil {
 			return err
 		}
-		result := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'queued',
-			       next_attempt_at = clock_timestamp() + (? * INTERVAL '1 microsecond'),
-			       lease_owner = NULL,
-			       lease_acquired_at = NULL,
-			       lease_expires_at = NULL,
-			       attempt_count = attempt_count - ?,
-			       last_error = ?,
-			       last_error_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing'
-			   AND lease_owner = ? AND lease_fencing_token = ?
-			   AND lease_expires_at > clock_timestamp()
-		`, delay.Microseconds(), refund, safeErrorCode, lease.WithdrawalID, lease.Owner, lease.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("retry EVM withdrawal before broadcast: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrLeaseLost
+		if err := outbound.RequeueClaim(tx, lease.WithdrawalID, lease.FencingToken, delay, safeErrorCode,
+			refund); err != nil {
+			return fmt.Errorf("retry EVM withdrawal before broadcast: %w", err)
 		}
 		return nil
 	})
@@ -701,44 +684,24 @@ func (s *Store) FailPreBroadcast(ctx context.Context, lease Lease, safeCode, saf
 		return errors.New("invalid EVM withdrawal failure result")
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if _, err := lockPreBroadcast(tx, lease); err != nil {
+		if err := lockPreBroadcast(tx, lease); err != nil {
 			return err
 		}
-		result := tx.Exec(`
-			UPDATE withdrawals
-			   SET status = 'failed',
-			       lease_owner = NULL,
-			       lease_acquired_at = NULL,
-			       lease_expires_at = NULL,
-			       last_error = ?,
-			       last_error_at = clock_timestamp(),
-			       failure_code = ?,
-			       failure_message = ?,
-			       completed_at = clock_timestamp(),
-			       updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing'
-			   AND lease_owner = ? AND lease_fencing_token = ?
-			   AND lease_expires_at > clock_timestamp()
-		`, safeCode, safeCode, safeMessage, lease.WithdrawalID, lease.Owner, lease.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("fail EVM withdrawal before broadcast: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrLeaseLost
+		if err := outbound.FailClaim(tx, lease.WithdrawalID, lease.FencingToken, safeCode, safeMessage); err != nil {
+			return fmt.Errorf("fail EVM withdrawal before broadcast: %w", err)
 		}
 		return nil
 	})
 }
 
-type lockedWithdrawal struct {
-	Status       string    `gorm:"column:status"`
-	LeaseOwner   string    `gorm:"column:lease_owner"`
-	Fence        int64     `gorm:"column:lease_fencing_token"`
-	LeaseExpires time.Time `gorm:"column:lease_expires_at"`
-}
-
-func lockPreBroadcast(tx *gorm.DB, lease Lease) (lockedWithdrawal, error) {
-	var state lockedWithdrawal
+// Locks the claim for its end: its worker's, on a live lease, with no evidence of a transaction.
+func lockPreBroadcast(tx *gorm.DB, lease Lease) error {
+	var state struct {
+		Status       string    `gorm:"column:status"`
+		LeaseOwner   string    `gorm:"column:lease_owner"`
+		Fence        int64     `gorm:"column:lease_fencing_token"`
+		LeaseExpires time.Time `gorm:"column:lease_expires_at"`
+	}
 	result := tx.Raw(`
 		SELECT status, lease_owner, lease_fencing_token, lease_expires_at
 		  FROM withdrawals
@@ -746,18 +709,18 @@ func lockPreBroadcast(tx *gorm.DB, lease Lease) (lockedWithdrawal, error) {
 		 FOR UPDATE
 	`, lease.WithdrawalID).Scan(&state)
 	if result.Error != nil {
-		return lockedWithdrawal{}, fmt.Errorf("lock EVM withdrawal before broadcast: %w", result.Error)
+		return fmt.Errorf("lock EVM withdrawal before broadcast: %w", result.Error)
 	}
 	if result.RowsAffected != 1 || state.Status != "signing" || state.LeaseOwner != lease.Owner ||
 		state.Fence != lease.FencingToken {
-		return lockedWithdrawal{}, ErrLeaseLost
+		return ErrLeaseLost
 	}
 	var live bool
 	if err := tx.Raw("SELECT ?::timestamptz > clock_timestamp()", state.LeaseExpires).Scan(&live).Error; err != nil {
-		return lockedWithdrawal{}, fmt.Errorf("check EVM withdrawal lease time: %w", err)
+		return fmt.Errorf("check EVM withdrawal lease time: %w", err)
 	}
 	if !live {
-		return lockedWithdrawal{}, ErrLeaseLost
+		return ErrLeaseLost
 	}
 
 	var evidence bool
@@ -773,12 +736,12 @@ func lockPreBroadcast(tx *gorm.DB, lease Lease) (lockedWithdrawal, error) {
 			 WHERE withdrawal_id = ? AND status = 'active'
 		)
 	`, lease.WithdrawalID, lease.WithdrawalID, lease.WithdrawalID, lease.WithdrawalID).Scan(&evidence).Error; err != nil {
-		return lockedWithdrawal{}, fmt.Errorf("inspect EVM withdrawal execution evidence: %w", err)
+		return fmt.Errorf("inspect EVM withdrawal execution evidence: %w", err)
 	}
 	if evidence {
-		return lockedWithdrawal{}, ErrReconciliationRequired
+		return ErrReconciliationRequired
 	}
-	return state, nil
+	return nil
 }
 
 func validateLease(lease Lease) error {

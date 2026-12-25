@@ -12,6 +12,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -70,8 +71,16 @@ func (s *Store) AcceptBroadcast(
 		if err := markBroadcastAllocationAccepted(tx, prepared, state, now); err != nil {
 			return err
 		}
-		// The lifecycle trigger announces payout.broadcast in this transaction.
-		return markWithdrawalBroadcast(tx, prepared, state, now)
+		// The lifecycle trigger announces payout.broadcast in this transaction. A replay compares its time with the
+		// attempt's and the nonce's.
+		err = outbound.MarkBroadcast(tx, prepared.WithdrawalID, state.AttemptFence, state.IntentTxHash, &now)
+		if errors.Is(err, outbound.ErrStateConflict) {
+			return ErrBroadcastConflict
+		}
+		if err != nil {
+			return fmt.Errorf("mark EVM withdrawal broadcast: %w", err)
+		}
+		return nil
 	})
 }
 
@@ -416,30 +425,6 @@ func markBroadcastAllocationAccepted(
 	`, now, now, prepared.NonceAllocationID, prepared.NonceStateID,
 		prepared.WithdrawalID, state.AllocationFence)
 	return requireBroadcastTransitionRow(result, "mark EVM nonce allocation broadcast")
-}
-
-func markWithdrawalBroadcast(
-	tx *gorm.DB,
-	prepared PreparedSignedAttempt,
-	state broadcastTransitionState,
-	now time.Time,
-) error {
-	result := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'broadcast',
-		       tx_hash = ?,
-		       broadcast_at = ?,
-		       lease_owner = NULL,
-		       lease_acquired_at = NULL,
-		       lease_expires_at = NULL,
-		       updated_at = ?
-		 WHERE id = ?
-		   AND blockchain_id = ?
-		   AND status = 'signing'
-		   AND lease_fencing_token = ?
-	`, state.IntentTxHash, now, now, prepared.WithdrawalID,
-		state.IntentBlockchainID, state.AttemptFence)
-	return requireBroadcastTransitionRow(result, "mark EVM withdrawal broadcast")
 }
 
 func requireNonceReconciliation(

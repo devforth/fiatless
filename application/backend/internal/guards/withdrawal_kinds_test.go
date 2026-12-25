@@ -52,7 +52,7 @@ var (
 		"internal/confirmationworker/processor.go":          1, // what paid a payout we did not sign
 		"internal/confirmationworker/treasury.go":           1,
 		"internal/evmoutbound/nonce_drift.go":               1,
-		"internal/evmoutbound/store.go":                     7,
+		"internal/evmoutbound/store.go":                     5,
 		"internal/evmoutbound/sweep.go":                     3,
 		"internal/evmoutbound/treasury.go":                  4,
 		"internal/ops/sweep_reads.go":                       2, // the sweep list and the last sweep: internal moves alone
@@ -60,7 +60,7 @@ var (
 		"internal/outbound/gas_top_up.go":                   3, // a sweep's own top-up, and the sweep that waits on one
 		"internal/outbound/off_chain.go":                    4, // what a reorg took: each caller names the kinds it means; the rest read payouts
 		"internal/outbound/prepare.go":                      2,
-		"internal/outbound/recovered.go":                    2,
+		"internal/outbound/recovered.go":                    1,
 		"internal/outbound/settlement.go":                   9, // and the inclusion link: every kind its lane signed
 		"internal/solanaoutbound/treasury.go":               5,
 		"internal/sqlfrag/sqlfrag.go":                       3, // any kind is ours; the gauge's sweeps
@@ -71,7 +71,7 @@ var (
 		"internal/xrploutbound/sweep_lane.go":               1, // a due sweep of the instance's own kinds
 
 		// Every kind its lane signs, by its lease, intent or case: recovery, reconciliation, adoption, settlement.
-		"internal/evmoutbound/broadcast.go":                  2,
+		"internal/evmoutbound/broadcast.go":                  1,
 		"internal/evmoutbound/consumed_payout.go":            1,
 		"internal/evmoutbound/evicted_broadcast.go":          2,
 		"internal/evmoutbound/landed_adoption.go":            1,
@@ -80,7 +80,7 @@ var (
 		"internal/evmoutbound/reconciliation_observed.go":    1,
 		"internal/evmoutbound/reconciliation_rebroadcast.go": 1,
 		"internal/evmoutbound/recovery.go":                   1,
-		"internal/evmoutbound/settlement.go":                 3,
+		"internal/evmoutbound/settlement.go":                 1,
 		"internal/evmoutbound/unsigned_recovery.go":          2,
 		"internal/outbound/broadcast.go":                     2,
 		"internal/outbound/recovery.go":                      2,

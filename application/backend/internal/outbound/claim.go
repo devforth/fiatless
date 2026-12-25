@@ -471,20 +471,8 @@ func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bo
 			return false, err
 		}
 	}
-	result := tx.Exec(`
-		UPDATE withdrawals
-		   SET status = 'failed', failure_code = ?, failure_message = ?,
-		       next_attempt_at = NULL,
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_error = ?, last_error_at = clock_timestamp(),
-		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
-	`, code, message, code, lease.WithdrawalID, lease.FencingToken)
-	if result.Error != nil {
-		return false, fmt.Errorf("fail the %s withdrawal before signing: %w", s.lane.Name, result.Error)
-	}
-	if result.RowsAffected != 1 {
-		return false, ErrStateConflict
+	if err := FailClaim(tx, lease.WithdrawalID, lease.FencingToken, code, message); err != nil {
+		return false, fmt.Errorf("fail the %s withdrawal before signing: %w", s.lane.Name, err)
 	}
 	return true, nil
 }
@@ -515,6 +503,27 @@ func RequeueClaim(
 		return requeued.Error
 	}
 	if requeued.RowsAffected != 1 {
+		return ErrStateConflict
+	}
+	return nil
+}
+
+// Fails the claim at this fence for good: its caller knows that nothing signed for it can land. The code and
+// message are shown to the merchant, so never a raw error.
+func FailClaim(tx *gorm.DB, withdrawalID uuid.UUID, fence int64, code, message string) error {
+	failed := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'failed', failure_code = ?, failure_message = ?,
+		       next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       last_error = ?, last_error_at = clock_timestamp(),
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ?
+	`, code, message, code, withdrawalID, fence)
+	if failed.Error != nil {
+		return failed.Error
+	}
+	if failed.RowsAffected != 1 {
 		return ErrStateConflict
 	}
 	return nil
