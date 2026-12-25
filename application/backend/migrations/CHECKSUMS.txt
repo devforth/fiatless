@@ -12,8 +12,6 @@
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
 #
 # The NEXT repair starts at version 233.
-# The NEXT repair starts at version 233.
-# The NEXT repair starts at version 233.
 #
 # A new versioned migration is one .up.sql at that version: a schema only goes forward. It adds its line below and
 # moves the line above, in one commit:
