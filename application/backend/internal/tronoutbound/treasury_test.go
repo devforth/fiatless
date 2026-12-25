@@ -734,6 +734,33 @@ func TestAPayoutTheTronTreasuryCannotFundDoesNotBlockOneItCan(t *testing.T) {
 	}
 }
 
+const payoutRow = `
+	SELECT status || '/' || attempt_count || '/' || COALESCE(failure_code, '-') || '/' ||
+	       COALESCE(last_error, '-') || '/' ||
+	       (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id AND status = 'active')
+	  FROM withdrawals AS w WHERE id = ?`
+
+// The reservation guard reads the checkpoint again after the claim's gate: a scanner fallen behind since is
+// back-pressure, so the claim goes back with its attempt refunded and the payout pays once the guard admits it.
+func TestATronPayoutTheReservationGuardRefusesAfterItsClaimSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
+	f := newAdoptionFixture(t)
+	stop := testutil.FallBehindAtReservation(t, f.db)
+	node := &treasuryNode{trx: plentySun}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for cycle := range 3 {
+			// The deferral reports the refusal; the row is what must say it waits.
+			_ = worker.ProcessNext(context.Background())
+			if got := f.text(t, payoutRow, f.withdrawalID); got != "queued/0/-/canonical_checkpoint_unavailable/0" {
+				t.Fatalf("cycle %d = %s, want queued/0/-/canonical_checkpoint_unavailable/0", cycle, got)
+			}
+		}
+		stop()
+		f.cycle(t, worker, 1)
+	})
+	f.assertPaid(t, f.withdrawalID, node)
+}
+
 // The overview's payable holds back what this gate does: the held fee, for a token payout too.
 func TestThePayoutCeilingIsTheHeldFeeForATokenPayoutToo(t *testing.T) {
 	t.Parallel()

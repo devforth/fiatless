@@ -298,8 +298,6 @@ func (w *SweepWorker) unsigned(ctx context.Context, lease Lease, err error) erro
 	case errors.Is(err, ErrFeePayerRoomTaken):
 		// Another send took the fee payer's room since the gate, which names the wait next cycle.
 		return w.deferClaim(ctx, lease, feePayerShortCode)
-	case errors.Is(err, outbound.ErrAccountFrozen):
-		return errors.Join(err, w.release(ctx, lease, outbound.AccountFrozenCode))
 	}
 	return errors.Join(err, w.release(ctx, lease, "signing_failed"))
 }

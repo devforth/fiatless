@@ -177,14 +177,11 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
 				ctx, execution.Lease, w.config.RetryDelay, outbound.CheckpointUnavailableCode))
 		}
-		// Contention, not a delivery: the next gate sees what took the coins or froze the account.
+		// Contention, not a delivery: the next gate sees what took the coins.
 		switch {
 		case errors.Is(err, bitcoinutxo.ErrInsufficientFunds):
 			return w.store.lane.DeferUnsignedClaim(
 				ctx, execution.Lease, w.config.RetryDelay, string(CodeTreasuryFundsInsufficient))
-		case errors.Is(err, outbound.ErrAccountFrozen):
-			return errors.Join(err, w.store.lane.DeferUnsignedClaim(
-				ctx, execution.Lease, w.config.RetryDelay, string(CodeAccountFrozen)))
 		// A cut is not a failure: its deadline or a stop ended signing. A signing that committed unseen is refused
 		// here and left to the stranded-send recovery.
 		case ctx.Err() != nil:

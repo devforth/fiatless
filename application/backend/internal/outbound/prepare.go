@@ -159,13 +159,11 @@ func (s *Store) Prepare(
 	return prepared, nil
 }
 
-// Locks whatever the status, so a freeze that landed after the ledger check still reads as a freeze. By id: a sweep
-// prepares beside a payout on the same accounts.
+// By id: a sweep prepares beside a payout on the same accounts.
 func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	type accountRow struct {
 		ID           uuid.UUID `gorm:"column:id"`
 		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-		Status       string    `gorm:"column:status"`
 	}
 	var rows []accountRow
 	assetIDs := []uuid.UUID{lease.ChainAssetID}
@@ -173,7 +171,7 @@ func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.U
 		assetIDs = append(assetIDs, nativeAssetID)
 	}
 	if err := tx.Raw(`
-		SELECT id, chain_asset_id, status FROM ledger_accounts
+		SELECT id, chain_asset_id FROM ledger_accounts
 		 WHERE blockchain_id = ? AND chain_asset_id IN ?
 		 ORDER BY id FOR UPDATE
 	`, lease.BlockchainID, assetIDs).Scan(&rows).Error; err != nil {
@@ -181,12 +179,7 @@ func LockAccounts(tx *gorm.DB, lease Lease, nativeAssetID uuid.UUID) (map[uuid.U
 	}
 	accounts := make(map[uuid.UUID]uuid.UUID, len(rows))
 	for _, row := range rows {
-		switch row.Status {
-		case "active":
-			accounts[row.ChainAssetID] = row.ID
-		case "frozen":
-			return nil, ErrAccountFrozen
-		}
+		accounts[row.ChainAssetID] = row.ID
 	}
 	return accounts, nil
 }
@@ -323,20 +316,6 @@ func (s *Store) insertBroadcastAttempt(
 
 var ErrInsufficientBalance = errors.New("insufficient confirmed ledger balance")
 
-// A fence that lifts (a reorg case), never a shortfall: the payout waits for the thaw.
-var ErrAccountFrozen = errors.New("a ledger account the withdrawal needs is frozen")
-
-// What a claim released over a frozen account records; the claim filter then keeps it unclaimed.
-const AccountFrozenCode = "ledger_account_frozen"
-
-// The account of the payout's asset or of its network's fee asset is frozen.
-const AccountFrozen = `EXISTS (
-	SELECT 1
-	  FROM ledger_accounts AS frozen
-	  JOIN chain_assets AS frozen_asset ON frozen_asset.id = frozen.chain_asset_id
-	 WHERE frozen.blockchain_id = candidate.blockchain_id AND frozen.status = 'frozen'
-	   AND (frozen.chain_asset_id = candidate.chain_asset_id OR frozen_asset.standard = 'native'))`
-
 // The reservation's own sums, net of every hold but the payout's own, never stricter than it: the principal's
 // account covers it, and the native account feeAtomic after it (the same account for a native payout). A sweep holds
 // no principal, so the native account covers its fee alone.
@@ -400,18 +379,14 @@ func (h Holds) HeldByOthers(value string) string {
 	         ELSE 0 END)`
 }
 
-// Frozen first: a fenced account's balance reads as nothing, and a fence is no reason to fail.
 func CheckLedger(tx *gorm.DB, withdrawalID uuid.UUID, feeAtomic *big.Int) error {
-	var frozen, covered bool
-	if err := tx.Raw(`SELECT `+AccountFrozen+`, `+LedgerCovers(feeAtomic)+`
+	var covered bool
+	if err := tx.Raw(`SELECT `+LedgerCovers(feeAtomic)+`
 		  FROM withdrawals AS candidate WHERE candidate.id = ?`,
-		withdrawalID).Row().Scan(&frozen, &covered); err != nil {
+		withdrawalID).Row().Scan(&covered); err != nil {
 		return fmt.Errorf("check the withdrawal's ledger balance: %w", err)
 	}
-	switch {
-	case frozen:
-		return ErrAccountFrozen
-	case !covered:
+	if !covered {
 		return ErrInsufficientBalance
 	}
 	return nil

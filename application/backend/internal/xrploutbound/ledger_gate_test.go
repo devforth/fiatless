@@ -198,8 +198,8 @@ func TestAPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.T) 
 	}
 }
 
-// A freeze committed after the ledger check still reads as a freeze under the lock; a missing account as a shortfall.
-func TestLockAccountsTellsAFrozenAccountFromAMissingOne(t *testing.T) {
+// A missing account reads as a shortfall, not as an error.
+func TestLockAccountsLeavesOutAMissingAccount(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	lock := func(lease outbound.Lease) (accounts map[uuid.UUID]uuid.UUID, err error) {
@@ -213,13 +213,8 @@ func TestLockAccountsTellsAFrozenAccountFromAMissingOne(t *testing.T) {
 		return accounts, err
 	}
 	native := outbound.Lease{BlockchainID: f.blockchainID, ChainAssetID: f.assetID}
-	f.setFrozen(t, f.assetID, true)
-	if _, err := lock(native); !errors.Is(err, outbound.ErrAccountFrozen) {
-		t.Fatalf("LockAccounts with the account frozen = %v, want ErrAccountFrozen", err)
-	}
-	f.setFrozen(t, f.assetID, false)
 	if accounts, err := lock(native); err != nil || len(accounts) != 1 {
-		t.Fatalf("LockAccounts once thawed = %v, %v, want the account", accounts, err)
+		t.Fatalf("LockAccounts = %v, %v, want the account", accounts, err)
 	}
 
 	unaccounted := outbound.Lease{BlockchainID: f.blockchainID, ChainAssetID: uuid.New()}
@@ -230,96 +225,6 @@ func TestLockAccountsTellsAFrozenAccountFromAMissingOne(t *testing.T) {
 	amount, _ := ledger.ParseExactAmount("1")
 	if _, _, err := outbound.HoldsFor(accounts, unaccounted, amount, f.assetID, amount); !outbound.IsInsufficientBalance(err) {
 		t.Fatalf("HoldsFor with no principal account = %v, want an insufficient balance", err)
-	}
-}
-
-func (f *fixture) setFrozen(t *testing.T, assetID uuid.UUID, frozen bool) {
-	t.Helper()
-	status, reason := "active", any(nil)
-	if frozen {
-		status, reason = "frozen", "operator_frozen"
-	}
-	mustExec(t, f.db, `
-		UPDATE ledger_accounts SET status = ?, status_reason_code = ?,
-		       lock_version = lock_version + 1, updated_at = clock_timestamp()
-		 WHERE blockchain_id = ? AND chain_asset_id = ?`, status, reason, f.blockchainID, assetID)
-}
-
-// Freezes a payout's own account inside its claim, as a fence landing just after the claim would.
-func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
-	t.Helper()
-	mustExec(t, db, `
-		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
-		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-		BEGIN
-			UPDATE ledger_accounts
-			   SET status = 'frozen', status_reason_code = 'operator_frozen',
-			       lock_version = lock_version + 1, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
-			RETURN NULL;
-		END $$`)
-	mustExec(t, db, `
-		CREATE TRIGGER test_freeze_on_claim AFTER UPDATE ON withdrawals FOR EACH ROW
-		WHEN (OLD.status = 'queued' AND NEW.status = 'signing') EXECUTE FUNCTION test_freeze_on_claim()`)
-	return func() { mustExec(t, db, `DROP TRIGGER test_freeze_on_claim ON withdrawals`) }
-}
-
-// A frozen account is a reorg fence that lifts: the payout waits unclaimed, spending nothing, and pays after.
-func TestAPayoutWhoseAccountIsFrozenWaitsUnclaimedAndPaysOnceItThaws(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	f.setFrozen(t, f.assetID, true)
-	node := &reserveNode{balance: 50_000_000}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		for cycle := range 2 {
-			if err := worker.ProcessNext(context.Background()); err != nil {
-				t.Fatalf("cycle %d: %v", cycle, err)
-			}
-		}
-		if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/-/0/0" {
-			t.Fatalf("while frozen = %s, want queued/0/-/-/0/0", got)
-		}
-		f.setFrozen(t, f.assetID, false)
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("once thawed: %v", err)
-		}
-	})
-	if got := f.outcome(t, f.withdrawalID); got != "broadcast/1/-/-/2/1" {
-		t.Fatalf("once thawed = %s, want broadcast/1/-/-/2/1", got)
-	}
-	if node.submitted != 1 {
-		t.Fatalf("submitted %d times, want 1", node.submitted)
-	}
-}
-
-// A freeze after the claim is released, not failed: the claim's attempt is gone, the next one waits for the thaw.
-func TestAPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	stop := freezeOnClaim(t, f.db)
-	node := &reserveNode{balance: 50_000_000}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		// The release reports the freeze; the row is what must say it waits.
-		_ = worker.ProcessNext(context.Background())
-		stop()
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("a cycle while frozen: %v", err)
-		}
-		if got := f.outcome(t, f.withdrawalID); got != "queued/1/-/ledger_account_frozen/0/0" {
-			t.Fatalf("while frozen = %s, want queued/1/-/ledger_account_frozen/0/0", got)
-		}
-		f.setFrozen(t, f.assetID, false)
-		f.due(t, f.withdrawalID)
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("once thawed: %v", err)
-		}
-	})
-	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast/2" {
-		t.Fatalf("once thawed = %s, want broadcast/2", got)
-	}
-	if f.signer.seq != 1 {
-		t.Fatalf("signed %d times, want once, after the thaw", f.signer.seq)
 	}
 }
 

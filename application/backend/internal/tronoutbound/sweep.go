@@ -93,8 +93,6 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	case err == nil:
 	case outbound.IsCheckpointUnavailable(err):
 		return errors.Join(err, w.deferClaim(ctx, lease, outbound.CheckpointUnavailableCode))
-	case errors.Is(err, outbound.ErrAccountFrozen):
-		return w.deferClaim(ctx, lease, outbound.AccountFrozenCode)
 	case outbound.IsInsufficientBalance(err):
 		// A payout took the native the claim's gate saw: this attempt is spent, the gate holds the next claim.
 		return w.release(ctx, lease, "insufficient_balance")

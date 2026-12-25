@@ -649,11 +649,9 @@ func (w *Worker) handlePrepareError(ctx context.Context, lease Lease, err error)
 		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, "rpc_estimate_failed")
 	case errors.Is(err, ErrInsufficientBalance):
 		return w.store.FailPreBroadcast(ctx, lease, "insufficient_balance", "insufficient confirmed balance for the payout")
-	// Back-pressure since the claim, which saw neither: the attempt is refunded.
+	// Back-pressure since the claim, which saw a healthy scanner: the attempt is refunded.
 	case errors.Is(err, ErrCanonicalCheckpointUnavailable):
 		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, checkpointUnavailableCode)
-	case errors.Is(err, outbound.ErrAccountFrozen):
-		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, outbound.AccountFrozenCode)
 	case errors.Is(err, ErrSweepFeeAboveCeiling):
 		return w.store.DeferPreBroadcast(ctx, lease, w.retryDelay, outbound.FeeAboveLimitCode)
 	case errors.Is(err, ErrSigningFailed):

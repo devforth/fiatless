@@ -7,44 +7,37 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 )
 
-// The claim saw a healthy scanner and no freeze; the scanner falls a block behind, opens its reorg fence or a
-// reorg case freezes the account while the payout estimates. Ordinary on BSC, so it must not spend the attempt:
-// twelve such claims leave the payout queued with nothing spent, and the first clean one pays it.
+// The claim saw a healthy scanner; the scanner falls a block behind or opens its reorg fence while the payout
+// estimates. Ordinary on BSC, so it must not spend the attempt: twelve such claims leave the payout queued with
+// nothing spent, and the first clean one pays it.
 func TestBackPressureBetweenAClaimAndItsSigningSpendsNoAttempt(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
-		name, statement, code string
+		name, statement string
 	}{
 		{"the scanner falls a block behind", `UPDATE chain_sync_checkpoints SET scanner_lag = 1,
-			updated_at = clock_timestamp() WHERE blockchain_id = ?`, checkpointUnavailableCode},
+			updated_at = clock_timestamp() WHERE blockchain_id = ?`},
 		{"the scanner opens its reorg fence", `UPDATE chain_sync_checkpoints SET scanner_stale = TRUE,
-			scanner_lag = NULL, updated_at = clock_timestamp() WHERE blockchain_id = ?`, checkpointUnavailableCode},
-		{"a reorg case freezes the account", `UPDATE ledger_accounts SET status = 'frozen',
-			status_reason_code = 'operator_frozen', lock_version = lock_version + 1,
-			updated_at = clock_timestamp() WHERE blockchain_id = ?`, outbound.AccountFrozenCode},
+			scanner_lag = NULL, updated_at = clock_timestamp() WHERE blockchain_id = ?`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			fixture := seedPreparationFixture(t)
 			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
 			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "5")
-			// Healthy and thawed again before every claim, as the scanner and the reorg case leave it.
+			// Healthy again before every claim, as the scanner leaves it.
 			heal := func() {
 				testutil.MustExec(t, fixture.db, `UPDATE chain_sync_checkpoints
 					SET scanner_lag = 0, scanner_stale = FALSE, updated_at = clock_timestamp()
 					WHERE blockchain_id = ?`, fixture.blockchainID)
-				testutil.MustExec(t, fixture.db, `UPDATE ledger_accounts SET status = 'active',
-					status_reason_code = NULL, lock_version = lock_version + 1, updated_at = clock_timestamp()
-					WHERE blockchain_id = ? AND status = 'frozen'`, fixture.blockchainID)
 			}
 			node := &actingNode{fakeOutboundNode: &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000)}}
-			want := "queued/0/" + test.code + "/0/0"
+			want := "queued/0/" + checkpointUnavailableCode + "/0/0"
 			asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
 				worker.retryDelay = time.Microsecond
 				for tick := range 12 {

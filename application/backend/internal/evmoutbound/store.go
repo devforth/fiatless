@@ -270,10 +270,6 @@ func (s *Store) claim(
 					   AND reservation.status = 'active'
 					OFFSET 0
 				   )
-				   AND NOT EXISTS (
-					SELECT 1 FROM withdrawals AS candidate
-					 WHERE candidate.id = withdrawal.id AND `+outbound.AccountFrozen+`
-				   )
 				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
 				   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
 				   AND `+outbound.NoRepeatHold("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps, true)+

@@ -209,11 +209,8 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 			return w.deferClaim(ctx, execution.Lease, validatedLedgerUnchangedCode)
 		}
 		code := "signing_failed"
-		switch {
-		case errors.Is(err, ErrReserveUnmet):
+		if errors.Is(err, ErrReserveUnmet) {
 			code = reserveHeldBackCode
-		case errors.Is(err, outbound.ErrAccountFrozen):
-			code = outbound.AccountFrozenCode
 		}
 		return errors.Join(err, w.release(ctx, execution.Lease, code))
 	}

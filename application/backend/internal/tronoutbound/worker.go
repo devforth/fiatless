@@ -203,12 +203,9 @@ func (w *Worker) processFundable(ctx context.Context, treasury TreasuryReading) 
 		if outbound.IsCheckpointUnavailable(err) {
 			return errors.Join(err, w.deferClaim(ctx, execution.Lease, outbound.CheckpointUnavailableCode))
 		}
-		// Contention, not a delivery: the next gate sees what took the funds or froze the account.
-		switch {
-		case errors.Is(err, ErrTreasuryUnderfunded):
+		// Contention, not a delivery: the next gate sees what took the funds.
+		if errors.Is(err, ErrTreasuryUnderfunded) {
 			return w.deferClaim(ctx, execution.Lease, treasuryHeldBackCode)
-		case errors.Is(err, outbound.ErrAccountFrozen):
-			return w.deferClaim(ctx, execution.Lease, outbound.AccountFrozenCode)
 		}
 		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}

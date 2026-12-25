@@ -238,9 +238,8 @@ func (s *Store) Claim(
 			   -- the trigger would have admitted.
 			   AND `+claimScannerReady+`
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
-			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+NoRepeatHold("candidate")+`
-			   -- a frozen account cannot hold the payout: back-pressure, so it waits unclaimed
-			   AND NOT `+AccountFrozen+ClaimedKinds("candidate", options.Sweeps, s.lane.GasTopUps)+options.CandidateFilter+`
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+NoRepeatHold("candidate")+
+			ClaimedKinds("candidate", options.Sweeps, s.lane.GasTopUps)+options.CandidateFilter+`
 			 ORDER BY candidate.created_at, candidate.id
 			 FOR UPDATE SKIP LOCKED
 			 LIMIT 1

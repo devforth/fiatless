@@ -12,7 +12,6 @@ import (
 	"github.com/gagliardetto/solana-go/programs/token"
 	solanarpc "github.com/gagliardetto/solana-go/rpc"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
 type unreachableRPC struct{ RPC }
@@ -191,57 +190,6 @@ func TestASOLPayoutShortOfItsFeeIsNeverMarkedAsWaitingForTheTreasury(t *testing.
 	f.assertWaiting(t, small)
 	if got := f.outcome(t, f.withdrawalID); got != "queued/0/-/-/0/0" {
 		t.Fatalf("the payout short of its fee = %s, want queued/0/-/-/0/0", got)
-	}
-}
-
-// Freezes a payout's own account inside its claim, as a fence landing just after the claim would.
-func freezeOnClaim(t *testing.T, db *gorm.DB) (stop func()) {
-	t.Helper()
-	mustExec(t, db, `
-		CREATE FUNCTION test_freeze_on_claim() RETURNS trigger
-		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-		BEGIN
-			UPDATE ledger_accounts
-			   SET status = 'frozen', status_reason_code = 'operator_frozen',
-			       lock_version = lock_version + 1, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = NEW.chain_asset_id AND status = 'active';
-			RETURN NULL;
-		END $$`)
-	mustExec(t, db, `
-		CREATE TRIGGER test_freeze_on_claim AFTER UPDATE ON withdrawals FOR EACH ROW
-		WHEN (OLD.status = 'queued' AND NEW.status = 'signing') EXECUTE FUNCTION test_freeze_on_claim()`)
-	return func() { mustExec(t, db, `DROP TRIGGER test_freeze_on_claim ON withdrawals`) }
-}
-
-// A freeze after the claim is released, not failed: the claim's attempt is gone, the next one waits for the thaw.
-func TestASolanaPayoutFrozenAfterItsClaimIsReleasedAndWaits(t *testing.T) {
-	f := newFixture(t)
-	stop := freezeOnClaim(t, f.db)
-	node := &treasuryNode{treasury: fundedTreasury}
-	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
-		// The release reports the freeze; the row is what must say it waits.
-		_ = worker.ProcessNext(context.Background())
-		stop()
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("a cycle while frozen: %v", err)
-		}
-		if got := f.outcome(t, f.withdrawalID); got != "queued/1/-/ledger_account_frozen/0/0" {
-			t.Fatalf("while frozen = %s, want queued/1/-/ledger_account_frozen/0/0", got)
-		}
-		mustExec(t, f.db, `
-			UPDATE ledger_accounts SET status = 'active', status_reason_code = NULL,
-			       lock_version = lock_version + 1, updated_at = clock_timestamp()
-			 WHERE chain_asset_id = ?`, f.assetID)
-		if err := worker.ProcessNext(context.Background()); err != nil {
-			t.Fatalf("once thawed: %v", err)
-		}
-	})
-	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
-		f.withdrawalID); got != "broadcast/2" {
-		t.Fatalf("once thawed = %s, want broadcast/2", got)
-	}
-	if node.sent != 1 {
-		t.Fatalf("sent %d times, want once, after the thaw", node.sent)
 	}
 }
 

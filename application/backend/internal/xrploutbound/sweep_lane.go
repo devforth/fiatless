@@ -235,8 +235,6 @@ func (w *SweepWorker) unsigned(ctx context.Context, lease Lease, err error) erro
 		return errors.Join(err, w.deferClaim(ctx, lease, outbound.SigningInterruptedCode))
 	case outbound.IsSameSignedBytes(err):
 		return w.deferClaim(ctx, lease, validatedLedgerUnchangedCode)
-	case errors.Is(err, outbound.ErrAccountFrozen):
-		return errors.Join(err, w.release(ctx, lease, outbound.AccountFrozenCode))
 	}
 	return errors.Join(err, w.release(ctx, lease, "signing_failed"))
 }
