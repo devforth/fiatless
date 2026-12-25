@@ -184,8 +184,7 @@ func seedSettlementWithoutTransactionRole(
 		fee:                testutil.MustParseExactAmount(feeAmount), feeRawAtomic: feeRaw,
 	}
 	insertOutboundCanonicalEvidence(t, db, scenario, true, true)
-	// A fresh stamp, not `now` above: the withdrawal was created after it,
-	// and ck_withdrawals_broadcast_not_before_created wants broadcast_at >= created_at.
+	// A fresh stamp, not `now` above: a payout is broadcast after it was created.
 	broadcastAt := time.Now().UTC()
 	if err := db.Table("withdrawals").Where("id = ?", withdrawal.ID).Updates(map[string]any{
 		"status": models.WithdrawalStatusBroadcast, "chain_transaction_id": transaction.ID,
@@ -478,7 +477,7 @@ func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
 	}
 }
 
-// The non-deferrable FK refuses first (23503), so the deferred trigger arm never runs.
+// The foreign key alone holds an adjustment's audit event: the posting trigger has nothing of its own to check.
 func TestOperatorAdjustmentAuditArmIsTakenByTheForeignKey(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -516,6 +515,7 @@ func TestReversalMustInvertItsOriginal(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
+	token := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
 	original := testutil.CreditOutboundAccount(t, db, account, testutil.MustParseExactAmount("4"))
 
 	reversal := func(amount ledger.ExactAmount) models.LedgerPosting {
@@ -534,16 +534,21 @@ func TestReversalMustInvertItsOriginal(t *testing.T) {
 
 	refusal := testutil.RequireRefusal(t,
 		insertPosting(db, reversal(testutil.MustParseExactAmount("3"))),
-		"23514", "reversal must exactly invert one posting and have audit provenance",
+		"23514", "reversal must exactly invert one posting of its account",
 		"reverse a four-unit credit with a three-unit debit")
 	t.Logf("arm 410 refused from %s", refusal.Where)
+
+	elsewhere := reversal(original.Amount)
+	elsewhere.LedgerAccountID, elsewhere.ChainAssetID = token.ID, token.ChainAssetID
+	testutil.RequireRefusal(t, insertPosting(db, elsewhere),
+		"23514", "reversal must exactly invert one posting of its account", "reverse the credit on another account")
 
 	if err := insertPosting(db, reversal(original.Amount)); err != nil {
 		t.Fatalf("reverse the credit exactly: %v", err)
 	}
 }
 
-// Both ELSE arms are dead: an immediate CHECK closes the value set before the deferred trigger runs.
+// The posting trigger has no arm for a source or role of no kind: the table's CHECK refuses both before it runs.
 // Two CHECKs refuse an unknown source_type; the one named is declaration order (ck_ first in pg_dump).
 func TestUnreachablePostingSourceArmsAreTheTableCheck(t *testing.T) {
 	t.Parallel()

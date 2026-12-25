@@ -14,18 +14,9 @@ BEGIN
     WHEN 'withdrawal_settlement' THEN
         PERFORM public.validate_withdrawal_settlement_posting(NEW);
     WHEN 'operator_adjustment' THEN
-        PERFORM 1
-          FROM public.audit_events AS audit
-         WHERE audit.id = NEW.audit_event_id;
-        IF NOT FOUND THEN
-            RAISE EXCEPTION 'operator adjustment requires an audit event'
-                USING ERRCODE = '23514';
-        END IF;
+        NULL; -- its audit event is held by fk_ledger_postings_audit_event
     WHEN 'reversal' THEN
         PERFORM public.validate_reversal_posting(NEW);
-    ELSE
-        RAISE EXCEPTION 'unsupported ledger posting source %', NEW.source_type
-            USING ERRCODE = '23514';
     END CASE;
     RETURN NEW;
 END;

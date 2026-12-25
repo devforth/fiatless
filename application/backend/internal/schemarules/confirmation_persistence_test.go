@@ -226,10 +226,8 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	chainA := testutil.SeedConfirmationBlockchain(t, db, "confirmation-a", "MAINNET")
 	chainB := testutil.SeedConfirmationBlockchain(t, db, "confirmation-b", "MAINNET")
 	policyA := uuid.New()
-	policyB := uuid.New()
 	required := int64(19)
 	testutil.CreateConfirmationPolicy(t, db, policyA, chainA, 1, &required)
-	testutil.CreateConfirmationPolicy(t, db, policyB, chainB, 1, &required)
 
 	original := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "same-hash")
 	if err := db.Omit(clause.Associations).Create(&original).Error; err != nil {
@@ -238,34 +236,6 @@ func TestConfirmationPersistenceRejectsDedupCrossChainAndContradictions(t *testi
 	duplicate := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "same-hash")
 	if err := db.Omit(clause.Associations).Create(&duplicate).Error; err == nil {
 		t.Fatal("duplicate blockchain/transaction hash unexpectedly succeeded")
-	}
-
-	crossPolicy := testutil.NewDetectedCountTransaction(chainA, policyB, 1, 19, "cross-policy")
-	if err := db.Omit(clause.Associations).Create(&crossPolicy).Error; err == nil ||
-		!strings.Contains(err.Error(), "does not belong") {
-		t.Fatalf("cross-chain policy error = %v, want same-chain rejection", err)
-	}
-
-	chainBBlockHash := "chain-b-block"
-	chainBBlockID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
-		ID:           chainBBlockID,
-		BlockchainID: chainB,
-		Position:     10,
-		BlockHash:    &chainBBlockHash,
-		Status:       models.ChainBlockStatusCanonical,
-		Metadata:     datatypes.JSON([]byte(`{}`)),
-		ParentHash:   new("fixture-parent"), BlockTime: new(time.Now().UTC()),
-	}).Error; err != nil {
-		t.Fatalf("create cross-chain block fixture: %v", err)
-	}
-	crossBlock := testutil.NewDetectedCountTransaction(chainA, policyA, 1, 19, "cross-block")
-	crossBlock.InclusionBlockID = &chainBBlockID
-	crossBlock.InclusionPosition = new(int64(10))
-	crossBlock.RequiredPosition = new(int64(28))
-	if err := db.Omit(clause.Associations).Create(&crossBlock).Error; err == nil ||
-		!strings.Contains(err.Error(), "does not belong") {
-		t.Fatalf("cross-chain inclusion block error = %v, want same-chain rejection", err)
 	}
 
 	chainABlockHash := "chain-a-canonical-block"

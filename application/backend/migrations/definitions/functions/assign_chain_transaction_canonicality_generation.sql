@@ -21,10 +21,6 @@ BEGIN
     END IF;
 
     IF NEW.state IS DISTINCT FROM OLD.state AND NEW.state IN ('confirmed', 'reverted') THEN
-        IF OLD.canonicality_generation = 9223372036854775807 THEN
-            RAISE EXCEPTION 'chain transaction canonicality generation exhausted'
-                USING ERRCODE = '22003';
-        END IF;
         NEW.canonicality_generation := OLD.canonicality_generation + 1;
     END IF;
     RETURN NEW;
