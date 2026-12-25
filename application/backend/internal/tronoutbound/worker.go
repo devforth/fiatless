@@ -232,7 +232,8 @@ func (w *Worker) refuseUnderivedTopUp(ctx context.Context, execution Execution) 
 }
 
 // The deposit a gas top-up pays already holds its waiting sweep's fee cap at the head (Tron serves no other state): a
-// twin that landed before a restore, or TRX sent there by someone else. A top-up no sweep waits on is sent as planned.
+// twin that landed before a restore, or TRX sent there by someone else. A top-up that never had a sweep does not come
+// this far: refuseUnderivedTopUp hands it back unsigned.
 func (w *Worker) gasAlreadyThere(ctx context.Context, execution Execution) (bool, error) {
 	cap, waiting, err := outbound.WaitingSweepCap(ctx, w.store.db, execution.Lease.WithdrawalID)
 	if err != nil || !waiting {

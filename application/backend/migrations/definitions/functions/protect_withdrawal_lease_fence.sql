@@ -1,8 +1,8 @@
--- Rule: a payout's lease fence only grows, moves by one on each signing claim with its attempt, gives an attempt
---   back only on a code withdrawal_refund_codes names with its proof that nothing was sent, and a running lease
---   keeps its owner and never shortens.
+-- Rule: a payout's lease fence only grows and moves by one on each signing claim with its attempt; an attempt comes
+--   back only by one, as its claim goes back to the queue, never with a send of that claim's own signing still open;
+--   and a running lease keeps its owner and never shortens.
 -- Mechanism: re-check only, before the update.
--- Without it: a stale worker could sign after losing its lease, or a payout retry forever on refunded attempts.
+-- Without it: a stale worker could sign after losing its lease, or one write clear the attempts that end a payout.
 CREATE OR REPLACE FUNCTION public.protect_withdrawal_lease_fence() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -24,43 +24,18 @@ BEGIN
         RAISE EXCEPTION 'withdrawal lease fencing token may change only when queued work is claimed for signing'
             USING ERRCODE = '23514';
     END IF;
-    -- NULL, as a missing last_error makes it, is no proof of a refund. Each refunded code and what proves its
-    -- claim sent nothing is a row of withdrawal_refund_codes.
+    -- Go decides which claims get their attempt back. A signing that committed while the hand-back waited for this row
+    -- is one Go did not see.
     IF NOT (OLD.status = 'queued' AND NEW.status = 'signing') AND
-       NEW.attempt_count IS DISTINCT FROM OLD.attempt_count AND NOT COALESCE((
+       NEW.attempt_count IS DISTINCT FROM OLD.attempt_count AND NOT (
            OLD.status = 'signing' AND NEW.status = 'queued' AND
-           NEW.attempt_count = OLD.attempt_count - 1 AND EXISTS (
+           NEW.attempt_count = OLD.attempt_count - 1 AND NOT EXISTS (
                SELECT 1
-                 FROM public.withdrawal_refund_codes AS refund
-                WHERE refund.code = NEW.last_error
-                  AND CASE refund.proof
-                      WHEN 'nothing_signed' THEN NOT EXISTS (
-                          SELECT 1
-                            FROM public.signed_transaction_intents AS intent
-                           WHERE intent.withdrawal_id = OLD.id
-                             AND intent.withdrawal_fencing_token = OLD.lease_fencing_token)
-                      -- This claim's own attempt re-sent an earlier claim's bytes and the node did not answer.
-                      WHEN 'resend_unanswered' THEN EXISTS (
-                          SELECT 1
-                            FROM public.outbound_broadcast_attempts AS resent
-                           WHERE resent.withdrawal_id = OLD.id
-                             AND resent.withdrawal_fencing_token = OLD.lease_fencing_token
-                             AND resent.safe_error_code = NEW.last_error) AND NOT EXISTS (
-                          SELECT 1
-                            FROM public.signed_transaction_intents AS intent
-                           WHERE intent.withdrawal_id = OLD.id
-                             AND intent.withdrawal_fencing_token = OLD.lease_fencing_token)
-                      -- This claim's own send of a Bitcoin version, whichever claim signed it, recorded this refusal.
-                      WHEN 'send_refused' THEN EXISTS (
-                          SELECT 1
-                            FROM public.outbound_broadcast_attempts AS sent
-                            JOIN public.signed_transaction_intents AS intent
-                              ON intent.id = sent.signed_transaction_intent_id
-                           WHERE sent.withdrawal_id = OLD.id
-                             AND sent.withdrawal_fencing_token = OLD.lease_fencing_token
-                             AND sent.safe_error_code = NEW.last_error
-                             AND intent.protocol = 'bitcoin')
-                  END)), FALSE) THEN
+                 FROM public.signed_transaction_intents AS intent
+                 JOIN public.outbound_broadcast_attempts AS sent ON sent.signed_transaction_intent_id = intent.id
+                WHERE intent.withdrawal_id = OLD.id
+                  AND intent.withdrawal_fencing_token = OLD.lease_fencing_token
+                  AND sent.status = 'started')) THEN
         RAISE EXCEPTION 'withdrawal attempt count may change only on a fenced signing claim or a no-send refund'
             USING ERRCODE = '23514';
     END IF;
@@ -76,23 +51,24 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.protect_withdrawal_lease_fence() IS
-    'Rule: a payout''s lease fence only grows, moves by one on each signing claim with its attempt, gives an '
-    'attempt back only on a code withdrawal_refund_codes names with its proof that nothing was sent, and a running '
-    'lease keeps its owner and never shortens. Mechanism: re-check only, before the update. Without it: a stale '
-    'worker could sign after losing its lease, or a payout retry forever on refunded attempts.';
+    'Rule: a payout''s lease fence only grows and moves by one on each signing claim with its attempt; an attempt '
+    'comes back only by one, as its claim goes back to the queue, never with a send of that claim''s own signing '
+    'still open; and a running lease keeps its owner and never shortens. Mechanism: re-check only, before the '
+    'update. Without it: a stale worker could sign after losing its lease, or one write clear the attempts that end '
+    'a payout.';
 
 REVOKE ALL ON FUNCTION public.protect_withdrawal_lease_fence() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.protect_withdrawal_lease_fence() TO fiatless_runtime;
 
--- Rule: a payout's lease fence only grows, moves by one on each signing claim with its attempt, gives an attempt
---   back only on a code withdrawal_refund_codes names with its proof that nothing was sent, and a running lease
---   keeps its owner and never shortens.
+-- Rule: a payout's lease fence only grows and moves by one on each signing claim with its attempt; an attempt comes
+--   back only by one, as its claim goes back to the queue, never with a send of that claim's own signing still open;
+--   and a running lease keeps its owner and never shortens.
 -- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_withdrawal_lease_fence.
--- Without it: a stale worker could sign after losing its lease, or a payout retry forever on refunded attempts.
+-- Without it: a stale worker could sign after losing its lease, or one write clear the attempts that end a payout.
 CREATE OR REPLACE TRIGGER withdrawals_lease_fence_guard BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_lease_fence();
 COMMENT ON TRIGGER withdrawals_lease_fence_guard ON public.withdrawals IS
-    'Rule: a payout''s lease fence only grows, moves by one on each signing claim with its attempt, gives an '
-    'attempt back only on a code withdrawal_refund_codes names with its proof that nothing was sent, and a running '
-    'lease keeps its owner and never shortens. Mechanism: re-check only: BEFORE UPDATE row trigger running '
-    'protect_withdrawal_lease_fence. Without it: a stale worker could sign after losing its lease, or a payout '
-    'retry forever on refunded attempts.';
+    'Rule: a payout''s lease fence only grows and moves by one on each signing claim with its attempt; an attempt '
+    'comes back only by one, as its claim goes back to the queue, never with a send of that claim''s own signing '
+    'still open; and a running lease keeps its owner and never shortens. Mechanism: re-check only: BEFORE UPDATE '
+    'row trigger running protect_withdrawal_lease_fence. Without it: a stale worker could sign after losing its '
+    'lease, or one write clear the attempts that end a payout.';

@@ -106,24 +106,24 @@ func TestANodeReadFailureReleasesTheClaim(t *testing.T) {
 	}
 }
 
-// As runtime, clause by clause: only a claim sent back to the queue, by one, for a no-send code, unsigned, is refunded.
-func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
+// As runtime, by the numbers: an attempt comes back only by one, as its claim goes back to the queue, and not over a
+// send of its own signing still open. Which claims get it back is Go's choice, so any code is admitted.
+func TestTheSchemaRefundsAPayoutClaimOnlyByOneAsItRequeues(t *testing.T) {
+	t.Parallel()
 	const (
 		release = `
 			UPDATE withdrawals
-			   SET status = 'queued', next_attempt_at = clock_timestamp(),
+			   SET status = 'queued', next_attempt_at = clock_timestamp(), tx_hash = NULL, broadcast_at = NULL,
 			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       attempt_count = attempt_count - ?, last_error = ?, last_error_at = clock_timestamp()
+			       attempt_count = attempt_count - ?, last_error = 'refund_probe', last_error_at = clock_timestamp()
 			 WHERE id = ?`
 		fail = `
 			UPDATE withdrawals
 			   SET status = 'failed', next_attempt_at = NULL,
 			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 			       failure_code = 'attempts_exhausted', failure_message = 'refund probe',
-			       completed_at = clock_timestamp(),
-			       attempt_count = attempt_count - ?, last_error = ?, last_error_at = clock_timestamp()
+			       completed_at = clock_timestamp(), attempt_count = attempt_count - ?
 			 WHERE id = ?`
-		noSend = "reference_block_unavailable"
 	)
 	ctx := context.Background()
 	claim := func(t *testing.T, f adoptionFixture) Lease {
@@ -134,7 +134,8 @@ func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
 		}
 		return execution.Lease
 	}
-	spend := func(t *testing.T, f adoptionFixture) {
+	claimed := func(t *testing.T, f adoptionFixture) { claim(t, f) }
+	spent := func(t *testing.T, f adoptionFixture) {
 		t.Helper()
 		if err := f.store.ReleaseClaim(ctx, claim(t, f), 0, "signing_failed"); err != nil {
 			t.Fatalf("release: %v", err)
@@ -145,47 +146,49 @@ func TestTheSchemaRefundsOnlyAnUnsignedNoSendRelease(t *testing.T) {
 		setUp     func(t *testing.T, f adoptionFixture)
 		statement string
 		refund    int
-		code      string
 		admitted  bool
 	}{
-		{"a claim released for a no-send code", func(t *testing.T, f adoptionFixture) { claim(t, f) },
-			release, 1, noSend, true},
-		{"a claim that lost a treasury race", func(t *testing.T, f adoptionFixture) { claim(t, f) },
-			release, 1, treasuryHeldBackCode, true},
-		{"a code the schema does not name", func(t *testing.T, f adoptionFixture) { claim(t, f) },
-			release, 1, "signing_failed", false},
-		{"two attempts at once", func(t *testing.T, f adoptionFixture) { spend(t, f); claim(t, f) },
-			release, 2, noSend, false},
-		{"a claim whose fence signed", func(t *testing.T, f adoptionFixture) {
+		{"a claim handed back with its attempt", claimed, release, 1, true},
+		{"a claim handed back with its attempt spent", claimed, release, 0, true},
+		{"two attempts at once", func(t *testing.T, f adoptionFixture) { spent(t, f); claim(t, f) }, release, 2, false},
+		{"an attempt more than was claimed", claimed, release, -1, false},
+		{"a row already back in the queue", spent, release, 1, false},
+		{"a claim that failed instead", claimed, fail, 1, false},
+		{"a claim whose own send is open", func(t *testing.T, f adoptionFixture) {
 			if _, err := f.store.PrepareSignedTransaction(ctx, claim(t, f), f.signer, SigningRequest{
 				Reference:       ReferenceBlock{Number: 1, ID: make([]byte, 32)},
 				ExpirationAfter: time.Minute, MaximumFeeSun: big.NewInt(1_100_000), ProviderID: "tron-node",
 			}); err != nil {
 				t.Fatalf("sign: %v", err)
 			}
-		}, release, 1, noSend, false},
-		{"a row already back in the queue", spend, release, 1, noSend, false},
-		{"a claim that failed instead", func(t *testing.T, f adoptionFixture) { claim(t, f) },
-			fail, 1, noSend, false},
+		}, release, 1, false},
+		{"a send proven dropped", func(t *testing.T, f adoptionFixture) {
+			f.waitForExpiry(t, f.signAccepted(t, 2*time.Second).Expiration)
+		}, release, 1, false},
+		{"a send proven dropped, its attempt spent", func(t *testing.T, f adoptionFixture) {
+			f.waitForExpiry(t, f.signAccepted(t, 2*time.Second).Expiration)
+		}, release, 0, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 			f := newAdoptionFixture(t)
 			test.setUp(t, f)
 			before := f.scalar(t, `SELECT attempt_count FROM withdrawals WHERE id = ?`, f.withdrawalID)
 			var err error
 			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				err = runtime.Exec(test.statement, test.refund, test.code, f.withdrawalID).Error
+				err = runtime.Exec(test.statement, test.refund, f.withdrawalID).Error
 			})
 			if !test.admitted {
 				testutil.RequireRefusal(t, err, "23514",
-					"withdrawal attempt count may change only on a fenced signing claim", test.name)
+					"withdrawal attempt count may change only on a fenced signing claim or a no-send refund", test.name)
 				return
 			}
 			if err != nil {
-				t.Fatalf("the refund was refused: %v", err)
+				t.Fatalf("refused: %v", err)
 			}
-			if got := f.scalar(t, `SELECT attempt_count FROM withdrawals WHERE id = ?`, f.withdrawalID); got != before-1 {
-				t.Fatalf("attempts = %d after the refund, want %d", got, before-1)
+			if got := f.scalar(t, `SELECT attempt_count FROM withdrawals WHERE id = ?`, f.withdrawalID); got !=
+				before-int64(test.refund) {
+				t.Fatalf("attempts = %d, want %d", got, before-int64(test.refund))
 			}
 		})
 	}

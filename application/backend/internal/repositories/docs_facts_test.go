@@ -65,7 +65,7 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 	// What withdrawalWaitingReason reads from last_error, and the EVM lane's nonce drift, stamped as its reason's word.
 	waiting := append([]string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt,
 		models.WithdrawalHeldBackFunds, string(models.WithdrawalWaitingTreasuryNonceDrift)},
-		networkBackPressureCodes...)
+		NetworkBackPressureCodes...)
 	sort.Strings(waiting)
 
 	computed, err := json.MarshalIndent(docsFacts{

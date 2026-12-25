@@ -5,6 +5,8 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
+
 	"github.com/google/uuid"
 )
 
@@ -47,6 +49,7 @@ func TestAClaimIsEndedOnlyUnderItsOwnFence(t *testing.T) {
 	}
 	for door, err := range map[string]error{
 		"release": f.store.ReleaseUnsignedClaim(ctx, lease, 0, "signing_failed"),
+		"defer":   f.store.DeferUnsignedClaim(ctx, lease, 0, SigningInterruptedCode),
 		"fail":    f.store.FailUnsignedClaim(ctx, lease, "signing_failed", "it could not be signed"),
 	} {
 		if !errors.Is(err, ErrClaimSigned) || state() != "signing/1/kinds-lane/started" {
@@ -66,4 +69,37 @@ func TestAClaimIsEndedOnlyUnderItsOwnFence(t *testing.T) {
 	another.BroadcastAttemptToken = uuid.New()
 	send("a send", passed)
 	send("another worker's send", another)
+}
+
+// A cycle cut at its signing's commit does not see it. The hand-back that waited for that commit is refused, so the
+// lane's proof frees the payout: queued, it would meet its own holds at every claim until its attempts ran out.
+func TestADeferralThatWaitedForItsOwnSigningIsRefused(t *testing.T) {
+	t.Parallel()
+	f := newKindsFixture(t)
+	id := f.payout(t, f.native, "2")
+	lease := f.claim(t, false)
+	signing := f.db.Begin()
+	defer signing.Rollback()
+	store, err := NewStore(signing, f.store.lane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.prepareOn(t, store, lease, f.signedFor(t, lease, "0.5")); err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	deferred := make(chan error, 1)
+	go func() { deferred <- f.store.DeferUnsignedClaim(context.Background(), lease, 0, SigningInterruptedCode) }()
+	testutil.WaitForLockWait(t, f.db, "UPDATE withdrawals")
+	if err := signing.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	testutil.RequireRefusal(t, <-deferred, "23514", "withdrawal attempt count may change only", "a deferral over its own signing")
+	if got := f.text(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`, id); got != "signing/1" {
+		t.Fatalf("the payout is %s, want signing for its lane's proof", got)
+	}
+	// Another payout's claim, at the same fence of its own, goes back.
+	f.payout(t, f.native, "1")
+	if err := f.store.DeferUnsignedClaim(context.Background(), f.claim(t, false), 0, SigningInterruptedCode); err != nil {
+		t.Fatalf("a deferral beside another payout's open send: %v", err)
+	}
 }

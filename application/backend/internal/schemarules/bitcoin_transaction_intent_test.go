@@ -236,7 +236,8 @@ func TestReSigningTheSameCoinsIsAllowed(t *testing.T) {
 	}
 }
 
-// Disjoint outpoints: unlike a fee bump, the chain cannot stop both from paying.
+// Disjoint outpoints: unlike a fee bump, the chain cannot stop both from paying. A claim given its attempt back is no
+// exception.
 func TestSigningDifferentCoinsForOneWithdrawalIsRefused(t *testing.T) {
 	t.Parallel()
 	f := seedBitcoinSigningFixture(t)
@@ -244,6 +245,7 @@ func TestSigningDifferentCoinsForOneWithdrawalIsRefused(t *testing.T) {
 		t.Fatalf("first signing: %v", err)
 	}
 	f.consumeReservation(t, f.reservationID, strings.Repeat("b1", 32))
+	f.fence = refundAndClaim(t, f.db, f.withdrawalID, f.owner)
 
 	if err := f.insertUTXO(strings.Repeat("cc", 32), 0, 900_000); err != nil {
 		t.Fatalf("insert a second coin: %v", err)

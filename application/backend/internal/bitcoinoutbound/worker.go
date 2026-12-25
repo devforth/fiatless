@@ -257,8 +257,7 @@ func (w *Worker) release(ctx context.Context, lease Lease, code safeErrorCode) e
 	return nil
 }
 
-// The node takes the bytes only later, or did not answer: the send waits about a block, refunded under code, which
-// the schema refunds only for a Bitcoin version's own send.
+// The node takes the bytes only later, or did not answer: the send waits about a block, refunded under code.
 type notNow struct {
 	code   string
 	reason error

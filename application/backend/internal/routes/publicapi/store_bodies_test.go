@@ -231,22 +231,12 @@ func TestStoreBuiltBodiesMatchTheSpec(t *testing.T) {
 		handBack(code, "0 seconds")
 		requireWaiting(code, "treasury_underfunded")
 	}
-	// Every code the live schema refunds the attempt for: a hand-back no delivery caused, so a new one is named too.
-	var refunded []string
-	if err := owner.Raw(`SELECT code FROM withdrawal_refund_codes ORDER BY code`).Scan(&refunded).Error; err != nil {
-		t.Fatalf("read the refunded codes: %v", err)
-	}
-	if len(refunded) < 10 {
-		t.Fatalf("read %d refunded codes from withdrawal_refund_codes, want its whole list", len(refunded))
-	}
-	for _, code := range refunded {
-		want := "network_unavailable"
-		switch code {
-		case models.WithdrawalHeldBackFunds: // a Tron claim that lost a treasury race
-			want = "treasury_underfunded"
-		}
+	// A claim that lost a treasury race goes back refunded, due only after the retry delay.
+	handBack(models.WithdrawalHeldBackFunds, "1 minute")
+	requireWaiting("a lost treasury race", "treasury_underfunded")
+	for _, code := range repositories.NetworkBackPressureCodes {
 		handBack(code, "1 minute")
-		requireWaiting(code, want)
+		requireWaiting(code, "network_unavailable")
 	}
 	handBack("signing_failed", "1 minute")
 	requireWaiting("an attempt that failed", "retry_scheduled")

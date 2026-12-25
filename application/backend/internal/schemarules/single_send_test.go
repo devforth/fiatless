@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -237,6 +238,41 @@ func TestAPayoutIsSignedAgainOnlyOnceItsEarlierSendCannotLand(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Hands a claim back with its attempt and claims the payout again; returns the new claim's fence.
+func refundAndClaim(t *testing.T, db *gorm.DB, withdrawal uuid.UUID, owner string) int64 {
+	t.Helper()
+	mustExec(t, db, `
+		UPDATE withdrawals
+		   SET status = 'queued', next_attempt_at = clock_timestamp(), attempt_count = attempt_count - 1,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+		 WHERE id = ?`, withdrawal)
+	return testutil.ClaimOutboundWithdrawal(t, db, withdrawal, owner)
+}
+
+// The schema trusts Go with who gets an attempt back, so a wrong refund must pay nothing twice: the next claim signs no
+// second send while the first may land.
+func TestARefundedClaimSignsNoSecondSendThatMayPay(t *testing.T) {
+	t.Parallel()
+	f := seedLiveFixture(t)
+	const owner = "terms-test"
+	for protocol, window := range signingWindows {
+		t.Run(protocol, func(t *testing.T) {
+			withdrawal := f.signingWithdrawal(t, owner)
+			terms := map[string]any{"tron_contract_address": nil, "solana_token_mint": nil}
+			if protocol == "solana" {
+				terms["solana_rent_lamports"] = 0
+			}
+			if err := storeIntent(t, f, f.db, withdrawal, protocol, terms); err != nil {
+				t.Fatalf("the first signature: %v", err)
+			}
+			maps.Copy(terms, window.later)
+			terms["withdrawal_fencing_token"] = refundAndClaim(t, f.db, withdrawal, owner)
+			testutil.RequireRefusal(t, storeIntent(t, f, f.db, withdrawal, protocol, terms), "55000",
+				"earlier_send_may_land", "a second signature")
+		})
 	}
 }
 

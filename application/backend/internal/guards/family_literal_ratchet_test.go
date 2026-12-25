@@ -85,7 +85,6 @@ var (
 		"effect_address_spelling(text,text)":          1, // the console views' address spelling, kept in the movements
 		"name_requested_effect_at_insert()":           2,
 		"protect_withdrawal_identity_and_lifecycle()": 2,
-		"protect_withdrawal_lease_fence()":            1,
 		"queue_late_work_of_gate()":                   1,
 		"reject_second_live_send()":                   1, // Tron's send still unanswered
 		// each expiring family's window, with its scanner's stream: the one place it is read

@@ -392,7 +392,7 @@ func CheckLedger(tx *gorm.DB, withdrawalID uuid.UUID, feeAtomic *big.Int) error 
 	return nil
 }
 
-// What a claim released over the reservation guard's refusal records; the schema refunds its attempt.
+// What a claim released over the reservation guard's refusal records, its attempt refunded.
 const CheckpointUnavailableCode = "canonical_checkpoint_unavailable"
 
 // The names the reservation and signing guards refuse with: the contract with the schema, where the message is only for

@@ -181,7 +181,7 @@ const SCANNED_BLOCK = "Waiting for the scanner's next block";
 const SCANNER_RUNBOOK = `${RUNBOOK_BASE}/scanners#scannerbehindhead`;
 
 // Codes the payout lanes stamp on a queued payout that waits rather than fails; the merchant API reads the refunded
-// ones as network_unavailable (repositories/external_api.go networkBackPressureCodes). Each code the backend lists in
+// ones as network_unavailable (repositories/external_api.go NetworkBackPressureCodes). Each code the backend lists in
 // api/facts.json payout_waiting_codes needs a line here (withdrawalState.test.ts).
 const WAITING: Record<string, { reason: string; why: string }> = {
   treasury_reserve_insufficient: {

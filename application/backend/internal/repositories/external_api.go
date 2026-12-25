@@ -1247,9 +1247,10 @@ func (s *SQLExternalAPIStore) GetTransaction(ctx context.Context, id uuid.UUID) 
 	return &record, nil
 }
 
-// withdrawals.last_error of a claim handed back, its attempt refunded, because the network's node or scanner could not
-// serve it, or a stop or the cycle's deadline cut its signing; the table withdrawal_refund_codes names each.
-var networkBackPressureCodes = []string{
+// NetworkBackPressureCodes are the withdrawals.last_error of a claim handed back, its attempt refunded, because the
+// network's node or scanner could not serve it, or a stop or the cycle's deadline cut its signing. A lane that refunds
+// under a new code adds it here, or the merchant reads no reason for the wait.
+var NetworkBackPressureCodes = []string{
 	"rpc_estimate_failed", "reference_block_unavailable", "blockhash_unavailable", "destination_token_account_unknown",
 	outbound.CheckpointUnavailableCode, "send_outcome_unknown", "node_not_ready",
 	"fee_below_node_floor", outbound.SigningInterruptedCode, "validated_ledger_unchanged", outbound.FeeAboveLimitCode,
@@ -1259,7 +1260,7 @@ var networkBackPressureCodes = []string{
 var (
 	heldBackCodes = sqlfrag.TextArray([]string{models.WithdrawalHeldBackReserve, models.WithdrawalHeldBackRentExempt,
 		models.WithdrawalHeldBackFunds})
-	backPressureCodes = sqlfrag.TextArray(networkBackPressureCodes)
+	backPressureCodes = sqlfrag.TextArray(NetworkBackPressureCodes)
 )
 
 // Why a queued payout waits, first match: the claims' own gates read live, then what its lane last recorded on it.

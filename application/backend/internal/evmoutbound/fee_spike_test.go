@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 type spikeCase struct {
@@ -117,53 +118,71 @@ func TestAFeeSpikeOnTheLastAttemptStillSpendsNothing(t *testing.T) {
 	}
 }
 
-// The refund is the only way an attempt comes back, and it needs its own proof that nothing was sent.
-func TestTheSchemaRefundsAReconciliationClaimOnlyWhenBackPressureSentNothing(t *testing.T) {
+// By the numbers: a case's attempt comes back only by one, as its running claim goes back to retry. Which claims get it
+// back is Go's choice, so any code is admitted.
+func TestTheSchemaRefundsAReconciliationClaimOnlyByOneAsItRetries(t *testing.T) {
 	t.Parallel()
-	const refund = `
-		UPDATE outbound_reconciliation_cases
-		   SET status = 'retry', attempt_count = attempt_count - 1,
-		       next_attempt_at = clock_timestamp() + interval '1 hour',
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       last_safe_error_code = ?, last_error_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE id = ? AND status = 'running'`
-	const refusal = "reconciliation attempt count may change only on a fenced claim or exact no-send deferral"
+	const (
+		retry = `
+			UPDATE outbound_reconciliation_cases
+			   SET status = 'retry', attempt_count = attempt_count - ?,
+			       next_attempt_at = clock_timestamp() + interval '1 hour',
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       last_safe_error_code = 'refund_probe', last_error_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE id = ?`
+		escalate = `
+			UPDATE outbound_reconciliation_cases
+			   SET status = 'operator_attention', attempt_count = attempt_count - ?, next_attempt_at = NULL,
+			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			       attention_reason_code = 'refund_probe', attention_requested_at = clock_timestamp(),
+			       updated_at = clock_timestamp()
+			 WHERE id = ?`
+		refusal = "reconciliation attempt count may change only on a fenced claim or exact no-send deferral"
+	)
 	for name, tc := range map[string]struct {
-		code    string
-		attempt bool
-		refused bool
+		statement string
+		refund    int
+		// The claim went back to retry, its attempt spent, before the statement.
+		returned, admitted bool
 	}{
-		"the fee, nothing sent":                {code: feeBelowBaseCode},
-		"an unanswered lookup, nothing sent":   {code: reconciliationLookupFailedCode},
-		"an unanswered nonce read":             {code: reconciliationNonceLookupFailedCode},
-		"another code":                         {code: reconciliationObservedMismatchCode, refused: true},
-		"the fee, an attempt was begun":        {code: feeBelowBaseCode, attempt: true, refused: true},
-		"a lookup code, an attempt was begun":  {code: reconciliationLookupFailedCode, attempt: true, refused: true},
-		"a nonce code, an attempt was begun":   {code: reconciliationNonceLookupFailedCode, attempt: true, refused: true},
-		"a send that failed after it was made": {code: reconciliationSendFailedCode, attempt: true, refused: true},
+		"a claim given its attempt back":  {statement: retry, refund: 1, admitted: true},
+		"a claim that spent its attempt":  {statement: retry, admitted: true},
+		"two attempts at once":            {statement: retry, refund: 2},
+		"an attempt more than claimed":    {statement: retry, refund: -1},
+		"a case already waiting to retry": {statement: retry, refund: 1, returned: true},
+		"a claim escalated instead":       {statement: escalate, refund: 1},
+		"an escalation that spends":       {statement: escalate, admitted: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			fixture := seedReconciliationFixture(t)
-			lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "refund-probe", time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.attempt {
-				if _, err := fixture.store.PrepareReconciliationRebroadcast(t.Context(), lease); err != nil {
-					t.Fatalf("begin the rebroadcast attempt: %v", err)
-				}
-			}
-			err = fixture.db.Exec(refund, tc.code, fixture.caseID).Error
-			if !tc.refused {
+			claims := 2
+			for claim := 1; claim <= claims; claim++ {
+				lease, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "refund-probe", time.Minute)
 				if err != nil {
-					t.Fatalf("the refund of a claim that sent nothing was refused: %v", err)
+					t.Fatal(err)
 				}
-				if state := loadSpikeCase(t, fixture); state.AttemptCount != 0 || state.Fence != 1 {
-					t.Fatalf("the refunded case is %+v, want no attempt spent and the fence kept", state)
+				if claim == claims && !tc.returned {
+					break
 				}
+				if err := fixture.store.RetryReconciliation(t.Context(), lease, 0, reconciliationSendFailedCode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var err error
+			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				err = runtime.Exec(tc.statement, tc.refund, fixture.caseID).Error
+			})
+			if !tc.admitted {
+				testutil.RequireRefusal(t, err, "23514", refusal, name)
 				return
 			}
-			testutil.RequireRefusal(t, err, "23514", refusal, "refund with "+name)
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if state := loadSpikeCase(t, fixture); state.AttemptCount != claims-tc.refund || state.Fence != int64(claims) {
+				t.Fatalf("the case is %+v, want %d attempts and the fence kept", state, claims-tc.refund)
+			}
 		})
 	}
 }

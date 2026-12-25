@@ -26,7 +26,6 @@ var runtimeUnwritableTables = map[string]string{
 		"container as fiatless_schema_owner before the application starts",
 	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
 	"retired_payout_references":      "a started-over network's payout references; only the start-over function writes them",
-	"withdrawal_refund_codes":        "the codes a refunded attempt may name ship with the schema; the lease fence reads them",
 	"chain_address_balances":         keptTotal,
 	"ledger_account_balances":        keptTotal,
 	"treasury_posted_balances":       keptTotal,
@@ -94,7 +93,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
 		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
-		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 		"chain_address_balances":         keptTotal,
 		"ledger_account_balances":        keptTotal,
 		"treasury_posted_balances":       keptTotal,
@@ -142,7 +140,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"transaction_usd_rates":          "each confirmation replaces its rates, a late fill adds only a missing one; nothing edits one",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
-		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 		"chain_address_balances":         keptTotal,
 		"ledger_account_balances":        keptTotal,
 		"treasury_posted_balances":       keptTotal,
@@ -166,7 +163,6 @@ func deleteWithheld() map[string]string {
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"treasury_freshness":             "a treasury's reading before Fiatless; only a network starting over removes it",
-		"withdrawal_refund_codes":        "the refunded codes ship with the schema",
 	}
 	for _, table := range []string{
 		"bitcoin_sweep_broadcast_attempts", "bitcoin_sweep_intents", "bitcoin_sweep_runs",

@@ -415,16 +415,22 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("escalate reconciliation to operator attention: %v", err)
 	}
-	resolutionAuditID := testutil.CreateOutboundAudit(t, db, "outbound.reconciliation.resolve")
 	resolvedAt := time.Now().UTC()
-	if err := db.Model(&testutil.OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
-		"status":                    testutil.OutboundReconciliationStatusResolved,
-		"resolution_code":           "transaction_observed_pending",
-		"resolution_actor_id":       "operator@example.test",
-		"resolution_audit_event_id": resolutionAuditID,
-		"resolved_at":               resolvedAt,
-		"updated_at":                resolvedAt,
-	}).Error; err != nil {
+	resolve := func(auditEventID any) error {
+		return db.Model(&testutil.OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).Updates(map[string]any{
+			"status":                    testutil.OutboundReconciliationStatusResolved,
+			"resolution_code":           "transaction_observed_pending",
+			"resolution_actor_id":       "operator@example.test",
+			"resolution_audit_event_id": auditEventID,
+			"resolved_at":               resolvedAt,
+			"updated_at":                resolvedAt,
+		}).Error
+	}
+	testutil.RequireRefusal(t, resolve(nil), "23514", "operator reconciliation resolution requires an audit event",
+		"resolve with no audit event")
+	testutil.RequireRefusal(t, resolve(uuid.New()), "23503", "fk_outbound_reconciliation_cases_resolution_audit",
+		"resolve under an audit event nobody recorded")
+	if err := resolve(testutil.CreateOutboundAudit(t, db, "outbound.reconciliation.resolve")); err != nil {
 		t.Fatalf("resolve operator attention with audit: %v", err)
 	}
 	if err := db.Model(&testutil.OutboundReconciliationCase{}).Where("id = ?", reconciliation.ID).

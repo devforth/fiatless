@@ -228,6 +228,10 @@ func TestAnEVMPayoutHoldingALiveNonceCannotLeaveSigningUnsent(t *testing.T) {
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	signed := fixture.prepared.WithdrawalID
 	moves := map[string]string{
+		"queued, its attempt back": `UPDATE withdrawals SET status = 'queued', attempt_count = attempt_count - 1,
+			next_attempt_at = clock_timestamp(), lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			last_error = 'unsigned_claim_lease_expired', last_error_at = clock_timestamp()
+			WHERE id = ? AND status = 'signing'`,
 		"queued": `UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(), lease_owner = NULL,
 			lease_acquired_at = NULL, lease_expires_at = NULL, last_error = 'unsigned_claim_lease_expired',
 			last_error_at = clock_timestamp() WHERE id = ? AND status = 'signing'`,

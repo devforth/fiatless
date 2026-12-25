@@ -175,35 +175,3 @@ func rewriteRunningCase(t *testing.T, tx *gorm.DB, caseID uuid.UUID, set string)
 	}
 	testutil.MustExec(t, tx, `ALTER TABLE outbound_reconciliation_cases ENABLE TRIGGER USER`)
 }
-
-// The schema refunds a send refused unsent (an earlier release's) only beside the attempt that recorded that refusal.
-func TestTheSchemaRefundsARefusedSendOnlyUnderItsOwnRecordedRefusal(t *testing.T) {
-	t.Parallel()
-	const refusal = "reconciliation attempt count may change only on a fenced claim or exact no-send deferral"
-	for name, tc := range map[string]struct {
-		attempt, refunded string
-		refused           bool
-	}{
-		"its own":              {attempt: "canonical_send_deferred", refunded: "canonical_send_deferred"},
-		"another than its own": {attempt: "canonical_send_deferred", refunded: "ledger_insolvent", refused: true},
-		"a code that is no refusal": {attempt: reconciliationObservedMismatchCode,
-			refunded: reconciliationObservedMismatchCode, refused: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			fixture, _, prepared := claimAndPrepareReconciliationRebroadcast(t, "refund-probe")
-			now := databaseTime(t, fixture.db)
-			if closed := finishReconciliationRebroadcastAttempt(fixture.db, prepared, "rejected", nil, &tc.attempt,
-				`{"exact_persisted_bytes":true,"network_send_attempted":false,"phase":"canonical_send_deferred"}`,
-				now); closed.Error != nil || closed.RowsAffected != 1 {
-				t.Fatalf("close the refused send: %d rows, %v", closed.RowsAffected, closed.Error)
-			}
-			err := retryRunningReconciliation(fixture.db, prepared.CaseID, prepared.Owner,
-				prepared.ReconciliationFencingToken, 1, time.Hour, tc.refunded, now).Error
-			if tc.refused {
-				testutil.RequireRefusal(t, err, "23514", refusal, "refund as "+name)
-			} else if err != nil {
-				t.Fatalf("the refund was refused: %v", err)
-			}
-		})
-	}
-}
