@@ -49,8 +49,8 @@ is the chains, not ledger throughput.
 
 The cost:
 
-- A large body of SQL: at v1 the schema held about 190 functions, most of them PL/pgSQL, about 200 triggers and over
-  500 named CHECK constraints. It is harder to read, debug and review than Go.
+- A large body of SQL: functions, most of them PL/pgSQL, triggers and named CHECK constraints. It is harder to read,
+  debug and review than Go.
 - A guard that is too strict stops valid traffic. Several past changes only loosened one, and not every refusal branch
   has a test yet ([Known debts](known-debts.md)).
 - Not every trigger makes writers queue. Some re-read other rows without a lock and then refuse: that catches a wrong
