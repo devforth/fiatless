@@ -281,7 +281,7 @@ func TestMetricsExportTheLaneSignals(t *testing.T) {
 		t.Fatalf("scrape as the runtime role = %d: %s", response.Code, rendered)
 	}
 	if strings.Contains(rendered, `task="`+removedTaskName+`"`) {
-		t.Fatalf("a task no process schedules is exported, so it pages LaneHeartbeatMissing:\n%s", rendered)
+		t.Fatalf("a task no process schedules is exported, so it pages LaneFailingEveryCycle:\n%s", rendered)
 	}
 	if !strings.Contains(rendered, `fiatless_task_consecutive_failures{task="`+optionalLaneTaskName+`"} 0`) {
 		t.Fatalf("an optional lane is not exported, so its failures never page:\n%s", rendered)

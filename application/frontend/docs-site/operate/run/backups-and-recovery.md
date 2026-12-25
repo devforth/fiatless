@@ -718,7 +718,7 @@ node answers holds such a transaction (the api logs its txid at every cycle),
 or a treasury history still owed: wait until it confirms and decide it in step
 1, or finish the walk ([The Bitcoin mempool reading](#bitcoin-mempool-reading)).
 One sent from a deposit address holds only that address's sweeps until it lands
-([DepositsNotSwept](../alerts/sweeps.md#depositsnotswept), item 8).
+(`deposit_nonce_unproven` in [What a queued sweep waits for](../alerts/sweeps.md#queued-sweeps)).
 
 ### The Bitcoin mempool reading {#bitcoin-mempool-reading}
 

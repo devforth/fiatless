@@ -153,7 +153,7 @@ func TestTheEVMLiveLaneStreakSeesAHungNodeWhateverTheReplicaCount(t *testing.T) 
 				_ = db.Raw(`SELECT consecutive_failures FROM task_health WHERE task_name = ?`, live).Row().Scan(&streak)
 				time.Sleep(100 * time.Millisecond)
 			}
-			// ScannerStreamStalled ages from the last successful step; claims and failures move only updated_at.
+			// ScannerBehindHead ages a stream from its last successful step; claims and failures move only updated_at.
 			stalled := read()
 			if !stalled.LastSuccess.Equal(before.LastSuccess) || stalled.SuccessAgeSec < time.Since(hungAt).Seconds()-2 {
 				t.Fatalf("%d replicas: the last successful step moved from %s to %s while the node was hung",

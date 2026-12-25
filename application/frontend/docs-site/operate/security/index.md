@@ -113,9 +113,10 @@ console's **Payouts** page ([Payout approval](../run/money-lanes.md#payout-appro
   [OnePersonApprovesManyPayouts](../alerts/payouts.md#onepersonapprovesmanypayouts) pages when one person approves five
   or more in ten minutes.
 - **Under the limits nothing waits.** A key that leaks can send payouts up to the limits before anyone looks: the
-  limits bound the loss, they do not prevent it. [ManyPayoutsWithoutApproval](../alerts/payouts.md#manypayoutswithoutapproval)
-  and [ManyPayoutDestinationsToday](../alerts/payouts.md#manypayoutdestinationstoday) are how a leak shows. Set the
-  limits to what you can lose, or **All manual** while you do not watch.
+  limits bound the loss, they do not prevent it. A leak shows once a day's payouts pass 85% of the daily limit
+  ([PayoutsNearTheDailyLimit](../alerts/payouts.md#payoutsnearthedailylimit)), or once a payout past a limit has waited an
+  hour for approval ([PayoutWaitsForApproval](../alerts/payouts.md#payoutwaitsforapproval)). No alert shows a smaller one.
+  Set the limits to what you can lose, or **All manual** while you do not watch.
 
 ## Who is told {#notifications}
 

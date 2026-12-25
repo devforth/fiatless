@@ -77,9 +77,10 @@ USD prices come from the rate collector (`RATES_ENABLED`, see [Rates](../connect
 fresh, so under Auto only USDT and USDC payouts go out without a person; Home says so. Another coin with no price
 sources, such as a test token, always waits under Auto.
 
-The alerts below the limits are under [Payouts](../alerts/payouts.md#payoutsnearthedailylimit): the last 24 hours'
-payouts past 85% of the daily limit, more than 40 payouts in an hour, more than 200 destinations in a day, approvals
-past ten times the daily limit, and one person approving 5 or more payouts in 10 minutes.
+Four alerts watch it: the last 24 hours' payouts without approval past 85% of the daily limit
+([PayoutsNearTheDailyLimit](../alerts/payouts.md#payoutsnearthedailylimit)), a payout that waits over an hour for
+approval ([PayoutWaitsForApproval](../alerts/payouts.md#payoutwaitsforapproval)), approvals past ten times the daily
+limit in a day, and one person approving 5 or more payouts in 10 minutes.
 
 The operator API: `GET` and `POST /api/v1/admin/payout-approval`, `POST /api/v1/admin/payouts/{id}/approve` and
 `/reject`, each under `admin:chains`.

@@ -4,227 +4,101 @@ title: "Lanes"
 
 # Lanes
 
-The background lanes: one that stopped, fails every cycle, never finishes a run or does no work.
-
-## LaneHeartbeatMissing {#laneheartbeatmissing}
-
-The recurring job stopped recording outcomes entirely — not failing, silent.
-`/readyz` on that replica is already returning `degraded`, so an orchestrator
-should have pulled it from rotation; this alert fires when the whole deployment
-is in that state.
-
-1. Is the process alive? A dead process leaves the row in `running`, which is
-   [LaneRunWedged](#lanerunwedged).
-2. Is the lane's row absent altogether? Then it never completed a cycle since
-   the last deploy — [LaneNeverSucceeded](#laneneversucceeded).
-3. Check for heartbeat write failures in the log: `task heartbeat not
-   recorded`. A heartbeat that cannot be written makes a healthy lane look
-   dead; the lane keeps working.
-4. A task a release stopped scheduling does not page: the scrape reports only
-   the tasks the answering process schedules, as `/readyz` does. Its
-   `task_health` row stays behind unread, and its series disappears once no
-   replica of the old release runs.
+The background lanes: one that does no work, and one that owes work and finishes none.
 
 ## LaneFailingEveryCycle {#lanefailingeverycycle}
 
-The lane runs on schedule and fails every time. It heart-beats perfectly, so
-freshness alone reports it healthy — the consecutive-failure count is the only
-signal.
+A lane does no work: it fails every cycle, went silent, hangs in one run, or never succeeded since it was installed.
 
-`task_health.last_error` carries the reason. Almost always a provider, node or
-credential fault rather than a backlog. Fix the dependency; the count resets to
-zero after two clean cycles in a row and the alert clears itself. A Tron live
-lane failing with `tron_contract_unreadable` is no dependency fault: follow
-[A Tron contract the scanner cannot read](../incidents/halted-scanner.md#a-tron-contract-the-scanner-cannot-read). A Solana live lane failing
-with `solana_transaction_unreadable` may be one, a node that mangles its
-answers: follow [A Solana transaction the scanner cannot
-read](../incidents/halted-scanner.md#a-solana-transaction-the-scanner-cannot-read). A live
-lane whose `task_health.last_error` begins `task panic:` met a node answer its
-decoder does not survive; it fails that lane's runs alone, never the process.
-Point the network's node setting at another node and recreate the `api`; if a
-healthy node answers the same, report it with the `task panic recovered` log
-line, which carries the stack. An EVM
-live lane whose `task_health.last_error` begins `the trace of the next block`
-asks for that trace again only after a pause once it failed twice in a row,
-and the runs between record a heartbeat, so its count grows once per try:
-follow
-[A block its node cannot trace](../connect/evm-nodes.md#untraceable-block).
-An EVM withdrawal-recovery lane failing with `invalid durable EVM
-prepared-attempt evidence: withdrawal <id>` holds a payout whose signed attempt,
-nonce and holds contradict each other: it changes none of them and passes over
-that payout, so every other payout still recovers. However many there are, a
-cycle passes over a bounded number and the next resumes after the last of them,
-so each is named again within a few cycles. Keep that payout for an engineer.
+```sql
+SELECT task_name, state, consecutive_failures, runner_id, last_success_at,
+       clock_timestamp() - updated_at AS since_heartbeat, left(last_error, 400) AS last_error
+  FROM task_health ORDER BY consecutive_failures DESC, updated_at;
+```
 
-The count is the same with any number of replicas. A scanner's live lane runs
-on every replica, and the run that finds another replica holding the stream's
-lease records a heartbeat, not a clean cycle (see [Before anything else](index.md#before-anything-else)),
-so a node that fails whichever replica holds the lease still adds one failure
-per held cycle.
+1. **It fails.** `last_error` says why, almost always a node, a provider or a credential. Fix that; the alert clears
+   after two clean cycles.
+2. **It is silent** (an old heartbeat, or no row). No replica runs it: is the `api` up, and does `/readyz`, read with an
+   `admin:metrics` key, name its network as left out? `task heartbeat not recorded` in the log is the database refusing
+   the heartbeat, not a dead lane.
+3. **It hangs in one run** (`state` is `running` for over 30 minutes). `runner_id` names the process. If it is gone, the
+   next good cycle on any replica clears the row. If it is alive, restart that replica.
+4. **It never succeeded.** After an update this is a broken release: go back or fix it, do not wait.
 
-**`the node answered for a position further past the scanner than its reader
-allows`.** A balance check (`deposit-reconciliation-…`) or a treasury reading
-(`canonical-…-treasury-custody-…`) refused an answer: the node, or on Bitcoin
-the Esplora index, named a block more than a day past the last one the scanner
-read, on XRPL more than 20 ledgers. If the scanner is that far behind
-([ScannerBehindHead](scanners.md#scannerbehindhead)), the readings pass again
-as it catches up. If it is not, the node names blocks the chain does not have:
-point the network at another one. Nothing it said was kept.
+### What `last_error` names {#last-error}
 
-**Every node call times out while the node answers from elsewhere.** Several
-lanes fail together on timeouts (EVM `ethereum restricted RPC request failed`,
-Tron `DeadlineExceeded` or `keepalive ping failed`, rates `rate provider:
-unavailable`), while the same URL answers at once from the host. The
-connections the api already holds went silent under it: a VPN or route change
-on the host, or a NAT or a provider's load balancer that dropped its state.
-This heals by itself. An HTTP/2 connection (most HTTPS providers speak it) is
-pinged once it has heard nothing for 15 s, in a call or idle, and a Tron gRPC
-connection once a call has heard nothing for 15 s; either is closed when the
-ping goes 10 s unanswered, so at most 25 s after the last answer the next call
-opens a fresh connection. A Tron node that holds a call open and silent for
-half a minute or more answers those pings with a GOAWAY (`too_many_pings`:
-java-tron takes one ping in 5 minutes); that call fails, and the next one opens
-a fresh connection that pings every 15 s again, so the 25 s bound still holds.
-If that fresh connection cannot be made either, gRPC retries it on its own
-backoff, which grows to 2 minutes, and Tron calls fail at once with
-`Unavailable` meanwhile: Tron can take up to two and a half minutes to pass
-again after the path or its node is back.
-An HTTP/1.1 connection, plain or over TLS, is closed by the call that timed out,
-so it costs that call's own timeout. The lanes pass again on their next cycle.
-At startup each read a network makes of its node while it composes waits at
-most 30 s (Bitcoin's read of its node's capabilities up to 2 minutes): a node
-that stops answering delays startup by about that much for each read it holds,
-then its network is left out and composed again in the background (see
-[A network left out](../install/deploy.md#a-network-left-out)). A
-network provisioned before reads last, on every chain but Bitcoin, the block
-its scanner stopped at: a node that stops answering only there is composed
-after its 30 s, not left out, and its lanes then fail every cycle until it
-answers ([LaneFailingEveryCycle](#lanefailingeverycycle), and [ScannerStreamStalled](scanners.md#scannerstreamstalled) if it stays
-silent). If calls still time out a minute after the change, fresh
-connections fail too: compare a request to an HTTP node from inside the api
-container with one from the host:
+| `last_error` | What to do |
+|---|---|
+| `tron_contract_unreadable` | [A Tron contract the scanner cannot read](../incidents/halted-scanner.md#a-tron-contract-the-scanner-cannot-read) |
+| `solana_transaction_unreadable` | [A Solana transaction the scanner cannot read](../incidents/halted-scanner.md#a-solana-transaction-the-scanner-cannot-read) |
+| `the trace of the next block` | [A block its node cannot trace](../connect/evm-nodes.md#untraceable-block) |
+| `the node answered for a position further past the scanner than its reader allows` | The scanner is far behind ([ScannerBehindHead](scanners.md#scannerbehindhead)), or the node names blocks the chain does not have: use another node |
+| `task panic:` | The lane met an answer it cannot read. Use another node. If a healthy one answers the same, report it with the `task panic recovered` log line |
+| `invalid durable EVM prepared-attempt evidence: withdrawal <id>` | That payout contradicts itself. Nothing moves it and the others go on: keep it for an engineer |
+| `settlement refused` | [A settlement the chain does not match](#settlement-refused) |
+| `bitcoin UTXO ingestion run was cut by its deadline` | [The section below](#a-bitcoin-utxo-ingestion-run-cut-by-its-deadline) |
+
+### Every node call times out, and the node answers from elsewhere {#node-calls-time-out}
+
+The `api`'s open connections went silent: a VPN or route change on the host, or a load balancer that dropped them. The
+`api` opens fresh ones by itself within about 25 seconds, on Tron within two and a half minutes. If calls still time out,
+ask the node from the `api`'s network, by its scheme, host and port alone (the path often carries the key):
 
 ```
 docker run --rm --network container:<api container> --entrypoint wget <image> -q -T 10 -O /dev/null <scheme>://<node host>[:<port>]/
 ```
 
-It runs in a new container on the api's network, without its settings: an
-exec in the api's container would hold every seed where the api's uid reads it
-([What it guarantees](../install/deploy.md#guarantees)). Name the node by its
-scheme, host and port alone: its path or query often carries the provider's
-key, and every account on the host reads a command line, a container's too.
-No output, or an HTTP error such as `server returned error: HTTP/1.1 405`,
-shows the path works; `download timed out` after 10 s shows it does not. Only
-the container failing: recreate it (`up -d --force-recreate api`, as
-[Applying a change](../install/configuration.md#apply-a-change) shows). Both failing: fix the host's network; no restart helps. A BSC stream the
-stall left past its node's state window (about 56 s on the testnet data seed)
-waits on `evm_node_state_unavailable`: see [ScannerBehindHead](scanners.md#scannerbehindhead).
+No output, or an HTTP error, means the path works. `download timed out` means it does not: if the host reaches the node,
+recreate the `api`; if not, fix the host's network.
 
-One failure per start is expected and is not a lane doing no work. On a Tron
-node without balance history (java-tron without
-`storage.balance.history.lookup = true`; see [Tron](../connect/tron.md#node-requirements)),
-after each start the first cycle of `canonical-tron-treasury-custody-<network>`
-that has to fall back fails with a `last_error` naming
-`tron_trx_custody_fallback`. Its count sits at 1 until two clean cycles clear
-it, below this alert's threshold, and `last_error` keeps the text until another
-failure replaces it. TRX custody is still recorded, from the node's solidified
-account, but on the ±100-block lag bound TRC-20 tokens use: a reading is kept only if the treasury
-did not move within 100 blocks of its reads, which assumes the node answers
-within 100 blocks of its solidified head. Runs of the same lane that fail while
-a free plan catches up are
-[below](#tron-custody-runs-while-a-free-plan-catches-up).
+### A settlement the chain does not match {#settlement-refused}
 
-A `-sweep-withdrawal-` lane is the sweep instance of its family's payout
-lane: what this section says of the `-withdrawal-` lanes holds for it, for
-sweeps and gas top-ups. A `-sweep-planner` lane names its cause in
-`task_health.last_error`, almost always the node; a pass its 5-minute deadline
-cuts resumes at the next tick.
+A payout settles only when the chain shows the treasury debited and the destination credited the amount. A payout whose
+transaction shows something else is refused, keeps its holds and is tried again. After five refusals it is
+[set aside](payouts.md#laneitemsetaside).
 
-A `-withdrawal-settlement` lane, a `-sweep-withdrawal-settlement` one
-included, whose `last_error` starts `settlement refused` has a payout, sweep or
-gas top-up whose settlement was refused. The refusal is recorded and that item goes behind every other
-candidate, so the rest of the network's payouts and sweeps keep settling. The
-refused item keeps its holds and is retried whenever nothing else is ready, and
-each retry fails the cycle, which is what keeps this alert up. A refusal is not back-pressure: the chain's evidence and the held
-amounts disagree (a sender that is not ours, or a fee past its hold that no
-wallet of ours paid), which is a defect to fix, not to wait out. A fee past its
-hold is not refused on its own, on any chain: the withdrawal settles at the
-fee the chain charged, beside a `fee_hold_overrun` treasury incident at the
-wallet that paid. A Solana token payout that may open the destination's token
-account holds the whole rent-exempt minimum, since the recipient can empty a
-funded address again first, and its rent is not refused either: it posts what
-the transaction paid, none where the account was already open (the hold
-released as `rent_not_charged`), part where SOL sent to the account's address
-covered the rest (the hold consumed as `rent_partially_charged`, the rest of it
-released), and more than the hold where the cluster's rent rose after signing,
-or a node under-reported it (beside a `rent_hold_overrun` treasury incident at
-the treasury). Once the fix is
-deployed, the next retry settles the item; nothing is released by hand. A payout refused five times in a row is no
-longer retried: it is set aside ([LaneItemSetAside](payouts.md#laneitemsetaside)), this alert clears, and after
-the fix you press **Retry** for it; a ruling below returns it by itself.
+```sql
+SELECT id, blockchain_id, kind, status, tx_hash, last_error_at FROM withdrawals
+ WHERE last_error = 'settlement_refused' AND status IN ('broadcast', 'confirming');
+```
 
-A payout settles on its transfer, on every chain: the canonical chain must show
-the treasury debited and the destination credited its amount, in its asset. On
-Bitcoin that is an output of the amount to the destination. A success that moved
-none of the payout's asset (a TRC-20 or ERC-20 returning false) settles as
-`protocol_execution_failed`: the principal is released, the fee posted and
-`payout.failed` sent. A token that skims in transit (the treasury debited the
-amount, the destination credited less) settles as delivered at what the treasury
-paid, beside a `transfer_shortfall` treasury incident at the treasury naming
-what the destination lacks. Anything else, such as the treasury paying and
-nobody or someone else being credited, is refused (`<Family> principal
-settlement requires exact canonical paired transfer effects`) until you rule on
-it. Read the transaction on an explorer first, then:
+Read its transaction on an explorer, then rule on it. The lane settles it at its next cycle:
 
 ```
 fiatless settle-payout -withdrawal <id> -as delivered|failed -operator <name> -reason "<what the chain shows>"
 ```
 
-The payout's lane settles it as ruled on its next cycle. Delivered posts the
-principal and the fee. Failed releases the principal, posts the fee and sends
-`payout.failed`. The database takes a ruling only for a refused payout's own
-confirmed transaction whose transfer is short or unclear, records it beside its audit event, and keeps it.
-A shortfall the treasury has no `wallets` row to name
-(`a payout's shortfall has no treasury wallet to name it at`) also settles on a
-delivered ruling. A ruling on a payout that was set aside also ends its
-set-aside case, so its lane settles it on the next cycle with no **Retry**.
-Find the items:
+`delivered` books the amount and the fee. `failed` gives the amount back, books the fee and sends `payout.failed`. The
+command takes only a refused payout whose own confirmed transaction is short or unclear. Any other refusal is a defect:
+report it.
 
-```sql
-SELECT id, blockchain_id, kind, status, last_error_at FROM withdrawals
- WHERE last_error = 'settlement_refused' AND status IN ('broadcast', 'confirming');
-```
+## LaneMakingNoProgress {#lanemakingnoprogress}
 
-A `bitcoin-utxo-ingest-<network>` lane whose `last_error` starts `bitcoin UTXO
-ingestion run was cut by its deadline`: see the next section.
+A lane owes work on a network and has finished none for two hours, or a sweep or gas top-up it sent is in no block after
+an hour. The lane goes on by itself once the cause is fixed.
+
+| Lane | Owes | Look at |
+| --- | --- | --- |
+| `payouts` | A payout not finished | [WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), [PayoutNotOnChain](payouts.md#payoutnotonchain) |
+| `confirmations` | A transaction in a block, not confirmed | [ScannerBehindHead](scanners.md#scannerbehindhead), [ScannerHalted](scanners.md#scannerhalted), the network's confirmation lane in `task_health` |
+| `sweeps` | A sweep or gas top-up not finished | [DepositsNotSwept](sweeps.md#depositsnotswept), and [PayoutNotOnChain](payouts.md#payoutnotonchain) for one already sent |
+| `history` | A history job not finished | [WalletHistoryNeverCompletes](history.md#wallethistorynevercompletes) |
+
+[PayoutNotOnChain](payouts.md#payoutnotonchain)'s query lists sent sweeps and top-ups too, and its steps apply. On EVM a
+gas top-up takes the treasury's next nonce, so the network's payouts wait behind one the node keeps refusing.
+
+## The lanes that keep the totals {#kept-totals}
 
 ### A Bitcoin UTXO ingestion run cut by its deadline
 
-`bitcoin-utxo-ingest-<network>` fails and its `task_health.last_error` starts
-`bitcoin UTXO ingestion run was cut by its deadline before it committed,
-positions <A> to <B>`. This lane turns the network's confirmed transactions
-into the coins payouts and consolidations spend, and marks spent the coins
-they spend. A run is one database transaction with 60 s. A run cut there wrote
-nothing, and the next one takes the same window again: nothing is skipped or
-written twice. Until a run commits, later blocks wait: their change
-and consolidated coins cannot be spent yet, and payouts whose coins they spent
-do not settle.
+The `bitcoin-utxo-ingest-<network>` lane records the coins that payouts and consolidations spend. A run gets 60 seconds
+in one transaction. One cut there wrote nothing, and the next run takes the same blocks again: nothing is skipped or
+written twice. Until one commits, new coins cannot be spent and payouts that spent coins do not settle.
 
-A run takes at most 100 blocks, and stops before the block that would take it
-past 20,000 inputs and outputs; a block holding more is taken alone. So a
-window an outsider fills with dust to addresses we track commits over several
-runs. On a test database a run of a block paying 26,000 outputs to a tracked
-address, on a gateway with 30,000 deposit addresses, wrote in about 2 s. A run
-that still runs out is waiting for the database:
+The run was waiting for the database:
 
-1. `before it chose its window` instead of positions: the run waited for the
-   lane's cursor and no run has committed for 5 minutes, so something other
-   than a run of ours holds it (step 2). A run that waits while another
-   replica's run holds the cursor and the lane moves records a heartbeat, not
-   a failure.
-2. Look for a transaction holding rows the run needs (an open `psql` session,
-   a migration, a stuck job). A payout holds its coins for up to 20 s while
-   the node checks it; a run waits that out.
+1. Look for a transaction that holds the rows it needs, such as an open `psql` session or a stuck job. `before it chose
+   its window` in the error means that something holds the lane's own cursor.
 
    ```sql
    SELECT pid, state, wait_event_type, wait_event, now() - xact_start AS open_for,
@@ -234,53 +108,26 @@ that still runs out is waiting for the database:
     ORDER BY xact_start;
    ```
 
-   End the one that should not be there with `SELECT pg_cancel_backend(<pid>)`,
-   then `pg_terminate_backend(<pid>)` if it stays.
-3. Otherwise the database is overloaded (CPU or I/O); relieve it. The lane
-   resumes by itself at its next run once one fits.
+   End the one that should not be there with `SELECT pg_cancel_backend(<pid>)`, then `pg_terminate_backend(<pid>)` if it
+   stays.
+2. Otherwise the database is overloaded: relieve it. The lane goes on by itself.
 
-Do not move `bitcoin_utxo_ingestion_cursors` by hand: the coins of the blocks
-skipped would never exist and their spends never apply. If none of this applies
-and the error persists, keep the positions from the error for the engineers: no
-setting raises the run's time or lowers its bound.
+Do not move `bitcoin_utxo_ingestion_cursors` by hand: the coins of the skipped blocks would never exist. If the error
+stays, keep the positions it names for an engineer.
 
 ### A custody evaluation run cut by its deadline
 
-`canonical-<family>-custody-evaluation-<network>` fails and its
-`task_health.last_error` ends `context deadline exceeded`. This lane compares
-each treasury reading of the network with what the ledger counts at the
-reading's block, for Home's treasury figures. It runs every 30 s with 30 s for
-the run, apart from the confirmation lane, so a slow evaluation never cuts a
-confirmation run. It is optional: it never takes a replica out of `/readyz`,
-and its failures still reach `task_health` and [LaneFailingEveryCycle](#lanefailingeverycycle).
+The `canonical-<family>-custody-evaluation-<network>` lane compares the treasury's balance on chain with the ledger, for
+Home. Until a run finishes, Home shows the treasury as still being evaluated. No money waits on it, and **Count** works
+without it. Free the database as in the section above.
 
-While its runs are cut, Home shows the asset's treasury as still being
-evaluated. No money waits on it: confirmations, payouts and sweeps never read
-it, and **Count** on Home evaluates its reading itself before it credits
-anything. The run does not read the treasury's history. What the ledger counts
-for each treasury is kept in `treasury_posted_balances`, and what each address
-holds on chain in `chain_address_balances` (Bitcoin's recorded reading and the
-treasury page's deposits read it). The statements that post and that write
-effects and events keep both. A run reads those, what moved above the reading's
-block, and the network's payouts, sweeps and gas top-ups that are open or failed:
-one of them can have landed with nothing posted yet. A run that runs
-out is waiting for the database:
+### Check the kept totals {#check-kept-totals}
 
-1. Look for a transaction holding rows the run needs (the query in the section
-   above) and end the one that should not be there.
-2. A reading far behind the chain makes the run read every block since it:
-   check that the network's custody reader runs ([LaneFailingEveryCycle](#lanefailingeverycycle)).
-3. Otherwise the database is overloaded; relieve it. The lane passes again at
-   its next run that fits.
+Home, **Count** and the console's payment lists read totals that the database keeps beside the history. Each check below
+lists the rows that differ from the history. It lists none unless something wrote past the schema's triggers, such as a
+restore of only some tables. A listed row is a defect: save the output and report it, then rebuild.
 
-If it still runs out, keep the error for the engineers and count the treasury
-with **Count** on Home, which needs nothing from this lane. No setting raises
-the run's time.
-
-Home's figure, a Count and the treasury page are only as right as those totals.
-These checks list every total that differs from the history it sums, and list
-none unless something wrote past the schema's triggers (a table whose triggers
-were disabled, or a restore of only some tables):
+What each address holds on chain:
 
 ```sql
 -- Addresses whose kept custody is not the sum of their counted effects
@@ -295,6 +142,8 @@ SELECT blockchain_id, chain_asset_id, address, kept.confirmed_amount AS kept, su
   FULL JOIN public.chain_address_balances AS kept USING (blockchain_id, chain_asset_id, address)
  WHERE COALESCE(kept.confirmed_amount, 0) <> COALESCE(summed.confirmed, 0);
 ```
+
+What the ledger counts for each treasury:
 
 ```sql
 -- Treasuries whose kept count is not the sum of their postings
@@ -326,10 +175,7 @@ SELECT blockchain_id, chain_asset_id, kept.posted AS kept, summed.posted AS post
  WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0);
 ```
 
-The console's Payments and Transactions read each wallet's movements from
-`wallet_movements`, kept by the statements that write effects, events and
-wallets. This check lists every movement whose kept row differs from its
-effects:
+Each wallet's movements, which Payments and Transactions show:
 
 ```sql
 -- Movements whose kept row is not the sum of their effects
@@ -370,10 +216,9 @@ SELECT COALESCE(summed.wallet_id, kept.wallet_id) AS wallet_id,
        IS DISTINCT FROM (kept.wallet_id, kept.blockchain_id, kept.amount::text, kept.event_time, kept.block_position);
 ```
 
-A row is a defect: save the output and report it. Then rebuild the totals from
-the history as the schema owner (the role migrations run as). It holds every
-effect, event and posting write until it commits, about as long as summing the
-whole history takes (nothing else writes a total):
+Rebuild as the schema owner, the role `fiatless migrate` runs as. Each rebuild holds every write of the history until it
+commits, about as long as summing the whole history takes. The first is for addresses and treasuries, the second for
+movements:
 
 ```sql
 BEGIN;
@@ -393,10 +238,6 @@ SELECT public.recount_treasury_posted_balances(id) FROM public.blockchains;
 COMMIT;
 ```
 
-A row from the movement check is rebuilt the same way, as the schema owner. It
-holds every effect, event and wallet write until it commits, again about as long
-as summing the history takes:
-
 ```sql
 BEGIN;
 LOCK TABLE public.chain_events, public.chain_effects, public.wallet_meta, public.chain_runtime_identities,
@@ -407,13 +248,7 @@ SELECT public.recount_wallet_movements_of_wallets(ARRAY(SELECT id FROM public.wa
 COMMIT;
 ```
 
-The checks then list none, and the next evaluation settles on the totals.
-
-The console's Payments read a pending payment's own-spend verdicts (whether one of our wallets sent it) from
-`pending_own_spend_verdicts`, kept by the batch that writes the transaction and dropped by the statements that
-change its effects, events, sender or state, or a wallet at an address it names. A payment with no kept row is
-judged from its effects, which is slower and as right. This check lists every kept row that differs from what its
-transaction gives now, or whose transaction is no longer pending:
+Whether one of our wallets sent a payment that is still pending:
 
 ```sql
 -- Pending payments whose kept own-spend verdicts are not their rule
@@ -484,11 +319,9 @@ SELECT kept.chain_transaction_id, kept.verdicts AS kept, judged.verdicts AS rule
  WHERE kept.verdicts IS DISTINCT FROM judged.verdicts;
 ```
 
-A wallet created at an address a payment names, while a batch writes that payment for the first time or again after
-a rewind, can leave one such row until the payment confirms. Any other row is a defect: save the output and report
-it. Deleting kept rows is always safe (`DELETE FROM public.pending_own_spend_verdicts`): the console judges those
-payments from their effects. To keep them again, as the schema owner; it holds every pending transaction's row until
-it commits:
+One such row can appear when a wallet is created while its payment is being written, and it goes once the payment
+confirms. Deleting these rows is always safe (`DELETE FROM public.pending_own_spend_verdicts`): the console then judges
+those payments from their history. To keep them again, as the schema owner:
 
 ```sql
 BEGIN;
@@ -577,51 +410,11 @@ ON CONFLICT (chain_transaction_id) DO NOTHING;
 COMMIT;
 ```
 
-### Tron custody runs that fail while a free plan catches up {#tron-custody-runs-while-a-free-plan-catches-up}
+## Rare cases {#rare-cases}
 
-On a Tron plan read cheaply, while the scanner catches up, `canonical-tron-treasury-custody-<network>` can fail runs
-with `read the Tron solidified head` or `the run ended before the Tron treasury's balances were read`: the head read
-that closes its run waits for credits the scanner is spending. Such a run keeps nothing that minute, and custody
-converges by itself. Three failed runs in a row can raise this alert during a long catch-up, while
-[ScannerBehindHead](scanners.md#scannerbehindhead) already says the plan is too small. Nothing to do here: the cure
-is a plan that serves block infos ([Small plans](../connect/tron.md#small-plans)).
+**One failure at each start on Tron.** On a node without `storage.balance.history.lookup`, the first cycle of
+`canonical-tron-treasury-custody-<network>` after a start fails, naming `tron_trx_custody_fallback`. The lane works from
+then on. Nothing to do.
 
-## LaneRunWedged {#lanerunwedged}
-
-A cycle has been open far past its own timeout. Either the process that claimed
-it died without closing the row, or the work itself is blocked.
-
-`runner_id` names the process that opened it. If that process is gone, the row
-is stale evidence — it is cleared by the next successful cycle on any replica.
-If the process is alive, take a goroutine dump before restarting it: a lane
-blocked on a node call that never times out will do this again.
-
-## LaneNeverSucceeded {#laneneversucceeded}
-
-`fiatless_task_last_success_age_seconds` reports `-1` for a lane that has never
-completed a cycle. "Just succeeded" and "never succeeded" must not share a
-value, which is why it is not zero.
-
-After a deploy this is a broken release, not a backlog: the lane is running and
-has never once finished. Roll back or fix forward; do not wait it out.
-
-## LaneMakingNoProgress {#lanemakingnoprogress}
-
-A lane has owed work on a network for two hours and finished none of it, while
-its heartbeat may look perfect. `fiatless_lane_stalled_seconds{lane,
-network_id}` counts from the later of two moments: when the lane's oldest owed
-item there was created, and when it last finished one. A lane that owes nothing
-has no series, and any finish restarts the clock: one item stuck behind a lane
-that keeps finishing others pages elsewhere ([PayoutNotOnChain](payouts.md#payoutnotonchain),
-[DepositsNotSwept](sweeps.md#depositsnotswept), the reconciliation alerts).
-
-| Lane | Owes | Finishes | Look at |
-| --- | --- | --- | --- |
-| `payouts` | payouts queued, signing, broadcast or confirming | one confirmed, failed or cancelled | [WithdrawalsNotLeavingTheQueue](payouts.md#withdrawalsnotleavingthequeue), [PayoutNotOnChain](payouts.md#payoutnotonchain) |
-| `confirmations` | transactions in a block, detected or confirming | one confirmed | [ScannerBehindHead](scanners.md#scannerbehindhead), [ScannerHalted](scanners.md#scannerhalted), the network's confirmation lane in `task_health` |
-| `sweeps` | sweeps and gas top-ups queued, signing, broadcast or confirming | one confirmed or failed | [DepositsNotSwept](sweeps.md#depositsnotswept), [SweepNotOnChain](sweeps.md#sweepnotonchain), the payout case alerts |
-| `history` | history jobs pending | one completed | [WalletHistoryNeverCompletes](history.md#wallethistorynevercompletes) (a pending job waiting to retry names why in its own `last_error`; a wait fails no task), [HistoryBackfillJobsDead](history.md#historybackfilljobsdead), a node fault in `task_health.last_error` |
-
-The lane resumes by itself once its cause is fixed, and the alert clears at its
-next finish. Bitcoin consolidation runs are not counted here; they page as
-[BitcoinConsolidationStalled](sweeps.md#bitcoinconsolidationstalled).
+**Tron custody runs that fail while a small plan catches up.** `read the Tron solidified head` in `last_error`: the
+scanner is spending the plan's credits. It passes by itself ([Small plans](../connect/tron.md#small-plans)).

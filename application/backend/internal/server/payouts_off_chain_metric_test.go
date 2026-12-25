@@ -45,8 +45,8 @@ func (n *moneyNetwork) settledPayout(t *testing.T, status, hash string, transact
 	})
 }
 
-// PayoutOffChain watches this gauge: a confirmed payout a reorg took, and a failed EVM one whose nonce stays empty below
-// the next payout, until something is on chain in its place; and a sweep, whose address waits.
+// OutboundReconciliationNeedsAnOperator watches this gauge: a confirmed payout a reorg took, and a failed EVM one whose
+// nonce stays empty below the next payout, until something is on chain in its place; and a sweep, whose address waits.
 func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	series := `fiatless_payouts_off_chain{network="` + n.code() + `",network_id="` + n.blockchainID.String() + `"}`

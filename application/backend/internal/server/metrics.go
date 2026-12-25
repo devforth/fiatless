@@ -104,7 +104,7 @@ func registerMetricsRoute(router *routes.Router, collector *metricsCollector) {
 		body, err := collector.render(ctx)
 		if err != nil {
 			// Never look successful with missing series: an absent backlog gauge reads as "backlog is zero".
-			// The body names nothing, so the log is where FiatlessScrapeFailing's runbook reads why.
+			// The body names nothing, so the log is where FiatlessTargetDown's runbook reads why.
 			applog.L().Error("the metrics scrape failed", "error", err)
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusServiceUnavailable)

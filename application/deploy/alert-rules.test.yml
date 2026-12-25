@@ -69,25 +69,40 @@ tests:
       - eval_time: 240m
         alertname: WebhookDeliveriesFailing
 
-  # A delivery due longer than 15 minutes pages after 10 more; the lane catching up clears it.
+  # An unpublished event, or a delivery, due longer than 15 minutes pages after 10 more, each on its own: late
+  # deliveries do not hide a publisher that stops. The lane catching up clears it.
   - interval: 1m
     input_series:
       - series: 'fiatless_webhook_oldest_due_delivery_seconds{job="fiatless", instance="api-1"}'
-        values: '0+60x40 0x20'
+        values: '0+60x180 0x20'
+      - series: 'fiatless_outbox_oldest_unpublished_seconds{job="fiatless", instance="api-1"}'
+        values: '0x120 0+60x79'
     alert_rule_test:
       - eval_time: 25m
-        alertname: WebhookDeliveriesNotDraining
+        alertname: OutboxNotDraining
       - eval_time: 27m
-        alertname: WebhookDeliveriesNotDraining
+        alertname: OutboxNotDraining
         exp_alerts:
-          - exp_labels: {job: fiatless, instance: api-1, severity: page}
+          - &late_delivery
+            exp_labels: {late: webhook delivery, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
-              summary: "A webhook delivery has been due for over 15 minutes; integrators hear of payments and payouts late."
-              runbook: https://fiatless.devforth.io/operate/alerts/webhooks#webhookdeliveriesnotdraining
-      - eval_time: 45m
-        alertname: WebhookDeliveriesNotDraining
+              summary: "The oldest webhook delivery is over 15 minutes late; integrators hear of payments and payouts late."
+              runbook: https://fiatless.devforth.io/operate/alerts/webhooks#outboxnotdraining
+      - eval_time: 148m
+        alertname: OutboxNotDraining
+        exp_alerts:
+          - *late_delivery
+          - &unpublished
+            exp_labels: {late: unpublished event, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "The oldest unpublished event is over 15 minutes late; integrators hear of payments and payouts late."
+              runbook: https://fiatless.devforth.io/operate/alerts/webhooks#outboxnotdraining
+      - eval_time: 185m
+        alertname: OutboxNotDraining
+        exp_alerts:
+          - *unpublished
 
-  # Every kind of treasury incident reaches someone; a failed payout that landed keeps its own page.
+  # Every kind of treasury incident reaches someone: money the ledger did not expect to leave pages, the rest tickets.
   - interval: 1m
     input_series:
       - series: 'fiatless_treasury_incidents_unacknowledged{kind="outside_outflow", job="fiatless", instance="api-1"}'
@@ -106,13 +121,17 @@ tests:
       - eval_time: 5m
         alertname: TreasuryOutflowNotByTheGateway
         exp_alerts:
+          - exp_labels: {kind: failed_payout_landed, severity: page}
+            exp_annotations:
+              summary: "Money left a treasury that the ledger did not expect (failed_payout_landed): in a transaction the gateway did not make, or for a payout it had failed."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryoutflownotbythegateway
           - exp_labels: {kind: outside_outflow, severity: page}
             exp_annotations:
-              summary: "Money left a treasury in a transaction the gateway did not make (outside_outflow)."
+              summary: "Money left a treasury that the ledger did not expect (outside_outflow): in a transaction the gateway did not make, or for a payout it had failed."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryoutflownotbythegateway
           - exp_labels: {kind: reserved_input_spent, severity: page}
             exp_annotations:
-              summary: "Money left a treasury in a transaction the gateway did not make (reserved_input_spent)."
+              summary: "Money left a treasury that the ledger did not expect (reserved_input_spent): in a transaction the gateway did not make, or for a payout it had failed."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryoutflownotbythegateway
       - eval_time: 25m
         alertname: TreasuryIncidentsUnacknowledged
@@ -131,13 +150,6 @@ tests:
             exp_annotations:
               summary: "A treasury incident (transfer_shortfall) waits for an operator to acknowledge it."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryincidentsunacknowledged
-      - eval_time: 5m
-        alertname: FailedPayoutLanded
-        exp_alerts:
-          - exp_labels: {kind: failed_payout_landed, job: fiatless, instance: api-1, severity: page}
-            exp_annotations:
-              summary: "The treasury paid a payout the gateway had failed; the ledger still holds that money."
-              runbook: https://fiatless.devforth.io/operate/alerts/payouts#failedpayoutlanded
 
   # One replica Prometheus cannot scrape is named, whatever its job is called; a target that never served
   # fiatless_up is not Fiatless, and the scrape as a whole still answers.
@@ -161,10 +173,36 @@ tests:
         exp_alerts:
           - exp_labels: {job: gateway-api, instance: api-2, severity: page}
             exp_annotations:
-              summary: "Prometheus cannot scrape the Fiatless replica api-2."
+              summary: "Prometheus cannot scrape the Fiatless replica api-2; with none named, no replica answers and every other alert here is blind."
               runbook: https://fiatless.devforth.io/operate/alerts/readiness#fiatlesstargetdown
-      - eval_time: 40m
-        alertname: FiatlessScrapeFailing
+
+  # The only replica answering nothing pages once, by name, though no other series is left.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="fiatless", instance="api-1"}'
+        values: '1x5 0x60'
+      - series: 'fiatless_up{job="fiatless", instance="api-1"}'
+        values: '1x5 _x60'
+    promql_expr_test:
+      - expr: count by (alertname, instance) (ALERTS{alertname!="Watchdog", alertstate="firing"})
+        eval_time: 60m
+        exp_samples: [{labels: '{alertname="FiatlessTargetDown", instance="api-1"}', value: 1}]
+
+  # Nothing scraped that is or was Fiatless: no replica to name, and still a page.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node-exporter", instance="host-1"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: FiatlessTargetDown
+      - eval_time: 6m
+        alertname: FiatlessTargetDown
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "Prometheus cannot scrape the Fiatless replica ; with none named, no replica answers and every other alert here is blind."
+              runbook: https://fiatless.devforth.io/operate/alerts/readiness#fiatlesstargetdown
 
   # A drifted total pages once per table and network, however many replicas report it, and clears with the repair.
   - interval: 1m
@@ -188,19 +226,173 @@ tests:
       - eval_time: 38m
         alertname: KeptTotalDrifted
 
-  # A per-network alert names its network by the code the scrape writes beside the id.
+  # A payout over the fee limit is claimed and put back at each try, so a scrape may find none queued: its own count
+  # keeps the page coming, by its network.
   - interval: 1m
     input_series:
       - series: 'fiatless_withdrawals_over_the_fee_limit{kind="payout", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
         values: '2x40'
+      - series: 'fiatless_withdrawals{status="queued", kind="payout", job="fiatless", instance="api-1"}'
+        values: '1x8 stale 1x8 stale 1x8 stale 1x8'
     alert_rule_test:
-      - eval_time: 15m
-        alertname: PayoutsOverTheFeeLimit
+      - eval_time: 29m
+        alertname: WithdrawalsNotLeavingTheQueue
+      - eval_time: 31m
+        alertname: WithdrawalsNotLeavingTheQueue
         exp_alerts:
-          - exp_labels: {kind: payout, network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
+          - exp_labels: {kind: payout, network: tron, network_id: n1, severity: page}
             exp_annotations:
-              summary: "Payouts on network tron wait unsigned: their network fee today is above what this deployment may sign."
-              runbook: https://fiatless.devforth.io/operate/alerts/payouts#payoutsoverthefeelimit
+              summary: "Payouts have waited unsent for 30 minutes, queued or over the fee limit, or the ledger is short of the native coin that queued sweeps need for their fees (network tron)."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#withdrawalsnotleavingthequeue
+
+  # A payout already queued hides no fee limit: each network over its limit pages beside it, once for all replicas.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_withdrawals{status="queued", kind="payout", job="fiatless", instance="api-1"}'
+        values: '1x240'
+      - series: 'fiatless_withdrawals_over_the_fee_limit{kind="payout", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '_x59 1x180'
+      - series: 'fiatless_withdrawals_over_the_fee_limit{kind="payout", network="tron", network_id="n1", job="fiatless", instance="api-2"}'
+        values: '_x59 1x180'
+      - series: 'fiatless_withdrawals_over_the_fee_limit{kind="payout", network="bitcoin", network_id="n3", job="fiatless", instance="api-1"}'
+        values: '_x179 1x60'
+    promql_expr_test:
+      - expr: count by (kind, network) (ALERTS{alertname="WithdrawalsNotLeavingTheQueue", alertstate="firing"})
+        eval_time: 80m
+        exp_samples:
+          - {labels: '{kind="payout"}', value: 1}
+      - expr: count by (kind, network) (ALERTS{alertname="WithdrawalsNotLeavingTheQueue", alertstate="firing"})
+        eval_time: 91m
+        exp_samples:
+          - {labels: '{kind="payout"}', value: 1}
+          - {labels: '{kind="payout", network="tron"}', value: 1}
+      - expr: count by (kind, network) (ALERTS{alertname="WithdrawalsNotLeavingTheQueue", alertstate="firing"})
+        eval_time: 211m
+        exp_samples:
+          - {labels: '{kind="payout"}', value: 1}
+          - {labels: '{kind="payout", network="tron"}', value: 1}
+          - {labels: '{kind="payout", network="bitcoin"}', value: 1}
+
+  # Sweeps whose fees the ledger's native balance cannot hold page once per network.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_sweeps_waiting_for_native_funds{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '2x40'
+      - series: 'fiatless_sweeps_waiting_for_native_funds{network="tron", network_id="n1", job="fiatless", instance="api-2"}'
+        values: '2x40'
+    alert_rule_test:
+      - eval_time: 29m
+        alertname: WithdrawalsNotLeavingTheQueue
+      - eval_time: 31m
+        alertname: WithdrawalsNotLeavingTheQueue
+        exp_alerts:
+          - exp_labels: {network: tron, network_id: n1, severity: page}
+            exp_annotations:
+              summary: "Payouts have waited unsent for 30 minutes, queued or over the fee limit, or the ledger is short of the native coin that queued sweeps need for their fees (network tron)."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#withdrawalsnotleavingthequeue
+
+  # A lane that does no work pages once, whichever way: failing every cycle, silent, inside one run, never succeeded.
+  # One that succeeds within its first half hour is quiet.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_task_consecutive_failures{task="failing", job="fiatless", instance="api-1"}'
+        values: '2x9 3x50'
+      - series: 'fiatless_task_heartbeat_age_seconds{task="silent", job="fiatless", instance="api-1"}'
+        values: '0+60x60'
+      - series: 'fiatless_task_running_seconds{task="wedged", job="fiatless", instance="api-1"}'
+        values: '0+60x60'
+      - series: 'fiatless_task_heartbeat_age_seconds{task="wedged", job="fiatless", instance="api-1"}'
+        values: '5x60'
+      - series: 'fiatless_task_last_success_age_seconds{task="new", job="fiatless", instance="api-1"}'
+        values: '-1x60'
+      - series: 'fiatless_task_last_success_age_seconds{task="slow start", job="fiatless", instance="api-1"}'
+        values: '-1x28 5x30'
+    promql_expr_test:
+      - expr: count by (task, severity) (ALERTS{alertname="LaneFailingEveryCycle", alertstate="firing"})
+        eval_time: 14m
+      - expr: count by (task, severity) (ALERTS{alertname="LaneFailingEveryCycle", alertstate="firing"})
+        eval_time: 29m
+        exp_samples:
+          - {labels: '{task="failing", severity="page"}', value: 1}
+          - {labels: '{task="silent", severity="page"}', value: 1}
+      - expr: count by (task, severity) (ALERTS{alertname="LaneFailingEveryCycle", alertstate="firing"})
+        eval_time: 31m
+        exp_samples:
+          - {labels: '{task="failing", severity="page"}', value: 1}
+          - {labels: '{task="silent", severity="page"}', value: 1}
+          - {labels: '{task="new", severity="page"}', value: 1}
+      - expr: count by (task, severity) (ALERTS{alertname="LaneFailingEveryCycle", alertstate="firing"})
+        eval_time: 40m
+        exp_samples:
+          - {labels: '{task="failing", severity="page"}', value: 1}
+          - {labels: '{task="silent", severity="page"}', value: 1}
+          - {labels: '{task="new", severity="page"}', value: 1}
+          - {labels: '{task="wedged", severity="page"}', value: 1}
+
+  # A reorged payout that lands again within 15 minutes is quiet; one still off the chain then pages, by its network.
+  # A parked case pages after 5 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_payouts_off_chain{network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
+        values: '1x13 0x30'
+      - series: 'fiatless_payouts_off_chain{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '1x40'
+      - series: 'fiatless_outbound_reconciliation_cases{status="operator_attention", job="fiatless", instance="api-1"}'
+        values: '0x29 3x10'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: OutboundReconciliationNeedsAnOperator
+      - eval_time: 25m
+        alertname: OutboundReconciliationNeedsAnOperator
+        exp_alerts:
+          - &off_chain
+            exp_labels: {network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "1 payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took them out of the chain (network tron) and they have not landed again."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#outboundreconciliationneedsanoperator
+      - eval_time: 36m
+        alertname: OutboundReconciliationNeedsAnOperator
+        exp_alerts:
+          - *off_chain
+          - exp_labels: {status: operator_attention, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "3 payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took them out of the chain (network ) and they have not landed again."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#outboundreconciliationneedsanoperator
+
+  # A Bitcoin consolidation not sent in 2 hours tickets, and clears once it is sent. One 12 hours in flight, however long
+  # it waited to be sent, tickets on its own.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_bitcoin_sweep_runs{status="queued", job="fiatless", instance="api-1"}'
+        values: '1x300 0x500'
+      - series: 'fiatless_bitcoin_sweep_runs{status="signing", job="fiatless", instance="api-1"}'
+        values: '0x300 1x99 0x400'
+      - series: 'fiatless_bitcoin_sweep_runs{status="broadcast", job="fiatless", instance="api-1"}'
+        values: '0x400 1x399'
+    alert_rule_test:
+      - eval_time: 119m
+        alertname: BitcoinConsolidationStalled
+      - eval_time: 121m
+        alertname: BitcoinConsolidationStalled
+        exp_alerts: &never_sent
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "Bitcoin consolidation runs have not been broadcast in 2 hours."
+              runbook: https://fiatless.devforth.io/operate/alerts/sweeps#bitcoinconsolidationstalled
+      - eval_time: 350m
+        alertname: BitcoinConsolidationStalled
+        exp_alerts: *never_sent
+      - eval_time: 410m
+        alertname: BitcoinConsolidationStalled
+      - eval_time: 719m
+        alertname: BitcoinConsolidationNotConfirming
+      - eval_time: 721m
+        alertname: BitcoinConsolidationNotConfirming
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: "A Bitcoin consolidation has been in flight for 12 hours without confirming."
+              runbook: https://fiatless.devforth.io/operate/alerts/sweeps#bitcoinconsolidationnotconfirming
 
   # A replica that never finishes a pass, or whose last pass is over an hour old, is named after 30 minutes.
   - interval: 1m
@@ -259,70 +451,93 @@ tests:
         alertname: TreasuryBindingHalted
 
   # The payout alerts read payouts alone: a sweep or gas top-up waiting queued, over its fee cap or unlanded pages
-  # none of them, and one unlanded for an hour tickets as its own kind.
+  # none of them; a payout queued does. A sweep unlanded for an hour tickets once per network, as its lane does when it
+  # finishes nothing.
   - interval: 1m
     input_series:
       - series: 'fiatless_withdrawals{status="queued", kind="sweep", job="fiatless", instance="api-1"}'
-        values: '3x90'
+        values: '3x150'
       - series: 'fiatless_withdrawals{status="queued", kind="gas_top_up", job="fiatless", instance="api-1"}'
-        values: '1x90'
+        values: '1x150'
       - series: 'fiatless_withdrawals{status="queued", kind="payout", job="fiatless", instance="api-1"}'
-        values: '0x40 1x50'
+        values: '0x100 1x50'
       - series: 'fiatless_withdrawals_over_the_fee_limit{kind="sweep", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
-        values: '2x90'
+        values: '2x150'
       - series: 'fiatless_withdrawal_unlanded_seconds{kind="sweep", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
-        values: '3000+60x90'
-      - series: 'fiatless_withdrawal_unlanded_seconds{kind="gas_top_up", network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
-        values: '3000+60x90'
+        values: '3000+60x150'
+      - series: 'fiatless_withdrawal_unlanded_seconds{kind="gas_top_up", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '3000+60x150'
+      - series: 'fiatless_lane_stalled_seconds{lane="sweeps", network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '0+60x150'
+      - series: 'fiatless_lane_stalled_seconds{lane="payouts", network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
+        values: '0+60x150'
     alert_rule_test:
-      - eval_time: 40m
-        alertname: WithdrawalsNotLeavingTheQueue
-      - eval_time: 40m
-        alertname: PayoutsOverTheFeeLimit
-      - eval_time: 40m
-        alertname: PayoutNotOnChain
-      - eval_time: 72m
-        alertname: WithdrawalsNotLeavingTheQueue
-        exp_alerts:
-          - exp_labels: {status: queued, kind: payout, job: fiatless, instance: api-1, severity: page}
+      - eval_time: 20m
+        alertname: LaneMakingNoProgress
+      - eval_time: 22m
+        alertname: LaneMakingNoProgress
+        exp_alerts: &sweeps_stuck
+          - exp_labels: {lane: sweeps, network: tron, network_id: n1, job: fiatless, instance: api-1, severity: ticket}
             exp_annotations:
-              summary: "Payouts have sat queued for 30 minutes; the payout lane is not claiming them."
-              runbook: https://fiatless.devforth.io/operate/alerts/payouts#withdrawalsnotleavingthequeue
-      - eval_time: 14m
-        alertname: SweepNotOnChain
-      - eval_time: 17m
-        alertname: SweepNotOnChain
-        exp_alerts:
-          - exp_labels: {kind: sweep, network: tron, network_id: n1, job: fiatless, instance: api-1, severity: ticket}
-            exp_annotations:
-              summary: "A sweep broadcast more than an hour ago is in no block on network tron."
-              runbook: https://fiatless.devforth.io/operate/alerts/sweeps#sweepnotonchain
-          - exp_labels: {kind: gas_top_up, network: bsc, network_id: n2, job: fiatless, instance: api-1, severity: ticket}
-            exp_annotations:
-              summary: "A gas_top_up broadcast more than an hour ago is in no block on network bsc."
-              runbook: https://fiatless.devforth.io/operate/alerts/sweeps#sweepnotonchain
+              summary: "The sweeps lane on network tron is stuck: it finished nothing it owes in 2 hours, or a sweep or gas top-up it sent is in no block after an hour."
+              runbook: https://fiatless.devforth.io/operate/alerts/lanes#lanemakingnoprogress
+      - eval_time: 129m
+        alertname: LaneMakingNoProgress
+        exp_alerts: *sweeps_stuck
+    promql_expr_test:
+      - expr: count by (alertname, lane, network) (ALERTS{alertname!="Watchdog", alertname!="FiatlessTargetDown", alertstate="firing"})
+        eval_time: 140m
+        exp_samples:
+          - {labels: '{alertname="LaneMakingNoProgress", lane="sweeps", network="tron"}', value: 1}
+          - {labels: '{alertname="LaneMakingNoProgress", lane="payouts", network="bsc"}', value: 1}
+          - {labels: '{alertname="WithdrawalsNotLeavingTheQueue"}', value: 1}
 
-  # A balance check 6 hours past its time tickets after 30 more minutes, once per network however many replicas
-  # answer; the checks catching up clears it.
+  # A balance check 6.5 hours past its time tickets, once per network however many replicas answer; the checks
+  # catching up clears it. So does a node that has refused an address's read for 2 hours, however fresh the checks, and
+  # beside late ones as an alert of its own.
   - interval: 1m
     input_series:
       - series: 'fiatless_deposit_balance_check_oldest_due_seconds{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
-        values: '21000+60x60 0x30'
+        values: '0+60x420 0x30'
       - series: 'fiatless_deposit_balance_check_oldest_due_seconds{network="tron", network_id="n1", job="fiatless", instance="api-2"}'
-        values: '21000+60x60 0x30'
+        values: '0+60x420 0x30'
       - series: 'fiatless_deposit_balance_check_oldest_due_seconds{network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
-        values: '0x90'
+        values: '0x450'
+      - series: 'fiatless_deposit_balance_read_failures{network="bsc", network_id="n2", job="fiatless", instance="api-1"}'
+        values: '1x200 0x250'
+      - series: 'fiatless_deposit_balance_read_failures{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
+        values: '0x279 1x130 0x40'
     alert_rule_test:
-      - eval_time: 35m
+      - eval_time: 119m
         alertname: DepositBalanceChecksBehind
-      - eval_time: 45m
+      - eval_time: 121m
         alertname: DepositBalanceChecksBehind
         exp_alerts:
-          - exp_labels: {network: tron, network_id: n1, severity: ticket}
+          - exp_labels: {network: bsc, network_id: n2, cause: an address the node refuses to read, severity: ticket}
             exp_annotations:
-              summary: "A balance check on network tron has waited 6 hours past its time; a gap there shows late."
+              summary: "Balance checks on network bsc: an address the node refuses to read, for 2 hours; a gap there goes unseen."
               runbook: https://fiatless.devforth.io/operate/alerts/deposits#depositbalancechecksbehind
-      - eval_time: 70m
+      - eval_time: 390m
+        alertname: DepositBalanceChecksBehind
+      - eval_time: 392m
+        alertname: DepositBalanceChecksBehind
+        exp_alerts:
+          - exp_labels: {network: tron, network_id: n1, cause: checks over 4.5 hours late, severity: ticket}
+            exp_annotations:
+              summary: "Balance checks on network tron: checks over 4.5 hours late, for 2 hours; a gap there goes unseen."
+              runbook: https://fiatless.devforth.io/operate/alerts/deposits#depositbalancechecksbehind
+      - eval_time: 402m
+        alertname: DepositBalanceChecksBehind
+        exp_alerts:
+          - exp_labels: {network: tron, network_id: n1, cause: checks over 4.5 hours late, severity: ticket}
+            exp_annotations:
+              summary: "Balance checks on network tron: checks over 4.5 hours late, for 2 hours; a gap there goes unseen."
+              runbook: https://fiatless.devforth.io/operate/alerts/deposits#depositbalancechecksbehind
+          - exp_labels: {network: tron, network_id: n1, cause: an address the node refuses to read, severity: ticket}
+            exp_annotations:
+              summary: "Balance checks on network tron: an address the node refuses to read, for 2 hours; a gap there goes unseen."
+              runbook: https://fiatless.devforth.io/operate/alerts/deposits#depositbalancechecksbehind
+      - eval_time: 430m
         alertname: DepositBalanceChecksBehind
 
   # S11: a deposit unswept 6 hours tickets after 15 more minutes, unless a person turned its network's Auto sweep off.
@@ -343,21 +558,30 @@ tests:
               summary: "A deposit on network tron has waited 6 hours for a sweep."
               runbook: https://fiatless.devforth.io/operate/alerts/sweeps#depositsnotswept
 
-  # A customer address whose key derives another address pages at once, naming its network.
+  # An item set aside pages by its lane, a customer address whose key derives another address by its network.
   - interval: 1m
     input_series:
       - series: 'fiatless_deposit_keys_set_aside{network="tron", network_id="n1", job="fiatless", instance="api-1"}'
-        values: '_x5 1x10'
+        values: '_x4 1x10'
+      - series: 'fiatless_lane_items_quarantined{lane="payout", job="fiatless", instance="api-1"}'
+        values: '1x15'
     alert_rule_test:
-      - eval_time: 5m
-        alertname: DepositKeyDerivesAnotherAddress
-      - eval_time: 8m
-        alertname: DepositKeyDerivesAnotherAddress
+      - eval_time: 6m
+        alertname: LaneItemSetAside
         exp_alerts:
+          - &item
+            exp_labels: {lane: payout, job: fiatless, instance: api-1, severity: page}
+            exp_annotations:
+              summary: "An item waits for an operator (payout ): it failed the same way five times in a row, or it is a customer address whose key derives another address."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#laneitemsetaside
+      - eval_time: 11m
+        alertname: LaneItemSetAside
+        exp_alerts:
+          - *item
           - exp_labels: {network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
-              summary: "A customer address on network tron has a key that derives another address; nothing sweeps it."
-              runbook: https://fiatless.devforth.io/operate/alerts/sweeps#depositkeyderivesanotheraddress
+              summary: "An item waits for an operator ( tron): it failed the same way five times in a row, or it is a customer address whose key derives another address."
+              runbook: https://fiatless.devforth.io/operate/alerts/payouts#laneitemsetaside
 
   # The payout approval's alerts fire below its limits, once for the install however many replicas answer.
   - interval: 1m
@@ -381,36 +605,7 @@ tests:
               summary: "The last 24 hours' payouts without approval passed 85% of the install's daily USD limit."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#payoutsnearthedailylimit
 
-  - interval: 1m
-    input_series:
-      - series: 'fiatless_payouts_without_approval_last_hour{job="fiatless", instance="api-1"}'
-        values: '40x5 41x5'
-    alert_rule_test:
-      - eval_time: 3m
-        alertname: ManyPayoutsWithoutApproval
-      - eval_time: 8m
-        alertname: ManyPayoutsWithoutApproval
-        exp_alerts:
-          - exp_labels: {severity: ticket}
-            exp_annotations:
-              summary: "More than 40 payouts left without approval in the last hour."
-              runbook: https://fiatless.devforth.io/operate/alerts/payouts#manypayoutswithoutapproval
-
-  - interval: 1m
-    input_series:
-      - series: 'fiatless_payout_destinations_today{job="fiatless", instance="api-1"}'
-        values: '200x5 201x5'
-    alert_rule_test:
-      - eval_time: 3m
-        alertname: ManyPayoutDestinationsToday
-      - eval_time: 8m
-        alertname: ManyPayoutDestinationsToday
-        exp_alerts:
-          - exp_labels: {severity: ticket}
-            exp_annotations:
-              summary: "Payouts went to more than 200 destination addresses today (UTC)."
-              runbook: https://fiatless.devforth.io/operate/alerts/payouts#manypayoutdestinationstoday
-
+  # What people approved past ten times the daily limit pages, and one person approving 5 payouts in 10 minutes.
   - interval: 1m
     input_series:
       - series: 'fiatless_payouts_approved_usd_today{job="fiatless", instance="api-1"}'
@@ -481,81 +676,55 @@ tests:
               summary: "A money control changed in the last hour (coin.rate_sources)."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#securitycontrolchanged
 
-  # A network holding ten windows past the blocks rows name tickets after an hour, and clears once its prune catches up;
-  # the blocks rows name never count. While a recovery hold is open the prune waits on purpose, and nothing fires.
+  # A stream behind the chain pages once, whichever way: far behind its node (and no step completing either), at the
+  # head but completing no step, or at the head of a node that serves its last block for good: an hour old, three on
+  # Bitcoin. One that halted and reports no lag pages as ScannerHalted.
   - interval: 1m
     input_series:
-      - series: 'fiatless_chain_blocks{network_id="b5b50000-0000-4000-8000-000000000005", network="bsc", job="fiatless", instance="api-1"}'
-        values: '9000x90 3500x30'
-      - series: 'fiatless_chain_blocks_referenced{network_id="b5b50000-0000-4000-8000-000000000005", network="bsc", job="fiatless", instance="api-1"}'
-        values: '3000x120'
-      - series: 'fiatless_chain_blocks_window{network_id="b5b50000-0000-4000-8000-000000000005", network="bsc", job="fiatless", instance="api-1"}'
-        values: '280x120'
-      - series: 'fiatless_recovery_hold_open{job="fiatless", instance="api-1"}'
-        values: '0x120'
-    alert_rule_test:
-      - eval_time: 50m
-        alertname: ChainBlocksPastTheirWindow
-      - eval_time: 70m
-        alertname: ChainBlocksPastTheirWindow
-        exp_alerts:
-          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000005, network: bsc, job: fiatless, instance: api-1, severity: ticket}
-            exp_annotations:
-              summary: "The bsc network holds more than ten times the blocks its window keeps."
-              runbook: https://fiatless.devforth.io/operate/alerts/scanners#chainblockspasttheirwindow
-      - eval_time: 100m
-        alertname: ChainBlocksPastTheirWindow
-
-  - interval: 1m
-    input_series:
-      - series: 'fiatless_chain_blocks{network_id="b5b50000-0000-4000-8000-000000000006", network="tron", job="fiatless", instance="api-1"}'
-        values: '9000x120'
-      - series: 'fiatless_chain_blocks_referenced{network_id="b5b50000-0000-4000-8000-000000000006", network="tron", job="fiatless", instance="api-1"}'
-        values: '0x120'
-      - series: 'fiatless_chain_blocks_window{network_id="b5b50000-0000-4000-8000-000000000006", network="tron", job="fiatless", instance="api-1"}'
-        values: '256x120'
-      - series: 'fiatless_recovery_hold_open{job="fiatless", instance="api-1"}'
-        values: '1x120'
-    alert_rule_test:
-      - eval_time: 90m
-        alertname: ChainBlocksPastTheirWindow
-
-  # A node that serves its last head for good pages once that block is an hour old, three hours on Bitcoin, though its
-  # stream is at the head; a stream behind its node, or one that halted and reports no lag, pages elsewhere.
-  - interval: 1m
-    input_series:
-      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-000000000007", network="tron", stream="live:tron:canonical:v1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="n1", network="tron", stream="live:tron:canonical:v1", job="fiatless", instance="api-1"}'
         values: '0+60x240'
-      - series: 'fiatless_chain_sync_lag_seconds{network_id="b5b50000-0000-4000-8000-000000000007", network="tron", stream="live:tron:canonical:v1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_chain_sync_lag_seconds{network_id="n1", network="tron", stream="live:tron:canonical:v1", job="fiatless", instance="api-1"}'
         values: '0x240'
-      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-000000000008", network="bitcoin", stream="live:bitcoin:canonical:v1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="n3", network="bitcoin", stream="live:bitcoin:canonical:v1", job="fiatless", instance="api-1"}'
         values: '0+60x240'
-      - series: 'fiatless_chain_sync_lag_seconds{network_id="b5b50000-0000-4000-8000-000000000008", network="bitcoin", stream="live:bitcoin:canonical:v1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_chain_sync_lag_seconds{network_id="n3", network="bitcoin", stream="live:bitcoin:canonical:v1", job="fiatless", instance="api-1"}'
         values: '0x240'
-      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-000000000009", network="bsc", stream="live:evm:canonical:v1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_chain_sync_lag_seconds{network_id="n2", network="bsc", stream="live:evm:canonical:v1", job="fiatless", instance="api-1"}'
         values: '0+60x240'
-      - series: 'fiatless_chain_sync_lag_seconds{network_id="b5b50000-0000-4000-8000-000000000009", network="bsc", stream="live:evm:canonical:v1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="n2", network="bsc", stream="live:evm:canonical:v1", job="fiatless", instance="api-1"}'
         values: '0+60x240'
-      - series: 'fiatless_chain_sync_block_age_seconds{network_id="b5b50000-0000-4000-8000-00000000000a", network="solana", stream="live:solana:canonical:v1", job="fiatless", instance="api-1"}'
+      - series: 'fiatless_chain_sync_checkpoint_age_seconds{network_id="n2", network="bsc", stream="live:evm:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0x60 0+60x180'
+      - series: 'fiatless_chain_sync_checkpoint_age_seconds{network_id="n4", network="xrpl", stream="live:xrpl:canonical:v1", job="fiatless", instance="api-1"}'
+        values: '0x20 0+60x220'
+      - series: 'fiatless_chain_sync_block_age_seconds{network_id="n5", network="solana", stream="live:solana:canonical:v1", job="fiatless", instance="api-1"}'
         values: '0+60x240'
     alert_rule_test:
-      - eval_time: 65m
-        alertname: ScannerHeadFrozen
-      - eval_time: 80m
-        alertname: ScannerHeadFrozen
+      - eval_time: 25m
+        alertname: ScannerBehindHead
+      - eval_time: 40m
+        alertname: ScannerBehindHead
         exp_alerts:
-          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000007, network: tron, stream: "live:tron:canonical:v1", job: fiatless, instance: api-1, severity: page}
+          - exp_labels: {network_id: n2, network: bsc, stream: "live:evm:canonical:v1", job: fiatless, instance: api-1, severity: page}
             exp_annotations:
-              summary: "The tron scanner (stream live:tron:canonical:v1) is at its node's head, but that block is over an hour old (three on Bitcoin)."
-              runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerheadfrozen
-      - eval_time: 200m
-        alertname: ScannerHeadFrozen
-        exp_alerts:
-          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000007, network: tron, stream: "live:tron:canonical:v1", job: fiatless, instance: api-1, severity: page}
-            exp_annotations:
-              summary: "The tron scanner (stream live:tron:canonical:v1) is at its node's head, but that block is over an hour old (three on Bitcoin)."
-              runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerheadfrozen
-          - exp_labels: {network_id: b5b50000-0000-4000-8000-000000000008, network: bitcoin, stream: "live:bitcoin:canonical:v1", job: fiatless, instance: api-1, severity: page}
-            exp_annotations:
-              summary: "The bitcoin scanner (stream live:bitcoin:canonical:v1) is at its node's head, but that block is over an hour old (three on Bitcoin)."
-              runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerheadfrozen
+              summary: "The bsc scanner (stream live:evm:canonical:v1) is behind the chain: over 15 minutes behind its node's head, no step completed in 15 minutes, or at a head that stopped."
+              runbook: https://fiatless.devforth.io/operate/alerts/scanners#scannerbehindhead
+    promql_expr_test:
+      - expr: count by (network) (ALERTS{alertname="ScannerBehindHead", alertstate="firing"})
+        eval_time: 65m
+        exp_samples:
+          - {labels: '{network="bsc"}', value: 1}
+          - {labels: '{network="xrpl"}', value: 1}
+      - expr: count by (network) (ALERTS{alertname="ScannerBehindHead", alertstate="firing"})
+        eval_time: 185m
+        exp_samples:
+          - {labels: '{network="bsc"}', value: 1}
+          - {labels: '{network="xrpl"}', value: 1}
+          - {labels: '{network="tron"}', value: 1}
+      - expr: count by (network) (ALERTS{alertname="ScannerBehindHead", alertstate="firing"})
+        eval_time: 200m
+        exp_samples:
+          - {labels: '{network="bsc"}', value: 1}
+          - {labels: '{network="xrpl"}', value: 1}
+          - {labels: '{network="tron"}', value: 1}
+          - {labels: '{network="bitcoin"}', value: 1}

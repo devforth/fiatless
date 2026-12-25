@@ -16,7 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// FiatlessScrapeFailing's runbook reads the cause from the log ("collect <metric>: ..."): the 503 body names nothing.
+// FiatlessTargetDown's runbook reads the cause from the log ("collect <metric>: ..."): the 503 body names nothing.
 func TestAFailedScrapeLogsWhy(t *testing.T) {
 	var logs bytes.Buffer
 	previous := slog.Default()

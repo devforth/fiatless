@@ -164,7 +164,7 @@ A failed payout names its cause in `failure_code`:
 
 Reconciliation: `pending` (open), `running` (checking), `retry`, `operator_attention` (needs a person; no lane clears it), `resolved`, `cancelled`.
 
-Reorgs open no case. When a reorg takes a payout's block back, the payout keeps its status, other payouts go on, and its transaction reads `reverted` until it lands again. On EVM and Bitcoin the gateway sends the same signed bytes again; a `failed` payout is never sent again. A payout still off the chain after 15 minutes raises the alert PayoutOffChain, whose runbook names the operator's step.
+Reorgs open no case. When a reorg takes a payout's block back, the payout keeps its status, other payouts go on, and its transaction reads `reverted` until it lands again. On EVM and Bitcoin the gateway sends the same signed bytes again; a `failed` payout is never sent again. A payout still off the chain after 15 minutes raises the alert OutboundReconciliationNeedsAnOperator, whose runbook names the operator's step.
 
 Deposit gaps (`deposit_gaps`): `kind` is `deposit_gap` (the chain holds more than the ledger counts; an administrator can credit it) or `ledger_above_chain` (the ledger counts more: money spent outside Fiatless, never credited). `status` is `open` (waits for a person), `credited`, `resolved` or `superseded` (closed: a later chain movement accounted for it).
 

@@ -19,9 +19,9 @@ While a network's node does not answer, or cannot serve the next block:
 
 `/readyz` names the wait under `money_lanes` (to a key that holds `admin:metrics`, as everything this page says it
 names), the lane's `task_health.last_error` names the call, and the
-checkpoint's `last_error` names the wait. [ScannerStreamStalled](../alerts/scanners.md#scannerstreamstalled) pages when
-a scanner has completed no step for 15 minutes, [ScannerBehindHead](../alerts/scanners.md#scannerbehindhead) says what
-each wait means, and [LaneFailingEveryCycle](../alerts/lanes.md#lanefailingeverycycle) pages for the lane.
+checkpoint's `last_error` names the wait. [ScannerBehindHead](../alerts/scanners.md#scannerbehindhead) pages when a
+scanner is 15 minutes behind or has completed no step for 15 minutes, and says what each wait means.
+[LaneFailingEveryCycle](../alerts/lanes.md#lanefailingeverycycle) pages for the lane.
 
 ## Catching up {#catch-up}
 
@@ -79,10 +79,10 @@ Point the host at resolvers you control ([Your own resolvers](../connect/nodes.m
   `degraded`. Grow the volume or free space; each lane retries by itself, unless the disk stayed full for longer than
   [the node keeps its blocks](#full-disk-past-retention). Each network keeps its blocks only for a window
   ([What it keeps of each chain](../connect/database.md#blocks-it-keeps)); watch the disk before it fills.
-- **The node's disk.** A node that runs out of disk stops following its chain. The scanner stalls
-  ([ScannerStreamStalled](../alerts/scanners.md#scannerstreamstalled)) or, on a node that keeps serving its last head,
-  stays at that head: [ScannerHeadFrozen](../alerts/scanners.md#scannerheadfrozen) pages once its block is an hour old,
-  three on Bitcoin.
+- **The node's disk.** A node that runs out of disk stops following its chain. The scanner
+  [stalls](../alerts/scanners.md#scannerstreamstalled) or, on a node that keeps serving its last head,
+  [stays at that head](../alerts/scanners.md#scannerheadfrozen): [ScannerBehindHead](../alerts/scanners.md#scannerbehindhead)
+  pages for both, for a stopped head once its block is an hour old, three on Bitcoin.
 
 ### Rare cases {#full-disk-rare-cases}
 

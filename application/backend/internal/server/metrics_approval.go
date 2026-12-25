@@ -10,13 +10,8 @@ import (
 // the read by idx_withdrawals_listing: the day's payouts, never every payout. The USD sum spans the daily limit's own
 // window, the last 24 hours.
 const payoutApprovalMetricsSQL = `
-	SELECT COALESCE(sum(payout.usd_value) FILTER (WHERE payout.approval_reason IS NULL), 0) AS auto_usd_24h,
-	       count(*) FILTER (WHERE payout.approval_reason IS NULL AND payout.created_at > now() - interval '1 hour')
-	           AS auto_last_hour,
-	       count(DISTINCT payout.destination_address) FILTER (
-	           WHERE payout.created_at >= date_trunc('day', now(), 'UTC')) AS destinations_today
-	  FROM withdrawals AS payout
-	 WHERE payout.kind = 'payout' AND payout.created_at > now() - interval '24 hours'`
+	SELECT COALESCE(sum(payout.usd_value), 0) FROM withdrawals AS payout
+	 WHERE payout.kind = 'payout' AND payout.approval_reason IS NULL AND payout.created_at > now() - interval '24 hours'`
 
 // What operators approved: by idx_withdrawals_approved, which holds approved payouts alone.
 const payoutApprovalsSQL = `
@@ -82,13 +77,9 @@ func (c *metricsCollector) collectSecurityChanges(ctx context.Context) ([]metric
 }
 
 func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metricsSample, error) {
-	var sent struct {
-		AutoUSD24h        float64 `gorm:"column:auto_usd_24h"`
-		AutoLastHour      float64 `gorm:"column:auto_last_hour"`
-		DestinationsToday float64 `gorm:"column:destinations_today"`
-	}
-	if err := c.db.WithContext(ctx).Raw(payoutApprovalMetricsSQL).Scan(&sent).Error; err != nil {
-		return nil, fmt.Errorf("read today's payouts for the approval alerts: %w", err)
+	var autoUSD24h float64
+	if err := c.db.WithContext(ctx).Raw(payoutApprovalMetricsSQL).Scan(&autoUSD24h).Error; err != nil {
+		return nil, fmt.Errorf("read the day's payouts for the approval alerts: %w", err)
 	}
 	var approved struct {
 		USDToday        float64 `gorm:"column:approved_usd_today"`
@@ -110,15 +101,9 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 		return nil, fmt.Errorf("read the payouts waiting for approval: %w", err)
 	}
 	return []metricsSample{{
-		name: "fiatless_payouts_without_approval_usd_24h", kind: "gauge", value: sent.AutoUSD24h,
+		name: "fiatless_payouts_without_approval_usd_24h", kind: "gauge", value: autoUSD24h,
 		help: "USD of the payouts created in the last 24 hours that the approval never held, at the rates they were " +
 			"created with, USDT and USDC at 1 USD; another coin's payout with no fresh rate counts nothing.",
-	}, {
-		name: "fiatless_payouts_without_approval_last_hour", kind: "gauge", value: sent.AutoLastHour,
-		help: "Payouts created in the last hour that the approval never held.",
-	}, {
-		name: "fiatless_payout_destinations_today", kind: "gauge", value: sent.DestinationsToday,
-		help: "Distinct destination addresses of the payouts created since 00:00 UTC.",
 	}, {
 		name: "fiatless_payouts_approved_usd_today", kind: "gauge", value: approved.USDToday,
 		help: "USD of the payouts operators approved since 00:00 UTC, at the rates they were created with.",

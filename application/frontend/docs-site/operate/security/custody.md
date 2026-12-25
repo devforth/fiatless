@@ -147,9 +147,9 @@ start bind it. Never edit the row.
 
 An install that starts on a seed that handed out addresses before (a move from another system, a seed a wallet used,
 a reused test phrase) hands the same addresses out again, from index 1. Fiatless checks each new customer address
-once, at its network's own node, soon after it creates it: it must have had no activity before Fiatless gave it out.
-[UsedBeforeFiatless](../alerts/history.md#usedbeforefiatless) says what each family reads. An address that fails is
-**Used before Fiatless** on the console:
+once, at its network's own node, soon after it creates it: it must have had no activity before Fiatless gave it out. An
+address that fails is **Used before Fiatless** on the console
+([UsedBeforeFiatless](../alerts/history.md#usedbeforefiatless)):
 
 - payments sent to it after Fiatless handed it out are credited to its customer as usual;
 - it is never swept automatically: what arrives stays on the address until you move it with its key;

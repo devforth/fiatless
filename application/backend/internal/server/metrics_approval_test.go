@@ -7,11 +7,11 @@ import (
 	"github.com/google/uuid"
 )
 
-// What the payout approval alerts read: today's payouts that left without a person, what people approved and who
-// approved most, as the runtime reads them. The sweep and the gas top-up beside them change none of it.
+// What the payout approval alerts read: the last 24 hours' payouts that left without a person, what people approved
+// today and who approved most, as the runtime reads them. The sweep and the gas top-up beside them change none of it.
 func TestThePayoutApprovalGaugesReadMerchantPayoutsAlone(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
-	payout := func(usd, destination string, reason, approvedBy any) {
+	payout := func(usd string, reason, approvedBy any) {
 		t.Helper()
 		status := "queued"
 		if reason != nil && approvedBy == nil {
@@ -21,42 +21,35 @@ func TestThePayoutApprovalGaugesReadMerchantPayoutsAlone(t *testing.T) {
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy,
 				status, next_attempt_at, requested_by, external_id, usd_value, approval_reason, approved_by, approved_at)
-			SELECT ?, ?, asset.id, 1, 'address', ?, 'normal', ?,
+			SELECT ?, ?, asset.id, 1, 'address', '0x00000000000000000000000000000000000000d4', 'normal', ?,
 			       CASE WHEN ? = 'queued' THEN now() END, 'approval gauges', gen_random_uuid()::text, ?::numeric, ?,
 			       ?::text, CASE WHEN ?::text IS NOT NULL THEN clock_timestamp() END
 			  FROM chain_assets AS asset WHERE asset.id = ?`,
-			uuid.New(), n.blockchainID, destination, status, status, usd, reason, approvedBy, approvedBy, n.assetID)
+			uuid.New(), n.blockchainID, status, status, usd, reason, approvedBy, approvedBy, n.assetID)
 	}
 	const held = "over the 10,000 USD hourly limit (12,000 USD in the last hour)"
-	payout("300", "0x00000000000000000000000000000000000000a1", nil, nil)
-	payout("700", "0x00000000000000000000000000000000000000b2", nil, nil)
-	payout("5000", "0x00000000000000000000000000000000000000c3", held, nil)
-	payout("2000", "0x00000000000000000000000000000000000000d4", held, "alice@example.com")
-	payout("1000", "0x00000000000000000000000000000000000000d4", held, "alice@example.com")
-	payout("500", "0x00000000000000000000000000000000000000d4", held, "bob@example.com")
+	payout("300", nil, nil)
+	payout("700", nil, nil)
+	payout("5000", held, nil)
+	payout("2000", held, "alice@example.com")
+	payout("1000", held, "alice@example.com")
+	payout("500", held, "bob@example.com")
 	n.sweep(t, n.depositWallet(t), "queued", 0, 0, "", "")
 	n.gasTopUp(t, n.depositWallet(t), "queued", 0, 0)
-	// The daily limit's window: before today's 00:00 UTC counts, 24 hours and a minute ago does not. In the first hour
-	// of a UTC day a second before midnight is in the last hour too, so the row goes an hour and a minute back then.
-	for at, usd := range map[string]string{
-		"LEAST(date_trunc('day', clock_timestamp(), 'UTC') - interval '1 second', " +
-			"clock_timestamp() - interval '61 minutes')": "400",
-		"clock_timestamp() - interval '24 hours 1 minute'": "9000",
-	} {
+	// The daily limit's window: a payout 23 hours and 59 minutes old counts, one 24 hours and a minute old does not.
+	for age, usd := range map[string]string{"23 hours 59 minutes": "400", "24 hours 1 minute": "9000"} {
 		mustSeed(t, db, `
 			INSERT INTO withdrawals (
 				id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy,
 				status, next_attempt_at, requested_by, external_id, usd_value, created_at, updated_at)
 			VALUES (?, ?, ?, 1, 'address', '0x00000000000000000000000000000000000000f6', 'normal', 'queued', now(),
-			        'approval gauges', gen_random_uuid()::text, ?::numeric, `+at+`, `+at+`)`,
-			uuid.New(), n.blockchainID, n.assetID, usd)
+			        'approval gauges', gen_random_uuid()::text, ?::numeric, now() - ?::interval, now() - ?::interval)`,
+			uuid.New(), n.blockchainID, n.assetID, usd, age, age)
 	}
 
 	rendered := renderAsRuntime(t, db, nil)
 	for series, want := range map[string]float64{
 		"fiatless_payouts_without_approval_usd_24h":   1400,
-		"fiatless_payouts_without_approval_last_hour": 2,
-		"fiatless_payout_destinations_today":          4,
 		"fiatless_payouts_approved_usd_today":         3500,
 		"fiatless_payout_approvals_by_one_person_10m": 2,
 		"fiatless_payout_daily_limit_usd":             25000,

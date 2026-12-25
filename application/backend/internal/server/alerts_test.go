@@ -59,7 +59,6 @@ var requiredAlertDomains = map[string]string{
 	"approvals":        "fiatless_payout_approvals_by_one_person_10m",
 	"approval wait":    "fiatless_payout_approval_oldest_wait_seconds",
 	"security changes": "fiatless_security_changes_last_hour",
-	"block retention":  "fiatless_chain_blocks",
 }
 
 type alertRuleFile struct {

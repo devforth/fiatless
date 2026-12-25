@@ -438,7 +438,7 @@ func TestTheScannerLagAndReadinessGauges(t *testing.T) {
 		requireGauge(t, rendered, lagSeries("fiatless_chain_sync_lag_seconds", n, ahead), 0, 0)
 	})
 
-	// ScannerStreamStalled's input: replicas claiming and failing in turn touch the row every few seconds.
+	// ScannerBehindHead's input: replicas claiming and failing in turn touch the row every few seconds.
 	t.Run("a stream ages from its last successful step, not from its last claim or failure", func(t *testing.T) {
 		db, n := evmMoneyNetwork(t)
 		stalled := n.checkpoint(t, 0, 20*time.Minute, false)
