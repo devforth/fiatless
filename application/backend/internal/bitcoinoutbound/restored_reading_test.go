@@ -479,7 +479,7 @@ func TestARecoveryOnAnotherClusterStillWaitsForWhatTheFirstOneSaw(t *testing.T) 
 				another()
 				if err := restored.runtime(t, func(runtime *gorm.DB) error {
 					hold, err := ops.GuardDatabaseIdentity(context.Background(), runtime)
-					if err == nil && (hold == nil || hold.Cause != ops.RecoveryCauseIdentityChanged) {
+					if err == nil && (hold == nil || hold.OpenedBy != "fiatless:startup") {
 						return fmt.Errorf("the guard answered %+v", hold)
 					}
 					return err

@@ -836,6 +836,7 @@ func TestTheAcceptStopsAtATransferThatPaidAPayoutMarkedFailed(t *testing.T) {
 	}{
 		{"failed during a declared recovery's reach", false, "30 seconds", "", true},
 		{"failed before a declared recovery's reach", false, "2 hours", "", false},
+		{"failed during a declared recovery's reach, then two failovers", false, "30 minutes", "failed over", true},
 		{"the api opened it, failed since", true, "0 seconds", "", true},
 		{"the api opened it, failed before", true, "1 hour", "", false},
 		{"the api opened it, failed before, and a person began it again", true, "1 hour", "begun again", false},
@@ -870,6 +871,16 @@ func TestTheAcceptStopsAtATransferThatPaidAPayoutMarkedFailed(t *testing.T) {
 			f.scanned(t)
 			if !tc.byTheApi || tc.failedAgo == "0 seconds" {
 				fail()
+			}
+			if tc.more == "failed over" {
+				testutil.MustExec(t, f.db, `UPDATE recovery_holds SET restored_through = restored_through - interval '1 hour'`)
+				for range 2 {
+					f.restore(t)
+					if hold, err := GuardDatabaseIdentity(context.Background(), f.db); err != nil || hold == nil {
+						t.Fatalf("the guard opened %+v (%v)", hold, err)
+					}
+				}
+				f.scanned(t)
 			}
 			incidents := "0"
 			switch tc.more {

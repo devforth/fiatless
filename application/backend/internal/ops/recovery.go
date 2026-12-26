@@ -134,10 +134,8 @@ func openRecoveryHold(
 		if superseded.RestoredThrough.Before(through) {
 			through = superseded.RestoredThrough
 		}
-		// It may still reach back past the point restored to (paidFailedPayouts).
-		if superseded.Cause == RecoveryCauseIdentityChanged {
-			cause = superseded.Cause
-		}
+		// What the first one's reach means stays: which payouts marked failed count (paidFailedPayouts).
+		cause = superseded.Cause
 		reason += fmt.Sprintf(" (it found recovery %s open since %s and closed it)", superseded.ID,
 			stamp(superseded.OpenedAt))
 	}
