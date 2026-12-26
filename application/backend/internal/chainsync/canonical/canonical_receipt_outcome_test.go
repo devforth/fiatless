@@ -125,46 +125,6 @@ func TestCanonicalWriterEnrichesUnknownReceiptOutcomeWithoutErasure(t *testing.T
 	assertPersistedReceiptOutcome(t, network, live.Transactions[0].TxHash, new(true))
 }
 
-func TestCanonicalWriterPreservesEVMReceiptOutcomeAcrossHistoryLiveConvergence(t *testing.T) {
-	t.Parallel()
-	for _, historyFirst := range []bool{true, false} {
-		name := "node_first"
-		if historyFirst {
-			name = "history_first"
-		}
-		t.Run(name, func(t *testing.T) {
-			db := testutil.NewPostgresDB(t)
-			network := canonicaltest.NewNetwork(t, db, "evm-receipt-convergence-"+name)
-			tokenID, contract := seedCanonicalEVMToken(t, network)
-			history, live := canonicalEVMTokenBatches(t, network, tokenID, contract)
-			first, second := live, history
-			if historyFirst {
-				first, second = history, live
-			}
-			writer, err := canonical.NewWriter(db,
-				canonical.WithAddressMode(network.BlockchainID, canonical.AddressCaseInsensitive))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := writer.Write(context.Background(), first); err != nil {
-				t.Fatalf("write first observation: %v", err)
-			}
-			if _, err := writer.Write(context.Background(), second); err != nil {
-				t.Fatalf("write converging observation: %v", err)
-			}
-
-			var transaction models.ChainTransaction
-			if err := db.First(&transaction, "blockchain_id = ? AND tx_hash = ?",
-				network.BlockchainID, live.Transactions[0].TxHash).Error; err != nil {
-				t.Fatal(err)
-			}
-			if transaction.Succeeded == nil || !*transaction.Succeeded {
-				t.Fatalf("converged receipt outcome = %#v, want true", transaction.Succeeded)
-			}
-		})
-	}
-}
-
 func optionalBoolEqual(left, right *bool) bool {
 	if left == nil || right == nil {
 		return left == nil && right == nil

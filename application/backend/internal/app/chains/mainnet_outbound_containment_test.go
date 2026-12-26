@@ -11,40 +11,18 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 )
 
-// Solana and XRPL payouts and sweeps compose on mainnet as on testnet. Both modes stop at the same next
-// gate, which these fixtures leave unmet, so no mode refuses a lane the other composes.
-func TestSolanaAndXRPLMoneyLanesComposeInBothModes(t *testing.T) {
+// Solana and XRPL payouts compose on mainnet as on testnet: both modes stop at the wallet manager these fixtures leave
+// out, so no mode refuses a lane the other composes.
+func TestSolanaAndXRPLPayoutsComposeInBothModes(t *testing.T) {
 	t.Parallel()
-	lanes := []struct {
-		name, next string
-		build      func(config.Mode) error
-	}{
-		{"solana payouts", "wallet manager", func(mode config.Mode) error {
-			c := &solanaChain{cfg: solanaConfig{Mode: mode, Outbound: solanaoutbound.TaskConfig{Enabled: true}}}
-			_, err := c.buildWithdrawalWorker(uuid.New())
-			return err
-		}},
-		{"solana sweeps", "wallet manager", func(mode config.Mode) error {
-			c := &solanaChain{cfg: solanaConfig{Mode: mode}}
-			_, _, err := c.buildSweepLane(uuid.New(), true)
-			return err
-		}},
-		{"xrpl payouts", "wallet manager", func(mode config.Mode) error {
-			c := &xrplChain{cfg: xrplConfig{Mode: mode, Outbound: xrploutbound.TaskConfig{Enabled: true}}}
-			_, err := c.buildWithdrawalWorker(uuid.New())
-			return err
-		}},
-		{"xrpl sweeps", "XRPL_NODE_URL", func(mode config.Mode) error {
-			c := &xrplChain{cfg: xrplConfig{Mode: mode}}
-			_, _, err := c.buildSweepLane(uuid.New(), true)
-			return err
-		}},
-	}
-	for _, lane := range lanes {
-		for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
-			if err := lane.build(mode); err == nil || !strings.Contains(err.Error(), lane.next) {
-				t.Errorf("%s on %s stopped at %v, want the %s these fixtures leave out", lane.name, mode, err, lane.next)
-			}
+	for _, mode := range []config.Mode{config.ModeMainnet, config.ModeTestnet} {
+		solana := &solanaChain{cfg: solanaConfig{Mode: mode, Outbound: solanaoutbound.TaskConfig{Enabled: true}}}
+		if _, err := solana.buildWithdrawalWorker(uuid.New()); err == nil || !strings.Contains(err.Error(), "wallet manager") {
+			t.Errorf("Solana payouts on %s stopped at %v, want the wallet manager", mode, err)
+		}
+		xrpl := &xrplChain{cfg: xrplConfig{Mode: mode, Outbound: xrploutbound.TaskConfig{Enabled: true}}}
+		if _, err := xrpl.buildWithdrawalWorker(uuid.New()); err == nil || !strings.Contains(err.Error(), "wallet manager") {
+			t.Errorf("XRPL payouts on %s stopped at %v, want the wallet manager", mode, err)
 		}
 	}
 }

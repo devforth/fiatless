@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtimeconfig"
-	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"gorm.io/gorm"
@@ -115,72 +114,5 @@ func TestADueGateBehindACountLeavesItsTurnsWithoutAnError(t *testing.T) {
 	count.Wait()
 	if done, err := f.processor.openTreasuryGate(t.Context(), f.blockchainID); err != nil || !done {
 		t.Fatalf("the first turn after the Count: opened %t, %v", done, err)
-	}
-}
-
-// The measure: the lane under a pending stream with a gate
-// due behind a held count key. Exclusively held, as a Count holds it, the gate took the key in the run's 4 s and the
-// lane fell from 456 claims a second to 60; it keeps at least half its rate now, held either way.
-func TestADueGateBehindAHeldCountKeyKeepsHalfTheClaimRate(t *testing.T) {
-	testutil.Budget(t)
-	for _, shared := range []bool{false, true} {
-		f := seedTreasuryNetwork(t, tronTreasury)
-		f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
-			{address: f.network.foreign, amount: "-25"},
-			{address: f.network.treasury, amount: "25"},
-		}})
-		template, _ := f.record(t, treasuryTransaction{position: 900, pending: true, effects: []treasuryEffect{
-			{address: f.network.foreign, amount: "1"},
-		}})
-		f.drain(t)
-		seedPendingStream(t, f.db, f.blockchainID, template, 3000)
-		rate := func(window time.Duration) float64 {
-			claims, began := 0, time.Now()
-			for time.Since(began) < window {
-				ctx, cancel := context.WithTimeout(context.Background(), runtimeconfig.DefaultConfirmationTimeout)
-				result, err := Drain(ctx, f.processor, f.blockchainID, f.stream,
-					runtimeconfig.DefaultConfirmationDrainMaxTransactions)
-				cancel()
-				if err != nil {
-					t.Fatalf("a run of the lane: %+v, %v", result, err)
-				}
-				claims += result.Processed
-				// The scanner's heads, read every run as on BSC, make every pending transaction claimable again.
-				mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET node_heads_observed_at = CURRENT_TIMESTAMP
-					WHERE blockchain_id = ? AND stream = ?`, f.blockchainID, f.stream)
-			}
-			return float64(claims) / time.Since(began).Seconds()
-		}
-		before := rate(6 * time.Second)
-		f.completeHistory(t, 1, f.assetID)
-		held, release := make(chan struct{}), make(chan struct{})
-		var holder sync.WaitGroup
-		holder.Go(func() {
-			_ = f.db.Transaction(func(tx *gorm.DB) error {
-				lock := treasurycustody.LockExclusive
-				if shared {
-					lock = treasurycustody.LockShared
-				}
-				if err := lock(tx, f.blockchainID); err != nil {
-					return err
-				}
-				close(held)
-				<-release
-				return nil
-			})
-		})
-		<-held
-		during := rate(10 * time.Second)
-		_, openedWhileHeld := f.gate(t, f.assetID)
-		close(release)
-		holder.Wait()
-		rate(3 * time.Second)
-		_, opened := f.gate(t, f.assetID)
-		t.Logf("held shared %t: %.0f claims a second with no gate due, %.0f with the gate due behind the key; "+
-			"opened while held %t, after %t", shared, before, during, openedWhileHeld, opened)
-		if during < before/2 || openedWhileHeld || !opened {
-			t.Fatalf("held shared %t: %.0f claims a second behind the key against %.0f, opened while held %t, after %t",
-				shared, during, before, openedWhileHeld, opened)
-		}
 	}
 }

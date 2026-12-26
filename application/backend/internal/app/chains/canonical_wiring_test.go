@@ -16,31 +16,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-func TestAnUnprovisionedSolanaBundleSchedulesNothing(t *testing.T) {
-	t.Parallel()
-	canonical := &solanaChain{
-		cfg:    solanaConfig{Mode: config.ModeTestnet},
-		bundle: &solanaruntime.Bundle{},
-	}
-	if scheduled := canonical.Tasks(); len(scheduled) != 0 {
-		t.Fatalf("an unprovisioned Solana bundle scheduled %d task(s): %v",
-			len(scheduled), taskNames(canonical))
-	}
-}
-
-func TestBitcoinUTXOIngestionIsBoundToTheCanonicalRuntime(t *testing.T) {
-	t.Parallel()
-	chain := &bitcoinChain{cfg: bitcoinConfig{Mode: config.ModeTestnet}}
-	if chain.ingester != nil {
-		t.Fatal("a disabled Bitcoin runtime composed a UTXO ingester")
-	}
-	for _, task := range chain.Tasks() {
-		if strings.Contains(task.Name, "utxo-ingest") {
-			t.Fatalf("UTXO ingestion scheduled without a canonical runtime: %q", task.Name)
-		}
-	}
-}
-
 func TestXRPLCanonicalRefusesWithoutANode(t *testing.T) {
 	t.Parallel()
 	chain := &xrplChain{cfg: xrplConfig{

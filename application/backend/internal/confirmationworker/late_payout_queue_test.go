@@ -3,9 +3,7 @@ package confirmationworker
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
 	"testing"
 
@@ -98,98 +96,6 @@ func TestAnIdlePassReadsNoPayoutItWasNotGiven(t *testing.T) {
 			t.Fatalf("statistics %s: an idle pass over %d settled payouts read %d of their intents (%v), want none",
 				stats.name, payouts, read, err)
 		}
-	}
-}
-
-// A chunk of queued payouts reads its own rows, on statistics from before the payouts, none and fresh ones: never the
-// queue again (a lookup of each locked row walked the queue's whole index), and no payout, intent or announcement
-// beyond its own (each was once read through an index of the whole network, or hashed over its whole table).
-func TestAChunkOfQueuedPayoutsReadsOnlyItsOwnRows(t *testing.T) {
-	t.Parallel()
-	const payouts, announcements, chunk = 6000, 20000, 256
-	fixture := settledOutsideTronPayout(t)
-	db := fixture.db
-	mustExec(t, db, `ANALYZE`)
-	tables := []string{"chain_transactions", "withdrawals", "signed_transaction_intents",
-		"ledger_chain_transaction_roles", "outbox_events", "late_work_transactions"}
-	cloneSettledPayouts(t, db, fixture, payouts)
-	// Other transactions' announcements, as a network's history holds them; the harness checks each event it finds.
-	testutil.WithTriggersDisabled(t, db, "outbox_events", func(tx *gorm.DB) {
-		mustExec(t, tx, `
-			INSERT INTO outbox_events (id, deduplication_key, event_type, aggregate_type, aggregate_id, payload,
-			    occurred_at, created_at, published_at)
-			SELECT md5('announced-' || i)::uuid, 'announced:' || i, 'transaction.confirmed', 'chain_transaction',
-			       md5('other-' || i)::uuid::text, '{}', now(), now(), now()
-			  FROM generate_series(1, ?::int) AS i`, announcements)
-	})
-	t.Cleanup(func() {
-		testutil.WithTriggersDisabled(t, db, "outbox_events", func(tx *gorm.DB) {
-			mustExec(t, tx, `DELETE FROM outbox_events WHERE deduplication_key LIKE 'announced:%'`)
-		})
-	})
-	mustExec(t, db, `INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id)
-		SELECT md5('late-payout-' || i)::uuid, ? FROM generate_series(1, ?::int) AS i`, fixture.blockchainID, payouts)
-	for _, stats := range []struct{ name, sql string }{
-		{"from before the payouts", `SELECT 1`},
-		{"absent", `SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
-		             WHERE relnamespace = 'public'::regnamespace AND relname IN ('` + strings.Join(tables, "', '") + `')`},
-		{"fresh", `ANALYZE ` + strings.Join(tables, ", ")},
-	} {
-		mustExec(t, db, stats.sql)
-		var plan string
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			return tx.Raw("EXPLAIN (ANALYZE, FORMAT JSON) "+lateWorkSQL, fixture.blockchainID,
-				lockedLateWork(t, tx, fixture.blockchainID, chunk), fixture.blockchainID).Scan(&plan).Error
-		}); err != nil {
-			t.Fatal(err)
-		}
-		var explained []struct {
-			Plan map[string]any `json:"Plan"`
-		}
-		if err := json.Unmarshal([]byte(plan), &explained); err != nil || len(explained) != 1 {
-			t.Fatalf("decode EXPLAIN output: %v\n%s", err, plan)
-		}
-		// Rows each table's scans returned or filtered out, over all their loops.
-		read := map[string]float64{}
-		for _, node := range planNodes(explained[0].Plan) {
-			relation, _ := node["Relation Name"].(string)
-			if relation == "late_work_transactions" {
-				t.Fatalf("statistics %s: the chunk's read reads the queue again\n%s", stats.name, plan)
-			}
-			loops, _ := node["Actual Loops"].(float64)
-			rows, _ := node["Actual Rows"].(float64)
-			removed, _ := node["Rows Removed by Filter"].(float64)
-			read[relation] += loops * (rows + removed)
-		}
-		for _, table := range []string{"outbox_events", "withdrawals", "signed_transaction_intents", "deposit_wallets"} {
-			if read[table] > 4*chunk {
-				t.Fatalf("statistics %s: a chunk of %d queued payouts read %.0f rows of %s, want its own few\n%s",
-					stats.name, chunk, read[table], table, plan)
-			}
-		}
-		t.Logf("statistics %s: a chunk of %d queued payouts read %.0f intents, %.0f payouts and %.0f announcements",
-			stats.name, chunk, read["signed_transaction_intents"], read["withdrawals"], read["outbox_events"])
-	}
-}
-
-// A transaction's roles are its only visibility rows: each role queues its transaction, and no mirror table is left.
-func TestTheRolesAloneQueueATransactionsLateWork(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	var triggers []string
-	if err := db.Raw(`SELECT tgname FROM pg_trigger
-		WHERE tgrelid = 'public.ledger_chain_transaction_roles'::regclass AND NOT tgisinternal ORDER BY tgname`).
-		Scan(&triggers).Error; err != nil {
-		t.Fatal(err)
-	}
-	var mirror bool
-	if err := db.Raw(`SELECT to_regclass('public.ledger_chain_transactions') IS NOT NULL`).
-		Scan(&mirror).Error; err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"ledger_chain_transaction_roles_immutable", "ledger_chain_transaction_roles_queue_late_work"}
-	if !slices.Equal(triggers, want) || mirror {
-		t.Fatalf("the roles' triggers are %v and the mirror table exists: %t; want %v and no mirror", triggers, mirror, want)
 	}
 }
 

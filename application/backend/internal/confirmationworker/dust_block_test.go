@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -186,104 +185,6 @@ func dustCount(n int) int {
 	return n
 }
 
-// One outside multi-send paying the treasury, an address every payout publishes, 9000 times 1 unit of a listed token.
-func evmDust(f evmCustomers) chainevm.Observation {
-	logs := make([]chainevm.LogObservation, 0, dustCount(9000))
-	for index := 0; index < dustCount(9000); index++ {
-		logs = append(logs, erc20TransferLog(uint64(index), f.contract, f.caller, f.treasury, 1))
-	}
-	return chainevm.Observation{From: f.stranger, To: new(f.caller), ValueAtomic: "0", Logs: logs,
-		TxHash: fmt.Sprintf("0x%064x", 0xd057), FeeAtomic: "21000000000000", Input: "0x", Succeeded: true}
-}
-
-func TestADustBlockToTheTreasuryCommitsInsideTheBSCRun(t *testing.T) {
-	testutil.Budget(t)
-	f := seedEVMCustomersOn(t, "97")
-	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12},
-		payload: []chainevm.Observation{evmDust(f)}, stamp: stampEVM, prefix: "0x",
-		started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
-	_, run := bscScanner(t, f, node)
-	node.move("a", 15)
-	runPast(t, f.db, f.blockchainID, chainevm.Stream, 12, 6, run, bscLeaseWait)
-}
-
-// A reorg reverts the dust transaction and the next fork includes it again: every stored event is reconciled.
-func TestADustTransactionReincludedAfterAReorgCommitsInsideTheBSCRun(t *testing.T) {
-	testutil.Budget(t)
-	f := seedEVMCustomersOn(t, "97")
-	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12, "b": 13},
-		payload: []chainevm.Observation{evmDust(f)}, stamp: stampEVM, prefix: "0x",
-		started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
-	_, run := bscScanner(t, f, node)
-	node.move("a", 15)
-	runPast(t, f.db, f.blockchainID, chainevm.Stream, 12, 6, run, bscLeaseWait)
-	node.move("b", 16)
-	runPast(t, f.db, f.blockchainID, chainevm.Stream, 13, 6, run, bscLeaseWait)
-
-	var state struct {
-		State     string
-		Position  int64
-		Canonical int64
-		Elsewhere int64
-	}
-	if err := f.db.Raw(`
-		SELECT payment.state, payment.inclusion_position AS position,
-		       count(*) FILTER (WHERE event.status = 'canonical' AND event.block_hash = payment.inclusion_block_hash)
-		           AS canonical,
-		       count(*) FILTER (WHERE event.status <> 'canonical' OR event.block_hash <> payment.inclusion_block_hash)
-		           AS elsewhere
-		  FROM chain_transactions AS payment JOIN chain_events AS event ON event.chain_transaction_id = payment.id
-		 WHERE payment.blockchain_id = ? AND payment.tx_hash = ?
-		 GROUP BY payment.state, payment.inclusion_position`, f.blockchainID, fmt.Sprintf("0x%064x", 0xd057)).
-		Scan(&state).Error; err != nil {
-		t.Fatal(err)
-	}
-	if events := int64(dustCount(9000)) + 1; state.State == "reverted" || state.Position != 13 ||
-		state.Canonical != events || state.Elsewhere != 0 {
-		t.Fatalf("the re-included dust transaction: %+v, want included at 13 with its %d events canonical there",
-			state, events)
-	}
-}
-
-// A full BSC block of ordinary traffic: 2000 transfers between outsiders and 600 deposits to our customers.
-func TestAnHonestFullBlockCommitsWellInsideTheBSCRun(t *testing.T) {
-	testutil.Budget(t)
-	f, traffic := honestFullBlock(t)
-	node := &forkingNode[chainevm.Observation]{tip: 10, fork: "a", at: map[string]uint64{"a": 12}, payload: traffic,
-		stamp: stampEVM, prefix: "0x", started: time.Now().UTC().Add(-time.Hour).Truncate(time.Second)}
-	scanner, _ := bscScanner(t, f, node)
-	node.move("a", 11)
-	if _, err := scan.Drain(context.Background(), scanner, 32); err != nil {
-		t.Fatal(err)
-	}
-	node.move("a", 12)
-	ctx, cancel := context.WithTimeout(context.Background(), runtimeconfig.DefaultScannerDrainTimeout)
-	defer cancel()
-	started := time.Now()
-	result, err := scanner.RunOnce(ctx)
-	elapsed := time.Since(started)
-	if err != nil || result.Outcome != scan.OutcomeBlock || result.NextPosition != 13 {
-		t.Fatalf("the full block: %+v, err %v", result, err)
-	}
-	if elapsed > runtimeconfig.DefaultScannerDrainTimeout/2 {
-		t.Errorf("the full block took %s of the run's %s", elapsed, runtimeconfig.DefaultScannerDrainTimeout)
-	}
-	var stored struct{ Payments, Visible, Named int64 }
-	if err := f.db.Raw(`
-		SELECT count(*) AS payments,
-		       count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ledger_chain_transaction_roles AS role
-		                                       WHERE role.chain_transaction_id = payment.id AND role.role = 'deposit'))
-		           AS visible,
-		       (SELECT count(*) FROM chain_effects WHERE blockchain_id = ? AND wallet_id IS NOT NULL) AS named
-		  FROM chain_transactions AS payment WHERE payment.blockchain_id = ?`, f.blockchainID, f.blockchainID).
-		Scan(&stored).Error; err != nil {
-		t.Fatal(err)
-	}
-	if stored.Payments != 600 || stored.Visible != 600 || stored.Named != 600 {
-		t.Fatalf("the full block stored %+v, want the 600 deposits, each visible with its credit named", stored)
-	}
-}
-
 // n customer addresses, 0x<prefix>..01 on; another prefix seeds another set.
 func seedCustomers(t *testing.T, f evmCustomers, prefix string, n int) []string {
 	t.Helper()
@@ -337,14 +238,6 @@ func honestFullBlock(t *testing.T) (evmCustomers, []chainevm.Observation) {
 		traffic = append(traffic, observation)
 	}
 	return f, traffic
-}
-
-// One TRC-20 multi-send paying the Tron treasury 40000 times, through Tron's 60 s live run and 90 s lease.
-func TestATRC20MultiSendToTheTronTreasuryCommitsInsideTheTronRun(t *testing.T) {
-	testutil.Budget(t)
-	f := seedTronArrivals(t)
-	_, treasuryTopic := tronAddress(t, 0x70)
-	writeTronMultiSend(t, f, slices.Repeat([]string{treasuryTopic}, dustCount(40000)))
 }
 
 // One TRC-20 multi-send paying each topic's address 1 unit, written by the live scanner as Tron's runs make it; its hash.

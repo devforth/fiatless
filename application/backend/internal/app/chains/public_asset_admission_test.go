@@ -7,12 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
@@ -24,7 +21,6 @@ import (
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
@@ -32,24 +28,18 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/wallet"
 )
 
-const admissionRevision = int64(1)
-
 // All arms come from real Provision; bare (never provisioned) is a state no live replica presents: defence in depth.
 type admissionChain struct {
-	name        string
-	chainCode   string
-	network     models.BlockchainNetwork
-	networkID   uuid.UUID
-	decimals    int
-	addressType string
+	name      string
+	chainCode string
+	network   models.BlockchainNetwork
+	networkID uuid.UUID
+	decimals  int
 	// Must be valid addresses, or a refusal would be about the address rather than the capability.
 	destination        string
 	mainnetDestination string
 
 	mainnetNetworkID uuid.UUID
-
-	// Read only by published_asset_listing_test.go's Solana fixture; the matrix uses provision.
-	composed Chain
 
 	// Returns composed, depositOnly and bare in that order; a nil bare means the family cannot present one.
 	provision func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain)
@@ -66,7 +56,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 			name: "tron", chainCode: "tron",
 			network:   models.BlockchainNetwork(models.TronTestnetNile),
 			networkID: chainids.GetTronBlockchainID(models.TronTestnetNile),
-			decimals:  6, addressType: "tron_base58check",
+			decimals:  6,
 			// Tron addresses are network-independent, so one serves both networks.
 			destination:        "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
 			mainnetDestination: "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t",
@@ -100,15 +90,11 @@ func adversarialAdmissionMatrix() []admissionChain {
 			name: "solana", chainCode: "solana",
 			network:   models.BlockchainNetwork(models.SolanaDevnet),
 			networkID: chainids.GetSolanaBlockchainID(models.SolanaDevnet),
-			decimals:  9, addressType: "solana_base58",
+			decimals:  9,
 			// An ed25519 pubkey is the same on every cluster.
 			destination:        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 			mainnetDestination: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
 			mainnetNetworkID:   chainids.GetSolanaBlockchainID(models.SolanaMainnet),
-			composed: &solanaChain{
-				cfg: solanaConfig{Mode: testnet}, bundle: &solanaruntime.Bundle{},
-				withdrawalWorker: &solanaoutbound.Worker{},
-			},
 			provision: func(t *testing.T, db *gorm.DB) (composed, depositOnly, bare Chain) {
 				t.Helper()
 				node := solanaCompositionNode(t)
@@ -137,7 +123,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 			name: "xrpl", chainCode: "xrpl",
 			network:   models.BlockchainNetwork(models.XRPLTestnet),
 			networkID: chainids.GetXRPLBlockchainID(models.XRPLTestnet),
-			decimals:  6, addressType: "xrpl_classic",
+			decimals:  6,
 			// A classic address encodes an account id, not a network.
 			destination:        "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
 			mainnetDestination: "rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn",
@@ -169,7 +155,7 @@ func adversarialAdmissionMatrix() []admissionChain {
 			name: "bitcoin", chainCode: "bitcoin",
 			network:   models.BlockchainNetwork(models.BitcoinSignet),
 			networkID: chainids.GetBitcoinBlockchainID(models.BitcoinSignet),
-			decimals:  8, addressType: "p2tr",
+			decimals:  8,
 			// Bech32 carries a network prefix, so Bitcoin's two destinations differ.
 			destination:        "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx",
 			mainnetDestination: "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
@@ -200,9 +186,9 @@ func adversarialAdmissionMatrix() []admissionChain {
 		},
 		{
 			name: "evm", chainCode: "ethereum",
-			network:   models.BlockchainNetwork(models.EthereumTestnetSepolia),
-			networkID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
-			decimals:  18, addressType: "evm_hex",
+			network:            models.BlockchainNetwork(models.EthereumTestnetSepolia),
+			networkID:          chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
+			decimals:           18,
 			destination:        "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
 			mainnetDestination: "0x742d35Cc6634C0532925a3b844Bc454e4438f44e",
 			mainnetNetworkID:   chainids.GetEthereumBlockchainID(models.EthereumMainnet),
@@ -418,53 +404,6 @@ func TestSolanaAdvertisesSPLExactlyAsFarAsTheLaneReaches(t *testing.T) {
 	}
 }
 
-func seedAdmissionNetwork(t *testing.T, db *gorm.DB, chain admissionChain) uuid.UUID {
-	t.Helper()
-
-	coinID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.Coin{
-		ID: coinID, Code: chain.chainCode + "-native", Name: chain.chainCode,
-		Symbol: strings.ToUpper(chain.chainCode[:3]),
-	}).Error; err != nil {
-		t.Fatalf("seed %s coin: %v", chain.name, err)
-	}
-	chainID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.Chain{
-		ID: chainID, Code: chain.chainCode, Name: chain.chainCode,
-		Symbol: strings.ToUpper(chain.chainCode[:3]), NativeCoinID: &coinID, IsActive: true,
-	}).Error; err != nil {
-		t.Fatalf("seed %s chain: %v", chain.name, err)
-	}
-	// The module's own constant ID: an invented one would miss the intersection for an unrelated reason.
-	if err := db.Omit(clause.Associations).Create(&models.Blockchain{
-		ID: chain.networkID, ChainID: chainID, Name: chain.name,
-		Symbol: strings.ToUpper(chain.chainCode[:3]), Network: chain.network,
-	}).Error; err != nil {
-		t.Fatalf("seed %s network: %v", chain.name, err)
-	}
-	if err := db.Omit(clause.Associations).Create(&models.AssetAllowlistRevision{
-		BlockchainID: chain.networkID, Revision: 1,
-		Manifest:    datatypes.JSON([]byte(`[]`)),
-		ContentHash: "sha256:admission-" + chain.networkID.String(),
-		CreatedBy:   "public-asset-admission-test", ActivatedAt: time.Now().UTC(),
-	}).Error; err != nil {
-		t.Fatalf("seed %s allowlist: %v", chain.name, err)
-	}
-	assetID := uuid.New()
-	decimals := chain.decimals
-	if err := db.Omit(clause.Associations).Create(&models.CanonicalAsset{
-		ID: assetID, CoinID: coinID, BlockchainID: chain.networkID, AssetKey: "native",
-		Standard: models.AssetStandardNative, AmountModel: ledger.AmountModelAtomicInteger,
-		Decimals: &decimals, Identity: datatypes.JSON([]byte(`{"kind":"native"}`)),
-		RegisteredRevision: 1,
-		State:              models.ChainAssetStateActive, DepositEnabled: true, WithdrawEnabled: true,
-		VerifiedPosition: new(int64(1)), Verification: datatypes.JSON([]byte(`{"test":true}`)),
-	}).Error; err != nil {
-		t.Fatalf("seed %s native asset: %v", chain.name, err)
-	}
-	return assetID
-}
-
 // Mirrors App.PublicAPIStore: this package cannot import internal/app.
 func publicAPIStore(t *testing.T, db *gorm.DB, modules []Chain) *repositories.SQLExternalAPIStore {
 	t.Helper()
@@ -482,30 +421,6 @@ func publicAPIStore(t *testing.T, db *gorm.DB, modules []Chain) *repositories.SQ
 		sources,
 		capabilities,
 	)
-	if err != nil {
-		t.Fatalf("construct the external API store: %v", err)
-	}
-	return store
-}
-
-// For a struct-literal module with no wallet manager, so the caller names the address type.
-func literalAPIStore(
-	t *testing.T, db *gorm.DB, addressType string, module Chain,
-) *repositories.SQLExternalAPIStore {
-	t.Helper()
-	capabilities, err := CollectPublicAssetCapabilities([]Chain{module})
-	if err != nil {
-		t.Fatalf("collect public asset capabilities: %v", err)
-	}
-	networkIDs := EnabledBlockchainIDs([]Chain{module})
-	sources := make(map[uuid.UUID]repositories.DepositAddressSource, len(networkIDs))
-	for _, networkID := range networkIDs {
-		sources[networkID] = repositories.DepositAddressSource{
-			AddressType: addressType, Create: testutil.DepositAddresses(networkID, "literal-"+addressType+"-"),
-		}
-	}
-	store, err := repositories.NewExternalAPIStore(
-		repositories.NewRepositories(db).Blockchain, networkIDs, sources, capabilities)
 	if err != nil {
 		t.Fatalf("construct the external API store: %v", err)
 	}

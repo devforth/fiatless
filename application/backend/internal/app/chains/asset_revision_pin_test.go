@@ -122,6 +122,8 @@ func createDepositWallet(
 	return err
 }
 
+const splListingMint = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
+
 const revisionPinPayee = "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"
 
 func revisionPinToken() listedToken {

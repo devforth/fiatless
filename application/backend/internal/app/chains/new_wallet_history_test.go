@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	tronruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/tron/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -21,7 +25,17 @@ import (
 type composedChain struct {
 	networkID uuid.UUID
 	module    Chain
-	history   func(context.Context) error
+}
+
+// The history task of the schedule the family hands the scheduler.
+func (c composedChain) history(t *testing.T) tasks.Task {
+	t.Helper()
+	scheduled := c.module.(TaskProvider).Tasks()
+	index := slices.IndexFunc(scheduled, func(task tasks.Task) bool { return strings.Contains(task.Name, "-history-") })
+	if index < 0 {
+		t.Fatal("the composed schedule carries no history task")
+	}
+	return scheduled[index]
 }
 
 // Through POST /wallets' own store and each family's own manager, then its history task: the address is answered at
@@ -60,9 +74,13 @@ func TestCreatingAWalletQueuesAndCompletesItsHistory(t *testing.T) {
 				// The fixture's scanner anchors at genesis, a floor no probe can judge at; a real one sits far above.
 				testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_floor_position = 1 WHERE id = ?`, walletID)
 			}
-			ctx := context.Background()
+			history, defaults := chain.history(t), historybackfill.DefaultConfig()
+			if floor := defaults.AttemptTimeout + defaults.ShutdownBudget; history.Timeout <= floor {
+				t.Fatalf("the history task ends after %s, inside one attempt and its shutdown (%s): no attempt could "+
+					"record its outcome", history.Timeout, floor)
+			}
 			for cycle := range 4 {
-				if err := chain.history(ctx); err != nil {
+				if err := history.Do(context.Background()); err != nil {
 					t.Fatalf("history cycle %d: %v", cycle, err)
 				}
 			}
@@ -94,7 +112,7 @@ func composedBitcoinChain(t *testing.T, db *gorm.DB) composedChain {
 	chain := provisionedBitcoinChain(t, db)
 	return composedChain{
 		networkID: chainids.GetBitcoinBlockchainID(models.BitcoinSignet),
-		module:    chain, history: chain.bundle.HistoryTask().Do,
+		module:    chain,
 	}
 }
 
@@ -105,7 +123,7 @@ func composedSolanaChain(t *testing.T, db *gorm.DB) composedChain {
 	if err != nil {
 		t.Fatalf("provision testnet Solana: %v", err)
 	}
-	return composedChain{networkID: chain.bundle.NetworkID(), module: chain, history: chain.bundle.HistoryTask().Do}
+	return composedChain{networkID: chain.bundle.NetworkID(), module: chain}
 }
 
 func composedXRPLChain(t *testing.T, db *gorm.DB) composedChain {
@@ -114,7 +132,7 @@ func composedXRPLChain(t *testing.T, db *gorm.DB) composedChain {
 	chain := provisionedXRPLChain(t, db, xrplSweepTestNode(t), nil)
 	return composedChain{
 		networkID: chainids.GetXRPLBlockchainID(models.XRPLTestnet),
-		module:    chain, history: chain.bundle.HistoryTask().Do,
+		module:    chain,
 	}
 }
 
@@ -128,18 +146,9 @@ func composedEVMChain(t *testing.T, db *gorm.DB) composedChain {
 	if err != nil {
 		t.Fatalf("provision testnet EVM: %v", err)
 	}
-	var history func(context.Context) error
-	for _, scheduled := range chain.Tasks() {
-		if scheduled.Name == "canonical-evm-history-backfill" {
-			history = scheduled.Do
-		}
-	}
-	if history == nil {
-		t.Fatal("the composed EVM schedule carries no history task")
-	}
 	return composedChain{
 		networkID: chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia),
-		module:    chain, history: history,
+		module:    chain,
 	}
 }
 
@@ -153,7 +162,7 @@ func composedTronChain(t *testing.T, db *gorm.DB) composedChain {
 	}
 	return composedChain{
 		networkID: chainids.GetTronBlockchainID(models.TronTestnetNile),
-		module:    chain, history: chain.bundle.HistoryTask().Do,
+		module:    chain,
 	}
 }
 

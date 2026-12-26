@@ -465,6 +465,55 @@ func (n *solanaAt) GetTokenAccountsByOwner(
 	return nil, errors.New("no token is asked")
 }
 
+// One address that accepts its network's coin, never read, history walked, and a scanner through 10.
+func seedDueWallet(t *testing.T) (*gorm.DB, uuid.UUID) {
+	t.Helper()
+	db := testutil.NewPostgresDB(t)
+	network, coinID, chainID, metaID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	suffix := network.String()[:8]
+	testutil.MustExec(t, db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, ?, 'Coin', 'CN')`, coinID,
+		"cn-"+suffix)
+	testutil.MustExec(t, db, `
+		INSERT INTO chains (id, code, name, symbol, native_coin_id, is_active) VALUES (?, ?, 'Chain', 'CN', ?, true)`,
+		chainID, "eip155-"+suffix, coinID)
+	testutil.MustExec(t, db, `
+		INSERT INTO blockchains (id, chain_id, name, symbol, network) VALUES (?, ?, 'Due wallet test', 'CN', 'testnet')`,
+		network, chainID)
+	if err := provisioning.Seed(context.Background(), db, []provisioning.Network{{
+		BlockchainID: network, Namespace: "eip155", Reference: "11155111", NativeDecimals: 18,
+		RequiredConfirmations: 1, ProvisioningReason: "due wallet test", VerificationSource: "test",
+	}}, "due-wallet-test"); err != nil {
+		t.Fatalf("provision the network: %v", err)
+	}
+	testutil.SeedCustodyRoot(t, db, metaID, network, "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA")
+	wallet := uuid.New()
+	address := fmt.Sprintf("0x%040x", 1)
+	testutil.MustExec(t, db, `
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
+		VALUES (?, ?, ?, 1, 'm/44h/60h/0h/0/1', now(), now())`, wallet, address, metaID)
+	testutil.MustExec(t, db, `
+		INSERT INTO deposit_wallets (
+			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by,
+			history_sync_status, history_sync_completed_at
+		) VALUES (?, ?, ?, 'due', 'default', ?, 'active', 'due wallet test', 'completed', now())`,
+		wallet, network, wallet, address)
+	for position := int64(1); position <= 10; position++ {
+		testutil.MustExec(t, db, `
+			INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+			VALUES (?, ?, ?, ?, ?, now(), 'canonical')`,
+			uuid.New(), network, position, blockHash(position), blockHash(position-1))
+	}
+	testutil.MustExec(t, db, `
+		INSERT INTO chain_sync_checkpoints (
+			id, blockchain_id, stream, next_position, last_block_id, last_block_hash, allowlist_revision, version,
+			observed_position, observed_hash, finalized_position, finalized_hash, node_heads_observed_at,
+			last_successful_scan_at, scanner_stale, scanner_lag
+		) SELECT ?, ?, 'live:eip155:canonical:v1', 11, id, block_hash, 1, 1, 10, block_hash, 10, block_hash,
+		         now(), now(), false, 0
+		    FROM chain_blocks WHERE blockchain_id = ? AND position = 10`, uuid.New(), network, network)
+	return db, network
+}
+
 // One head or slot more than a day of blocks past the scanner is refused by name and stores nothing, so the wallet's
 // honest readings, a day ahead included, still apply.
 func TestAHeadADayPastTheScannerIsRefusedByName(t *testing.T) {
@@ -489,7 +538,7 @@ func TestAHeadADayPastTheScannerIsRefusedByName(t *testing.T) {
 		}, scanned + 216_000},
 	} {
 		t.Run(name, func(t *testing.T) {
-			db, network := seedDueWallets(t, 1, 0)
+			db, network := seedDueWallet(t)
 			run := func(head int64) (err error) {
 				testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 					err = depositrecon.Run(context.Background(), runtime, network, family.reader(head))

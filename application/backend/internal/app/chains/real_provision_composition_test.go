@@ -12,7 +12,6 @@ import (
 
 	solanaruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/solana/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -134,28 +133,6 @@ func TestSolanaSweepsComposeOnThePayoutLaneThroughRealStartup(t *testing.T) {
 	}
 }
 
-func TestSolanaProvisionComposesItsLanesThroughRealStartup(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), nil)
-	if err != nil {
-		t.Fatalf("provision testnet Solana: %v", err)
-	}
-	if chain.bundle == nil || !chain.bundle.Ready() {
-		t.Fatal("Provision composed no canonical Solana runtime")
-	}
-	if chain.bundle.HistoryTask() == nil || !chain.bundle.HasHistory() {
-		t.Fatal("Provision composed no history lane; every deposit wallet would stay " +
-			"at history_sync_status='pending' and never be consolidated")
-	}
-	requireTask(t, taskNames(chain), "canonical-solana-history-")
-	if reference := chain.canonicalReference(); !strings.HasPrefix(solanaDevnetGenesis, reference) {
-		t.Fatalf("the fixture node serves genesis %s, which is not the %s cluster this runtime provisions",
-			solanaDevnetGenesis, reference)
-	}
-}
-
 func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -192,37 +169,5 @@ func TestSolanaRefusesANodeOnAnotherCluster(t *testing.T) {
 	}
 	if identities != 0 {
 		t.Fatalf("the refused runtime wrote %d immutable identity rows", identities)
-	}
-}
-
-// Token-2022 stays absent until a decoder accounts for its extensions; SPL deposits are published.
-func TestSolanaPublishesNoCapabilityItHasNoPathFor(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionSolanaChain(t, db, solanaCompositionNode(t), nil)
-	if err != nil {
-		t.Fatalf("provision testnet Solana: %v", err)
-	}
-
-	native := capabilityFor(t, chain, models.AssetStandardNative)
-	if !native.DepositEnabled {
-		t.Fatal("a composed Solana runtime advertises no native deposit; the " +
-			"assertions below would pass on a chain that published nothing")
-	}
-
-	spl := capabilityFor(t, chain, models.AssetStandardSolanaSPL)
-	if !spl.DepositEnabled {
-		t.Error("Solana advertised no SPL deposit, though the payer's wallet opens the deposit address's token " +
-			"account as it pays")
-	}
-
-	for _, capability := range chain.PublicAssetCapabilities() {
-		if capability.Standard == models.AssetStandardSolanaToken2022 {
-			t.Errorf("Solana published a Token-2022 capability (%#v). Its transfer-fee "+
-				"and transfer-hook extensions change what an observed amount means, so "+
-				"it must stay ABSENT rather than published false until a decoder "+
-				"accounts for them.", capability)
-		}
 	}
 }

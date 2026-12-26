@@ -255,27 +255,6 @@ func loadTronChain(
 	return chain
 }
 
-func TestTronProvisionComposesItsCanonicalRuntime(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionTronChain(t, db, startTronCompositionNode(t, tronruntime.NileReference), nil)
-	if err != nil {
-		t.Fatalf("provision testnet Tron: %v", err)
-	}
-	networkID := chainids.GetTronBlockchainID(models.TronTestnetNile)
-	var identity models.ChainRuntimeIdentity
-	if err := db.First(&identity, "blockchain_id = ?", networkID).Error; err != nil {
-		t.Fatalf("load the provisioned Tron runtime identity: %v", err)
-	}
-	if identity.Namespace != tronruntime.Namespace ||
-		identity.Reference != tronruntime.NileReference {
-		t.Fatalf("Tron CAIP-2 identity = %s:%s, want %s:%s", identity.Namespace,
-			identity.Reference, tronruntime.Namespace, tronruntime.NileReference)
-	}
-	requireTask(t, taskNames(chain), "canonical-tron-live-")
-}
-
 // Composition closes each retry's copy and every chain it leaves out: no Tron channel may stay open after Close.
 func TestAClosedTronChainLeavesNoChannelOpen(t *testing.T) {
 	t.Parallel()

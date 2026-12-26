@@ -23,7 +23,9 @@ const addedChainID int64 = 80002
 
 var (
 	evmTestMnemonic = testutil.PrivateMnemonic
-	addedFeeLimits  = map[string]string{"MAXIMUM_GAS_LIMIT": "1000000",
+	// On no public list: every network refuses a published test phrase.
+	mainnetTestMnemonic = testutil.PrivateMnemonic
+	addedFeeLimits      = map[string]string{"MAXIMUM_GAS_LIMIT": "1000000",
 		"MAXIMUM_FEE_PER_GAS_ATOMIC": "100000000000", "MAXIMUM_TOTAL_FEE_ATOMIC": "1000000000000000"}
 )
 

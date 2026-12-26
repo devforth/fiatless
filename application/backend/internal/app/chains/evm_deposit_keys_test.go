@@ -78,14 +78,3 @@ func (manager *evmSweepResolverManager) GetBlockchainID() uuid.UUID { return man
 func (*evmSweepResolverManager) GetMainWallet() (*ethwallet.EthereumWallet, error) {
 	panic("unexpected GetMainWallet call")
 }
-
-func evmSweepResolverDerivedWallet(
-	t *testing.T, generator *keywallet.BIPKeyGenerator, coinType uint32, index uint32,
-) *ethwallet.EthereumWallet {
-	t.Helper()
-	privateKey, err := generator.CreatePrivateKey(coinType, 0, 0, index)
-	if err != nil {
-		t.Fatalf("derive resolver wallet fixture: %v", err)
-	}
-	return ethwallet.NewEthereumWallet(privateKey)
-}

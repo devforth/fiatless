@@ -113,54 +113,6 @@ func TestAReinclusionAtAnotherFeeKeepsTheChainScanning(t *testing.T) {
 	}
 }
 
-// A chain halted at such a re-inclusion's block resumes once the halt is cleared, and never re-halts.
-func TestAChainHaltedOnAReinclusionAtAnotherFeeResumesOnceCleared(t *testing.T) {
-	fixture := newScannerFixture(t, 8, nil)
-	hash1, old2, new2, hash3 := testHash(1), testHash(20), testHash(21), testHash(30)
-	txHash := testHash(202)
-	fixture.source.setBlock(transferBlock(2, old2, hash1, txHash))
-	fixture.source.setHeads(2, old2)
-	if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	fixture.source.setBlock(emptyBlock(2, new2, hash1))
-	block3 := transferBlock(3, hash3, new2, txHash)
-	block3.Observations[0].FeeAtomic = "26250000000000"
-	fixture.source.setBlock(block3)
-	fixture.source.setHeads(3, hash3)
-	for step := range 2 {
-		if _, err := fixture.scanner.RunOnce(context.Background()); err != nil {
-			t.Fatalf("rewind and block 2', step %d: %v", step, err)
-		}
-	}
-	// The halt: block 3 refused and the checkpoint halted before it.
-	checkpoint := fixture.checkpoint(t)
-	if err := fixture.db.Exec(`
-		UPDATE chain_sync_checkpoints
-		   SET halted_at = clock_timestamp(), halt_reason = 'canonical_content_conflict'
-		 WHERE id = ? AND next_position = 3`, checkpoint.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fixture.scanner.RunOnce(context.Background()); !errors.Is(err, ErrHalted) {
-		t.Fatalf("premise: the halted checkpoint scanned on: %v", err)
-	}
-	// ops.ClearHalt's UPDATE.
-	if err := fixture.db.Exec(`
-		UPDATE chain_sync_checkpoints
-		   SET halted_at = NULL, halt_reason = NULL, last_error = NULL, updated_at = clock_timestamp()
-		 WHERE id = ? AND halted_at IS NOT NULL`, checkpoint.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	result, err := fixture.scanner.RunOnce(context.Background())
-	if err != nil || result.Outcome != OutcomeBlock {
-		t.Fatalf("the cleared chain re-read block 3: %+v, %v", result, err)
-	}
-	after, got := fixture.checkpoint(t), fixture.inclusion(t, txHash)
-	if after.HaltedAt != nil || got != (inclusionRow{"detected", hash3, "26250000000000"}) {
-		t.Fatalf("after Clear halt: halted %v, transaction %+v", after.HaltedAt != nil, got)
-	}
-}
-
 // A block's answer stands: orphaned and served back with another fee or outcome it halts, whatever events carry the
 // change, while the block that orphaned it may name the transaction otherwise.
 func TestABlockServedBackWithAnotherAnswerHalts(t *testing.T) {

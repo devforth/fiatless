@@ -2,17 +2,13 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"maps"
-	"math/big"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/app/chains"
@@ -20,9 +16,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/config"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-
-	"github.com/ethereum/go-ethereum/common"
-	"github.com/ethereum/go-ethereum/core/types"
 )
 
 // Commented means the line shows the code default; uncommented is a value shipped to operators.
@@ -91,11 +84,13 @@ func installEnvExample(
 // Supplies only what the file asks an operator for, each name checked against the file first.
 func TestShippedEnvExampleComposesTheDeploymentItDescribes(t *testing.T) {
 	shipped := readEnvExample(t)
+	head := &atomic.Int64{}
+	head.Store(100)
 
 	// Uncommented and empty in the file: its convention for "no default, supply your own".
 	operatorSupplied := map[string]string{
 		"API_AUTH_KEYS_JSON":  compositionTestAPIKeys(),
-		"ETHEREUM_NODE_URL":   envExampleEVMNode(t),
+		"ETHEREUM_NODE_URL":   evmTestNode(t, sepoliaChainID, head),
 		"WEBHOOK_SIGNING_KEY": strings.Repeat("A", 43),
 	}
 	for _, name := range sortedNames(operatorSupplied) {
@@ -204,90 +199,4 @@ func sortedNames(values map[string]string) []string {
 	}
 	sort.Strings(names)
 	return names
-}
-
-// MODE=testnet selects Sepolia; admission refuses a node whose eth_chainId disagrees.
-const envExampleSepoliaChainID = 11155111
-
-const envExampleNodeHead = int64(100)
-
-// A real header: the canonical source hashes the header itself, and the indexer must confirm that hash.
-func envExampleHeader(number int64) *types.Header {
-	parent := common.Hash{}
-	if number > 0 {
-		parent = envExampleHeader(number - 1).Hash()
-	}
-	return &types.Header{
-		ParentHash: parent, UncleHash: types.EmptyUncleHash,
-		Root:        common.BigToHash(big.NewInt(envExampleSepoliaChainID)),
-		TxHash:      types.EmptyTxsHash,
-		ReceiptHash: types.EmptyReceiptsHash,
-		Difficulty:  big.NewInt(0), Number: big.NewInt(number),
-		GasLimit: 30_000_000, GasUsed: 0,
-		// Fixed, not time.Now(): the node and the indexer must agree on the hash.
-		Time: 1_700_000_000, Extra: []byte{}, BaseFee: big.NewInt(7),
-	}
-}
-
-func envExampleEVMNode(t *testing.T) string {
-	t.Helper()
-	block := func(number int64) map[string]any {
-		encoded, err := json.Marshal(envExampleHeader(number))
-		if err != nil {
-			t.Errorf("marshal header %d: %v", number, err)
-		}
-		var body map[string]any
-		if err := json.Unmarshal(encoded, &body); err != nil {
-			t.Errorf("decode header %d: %v", number, err)
-		}
-		body["transactions"] = []any{}
-		body["uncles"] = []any{}
-		return body
-	}
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			Method string          `json:"method"`
-			Params []any           `json:"params"`
-			ID     json.RawMessage `json:"id"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		var result any
-		switch request.Method {
-		case "eth_chainId":
-			result = "0x" + strconv.FormatInt(envExampleSepoliaChainID, 16)
-		case "eth_blockNumber":
-			result = "0x" + strconv.FormatInt(envExampleNodeHead, 16)
-		case "eth_getBlockByNumber":
-			result = block(envExampleRequestedHeight(request.Params))
-		case "eth_getBlockByHash":
-			result = block(envExampleNodeHead)
-		case "eth_getCode":
-			result = "0x"
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": request.ID, "result": result,
-		})
-	}))
-	t.Cleanup(node.Close)
-	return node.URL
-}
-
-func envExampleRequestedHeight(params []any) int64 {
-	if len(params) == 0 {
-		return envExampleNodeHead
-	}
-	tag, ok := params[0].(string)
-	if !ok {
-		return envExampleNodeHead
-	}
-	switch tag {
-	case "latest", "safe", "finalized", "pending":
-		return envExampleNodeHead
-	}
-	height, err := strconv.ParseInt(strings.TrimPrefix(tag, "0x"), 16, 64)
-	if err != nil {
-		return envExampleNodeHead
-	}
-	return height
 }

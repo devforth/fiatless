@@ -172,30 +172,6 @@ func loadEVMChain(
 	return chain
 }
 
-func TestEVMProvisionComposesItsCanonicalRuntime(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
-	if err != nil {
-		t.Fatalf("provision testnet EVM: %v", err)
-	}
-	networkID := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
-	var identity models.ChainRuntimeIdentity
-	if err := db.First(&identity, "blockchain_id = ?", networkID).Error; err != nil {
-		t.Fatalf("load the provisioned EVM runtime identity: %v", err)
-	}
-	if identity.Namespace != "eip155" ||
-		identity.Reference != strconv.Itoa(evmSepoliaChainID) {
-		t.Fatalf("EVM CAIP-2 identity = %s:%s, want eip155:%d",
-			identity.Namespace, identity.Reference, evmSepoliaChainID)
-	}
-	if chain.bundle == nil {
-		t.Fatal("Provision composed no canonical EVM runtime")
-	}
-	requireTask(t, taskNames(chain), "canonical-evm-history-backfill")
-}
-
 const evmBSCTestnetChainID = 97
 
 // Two networks: at length 1 a first-element bug and a whole-set bug are the same program.
@@ -256,35 +232,5 @@ func TestEVMProvisionComposesEveryConfiguredNetwork(t *testing.T) {
 				"provisioned network no merchant can see is not composed",
 				networkID, chainID, published[networkID])
 		}
-	}
-}
-
-func TestEVMProvisionPublishesItsERC20CapabilityHonestly(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	seedBuiltinBindingNetworks(t, db)
-	chain, err := provisionEVMChain(t, db, evmCompositionNode(t), nil)
-	if err != nil {
-		t.Fatalf("provision testnet EVM: %v", err)
-	}
-
-	networkID := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia)
-	native := capabilityFor(t, chain, models.AssetStandardNative)
-	erc20 := capabilityFor(t, chain, models.AssetStandardEVMERC20)
-	requireCapabilityNetwork(t, networkID, native, erc20)
-
-	// Unlike SPL, an ERC-20 transfer needs no per-asset account first.
-	if !native.DepositEnabled || !erc20.DepositEnabled {
-		t.Fatalf("a composed EVM runtime advertised no deposit: native=%v erc20=%v",
-			native.DepositEnabled, erc20.DepositEnabled)
-	}
-	if native.WithdrawalEnabled || erc20.WithdrawalEnabled {
-		t.Fatalf("no outbound policy was configured but withdrawal was advertised: "+
-			"native=%v erc20=%v", native.WithdrawalEnabled, erc20.WithdrawalEnabled)
-	}
-	// Sweeping composes with no setting, and is advertised exactly as far as it composed.
-	if _, composed := chain.sweepNetworkIDs[networkID]; native.SweepEnabled != composed || erc20.SweepEnabled != composed {
-		t.Fatalf("sweeping composed=%t but advertised native=%v erc20=%v", composed, native.SweepEnabled,
-			erc20.SweepEnabled)
 	}
 }

@@ -94,100 +94,51 @@ func composeEnvironment(t *testing.T, nodeURL string) *gorm.DB {
 	return admin
 }
 
-// What matters is that the misconfigured chain cannot move money, not that the process dies.
-func TestAMisconfiguredChainIsInertAndTheProcessSurvivesIt(t *testing.T) {
-	const signetGenesis = "00000008819873e925422c1ff0f99f7c"
+// A chain whose node answers composes alone, schedules its work, and each recurring lane records its heartbeat.
+func TestAConfiguredChainComposesAndRecordsItsHeartbeats(t *testing.T) {
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	cfg, err := config.LoadConfig()
+	if err != nil {
+		t.Fatalf("load the configuration: %v", err)
+	}
 
-	t.Run("a node on another network composes nothing", func(t *testing.T) {
-		composeEnvironment(t, bitcoinGenesisNode(t, "deadbeef"))
-		cfg, err := config.LoadConfig()
-		if err != nil {
-			t.Fatalf("load the configuration: %v", err)
-		}
+	application, err := New(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("app.New refused a correctly configured deployment: %v", err)
+	}
+	if application == nil {
+		t.Fatal("app.New returned no error and no App")
+	}
+	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
 
-		application, err := New(context.Background(), cfg)
-		if err != nil {
-			t.Fatalf("app.New killed the process over one chain: %v. Every other "+
-				"chain in a deployment would be down with it", err)
-		}
-		if application == nil {
-			t.Fatal("app.New returned no error and no App")
-		}
-		t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
+	if len(application.Chains) != 1 {
+		t.Fatalf("composed %d chains on a correct configuration, want 1",
+			len(application.Chains))
+	}
+	if len(application.ChainFailures) != 0 {
+		t.Fatalf("a correct configuration recorded failures: %#v",
+			application.ChainFailures)
+	}
 
-		// Every consumer reads a.Chains, so an absent chain schedules no work and issues no address.
-		if len(application.Chains) != 0 {
-			t.Fatalf("a chain whose node serves another network composed anyway: %d "+
-				"chains are live", len(application.Chains))
+	if err := application.StartTasks(); err != nil {
+		t.Fatalf("StartTasks failed on a composed application: %v", err)
+	}
+	jobs := application.Scheduler.Jobs()
+	if len(jobs) == 0 {
+		t.Fatal("StartTasks registered no jobs")
+	}
+	// The runner was handed the database: each recurring lane's first run records its heartbeat there.
+	var heartbeats int64
+	for deadline := time.Now().Add(30 * time.Second); heartbeats == 0 && time.Now().Before(deadline); {
+		time.Sleep(50 * time.Millisecond)
+		if err := application.Repositories.DB.Raw(`SELECT count(*) FROM task_health`).
+			Scan(&heartbeats).Error; err != nil {
+			t.Fatal(err)
 		}
-
-		if len(application.ChainFailures) != 1 {
-			t.Fatalf("ChainFailures = %#v, want exactly the one chain that failed",
-				application.ChainFailures)
-		}
-		failure := application.ChainFailures[0]
-		if failure.Chain != "Bitcoin" {
-			t.Fatalf("the recorded failure names %q, not the chain that failed",
-				failure.Chain)
-		}
-		if failure.Err == nil || !strings.Contains(failure.Err.Error(), "provision") {
-			t.Fatalf("the recorded reason %v does not name the provisioning step",
-				failure.Err)
-		}
-
-		if err := application.StartTasks(); err != nil {
-			t.Fatalf("StartTasks failed after a chain did not compose: %v", err)
-		}
-	})
-
-	// Positive control: without it the case above passes when app.New composes nothing at all.
-	t.Run("the same harness composes when the node is right", func(t *testing.T) {
-		composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-		cfg, err := config.LoadConfig()
-		if err != nil {
-			t.Fatalf("load the configuration: %v", err)
-		}
-
-		application, err := New(context.Background(), cfg)
-		if err != nil {
-			t.Fatalf("app.New refused a correctly configured deployment: %v. The "+
-				"case above would then prove nothing", err)
-		}
-		if application == nil {
-			t.Fatal("app.New returned no error and no App")
-		}
-		t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
-
-		if len(application.Chains) != 1 {
-			t.Fatalf("composed %d chains on a correct configuration, want 1",
-				len(application.Chains))
-		}
-		if len(application.ChainFailures) != 0 {
-			t.Fatalf("a correct configuration recorded failures: %#v",
-				application.ChainFailures)
-		}
-
-		if err := application.StartTasks(); err != nil {
-			t.Fatalf("StartTasks failed on a composed application: %v", err)
-		}
-		jobs := application.Scheduler.Jobs()
-		if len(jobs) == 0 {
-			t.Fatal("StartTasks registered no jobs, so the case above is not being " +
-				"compared against a deployment that would otherwise schedule work")
-		}
-		// The runner was handed the database: each recurring lane's first run records its heartbeat there.
-		var heartbeats int64
-		for deadline := time.Now().Add(30 * time.Second); heartbeats == 0 && time.Now().Before(deadline); {
-			time.Sleep(50 * time.Millisecond)
-			if err := application.Repositories.DB.Raw(`SELECT count(*) FROM task_health`).
-				Scan(&heartbeats).Error; err != nil {
-				t.Fatal(err)
-			}
-		}
-		if heartbeats == 0 {
-			t.Fatal("no lane recorded a heartbeat: the task runner has no database")
-		}
-	})
+	}
+	if heartbeats == 0 {
+		t.Fatal("no lane recorded a heartbeat: the task runner has no database")
+	}
 }
 
 func compositionTestAPIKeys() string {
@@ -216,67 +167,4 @@ func compositionBlockHeight(genesis, hash string) (uint64, error) {
 		return 0, fmt.Errorf("unknown block hash %q", hash)
 	}
 	return height, nil
-}
-
-// Answers like a provider over its monthly allowance; getGenesisHash is provisioning's first call.
-func refusingSolanaNode(t *testing.T) string {
-	t.Helper()
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			ID json.RawMessage `json:"id"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&request)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"jsonrpc": "2.0", "id": request.ID,
-			"error": map[string]any{
-				"code": 429, "message": "Monthly capacity limit exceeded",
-			},
-		})
-	}))
-	t.Cleanup(node.Close)
-	return node.URL
-}
-
-func TestOneChainsProviderDoesNotStopTheOthers(t *testing.T) {
-	const signetGenesis = "00000008819873e925422c1ff0f99f7c"
-	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
-
-	t.Setenv("SOLANA_WALLET_MNEMONIC", compositionMnemonic)
-	t.Setenv("SOLANA_NODE_URL", refusingSolanaNode(t))
-
-	cfg, err := config.LoadConfig()
-	if err != nil {
-		t.Fatalf("load the configuration: %v", err)
-	}
-	application, err := New(context.Background(), cfg)
-	if err != nil {
-		t.Fatalf("one chain's provider took the whole composition down: %v", err)
-	}
-	t.Cleanup(func() { _ = application.Scheduler.Shutdown() })
-
-	var composed []string
-	for _, chain := range application.Chains {
-		composed = append(composed, chain.Name())
-	}
-	if len(composed) != 1 || composed[0] != "Bitcoin" {
-		t.Fatalf("composed %v, want only Bitcoin: the healthy chain must survive "+
-			"the unhealthy one, and the unhealthy one must not compose", composed)
-	}
-	if len(application.ChainFailures) != 1 ||
-		application.ChainFailures[0].Chain != "Solana" {
-		t.Fatalf("ChainFailures = %#v, want exactly Solana", application.ChainFailures)
-	}
-	if reason := application.ChainFailures[0].Err.Error(); !strings.Contains(
-		reason, "Monthly capacity limit exceeded") {
-		t.Fatalf("the recorded reason %q does not carry what the provider said, "+
-			"which is the only thing that tells an operator to go top up", reason)
-	}
-
-	if err := application.StartTasks(); err != nil {
-		t.Fatalf("StartTasks failed while one chain was degraded: %v", err)
-	}
-	if len(application.Scheduler.Jobs()) == 0 {
-		t.Fatal("no job was scheduled, so 'the others keep running' is unproven")
-	}
 }

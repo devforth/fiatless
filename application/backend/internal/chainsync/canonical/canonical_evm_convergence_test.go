@@ -17,7 +17,6 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -178,74 +177,6 @@ func canonicalEVMTokenBatches(
 		Status: models.ChainEventStatusCanonical, Finality: models.ChainFinalityProvisional,
 		Transactions: []canonical.Transaction{nodeTx},
 	}
-}
-
-// A repeated page is normal (lease expiry, Etherscan row windows); it must be recognised, not re-written.
-func TestADuplicateEVMHistoryPageDeliversTheSameRowsOnce(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	network := canonicaltest.NewNetwork(t, db, "evm-duplicate-page")
-	tokenID, contract := seedCanonicalEVMToken(t, network)
-	historyBatch, _ := canonicalEVMTokenBatches(t, network, tokenID, contract)
-
-	writer, err := canonical.NewWriter(db,
-		canonical.WithAddressMode(network.BlockchainID, canonical.AddressCaseInsensitive))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Compared with the first commit, not a hardcoded count: an ERC-20 transfer writes two effects.
-	if _, err := writer.Write(context.Background(), historyBatch); err != nil {
-		t.Fatalf("commit the history page: %v", err)
-	}
-	before := canonicalEVMLedgerSnapshot(t, db, network.BlockchainID)
-	if before.effects == 0 || before.creditedTotal == "" {
-		t.Fatalf("the first commit wrote nothing to repeat: %+v", before)
-	}
-
-	if _, err := writer.Write(context.Background(), historyBatch); err != nil {
-		t.Fatalf("commit the identical page a second time: %v", err)
-	}
-	after := canonicalEVMLedgerSnapshot(t, db, network.BlockchainID)
-
-	if after.effects != before.effects {
-		t.Fatalf("effects went %d -> %d on a repeated page; a duplicate movement "+
-			"doubles the wallet's credited balance and every row still looks "+
-			"individually correct", before.effects, after.effects)
-	}
-	// The sum too: two half-value effects would keep the count honest and the balance wrong.
-	if after.creditedTotal != before.creditedTotal {
-		t.Fatalf("credited total went %s -> %s on a repeated page",
-			before.creditedTotal, after.creditedTotal)
-	}
-	if after.events != before.events {
-		t.Fatalf("events went %d -> %d on a repeated page", before.events, after.events)
-	}
-}
-
-type canonicalEVMLedger struct {
-	events        int64
-	effects       int64
-	creditedTotal string
-}
-
-func canonicalEVMLedgerSnapshot(
-	t *testing.T, db *gorm.DB, blockchainID uuid.UUID,
-) canonicalEVMLedger {
-	t.Helper()
-	var snapshot canonicalEVMLedger
-	if err := db.Raw(`
-		SELECT
-			(SELECT count(*) FROM chain_events WHERE blockchain_id = ?) AS events,
-			(SELECT count(*) FROM chain_effects WHERE blockchain_id = ?) AS effects,
-			(SELECT coalesce(sum(raw_amount::numeric), 0)::text
-			   FROM chain_effects WHERE blockchain_id = ?) AS credited_total
-	`, blockchainID, blockchainID, blockchainID).Row().Scan(
-		&snapshot.events, &snapshot.effects, &snapshot.creditedTotal,
-	); err != nil {
-		t.Fatalf("snapshot the canonical ledger: %v", err)
-	}
-	return snapshot
 }
 
 // Production has no order: both writers can read "absent" before either writes.

@@ -57,6 +57,10 @@ func TestAnEVMNetworkWithoutAFeePolicyKeepsItsDeposits(t *testing.T) {
 			if capability.WithdrawalEnabled != (capability.NetworkID == priced) {
 				t.Fatalf("payouts advertised %+v, want only on the priced network", capability)
 			}
+			// Bitcoin sweeps too.
+			if capability.SweepEnabled == (capability.NetworkID == unpriced) {
+				t.Fatalf("sweeps advertised %+v, want them on every network but the unpriced one", capability)
+			}
 		}
 		chainTask(t, application, evmChainName, "canonical-evm-withdrawal-broadcast")
 		skipped := evm.(chains.SweepSkipReporter).SkippedSweeps()

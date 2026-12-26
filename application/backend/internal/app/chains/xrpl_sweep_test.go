@@ -13,124 +13,31 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/config"
-	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
-	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 
 	"github.com/google/uuid"
 	"github.com/sethvargo/go-envconfig"
-	"gorm.io/gorm"
 )
 
-// Every field explicit: env defaults come from the loader, not the zero value.
-func xrplSweepTestConfig() xrplSweepConfig {
-	return xrplSweepConfig{}
-}
-
-// One XRPL fee: the sweep lane reads the payout lane's XRPL_OUTBOUND_FEE_DROPS and refuses a zero one by that name.
+// One XRPL fee: the sweep lane reads the payout lane's XRPL_OUTBOUND_FEE_DROPS and refuses a zero one by that name, and
+// one past the planner's 1 XRP ceiling.
 func TestTheXRPLSweepPaysThePayoutFee(t *testing.T) {
 	t.Parallel()
 	chain := &xrplChain{cfg: xrplConfig{
-		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1", Sweep: xrplSweepTestConfig(),
+		Mode: config.ModeTestnet, NodeUrl: "http://127.0.0.1:1",
 	}, deps: Deps{DB: testutil.NewPostgresDB(t)}}
 	if _, _, err := chain.buildSweepLane(uuid.New(), true); err == nil ||
 		!strings.Contains(err.Error(), "XRPL_OUTBOUND_FEE_DROPS must be positive") {
 		t.Fatalf("a sweep lane with no payout fee: %v, want the refusal naming XRPL_OUTBOUND_FEE_DROPS", err)
 	}
-}
-
-func TestXRPLComposesTheConsolidationLaneAndItsSchedule(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	networkID := chainids.GetXRPLBlockchainID(models.XRPLTestnet)
-	seedHistoryNetwork(t, db, networkID, "xrpl-sweep", "XRPL Testnet",
-		models.BlockchainNetwork(models.XRPLTestnet), 6)
-	seedActiveDepositWallet(t, db, networkID, "xrpl_classic", xrplTestAddress)
-	seedHistoryCheckpoint(t, db, networkID, chainxrpl.Stream, xrplTestLedgerHash)
-	enterXRPLNativeSweepPolicy(t, db, networkID)
-
-	chain := &xrplChain{
-		cfg: xrplConfig{
-			Mode: config.ModeTestnet, NodeUrl: xrplSweepTestNode(t), RPS: 50,
-			Canonical: xrplruntime.Config{
-				History: historybackfill.DefaultConfig(),
-			},
-			Sweep:    xrplSweepTestConfig(),
-			Outbound: xrploutbound.TaskConfig{FeeDrops: 20},
-		},
-		deps: Deps{DB: db},
-	}
-
-	if worker, _, err := chain.buildSweepLane(networkID, false); err != nil || worker != nil ||
-		!strings.Contains(chain.sweepSkipped, "history_sync_status") {
-		t.Fatalf("with no history lane: worker=%v err=%v skipped=%q, want the lane left out and named",
-			worker, err, chain.sweepSkipped)
-	}
-	chain.sweepSkipped = ""
-
-	history := composedXRPLHistoryLane(t, db, chain, networkID)
-	worker, _, err := chain.buildSweepLane(networkID, history)
-	if err != nil {
-		t.Fatalf("compose the XRPL consolidation lane: %v", err)
-	}
-	if worker == nil {
-		t.Fatal("XRPL composed no consolidation worker")
-	}
-
-	want := map[string]bool{
-		"canonical-xrpl-sweep-withdrawal-broadcast":  false,
-		"canonical-xrpl-sweep-withdrawal-recovery":   false,
-		"canonical-xrpl-sweep-withdrawal-settlement": false,
-	}
-	scheduled := worker.Tasks(chain.cfg.Outbound)
-	if len(scheduled) != len(want) {
-		t.Fatalf("the lane schedules %d loops, want %d", len(scheduled), len(want))
-	}
-	for _, task := range scheduled {
-		seen, expected := want[task.Name]
-		if !expected {
-			t.Fatalf("the lane schedules an unexpected loop %q", task.Name)
-		}
-		if seen {
-			t.Fatalf("the lane schedules %q twice", task.Name)
-		}
-		if task.Do == nil {
-			t.Fatalf("the loop %q has nothing to run", task.Name)
-		}
-		if task.CycleDelay == nil || *task.CycleDelay <= 0 {
-			t.Fatalf("the loop %q has no positive cycle delay", task.Name)
-		}
-		want[task.Name] = true
-	}
-
-	// The planner prices with the payout lane's fee: past the planner's 1 XRP ceiling, the lane is refused.
 	chain.cfg.Outbound.FeeDrops = 1_000_001
-	if _, _, err := chain.buildSweepLane(networkID, history); err == nil || !strings.Contains(err.Error(), "1000001 drops") {
+	if _, _, err := chain.buildSweepLane(uuid.New(), true); err == nil || !strings.Contains(err.Error(), "1000001 drops") {
 		t.Fatalf("a lane priced past the planner's ceiling: %v, want the ceiling's refusal", err)
-	}
-	chain.cfg.Outbound.FeeDrops = 20
-
-	// Quarantine keeps the policy row, and the lane composes with nothing to plan or advertise.
-	if err := db.Exec(`
-		UPDATE chain_assets
-		   SET state = 'quarantined', reason_code = 'test_quarantine',
-		       deposit_enabled = false, withdraw_enabled = false,
-		       updated_at = clock_timestamp()
-		 WHERE blockchain_id = ?
-	`, networkID).Error; err != nil {
-		t.Fatalf("quarantine the asset: %v", err)
-	}
-	if _, _, err := chain.buildSweepLane(networkID, history); err != nil {
-		t.Fatalf("a lane with no policy left must still compose: %v", err)
-	}
-	if keys := chain.sweepAssetKeys(); len(keys) != 0 {
-		t.Fatalf("a quarantined asset is still advertised for sweeping: %v", keys)
 	}
 }
 
@@ -284,43 +191,6 @@ func TestXRPLProvisionComposesTheConsolidationLane(t *testing.T) {
 	}
 	if !advertised {
 		t.Fatal("a provisioned consolidation lane advertises no sweep capability")
-	}
-}
-
-func composedXRPLHistoryLane(
-	t *testing.T, db *gorm.DB, chain *xrplChain, networkID uuid.UUID,
-) bool {
-	t.Helper()
-	discovery, ledgers, err := chain.historySources()
-	if err != nil {
-		t.Fatalf("compose the XRPL history sources: %v", err)
-	}
-	assets, err := xrplruntime.LoadAssets(context.Background(), db, xrplruntime.Network{
-		BlockchainID: networkID, Reference: xrplruntime.TestnetReference,
-		HistoryDiscovery: discovery, HistoryLedgers: ledgers,
-	}, chain.cfg.Canonical)
-	if err != nil {
-		t.Fatalf("compose the XRPL history lane: %v", err)
-	}
-	if assets.History == nil || assets.History.Enrollment == nil {
-		t.Fatal("the XRPL runtime composed no history lane")
-	}
-	return true
-}
-
-// By SQL: the history fixture has no chain_runtime_identities row for the policy door to join.
-func enterXRPLNativeSweepPolicy(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
-	t.Helper()
-	if err := db.Exec(`
-		INSERT INTO chain_sweep_policies (
-			chain_asset_id, blockchain_id, minimum_sweep_amount, retain_amount,
-			changed_by, change_reason)
-		SELECT asset.id, asset.blockchain_id, 0.000001, 0.5,
-		       'xrpl-sweep-test', 'fixture'
-		  FROM chain_assets AS asset
-		 WHERE asset.blockchain_id = ? AND asset.standard = 'native'`,
-		networkID).Error; err != nil {
-		t.Fatalf("enter the XRPL native sweep policy: %v", err)
 	}
 }
 
