@@ -73,8 +73,7 @@ func (s *Store) consumedPayoutCandidates(
 		   AND (proof.position IS NULL OR proof.position < confirmed.position)
 		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()
-		 LIMIT ?
-	`, int64(reorgDepth), allowed, allowed, consumedPayoutCode, evictedPayoutBatch). //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
+	`, int64(reorgDepth), allowed, allowed, consumedPayoutCode). //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		Scan(&payouts).Error; err != nil {
 		return nil, fmt.Errorf("find signed EVM withdrawals a consumed nonce may end: %w", err)
 	}
@@ -88,7 +87,13 @@ func (w *Worker) proveConsumedPayoutNonces(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	type account struct {
+		network, block uuid.UUID
+		address        string
+	}
+	answers, withdrawn := make(map[account]uint64), make(map[account]bool)
 	var refused []error
+	// One read serves every payout of an address; a tick reads evictedPayoutBatch addresses at most, in random order.
 	// A node that cannot answer one payout cannot answer the next on its network; the next tick tries again.
 	err = outbound.EachNetwork(payouts,
 		func(payout ConsumedNonceCheck) uuid.UUID { return payout.BlockchainID },
@@ -97,17 +102,31 @@ func (w *Worker) proveConsumedPayoutNonces(ctx context.Context) error {
 			if !ok {
 				return nil
 			}
-			readContext, cancelRead := context.WithTimeout(ctx, w.observationTimeout)
-			accountNonce, consumed, err := payout.Consumed(readContext, network.Node)
-			cancelRead()
+			from := account{payout.BlockchainID, payout.BlockID, payout.Address}
+			accountNonce, read := answers[from]
+			if !read {
+				if len(answers) == evictedPayoutBatch {
+					return nil
+				}
+				readContext, cancelRead := context.WithTimeout(ctx, w.observationTimeout)
+				var err error
+				accountNonce, _, err = payout.Consumed(readContext, network.Node)
+				cancelRead()
+				if err != nil {
+					return &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+				}
+				answers[from] = accountNonce
+			}
+			consumed, err := payout.takenBelow(accountNonce)
 			if err != nil {
-				return &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+				return err
 			}
 			switch {
 			case consumed && !payout.Proven:
 				return RecordNonceConsumption(w.store.db.WithContext(ctx), payout, accountNonce, network.Provider, w.owner)
-			case !consumed && payout.Proven:
-				// Reported, but the network's other payouts keep their turn.
+			case !consumed && payout.Proven && !withdrawn[from]:
+				// For the whole address at once. Reported, but the network's other payouts keep their turn.
+				withdrawn[from] = true
 				refused = append(refused, w.withdrawConsumedPayoutProof(ctx, payout, accountNonce, network.Provider))
 			}
 			return nil

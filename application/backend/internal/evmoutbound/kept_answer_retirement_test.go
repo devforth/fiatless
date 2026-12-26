@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -472,6 +473,57 @@ func TestAProvenPayoutKeepsNoUnprovenOneFromItsTurn(t *testing.T) {
 					"permission denied for table evm_nonce_consumption_proofs", "withdraw a proof without the grant")
 			})
 			requireProvenThenForget(t, fixture, 7, tip)
+			if reads := len(node.nonceReads); reads != 1 {
+				t.Fatalf("block %d: %d reads of the treasury's nonce for its two payouts, want one", tip, reads)
+			}
+			node.nonceReads = nil
+		}
+		// Both proven, both contradicted: one withdrawal for the address.
+		testutil.MustExec(t, fixture.db, `GRANT UPDATE (retired_at) ON evm_nonce_consumption_proofs TO fiatless_runtime`)
+		tip := int64(3 + rounds)
+		keepAnswer(t, fixture, confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, tip), "7", tip, 9)
+		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, tip+1)
+		node.canonicalNonce = 7
+		var ran *[]string
+		asRuntime(t, fixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node}, func(worker *Worker) {
+			worker.store.db, ran = testutil.CaptureSQL(worker.store.db)
+			if err := worker.proveConsumedPayoutNonces(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+		var live int
+		if err := fixture.db.Raw(`SELECT count(*) FROM evm_nonce_consumption_proofs WHERE blockchain_id = ?
+			AND retired_at IS NULL`, fixture.blockchainID).Row().Scan(&live); err != nil {
+			t.Fatal(err)
+		}
+		if len(*ran) != 3 || len(node.nonceReads) != 1 || live != 0 {
+			t.Fatalf("%d statements and %d reads left %d proofs, want all withdrawn in 3 and 1:\n%s", len(*ran),
+				len(node.nonceReads), live, strings.Join(*ran, "\n"))
+		}
+	})
+	t.Run("more treasuries than a tick reads", func(t *testing.T) {
+		t.Parallel()
+		reconciled := seedReconciliationFixture(t)
+		nodes, networks := map[uuid.UUID]NodeRPC{}, evictedPayoutBatch+2
+		for i := range networks {
+			f := seedPreparationNetwork(t, reconciled.db, strconv.Itoa(900000+i))
+			createPreparationWithdrawal(t, f, f.nativeAssetID, "1.0")
+			fundPreparationAccount(t, f, f.nativeAssetID, "5")
+			sendQueued(t, f, 0)
+			keepAnswer(t, f, confirmPayoutChain(t, f.db, f.blockchainID, 1, 2), "0", 1, 1)
+			nodes[f.blockchainID] = &fakeOutboundNode{canonicalNonce: 1}
+		}
+		asRuntime(t, reconciled.preparationFixture, nodes, func(worker *Worker) {
+			if err := worker.proveConsumedPayoutNonces(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+		reads := 0
+		for _, node := range nodes {
+			reads += len(node.(*fakeOutboundNode).nonceReads)
+		}
+		if reads != evictedPayoutBatch {
+			t.Fatalf("%d reads for %d treasuries, want %d", reads, networks, evictedPayoutBatch)
 		}
 	})
 	t.Run("another network's failing node", func(t *testing.T) {

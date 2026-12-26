@@ -110,15 +110,23 @@ type ConsumedNonceCheck struct {
 
 // Reads the account nonce at the confirmed block; true when it proves the nonce taken there.
 func (check ConsumedNonceCheck) Consumed(ctx context.Context, node RawRPC) (uint64, bool, error) {
-	nonce, err := strconv.ParseUint(check.Nonce, 10, 64)
-	if err != nil || !common.IsHexAddress(check.Address) || !common.IsHexHash(check.BlockHash) {
+	if !common.IsHexAddress(check.Address) || !common.IsHexHash(check.BlockHash) {
 		return 0, false, errors.New("invalid consumed-nonce check")
 	}
 	account, err := NonceAtCanonicalBlock(ctx, node, common.HexToAddress(check.Address), common.HexToHash(check.BlockHash))
 	if err != nil {
 		return 0, false, err
 	}
-	return account, account > nonce, nil
+	taken, err := check.takenBelow(account)
+	return account, taken, err
+}
+
+func (check ConsumedNonceCheck) takenBelow(accountNonce uint64) (bool, error) {
+	nonce, err := strconv.ParseUint(check.Nonce, 10, 64)
+	if err != nil {
+		return false, errors.New("invalid consumed-nonce check")
+	}
+	return accountNonce > nonce, nil
 }
 
 // Records the node's answer; the schema admits it only at a canonical, confirmed block. Idempotent per block.
