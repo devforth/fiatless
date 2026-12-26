@@ -380,6 +380,18 @@ func TestASpendWithNoMovementToReadDidNotPayThePayout(t *testing.T) {
 	}
 }
 
+// The runtime's own release of the payout's holds under the code is refused.
+func (f *outboundFixture) requireHoldsKept(t *testing.T, code, refused string) {
+	t.Helper()
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		testutil.RequireRefusal(t, runtime.Exec(`
+			UPDATE withdrawal_reservations
+			   SET status = 'released', release_reason_code = ?, released_by = 'operator@example.test',
+			       terminal_at = clock_timestamp(), updated_at = clock_timestamp()
+			 WHERE withdrawal_id = ? AND status = 'active'`, code, f.withdrawalID).Error, "55000", refused, code)
+	})
+}
+
 // The schema's own fences: a hold goes back as paid only once its payout is confirmed on the paying spend, never as
 // coins spent elsewhere beside one, and a queued payout follows no other transaction onto the chain.
 func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
@@ -393,17 +405,14 @@ func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
 		ops.SpentPayoutCode: "a payout hold is released for coins spent elsewhere only once a confirmed transaction " +
 			"that is none of its versions spent one of its coins, and none paid its destination the amount",
 	} {
-		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			err := runtime.Exec(`
-				UPDATE withdrawal_reservations
-				   SET status = 'released', release_reason_code = ?, released_by = 'operator@example.test',
-				       terminal_at = clock_timestamp(), updated_at = clock_timestamp()
-				 WHERE withdrawal_id = ? AND status = 'active'`, code, f.withdrawalID).Error
-			if err == nil || !strings.Contains(err.Error(), refused) {
-				t.Fatalf("release as %s = %v, want %q", code, err, refused)
-			}
-		})
+		f.requireHoldsKept(t, code, refused)
 	}
+	// Following the paying spend, not yet confirmed on it.
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE withdrawals SET status = 'confirming', chain_transaction_id = (
+			SELECT id FROM chain_transactions WHERE tx_hash = ?) WHERE id = ?`, paidElsewhere, f.withdrawalID)
+	})
+	f.requireHoldsKept(t, ops.PaidPayoutCode, "only once the payout is confirmed")
 
 	// One coin went to a spend that paid someone else and the other to one that paid the destination: never failed.
 	both := newOutboundFixture(t)
@@ -426,16 +435,7 @@ func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
 		foreignSpend+"/"+paidElsewhere {
 		t.Fatalf("the coins read spent by/paid by %s", got)
 	}
-	testutil.WithPostgresRole(t, both.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		err := runtime.Exec(`
-			UPDATE withdrawal_reservations
-			   SET status = 'released', release_reason_code = ?, released_by = 'operator@example.test',
-			       terminal_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE withdrawal_id = ? AND status = 'active'`, ops.SpentPayoutCode, both.withdrawalID).Error
-		if err == nil || !strings.Contains(err.Error(), "and none paid its destination the amount") {
-			t.Fatalf("release as %s beside a paying spend = %v, want it refused", ops.SpentPayoutCode, err)
-		}
-	})
+	both.requireHoldsKept(t, ops.SpentPayoutCode, "and none paid its destination the amount")
 	var refusal *ops.SpentPayoutRefusal
 	if _, err := both.failSpent(t, true); !errors.As(err, &refusal) || refusal.Code != ops.SpentPayoutPaid {
 		t.Fatalf("fail-spent-payout beside a paying spend = %v, want %s", err, ops.SpentPayoutPaid)

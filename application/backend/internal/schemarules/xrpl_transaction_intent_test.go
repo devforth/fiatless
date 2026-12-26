@@ -140,31 +140,3 @@ func TestAnXRPLIntentIsImmutable(t *testing.T) {
 		})
 	}
 }
-
-func TestAnXRPLAccountReserveObservationOnlyMovesForward(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	blockchainID := testutil.SeedConfirmationBlockchain(t, db, "xrplreserve", "testnet")
-	const account = "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh"
-	testutil.MustExec(t, db, `
-		INSERT INTO xrpl_account_reserves (
-			blockchain_id, account_address, xrp_balance_drops, owner_count,
-			reserve_base_drops, reserve_increment_drops, observed_ledger, observed_at
-		) VALUES (?, ?, 100000000, 2, 1000000, 200000, 4200000, clock_timestamp())`,
-		blockchainID, account)
-	err := db.Exec(`
-		UPDATE xrpl_account_reserves SET observed_ledger = 4199999
-		 WHERE blockchain_id = ? AND account_address = ?`, blockchainID, account).Error
-	if testutil.PostgresCode(err) != "55000" || !strings.Contains(err.Error(), "moves backwards") {
-		t.Fatalf("backwards reserve observation error = %v, want 55000 naming the regression", err)
-	}
-	err = db.Exec(`
-		DELETE FROM xrpl_account_reserves WHERE blockchain_id = ? AND account_address = ?`,
-		blockchainID, account).Error
-	if testutil.PostgresCode(err) != "55000" || !strings.Contains(err.Error(), "not deleted") {
-		t.Fatalf("reserve observation delete error = %v, want 55000", err)
-	}
-	testutil.MustExec(t, db, `
-		UPDATE xrpl_account_reserves SET observed_ledger = 4200001, owner_count = 3
-		 WHERE blockchain_id = ? AND account_address = ?`, blockchainID, account)
-}

@@ -26,7 +26,7 @@ func TestADepositWalletNeverMovesToAnotherWallet(t *testing.T) {
 	testutil.RequireRefusal(t, f.db.Exec(`
 		UPDATE deposit_wallets SET wallet_id = wallets.id, address = wallets.address FROM wallets
 		 WHERE deposit_wallets.id = ? AND wallets.id = ?`, customers[0], customers[1]).Error,
-		"55000", "allocated deposit wallet identity is immutable", "a deposit wallet moved to another wallet")
+		"55000", "deposit wallet identity is immutable", "a deposit wallet moved to another wallet")
 	testutil.RequireRefusal(t, f.db.Exec(`UPDATE deposit_wallets SET address = 'TDepositIdentityStranger00000001' WHERE id = ?`,
-		customers[0]).Error, "55000", "allocated deposit wallet identity is immutable", "a deposit wallet's address changed")
+		customers[0]).Error, "55000", "deposit wallet identity is immutable", "a deposit wallet's address changed")
 }

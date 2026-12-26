@@ -11,19 +11,13 @@ BEGIN
         RAISE EXCEPTION 'outbound broadcast attempts cannot be deleted'
             USING ERRCODE = '55000';
     END IF;
-    IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.signed_transaction_intent_id IS DISTINCT FROM OLD.signed_transaction_intent_id OR
-       NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
-       NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.attempt_number IS DISTINCT FROM OLD.attempt_number OR
-       NEW.attempt_token IS DISTINCT FROM OLD.attempt_token OR
-       NEW.withdrawal_fencing_token IS DISTINCT FROM OLD.withdrawal_fencing_token OR
-       NEW.reconciliation_case_id IS DISTINCT FROM OLD.reconciliation_case_id OR
-       NEW.reconciliation_fencing_token IS DISTINCT FROM OLD.reconciliation_fencing_token OR
-       NEW.provider IS DISTINCT FROM OLD.provider OR
-       NEW.worker_id IS DISTINCT FROM OLD.worker_id OR
-       NEW.started_at IS DISTINCT FROM OLD.started_at OR
-       NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    IF (NEW.id, NEW.signed_transaction_intent_id, NEW.withdrawal_id, NEW.blockchain_id, NEW.attempt_number,
+        NEW.attempt_token, NEW.withdrawal_fencing_token, NEW.reconciliation_case_id,
+        NEW.reconciliation_fencing_token, NEW.provider, NEW.worker_id, NEW.started_at, NEW.created_at)
+       IS DISTINCT FROM
+       (OLD.id, OLD.signed_transaction_intent_id, OLD.withdrawal_id, OLD.blockchain_id, OLD.attempt_number,
+        OLD.attempt_token, OLD.withdrawal_fencing_token, OLD.reconciliation_case_id,
+        OLD.reconciliation_fencing_token, OLD.provider, OLD.worker_id, OLD.started_at, OLD.created_at) THEN
         RAISE EXCEPTION 'outbound broadcast attempt identity is immutable'
             USING ERRCODE = '55000';
     END IF;

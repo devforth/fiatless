@@ -24,8 +24,7 @@ const (
 	expireBatch = 1000
 )
 
-// How long a delivery is kept after it ends, so a merchant can replay a dead letter; protect_webhook_delivery()
-// refuses to delete one sooner.
+// How long a delivery is kept after it ends, so a merchant can replay a dead letter.
 const ReplayWindow = 30 * 24 * time.Hour
 
 var (

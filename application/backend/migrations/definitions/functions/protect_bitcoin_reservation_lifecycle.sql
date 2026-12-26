@@ -6,11 +6,9 @@ CREATE OR REPLACE FUNCTION public.protect_bitcoin_reservation_lifecycle() RETURN
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 BEGIN
-    IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
-       NEW.purpose IS DISTINCT FROM OLD.purpose OR
-       NEW.created_by IS DISTINCT FROM OLD.created_by THEN
+    IF (NEW.id, NEW.blockchain_id, NEW.withdrawal_id, NEW.purpose, NEW.created_by)
+       IS DISTINCT FROM
+       (OLD.id, OLD.blockchain_id, OLD.withdrawal_id, OLD.purpose, OLD.created_by) THEN
         RAISE EXCEPTION 'bitcoin reservation identity is immutable'
             USING ERRCODE = '23514';
     END IF;

@@ -320,7 +320,7 @@ func TestAnOutflowAnOperatorSaysPaidNoPayoutHoldsNone(t *testing.T) {
 					refused = console.Exec(`UPDATE treasury_incidents SET paid_no_payout = true WHERE id = ?`,
 						incident).Error
 				})
-				if refused == nil || !strings.Contains(refused.Error(), "already acknowledged") {
+				if refused == nil || !strings.Contains(refused.Error(), "may only be acknowledged, once") {
 					t.Fatalf("a later no = %v, want the acknowledgement guard's refusal", refused)
 				}
 			})

@@ -9,7 +9,7 @@
 # and proven to give the same catalog once their renames, constraint names and types are applied. Those versions
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
-# The NEXT repair starts at version 242.
+# The NEXT repair starts at version 243.
 # A new versioned migration is one .up.sql at that version: a schema only goes forward. It adds its line below and
 # moves the line above, in one commit:
 #   cd application/backend/migrations && sha256sum $(ls *.sql | sort -t_ -k1 -n)
@@ -48,3 +48,4 @@ dd8cefbba2ed87c5cab38fa9c293bf89a560671d834587fd4236ad14087b11a4  238_a_signed_t
 2dc741cddb0e2048195a8cd6bf092a4b572959b9a2855788a5cfdbc27b92f632  239_a_bitcoin_coin_reservation_has_no_lease.up.sql
 e371946bd31f6c18a9a18ad9c950cd8ac2657123c98e0c1dada58cdf5b4385a8  240_a_ledger_account_has_no_status.up.sql
 c9dfa3a8daee89f21e21477fc23343ac2d7b661dd5ebc9f7dfd71e56d0f1ad01  241_a_hold_is_consumed_only_by_a_debit_of_its_own_payout.up.sql
+c096986caea15393382b58d8bb0a1e96f60c90f7a5b2bd2b51624019c5f09314  242_no_lane_moves_a_wallet.up.sql

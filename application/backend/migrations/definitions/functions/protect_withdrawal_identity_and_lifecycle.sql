@@ -11,21 +11,15 @@ DECLARE
     unchanged public.withdrawals;
     outcome_changed BOOLEAN := FALSE;
 BEGIN
-    IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.chain_asset_id IS DISTINCT FROM OLD.chain_asset_id OR
-       NEW.kind IS DISTINCT FROM OLD.kind OR
-       NEW.source_wallet_id IS DISTINCT FROM OLD.source_wallet_id OR
-       NEW.source_address IS DISTINCT FROM OLD.source_address OR
-       NEW.max_fee_atomic IS DISTINCT FROM OLD.max_fee_atomic OR
-       NEW.after_withdrawal_id IS DISTINCT FROM OLD.after_withdrawal_id OR
-       NEW.amount IS DISTINCT FROM OLD.amount OR
-       NEW.destination_type IS DISTINCT FROM OLD.destination_type OR
-       NEW.destination_address IS DISTINCT FROM OLD.destination_address OR
-       NEW.destination_tag IS DISTINCT FROM OLD.destination_tag OR
-       NEW.fee_policy IS DISTINCT FROM OLD.fee_policy OR
-       NEW.requested_by IS DISTINCT FROM OLD.requested_by OR
-       NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    IF (NEW.id, NEW.blockchain_id, NEW.chain_asset_id, NEW.kind, NEW.source_wallet_id, NEW.source_address,
+        NEW.max_fee_atomic, NEW.after_withdrawal_id, NEW.amount, NEW.destination_type, NEW.destination_address,
+        NEW.destination_tag, NEW.fee_policy, NEW.requested_by, NEW.created_at, NEW.external_id, NEW.approval_reason,
+        NEW.usd_value, NEW.new_destination)
+       IS DISTINCT FROM
+       (OLD.id, OLD.blockchain_id, OLD.chain_asset_id, OLD.kind, OLD.source_wallet_id, OLD.source_address,
+        OLD.max_fee_atomic, OLD.after_withdrawal_id, OLD.amount, OLD.destination_type, OLD.destination_address,
+        OLD.destination_tag, OLD.fee_policy, OLD.requested_by, OLD.created_at, OLD.external_id, OLD.approval_reason,
+        OLD.usd_value, OLD.new_destination) THEN
         RAISE EXCEPTION 'withdrawal command identity is immutable'
             USING ERRCODE = '55000';
     END IF;

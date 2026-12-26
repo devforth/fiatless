@@ -76,6 +76,11 @@ another function, or one it cannot read: it reads `CREATE OR REPLACE TRIGGER <na
 such as `suppress_redundant_updates_trigger`, has no file of ours to live in: it goes in the versioned migration
 that adds it, with its table's constraints. The schema has none.
 
+A rule that needs only the old and the new row has no function of its own: it is a trigger of `reject_mutation` with
+the comparison in its `WHEN`, one `(NEW.a, NEW.b) IS DISTINCT FROM (OLD.a, OLD.b)` for all its columns. `UPDATE OF`
+fires on a column that is only named, so it does not replace the comparison, and a refused delete is a trigger of its
+own, since `NEW` does not exist there.
+
 ## One search path
 
 Every function sets `search_path TO 'pg_catalog', 'public'`, `pg_catalog` first so no object in `public` can stand

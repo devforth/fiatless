@@ -56,10 +56,10 @@ func TestATreasuryIncidentIsAcknowledgedOnceAndOtherwiseImmutable(t *testing.T) 
 			t.Fatalf("the console acknowledges: %v", err)
 		}
 		testutil.RequireRefusal(t, db.Exec(acknowledge, "someone-else", "again", incidentID).Error,
-			"55000", "is already acknowledged", "acknowledge twice")
+			"55000", "may only be acknowledged, once", "acknowledge twice")
 		testutil.RequireRefusal(t, db.Exec(`UPDATE treasury_incidents SET acknowledged_at = NULL,
 			acknowledged_by = NULL, acknowledgement_reason = NULL WHERE id = ?`, incidentID).Error,
-			"55000", "is already acknowledged", "withdraw an acknowledgement")
+			"55000", "may only be acknowledged, once", "withdraw an acknowledgement")
 		// The console reads the gates, and never moves one.
 		if err := db.Exec(`SELECT count(*) FROM treasury_funding_gates`).Error; err != nil {
 			t.Fatalf("the console reads the gates: %v", err)
@@ -93,10 +93,10 @@ func TestATreasuryIncidentIsAcknowledgedOnceAndOtherwiseImmutable(t *testing.T) 
 	other := f.recordTransaction(t, f.db, "detected", tronHash())
 	mustExec(t, f.db, insert, fresh, f.blockchainID, other, f.walletID, f.assetID)
 	testutil.RequireRefusal(t, f.db.Exec(`UPDATE treasury_incidents SET amount = 0 WHERE id = ?`, fresh).Error,
-		"55000", "may only be acknowledged", "rewrite an open incident")
+		"55000", "may only be acknowledged, once", "rewrite an open incident")
 	testutil.RequireRefusal(t, f.db.Exec(`UPDATE treasury_incidents SET amount = 0, acknowledged_at = now(),
 		acknowledged_by = 'owner', acknowledgement_reason = 'cover' WHERE id = ?`, fresh).Error,
-		"55000", "may only be acknowledged", "rewrite while acknowledging")
+		"55000", "may only be acknowledged, once", "rewrite while acknowledging")
 	testutil.RequireRefusal(t, f.db.Exec(`DELETE FROM treasury_incidents WHERE id = ?`, fresh).Error,
 		"55000", "never deleted", "delete an incident")
 }

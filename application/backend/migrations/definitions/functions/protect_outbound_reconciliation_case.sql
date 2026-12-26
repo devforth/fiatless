@@ -12,16 +12,11 @@ BEGIN
         RAISE EXCEPTION 'outbound reconciliation cases cannot be deleted'
             USING ERRCODE = '55000';
     END IF;
-    IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
-       NEW.signed_transaction_intent_id IS DISTINCT FROM OLD.signed_transaction_intent_id OR
-       NEW.broadcast_attempt_id IS DISTINCT FROM OLD.broadcast_attempt_id OR
-       NEW.generation IS DISTINCT FROM OLD.generation OR
-       NEW.reason_code IS DISTINCT FROM OLD.reason_code OR
-       NEW.max_attempts IS DISTINCT FROM OLD.max_attempts OR
-       NEW.created_by IS DISTINCT FROM OLD.created_by OR
-       NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    IF (NEW.id, NEW.blockchain_id, NEW.withdrawal_id, NEW.signed_transaction_intent_id, NEW.broadcast_attempt_id,
+        NEW.generation, NEW.reason_code, NEW.max_attempts, NEW.created_by, NEW.created_at)
+       IS DISTINCT FROM
+       (OLD.id, OLD.blockchain_id, OLD.withdrawal_id, OLD.signed_transaction_intent_id, OLD.broadcast_attempt_id,
+        OLD.generation, OLD.reason_code, OLD.max_attempts, OLD.created_by, OLD.created_at) THEN
         RAISE EXCEPTION 'outbound reconciliation case identity is immutable'
             USING ERRCODE = '55000';
     END IF;

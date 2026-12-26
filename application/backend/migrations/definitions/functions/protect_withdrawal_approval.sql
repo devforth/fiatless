@@ -8,10 +8,8 @@ CREATE OR REPLACE FUNCTION public.protect_withdrawal_approval() RETURNS trigger
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 BEGIN
-    IF NEW.approval_reason IS DISTINCT FROM OLD.approval_reason OR NEW.usd_value IS DISTINCT FROM OLD.usd_value OR
-       NEW.new_destination IS DISTINCT FROM OLD.new_destination OR
-       ((NEW.approved_by IS DISTINCT FROM OLD.approved_by OR NEW.approved_at IS DISTINCT FROM OLD.approved_at) AND
-        NOT (OLD.status = 'needs_approval' AND NEW.status = 'queued')) THEN
+    IF (NEW.approved_by, NEW.approved_at) IS DISTINCT FROM (OLD.approved_by, OLD.approved_at) AND
+       NOT (OLD.status = 'needs_approval' AND NEW.status = 'queued') THEN
         RAISE EXCEPTION 'a payout''s approval record is set once'
             USING ERRCODE = '55000';
     END IF;

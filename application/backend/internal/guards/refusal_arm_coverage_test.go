@@ -66,9 +66,10 @@ func TestRefusalArmCoverage(t *testing.T) {
 	// Grow-only floors, set below the measured reach because some refusals depend on timing; lowered only when what
 	// the suite reached left with its code (the old sweep engine's tests, W10f; the payout reorg cases' writers, W50;
 	// the family guards' five single-send arms, now one, W52B; the nonce proof retirements, the label guards of the
-	// signed intents and the version of a ledger account, migrations 236, 238 and 240).
+	// signed intents and the version of a ledger account, migrations 236, 238 and 240; the 28 arms of the guards that
+	// became reject_mutation's triggers, now its one, W53).
 	const (
-		armFloor        = 143
+		armFloor        = 128
 		constraintFloor = 95
 	)
 	if coveredArms < armFloor {

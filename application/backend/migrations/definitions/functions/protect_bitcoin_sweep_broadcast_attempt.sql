@@ -10,16 +10,11 @@ BEGIN
         RAISE EXCEPTION 'Bitcoin sweep broadcast attempts cannot be deleted'
             USING ERRCODE = '55000';
     END IF;
-    IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.run_id IS DISTINCT FROM OLD.run_id OR
-       NEW.sweep_intent_id IS DISTINCT FROM OLD.sweep_intent_id OR
-       NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.attempt_token IS DISTINCT FROM OLD.attempt_token OR
-       NEW.run_fencing_token IS DISTINCT FROM OLD.run_fencing_token OR
-       NEW.provider IS DISTINCT FROM OLD.provider OR
-       NEW.worker_id IS DISTINCT FROM OLD.worker_id OR
-       NEW.started_at IS DISTINCT FROM OLD.started_at OR
-       NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    IF (NEW.id, NEW.run_id, NEW.sweep_intent_id, NEW.blockchain_id, NEW.attempt_token, NEW.run_fencing_token,
+        NEW.provider, NEW.worker_id, NEW.started_at, NEW.created_at)
+       IS DISTINCT FROM
+       (OLD.id, OLD.run_id, OLD.sweep_intent_id, OLD.blockchain_id, OLD.attempt_token, OLD.run_fencing_token,
+        OLD.provider, OLD.worker_id, OLD.started_at, OLD.created_at) THEN
         RAISE EXCEPTION 'Bitcoin sweep broadcast attempt identity is immutable'
             USING ERRCODE = '55000';
     END IF;

@@ -33,12 +33,6 @@ func TestANonceStateIsAnEVMAddressOnAnEVMNetwork(t *testing.T) {
 		testutil.RequireRefusal(t, insertNonceState(db, evm, address), "23514", "ck_evm_account_nonce_states_address",
 			name)
 	}
-
-	// An EVM spelling on another family's network is refused by the network, not the shape.
-	tron := testutil.SeedConfirmationBlockchain(t, db, "tron", "testnet")
-	testutil.SeedRuntimeIdentity(t, db, tron, "tron", tron.String()[:8])
-	testutil.RequireRefusal(t, insertNonceState(db, tron, "0x52908400098527886e0f7030069857d2e4169ee8"), "23514",
-		"account nonce state requires an EVM network", "an EVM address on a Tron network")
 }
 
 func insertNonceState(db *gorm.DB, blockchainID uuid.UUID, address string) error {

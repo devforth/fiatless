@@ -140,6 +140,8 @@ var runtimeWithheld = map[string]map[string]string{
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"transaction_usd_rates":          "each confirmation replaces its rates, a late fill adds only a missing one; nothing edits one",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
+		"wallets":                        "a wallet keeps its address and root; only a re-bind, as the schema owner, moves one",
+		"wallet_meta":                    "a root keeps its network; the lanes write its last index and history by column grant",
 		"chain_address_balances":         keptTotal,
 		"ledger_account_balances":        keptTotal,
 		"treasury_posted_balances":       keptTotal,
@@ -204,8 +206,7 @@ func deleteWithheld() map[string]string {
 	withheld["evm_fee_policies"] = "a fee policy revision is immutable; the next one replaces it"
 	// The payout approval's one row: the door replaces its values, and an erased row would stop every payout's create.
 	withheld["payout_approval_settings"] = "the install's payout approval; the door replaces it, nothing erases it"
-	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window, and its trigger refuses
-	// any other delete.
+	// webhook_deliveries is not withheld: the lane deletes what ended past the replay window.
 	withheld["webhook_delivery_totals"] = "a running total of ended deliveries only grows"
 	// A lane's reading is restated each cycle; a network's start-over removes it as the schema owner.
 	withheld["treasury_payout_headroom"] = "a payout lane's last treasury reading; the lane restates it, never erases it"

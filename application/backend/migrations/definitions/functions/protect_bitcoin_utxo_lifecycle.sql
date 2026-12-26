@@ -9,14 +9,11 @@ CREATE OR REPLACE FUNCTION public.protect_bitcoin_utxo_lifecycle() RETURNS trigg
 BEGIN
     -- The outpoint is the identity and is immutable. Rewriting it would move a
     -- reservation onto a different coin without any status changing.
-    IF NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.txid IS DISTINCT FROM OLD.txid OR
-       NEW.vout IS DISTINCT FROM OLD.vout OR
-       NEW.amount_sat IS DISTINCT FROM OLD.amount_sat OR
-       NEW.script_pubkey IS DISTINCT FROM OLD.script_pubkey OR
-       NEW.address IS DISTINCT FROM OLD.address OR
-       NEW.observed_block_id IS DISTINCT FROM OLD.observed_block_id OR
-       NEW.chain_transaction_id IS DISTINCT FROM OLD.chain_transaction_id THEN
+    IF (NEW.blockchain_id, NEW.txid, NEW.vout, NEW.amount_sat, NEW.script_pubkey, NEW.address,
+        NEW.observed_block_id, NEW.chain_transaction_id)
+       IS DISTINCT FROM
+       (OLD.blockchain_id, OLD.txid, OLD.vout, OLD.amount_sat, OLD.script_pubkey, OLD.address,
+        OLD.observed_block_id, OLD.chain_transaction_id) THEN
         RAISE EXCEPTION 'bitcoin UTXO identity and value are immutable'
             USING ERRCODE = '23514';
     END IF;

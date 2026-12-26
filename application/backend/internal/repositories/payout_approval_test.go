@@ -636,7 +636,7 @@ func TestTheSchemaKeepsAHeldPayoutHeld(t *testing.T) {
 		UPDATE withdrawals SET status = 'queued', next_attempt_at = now() WHERE id = ?`,
 		"only an approval queues a payout that waits for one", id)
 	refused("a new reason", `UPDATE withdrawals SET approval_reason = 'another' WHERE id = ?`,
-		"a payout's approval record is set once", id)
+		"withdrawal command identity is immutable", id)
 	refused("an approval that stays held", `
 		UPDATE withdrawals SET approved_by = 'someone', approved_at = now() WHERE id = ?`,
 		"a payout's approval record is set once", id)
@@ -998,7 +998,7 @@ func TestTheRuntimeCannotSpendPastTheNewAddressBudget(t *testing.T) {
 		testutil.RequireRefusal(t, insert(freshDestination(2), "0.01"), "23514", "payout_within_the_approval_limits",
 			"a cent past the new-address budget")
 		testutil.RequireRefusal(t, runtime.Exec(`UPDATE withdrawals SET new_destination = false WHERE new_destination`).Error,
-			"55000", "a payout's approval record is set once", "a cleared stamp")
+			"55000", "withdrawal command identity is immutable", "a cleared stamp")
 		var sent uuid.UUID
 		if err := runtime.Raw(`SELECT id FROM withdrawals`).Row().Scan(&sent); err != nil {
 			t.Fatal(err)

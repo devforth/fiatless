@@ -12,17 +12,11 @@ BEGIN
         RAISE EXCEPTION 'EVM nonce allocations cannot be deleted or reused'
             USING ERRCODE = '55000';
     END IF;
-    IF NEW.id IS DISTINCT FROM OLD.id OR
-       NEW.nonce_state_id IS DISTINCT FROM OLD.nonce_state_id OR
-       NEW.blockchain_id IS DISTINCT FROM OLD.blockchain_id OR
-       NEW.address IS DISTINCT FROM OLD.address OR
-       NEW.withdrawal_id IS DISTINCT FROM OLD.withdrawal_id OR
-       NEW.generation IS DISTINCT FROM OLD.generation OR
-       NEW.nonce IS DISTINCT FROM OLD.nonce OR
-       NEW.allocation_fencing_token IS DISTINCT FROM OLD.allocation_fencing_token OR
-       NEW.withdrawal_fencing_token IS DISTINCT FROM OLD.withdrawal_fencing_token OR
-       NEW.allocated_by IS DISTINCT FROM OLD.allocated_by OR
-       NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    IF (NEW.id, NEW.nonce_state_id, NEW.blockchain_id, NEW.address, NEW.withdrawal_id, NEW.generation, NEW.nonce,
+        NEW.allocation_fencing_token, NEW.withdrawal_fencing_token, NEW.allocated_by, NEW.created_at)
+       IS DISTINCT FROM
+       (OLD.id, OLD.nonce_state_id, OLD.blockchain_id, OLD.address, OLD.withdrawal_id, OLD.generation, OLD.nonce,
+        OLD.allocation_fencing_token, OLD.withdrawal_fencing_token, OLD.allocated_by, OLD.created_at) THEN
         RAISE EXCEPTION 'EVM nonce allocation identity and fences are immutable'
             USING ERRCODE = '55000';
     END IF;
