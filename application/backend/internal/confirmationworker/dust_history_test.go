@@ -178,10 +178,6 @@ func TestACutWriteWaitsTwiceAsLongEachTimeUpToSixteenMinutes(t *testing.T) {
 // thresholds, as stale statistics price them, the projection still compiles none.
 func TestAReorgProjectionCompilesNoPlan(t *testing.T) {
 	f := seedTronArrivals(t)
-	var available bool
-	if err := f.db.Raw(`SELECT pg_jit_available()`).Row().Scan(&available); err != nil || !available {
-		t.Skipf("this server has no JIT to compile with (%v)", err)
-	}
 	dust := f.confirm(t, 20, f.stranger, trxTransfer(f.addresses["t1"], "1"))
 	mustExec(t, f.db, `UPDATE chain_transactions SET state = 'reverted', inclusion_block_id = NULL,
 		inclusion_position = NULL, inclusion_block_hash = NULL, processed_position = NULL, scanner_stale = true,
@@ -198,6 +194,14 @@ func TestAReorgProjectionCompilesNoPlan(t *testing.T) {
 	var jit string
 	rolledBack := errors.New("rolled back")
 	if err := lane.Transaction(func(tx *gorm.DB) error {
+		// PostgreSQL 19 starts with JIT off, and says none is available while it is off.
+		if err := tx.Exec("SET LOCAL jit = on").Error; err != nil {
+			return err
+		}
+		var available bool
+		if err := tx.Raw(`SELECT pg_jit_available()`).Row().Scan(&available); err != nil || !available {
+			t.Skipf("this server has no JIT to compile with (%v)", err)
+		}
 		for _, threshold := range []string{"jit_above_cost", "jit_inline_above_cost", "jit_optimize_above_cost"} {
 			if err := tx.Exec("SET LOCAL " + threshold + " = 0").Error; err != nil {
 				return err
