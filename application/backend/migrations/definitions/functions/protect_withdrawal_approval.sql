@@ -28,24 +28,6 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.protect_withdrawal_approval() IS
-    'Rule: a payout''s approval is recorded once, and only a person''s approval in the console queues a payout that '
-    'waits for one: the approver is the person the console''s audit row of approving this payout names, and no payout '
-    'is approved under the id of one a network''s start-over removed. Mechanism: re-check only, before the update; '
-    'only the console writes admin_console audit rows. Without it: a payout held for approval could be sent '
-    'unapproved, by a writer with the runtime''s password too.';
-
 REVOKE ALL ON FUNCTION public.protect_withdrawal_approval() FROM PUBLIC;
 
--- Rule: a payout's approval is recorded once, and only a person's approval in the console queues a payout that waits
---   for one: the approver is the person the console's audit row of approving this payout names, and no payout is
---   approved under the id of one a network's start-over removed.
--- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_withdrawal_approval.
--- Without it: a payout held for approval could be sent unapproved, by a writer with the runtime's password too.
 CREATE OR REPLACE TRIGGER withdrawals_approval_guard BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_approval();
-COMMENT ON TRIGGER withdrawals_approval_guard ON public.withdrawals IS
-    'Rule: a payout''s approval is recorded once, and only a person''s approval in the console queues a payout that '
-    'waits for one: the approver is the person the console''s audit row of approving this payout names, and no payout '
-    'is approved under the id of one a network''s start-over removed. Mechanism: re-check only: BEFORE UPDATE row '
-    'trigger running protect_withdrawal_approval. Without it: a payout held for approval could be sent unapproved, by '
-    'a writer with the runtime''s password too.';

@@ -23,11 +23,6 @@ CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS T
      ORDER BY landed.tx_hash, incident.id
 $$;
 
-COMMENT ON FUNCTION public.payout_held_by(p_withdrawal_id uuid) IS
-    'Rule: lists the treasury incidents whose landed transaction paid a payout, unless an operator released the '
-    'payout past that transaction. Mechanism: read only: the console''s Send anyway and the payout claims read it. '
-    'Without it: a payout another transfer already paid could be sent again.';
-
 REVOKE ALL ON FUNCTION public.payout_held_by(p_withdrawal_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.payout_held_by(p_withdrawal_id uuid) TO fiatless_runtime;
 GRANT ALL ON FUNCTION public.payout_held_by(p_withdrawal_id uuid) TO fiatless_admin;

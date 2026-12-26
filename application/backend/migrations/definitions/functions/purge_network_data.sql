@@ -120,12 +120,5 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.purge_network_data(target_network uuid, forget_custody boolean) IS
-    'Rule: starts a network over: deletes its rows table by table, children first, once no payout or sweep on it is'
-    ' unfinished and no other network''s row refers to them, and retires its payout references. Mechanism: table '
-    'lock: share row exclusive on every table it deletes from, so no writer adds a row meanwhile; the triggers it '
-    'must pass are switched off and on again inside the transaction. Without it: a start-over could leave half a '
-    'network behind, or let a retry reuse a payout reference.';
-
 REVOKE ALL ON FUNCTION public.purge_network_data(target_network uuid, forget_custody boolean) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.purge_network_data(target_network uuid, forget_custody boolean) TO fiatless_runtime;

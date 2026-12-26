@@ -94,11 +94,5 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_movement(p_withdrawal_id u
        AND landed.succeeded IS NOT NULL
 $$;
 
-COMMENT ON FUNCTION public.withdrawal_transfer_movement(p_withdrawal_id uuid, p_transaction_id uuid) IS
-    'Rule: answers what a payout''s transaction moved for it: paid, short, failed, nothing or unknown, from its '
-    'canonical effects at the sender and destination (and XRPL''s tag). Mechanism: read only: the classifier the '
-    'payout checks and the treasury incidents read. Without it: a payout could settle on a transfer to someone '
-    'else, or one that moved too little.';
-
 REVOKE ALL ON FUNCTION public.withdrawal_transfer_movement(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_transfer_movement(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

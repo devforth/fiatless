@@ -17,10 +17,5 @@ CREATE OR REPLACE FUNCTION public.scanner_lag_within_confirmations(checked_block
     ), 1)
 $$;
 
-COMMENT ON FUNCTION public.scanner_lag_within_confirmations(checked_blockchain_id uuid, checked_lag bigint) IS
-    'Rule: answers whether a scanner''s lag is below its network''s required confirmations, one block where no '
-    'policy is set. Mechanism: read only: a helper the spend admission calls. Without it: a payout could be '
-    'admitted while the scanner is further behind than a reorg can reach.';
-
 REVOKE ALL ON FUNCTION public.scanner_lag_within_confirmations(checked_blockchain_id uuid, checked_lag bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.scanner_lag_within_confirmations(checked_blockchain_id uuid, checked_lag bigint) TO fiatless_runtime;

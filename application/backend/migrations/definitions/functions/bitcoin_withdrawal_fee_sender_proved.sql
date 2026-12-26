@@ -40,12 +40,5 @@ CREATE OR REPLACE FUNCTION public.bitcoin_withdrawal_fee_sender_proved(checked_w
     )
 $$;
 
-COMMENT ON FUNCTION public.bitcoin_withdrawal_fee_sender_proved(checked_withdrawal_id uuid, checked_blockchain_id uuid, spend_id uuid, signer_address text) IS
-    'Rule: a Bitcoin payout''s fee was paid by this system: it signed this txid for this payout, or, where a '
-    'restore lost the intent, a recovery matched the payout to this transfer and every coin it spent was the '
-    'treasury''s. Mechanism: re-check only: reads the signed intent, or the recovery''s decision and the '
-    'transfer''s spent coins; the fee posting''s check calls it. Without it: a UTXO transaction has no single '
-    'sender, so the treasury could post the fee of a spend it never signed, or every Bitcoin fee would be refused.';
-
 REVOKE ALL ON FUNCTION public.bitcoin_withdrawal_fee_sender_proved(checked_withdrawal_id uuid, checked_blockchain_id uuid, spend_id uuid, signer_address text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.bitcoin_withdrawal_fee_sender_proved(checked_withdrawal_id uuid, checked_blockchain_id uuid, spend_id uuid, signer_address text) TO fiatless_runtime;

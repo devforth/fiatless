@@ -34,21 +34,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_signed_transaction_intent() IS
-    'Rule: a signed intent is written only by the payout''s live signing claim, and an EVM one only over the live '
-    'nonce allocation of that claim. Mechanism: row lock on the payout, before the insert. Without it: a worker '
-    'that lost its lease could sign, or an EVM payout sign with a nonce it does not hold.';
-
 REVOKE ALL ON FUNCTION public.validate_signed_transaction_intent() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_signed_transaction_intent() TO fiatless_runtime;
 
--- Rule: a signed intent is written only by the payout's live signing claim, and an EVM one only over the live nonce
---   allocation of that claim.
--- Mechanism: row lock: BEFORE INSERT row trigger running validate_signed_transaction_intent.
--- Without it: a worker that lost its lease could sign, or an EVM payout sign with a nonce it does not hold.
 CREATE OR REPLACE TRIGGER signed_transaction_intents_insert_guard BEFORE INSERT ON public.signed_transaction_intents FOR EACH ROW EXECUTE FUNCTION public.validate_signed_transaction_intent();
-COMMENT ON TRIGGER signed_transaction_intents_insert_guard ON public.signed_transaction_intents IS
-    'Rule: a signed intent is written only by the payout''s live signing claim, and an EVM one only over the live '
-    'nonce allocation of that claim. Mechanism: row lock: BEFORE INSERT row trigger running '
-    'validate_signed_transaction_intent. Without it: a worker that lost its lease could sign, or an EVM payout sign'
-    ' with a nonce it does not hold.';

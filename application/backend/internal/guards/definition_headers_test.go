@@ -16,6 +16,25 @@ var triggerStatement = regexp.MustCompile(`(?ms)^(DROP TRIGGER IF EXISTS ([a-z_]
 	`CREATE (OR REPLACE )?(CONSTRAINT )?TRIGGER ([a-z_][a-z0-9_]*)\s.*?\bON public\.([a-z_][a-z0-9_]*)\s.*?` +
 	`\bEXECUTE FUNCTION ([a-z_.]+)\(`)
 
+var definitionHeader = regexp.MustCompile(`\A-- Rule: .+\n(--   .+\n)*-- Mechanism: .+\n(--   .+\n)*-- Without it: .+\n`)
+
+// The header stands once, at the top of the file: a trigger's or a COMMENT ON's copy of it would go stale beside it.
+func TestEveryDefinitionOpensWithItsOneHeader(t *testing.T) {
+	files, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "definitions", "*", "*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("found %d definition files: %v", len(files), err)
+	}
+	for _, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !definitionHeader.Match(raw) || strings.Count(string(raw), "Rule: ") != 1 {
+			t.Errorf("%s: open it with one header, -- Rule:, -- Mechanism: and -- Without it:, and repeat it nowhere", path)
+		}
+	}
+}
+
 // A trigger lives in the file of the function it runs, and is replaced there in place when the file changes:
 // CREATE OR REPLACE TRIGGER, or, for a constraint trigger, which PostgreSQL cannot replace, a DROP just before its
 // CREATE in the same file. A trigger on a built-in function lives in the versioned migration that adds it.

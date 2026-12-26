@@ -33,10 +33,5 @@ CREATE OR REPLACE FUNCTION public.tron_chain_time_has_passed(checked_blockchain_
     );
 $$;
 
-COMMENT ON FUNCTION public.tron_chain_time_has_passed(checked_blockchain_id uuid, checked_instant timestamp with time zone) IS
-    'Rule: answers whether the Tron chain''s time is strictly past an instant: a canonical block stamped after it, '
-    'deep enough that no rewind can orphan it. Mechanism: read only: a helper the Tron expiry proofs call. Without '
-    'it: a Tron transaction could be taken as expired while a later block can still carry it.';
-
 REVOKE ALL ON FUNCTION public.tron_chain_time_has_passed(checked_blockchain_id uuid, checked_instant timestamp with time zone) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.tron_chain_time_has_passed(checked_blockchain_id uuid, checked_instant timestamp with time zone) TO fiatless_runtime;

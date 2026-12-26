@@ -48,30 +48,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.lock_ledger_posting_account() IS
-    'Rule: a posting''s account belongs to its network and asset, its amount is exact in the asset''s decimals, '
-    'postings to one account are written one at a time, and each posting says whether it is the treasury''s: a '
-    'reversal as the posting it reverses, a chain effect if it is at the network''s bound treasury address, an '
-    'operator''s adjustment as its writer says, any other always. Mechanism: row lock on the ledger '
-    'account, before the posting is inserted; then it stamps at_treasury. It runs with JIT and sequential scans off '
-    '(definitions/README.md, Planner settings). Without it: two postings could each pass the balance check alone and '
-    'together overdraw the account, or a customer''s deposit would count as the treasury''s money.';
-
 REVOKE ALL ON FUNCTION public.lock_ledger_posting_account() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.lock_ledger_posting_account() TO fiatless_runtime;
 
--- Rule: a posting's account belongs to its network and asset, its amount is exact in the asset's decimals, postings
---   to one account are written one at a time, and each posting says whether it is the treasury's: a reversal as the
---   posting it reverses, a chain effect if it is at the network's bound treasury address, an operator's adjustment
---   as its writer says, any other always.
--- Mechanism: row lock: BEFORE INSERT row trigger running lock_ledger_posting_account.
--- Without it: two postings could each pass the balance check alone and together overdraw the account, or a
---   customer's deposit would count as the treasury's money.
 CREATE OR REPLACE TRIGGER ledger_postings_lock_account BEFORE INSERT ON public.ledger_postings FOR EACH ROW EXECUTE FUNCTION public.lock_ledger_posting_account();
-COMMENT ON TRIGGER ledger_postings_lock_account ON public.ledger_postings IS
-    'Rule: a posting''s account belongs to its network and asset, its amount is exact in the asset''s decimals, '
-    'postings to one account are written one at a time, and each posting says whether it is the treasury''s: a '
-    'reversal as the posting it reverses, a chain effect if it is at the network''s bound treasury address, an '
-    'operator''s adjustment as its writer says, any other always. Mechanism: row lock: BEFORE INSERT row '
-    'trigger running lock_ledger_posting_account. Without it: two postings could each pass the balance check alone '
-    'and together overdraw the account, or a customer''s deposit would count as the treasury''s money.';

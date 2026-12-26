@@ -17,18 +17,6 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.queue_late_work_of_effects() IS
-    'Rule: an effect whose wallet is named later queues its transaction for the confirmation worker''s late pass. '
-    'Mechanism: kept total, per statement on chain_effects. Without it: money whose wallet is named after its '
-    'payment confirmed would never be posted.';
-
 REVOKE ALL ON FUNCTION public.queue_late_work_of_effects() FROM PUBLIC;
 
--- Rule: an effect whose wallet is named later queues its transaction for the confirmation worker's late pass.
--- Mechanism: kept total: AFTER UPDATE statement trigger running queue_late_work_of_effects.
--- Without it: money whose wallet is named after its payment confirmed would never be posted.
 CREATE OR REPLACE TRIGGER chain_effects_queue_late_work AFTER UPDATE ON public.chain_effects REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION public.queue_late_work_of_effects();
-COMMENT ON TRIGGER chain_effects_queue_late_work ON public.chain_effects IS
-    'Rule: an effect whose wallet is named later queues its transaction for the confirmation worker''s late pass. '
-    'Mechanism: kept total: AFTER UPDATE statement trigger running queue_late_work_of_effects. Without it: money '
-    'whose wallet is named after its payment confirmed would never be posted.';

@@ -143,13 +143,5 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_withdrawal_settlement_posting(posting public.ledger_postings) IS
-    'Rule: a payout''s settlement posting debits what its one confirmed transaction did: the principal it delivered, '
-    'the fee this system''s signer paid, or the rent it charged for an account this system funded, each against the '
-    'consumed hold of its purpose. Mechanism: re-check only, deferred to commit: reads the payout, its transaction, '
-    'its hold, the network''s family and signer once. Who paid a fee is each family''s own answer, in one CASE: the '
-    'named dispatch point of this check. Without it: a payout could debit more than it held, a transfer the chain '
-    'never made, or a fee another sender paid.';
-
 REVOKE ALL ON FUNCTION public.validate_withdrawal_settlement_posting(posting public.ledger_postings) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_withdrawal_settlement_posting(posting public.ledger_postings) TO fiatless_runtime;

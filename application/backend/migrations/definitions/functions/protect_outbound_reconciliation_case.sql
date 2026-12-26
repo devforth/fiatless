@@ -72,24 +72,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.protect_outbound_reconciliation_case() IS
-    'Rule: a reconciliation case is never deleted, keeps its identity and evidence, is claimed under a fence, '
-    'spends an attempt only on a fenced claim and gets it back only by one, as that claim goes back to retry, and '
-    'an operator resolves it only with an audit event. Mechanism: re-check only, before the update or delete. '
-    'Without it: a stale worker could resolve a case another holds, or an operator close it unaudited.';
-
 REVOKE ALL ON FUNCTION public.protect_outbound_reconciliation_case() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.protect_outbound_reconciliation_case() TO fiatless_runtime;
 
--- Rule: a reconciliation case is never deleted, keeps its identity and evidence, is claimed under a fence, spends an
---   attempt only on a fenced claim and gets it back only by one, as that claim goes back to retry, and an operator
---   resolves it only with an audit event.
--- Mechanism: re-check only: BEFORE DELETE or UPDATE row trigger running protect_outbound_reconciliation_case.
--- Without it: a stale worker could resolve a case another holds, or an operator close it unaudited.
 CREATE OR REPLACE TRIGGER outbound_reconciliation_cases_identity_guard BEFORE DELETE OR UPDATE ON public.outbound_reconciliation_cases FOR EACH ROW EXECUTE FUNCTION public.protect_outbound_reconciliation_case();
-COMMENT ON TRIGGER outbound_reconciliation_cases_identity_guard ON public.outbound_reconciliation_cases IS
-    'Rule: a reconciliation case is never deleted, keeps its identity and evidence, is claimed under a fence, '
-    'spends an attempt only on a fenced claim and gets it back only by one, as that claim goes back to retry, and '
-    'an operator resolves it only with an audit event. Mechanism: re-check only: BEFORE DELETE or UPDATE row '
-    'trigger running protect_outbound_reconciliation_case. Without it: a stale worker could resolve a case another '
-    'holds, or an operator close it unaudited.';

@@ -69,9 +69,4 @@ SELECT reading.id AS deposit_gap_id, credit.id AS credit_id, credit.credit_tx_ha
                 WHERE spent.id = uncounted.chain_transaction_id) AS landed
          ORDER BY landed.inclusion_position DESC, landed.tx_hash LIMIT 1) AS spend ON true;
 
-COMMENT ON VIEW public.deposit_gap_outflows IS
-    'Rule: lists, for each ledger-above-chain deposit gap, its credit and the spends the ledger has not counted, as'
-    ' the credit door finds them. Mechanism: read only: the console''s gap page reads it. Without it: an operator '
-    'could credit a gap without seeing the spends that explain it.';
-
 GRANT SELECT ON TABLE public.deposit_gap_outflows TO fiatless_admin;

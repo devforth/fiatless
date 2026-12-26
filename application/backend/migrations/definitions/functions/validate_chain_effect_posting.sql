@@ -30,11 +30,5 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_chain_effect_posting(posting public.ledger_postings) IS
-    'Rule: a chain-effect posting moves exactly what one canonical, confirmed effect of its network and asset '
-    'moved, in the effect''s direction. Mechanism: re-check only, deferred to commit: reads the effect and its '
-    'event as the ledger guard dispatches. Without it: a deposit could be credited above, below or against what the'
-    ' chain moved.';
-
 REVOKE ALL ON FUNCTION public.validate_chain_effect_posting(posting public.ledger_postings) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_chain_effect_posting(posting public.ledger_postings) TO fiatless_runtime;

@@ -65,10 +65,5 @@ SELECT meta.blockchain_id, asset.id AS chain_asset_id,
   LEFT JOIN public.treasury_funding_refusals AS refusal
     ON refusal.blockchain_id = asset.blockchain_id AND refusal.chain_asset_id = asset.id;
 
-COMMENT ON VIEW public.treasury_funding_status IS
-    'Rule: answers per network and asset whether the treasury''s balance is counted, since when, or why not yet. '
-    'Mechanism: read only: the console and the funding checks read it. Without it: an operator could not tell an '
-    'uncounted treasury from an empty one.';
-
 GRANT SELECT ON TABLE public.treasury_funding_status TO fiatless_runtime;
 GRANT SELECT ON TABLE public.treasury_funding_status TO fiatless_admin;

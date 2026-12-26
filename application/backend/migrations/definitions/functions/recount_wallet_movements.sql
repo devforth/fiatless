@@ -62,10 +62,4 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.recount_wallet_movements(transaction_ids uuid[]) IS
-    'Rule: rebuilds the wallet movements of the given transactions from their effects. Mechanism: kept total: the '
-    'recount the movement triggers call; it locks the movement rows it replaces. It runs with JIT and sequential '
-    'scans off (definitions/README.md, Planner settings). Without it: a wallet''s movement list would drift from '
-    'the chain.';
-
 REVOKE ALL ON FUNCTION public.recount_wallet_movements(transaction_ids uuid[]) FROM PUBLIC;

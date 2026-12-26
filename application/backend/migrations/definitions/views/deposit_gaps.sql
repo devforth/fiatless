@@ -29,9 +29,4 @@ CREATE OR REPLACE VIEW public.deposit_gaps AS
      JOIN public.chain_assets asset ON ((asset.id = gap.chain_asset_id)))
      LEFT JOIN public.coins coin ON ((coin.id = asset.coin_id)));
 
-COMMENT ON VIEW public.deposit_gaps IS
-    'Rule: lists each deposit gap incident with its customer, asset, balances and state. Mechanism: read only: the '
-    'console reads it. Without it: the console would show gaps without the customer and asset an operator decides '
-    'by.';
-
 GRANT SELECT ON TABLE public.deposit_gaps TO fiatless_admin;

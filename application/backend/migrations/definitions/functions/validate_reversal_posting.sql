@@ -23,10 +23,5 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_reversal_posting(posting public.ledger_postings) IS
-    'Rule: a reversal posting inverts exactly one earlier posting of its account, amount for amount. Mechanism: '
-    're-check only, deferred to commit: reads the reversed posting as the ledger guard dispatches. Without it: a '
-    'reversal could move a balance by more or less than what it undoes.';
-
 REVOKE ALL ON FUNCTION public.validate_reversal_posting(posting public.ledger_postings) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_reversal_posting(posting public.ledger_postings) TO fiatless_runtime;

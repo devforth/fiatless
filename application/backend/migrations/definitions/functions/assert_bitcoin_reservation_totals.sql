@@ -26,23 +26,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.assert_bitcoin_reservation_totals() IS
-    'Rule: an active Bitcoin reservation''s input count and value equal the coins it holds, and one that ended holds '
-    'none. Mechanism: re-check only, deferred to commit: sums the coins reserved by it. Without it: a payout could be '
-    'signed against coins that are not there, or pay the difference to miners as fee, and a coin could stay reserved '
-    'by a reservation nobody will spend or release.';
-
 REVOKE ALL ON FUNCTION public.assert_bitcoin_reservation_totals() FROM PUBLIC;
 
--- Rule: an active Bitcoin reservation's input count and value equal the coins it holds, and one that ended holds none.
--- Mechanism: re-check only: AFTER INSERT or UPDATE row trigger, deferred to commit, running
---   assert_bitcoin_reservation_totals.
--- Without it: a payout could be signed against coins that are not there, or pay the difference to miners as fee, and
---   a coin could stay reserved by a reservation nobody will spend or release.
 DROP TRIGGER IF EXISTS bitcoin_utxo_reservations_assert_totals ON public.bitcoin_utxo_reservations;
 CREATE CONSTRAINT TRIGGER bitcoin_utxo_reservations_assert_totals AFTER INSERT OR UPDATE ON public.bitcoin_utxo_reservations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.assert_bitcoin_reservation_totals();
-COMMENT ON TRIGGER bitcoin_utxo_reservations_assert_totals ON public.bitcoin_utxo_reservations IS
-    'Rule: an active Bitcoin reservation''s input count and value equal the coins it holds, and one that ended holds '
-    'none. Mechanism: re-check only: AFTER INSERT or UPDATE row trigger, deferred to commit, running '
-    'assert_bitcoin_reservation_totals. Without it: a payout could be signed against coins that are not there, or pay '
-    'the difference to miners as fee, and a coin could stay reserved by a reservation nobody will spend or release.';

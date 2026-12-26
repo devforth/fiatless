@@ -46,22 +46,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_chain_transaction_snapshot() IS
-    'Rule: a chain transaction keeps its identity and its confirmation policy snapshot, which moves only to a higher '
-    'count; a confirming or confirmed one points at a canonical inclusion block of its network. Mechanism: re-check '
-    'only, before the insert or update. Without it: a transaction could confirm under a lowered count, or by a block '
-    'that is not canonical.';
-
 REVOKE ALL ON FUNCTION public.validate_chain_transaction_snapshot() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_chain_transaction_snapshot() TO fiatless_runtime;
 
--- Rule: a chain transaction keeps its identity and its confirmation policy snapshot, which moves only to a higher
---   count; a confirming or confirmed one points at a canonical inclusion block of its network.
--- Mechanism: re-check only: BEFORE INSERT or UPDATE row trigger running validate_chain_transaction_snapshot.
--- Without it: a transaction could confirm under a lowered count, or by a block that is not canonical.
 CREATE OR REPLACE TRIGGER chain_transactions_snapshot_guard BEFORE INSERT OR UPDATE ON public.chain_transactions FOR EACH ROW EXECUTE FUNCTION public.validate_chain_transaction_snapshot();
-COMMENT ON TRIGGER chain_transactions_snapshot_guard ON public.chain_transactions IS
-    'Rule: a chain transaction keeps its identity and its confirmation policy snapshot, which moves only to a higher '
-    'count; a confirming or confirmed one points at a canonical inclusion block of its network. Mechanism: re-check '
-    'only: BEFORE INSERT or UPDATE row trigger running validate_chain_transaction_snapshot. Without it: a transaction '
-    'could confirm under a lowered count, or by a block that is not canonical.';

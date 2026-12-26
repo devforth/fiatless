@@ -45,12 +45,6 @@ CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal
        AND COALESCE(public.withdrawal_transfer_movement(checked_withdrawal_id, spender.id) = 'paid', FALSE) = paid;
 $$;
 
-COMMENT ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) IS
-    'Rule: names the confirmed transaction, not one of a Bitcoin payout''s own versions, that spent its reserved '
-    'coins and paid its destination its amount, or with paid false the one that did not. Mechanism: read only: a '
-    'helper the payout''s checks call. Without it: a payout another version paid could be paid again, and one whose '
-    'coins went to another spend could not be told from one still waiting.';
-
 REVOKE ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) TO fiatless_runtime;
 

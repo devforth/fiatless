@@ -14,10 +14,5 @@ CREATE OR REPLACE FUNCTION public.evm_nonce_proof_position(checked_blockchain_id
        AND followed_reorg_depth IS NOT NULL;
 $$;
 
-COMMENT ON FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint) IS
-    'Rule: the highest block at which a nonce proof counts: confirmed, and below the reorg depth the scanner '
-    'follows. Mechanism: read only: a helper the nonce proofs call. Without it: a payout could be replaced on a '
-    'proof a reorg can still undo.';
-
 REVOKE ALL ON FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint) TO fiatless_runtime;

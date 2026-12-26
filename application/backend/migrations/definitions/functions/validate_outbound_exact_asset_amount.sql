@@ -36,10 +36,5 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_outbound_exact_asset_amount(checked_chain_asset_id uuid, checked_blockchain_id uuid, checked_amount numeric) IS
-    'Rule: an outbound amount is positive, of an asset of its network, and exact in that asset''s precision. '
-    'Mechanism: read only: a helper the posting and payout checks call. Without it: a payout could ask the chain '
-    'for an amount it cannot carry exactly, and settle a different one.';
-
 REVOKE ALL ON FUNCTION public.validate_outbound_exact_asset_amount(checked_chain_asset_id uuid, checked_blockchain_id uuid, checked_amount numeric) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_outbound_exact_asset_amount(checked_chain_asset_id uuid, checked_blockchain_id uuid, checked_amount numeric) TO fiatless_runtime;

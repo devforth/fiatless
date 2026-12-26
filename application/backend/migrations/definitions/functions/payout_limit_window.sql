@@ -21,12 +21,5 @@ CREATE OR REPLACE FUNCTION public.payout_limit_window(p_destination_address text
        AND payout.created_at > now() - interval '24 hours'
 $$;
 
-COMMENT ON FUNCTION public.payout_limit_window(p_destination_address text) IS
-    'Rule: counts what the merchant''s payouts that went out without approval hold now: one destination''s USD over '
-    'the last 24 hours, the install''s USD and payouts over the last hour and the last 24 hours, and the USD to '
-    'addresses that were new to it over the last 24 hours. Mechanism: read only: the api''s payout create and the '
-    'approval guard both count the limits by it, under the install''s payout approval lock. Without it: the database '
-    'could not count the limits again, or would count them unlike the api.';
-
 REVOKE ALL ON FUNCTION public.payout_limit_window(p_destination_address text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.payout_limit_window(p_destination_address text) TO fiatless_runtime;

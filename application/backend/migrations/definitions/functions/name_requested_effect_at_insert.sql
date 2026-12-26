@@ -72,21 +72,6 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.name_requested_effect_at_insert() IS
-    'Rule: a new effect of an active asset at an active deposit address is linked to its wallet and its '
-    'transaction gets the deposit role, as the writer would link it. Mechanism: advisory lock (shared) per asset, '
-    'the key enabling the asset takes exclusively, before reading what the deposit accepts. Without it: a payment '
-    'written while its asset is enabled would never be credited.';
-
 REVOKE ALL ON FUNCTION public.name_requested_effect_at_insert() FROM PUBLIC;
 
--- Rule: a new effect of an active asset at an active deposit address is linked to its wallet and its transaction
---   gets the deposit role, as the writer would link it.
--- Mechanism: advisory lock: AFTER INSERT statement trigger running name_requested_effect_at_insert.
--- Without it: a payment written while its asset is enabled would never be credited.
 CREATE OR REPLACE TRIGGER chain_effects_name_requested_wallet AFTER INSERT ON public.chain_effects REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.name_requested_effect_at_insert();
-COMMENT ON TRIGGER chain_effects_name_requested_wallet ON public.chain_effects IS
-    'Rule: a new effect of an active asset at an active deposit address is linked to its wallet and its '
-    'transaction gets the deposit role, as the writer would link it. Mechanism: advisory lock: AFTER INSERT '
-    'statement trigger running name_requested_effect_at_insert. Without it: a payment written while its asset is '
-    'enabled would never be credited.';

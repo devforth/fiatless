@@ -41,25 +41,6 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.protect_payout_approval_settings() IS
-    'Rule: the runtime changes the payout approval''s mode and limits only to what a person''s console decision of '
-    'the last few minutes records, newer than the settings'' last change, and names that person; the change''s time '
-    'is the database''s. Mechanism: re-check only, before the update; only the console writes admin_console audit '
-    'rows. A migration''s or a repair''s own write, as the schema owner, is its own. Without it: a writer with the '
-    'runtime''s password could turn the approval off, or raise its limits, with no person deciding it.';
-
 REVOKE ALL ON FUNCTION public.protect_payout_approval_settings() FROM PUBLIC;
 
--- Rule: the runtime changes the payout approval's mode and limits only to what a person's console decision of the
---   last few minutes records, newer than the settings' last change, and names that person; the change's time is the
---   database's.
--- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_payout_approval_settings.
--- Without it: a writer with the runtime's password could turn the approval off, or raise its limits, with no person
---   deciding it.
 CREATE OR REPLACE TRIGGER payout_approval_settings_change_guard BEFORE UPDATE ON public.payout_approval_settings FOR EACH ROW EXECUTE FUNCTION public.protect_payout_approval_settings();
-COMMENT ON TRIGGER payout_approval_settings_change_guard ON public.payout_approval_settings IS
-    'Rule: the runtime changes the payout approval''s mode and limits only to what a person''s console decision of '
-    'the last few minutes records, newer than the settings'' last change, and names that person; the change''s time '
-    'is the database''s. Mechanism: re-check only: BEFORE UPDATE row trigger running '
-    'protect_payout_approval_settings. Without it: a writer with the runtime''s password could turn the approval '
-    'off, or raise its limits, with no person deciding it.';

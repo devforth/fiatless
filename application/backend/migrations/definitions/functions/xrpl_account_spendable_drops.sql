@@ -16,10 +16,5 @@ CREATE OR REPLACE FUNCTION public.xrpl_account_spendable_drops(checked_blockchai
        AND reserve.account_address = checked_address;
 $$;
 
-COMMENT ON FUNCTION public.xrpl_account_spendable_drops(checked_blockchain_id uuid, checked_address text) IS
-    'Rule: answers an XRPL account''s XRP balance above its reserve, from the last observation. Mechanism: read '
-    'only: a helper the XRPL intent checks call. Without it: a fee could be paid out of the reserve, which the '
-    'ledger refuses.';
-
 REVOKE ALL ON FUNCTION public.xrpl_account_spendable_drops(checked_blockchain_id uuid, checked_address text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.xrpl_account_spendable_drops(checked_blockchain_id uuid, checked_address text) TO fiatless_runtime;

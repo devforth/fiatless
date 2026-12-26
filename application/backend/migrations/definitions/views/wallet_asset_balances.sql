@@ -71,9 +71,4 @@ SELECT
   LEFT JOIN public.coins  AS coin  ON coin.id  = asset.coin_id
  WHERE figure.effects > 0 OR gap.delta IS NOT NULL;
 
-COMMENT ON VIEW public.wallet_asset_balances IS
-    'Rule: answers each wallet''s balance per asset of its network from its canonical confirmed effects, with its '
-    'history status. Mechanism: read only: the console reads it. Without it: the console would show balances the '
-    'chain does not support.';
-
 GRANT SELECT ON TABLE public.wallet_asset_balances TO fiatless_admin;

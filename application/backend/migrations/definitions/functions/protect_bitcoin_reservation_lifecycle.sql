@@ -34,18 +34,6 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.protect_bitcoin_reservation_lifecycle() IS
-    'Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle and keeps its totals while '
-    'active. Mechanism: re-check only, before the update. Without it: an ended reservation could hold coins again, '
-    'or a reservation could claim value it never held.';
-
 REVOKE ALL ON FUNCTION public.protect_bitcoin_reservation_lifecycle() FROM PUBLIC;
 
--- Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle and keeps its totals while active.
--- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_bitcoin_reservation_lifecycle.
--- Without it: an ended reservation could hold coins again, or a reservation could claim value it never held.
 CREATE OR REPLACE TRIGGER bitcoin_utxo_reservations_protect_lifecycle BEFORE UPDATE ON public.bitcoin_utxo_reservations FOR EACH ROW EXECUTE FUNCTION public.protect_bitcoin_reservation_lifecycle();
-COMMENT ON TRIGGER bitcoin_utxo_reservations_protect_lifecycle ON public.bitcoin_utxo_reservations IS
-    'Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle and keeps its totals while '
-    'active. Mechanism: re-check only: BEFORE UPDATE row trigger running protect_bitcoin_reservation_lifecycle. '
-    'Without it: an ended reservation could hold coins again, or a reservation could claim value it never held.';

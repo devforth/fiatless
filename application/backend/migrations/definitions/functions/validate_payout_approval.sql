@@ -43,29 +43,6 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_payout_approval() IS
-    'Rule: a payout enters the queue at its create only as the install''s approval lets it: under Off, or under Auto '
-    'queued as it is created, priced, unapproved and within every limit; any other payout enters waiting for '
-    'approval. Each payout is stamped with whether its destination is new to the install. Mechanism: advisory lock: '
-    'under Auto it takes the install''s payout approval lock, which the api''s create holds from its own count to its '
-    'commit, and counts the limits again by payout_limit_window, as the api counts them. Without it: approval would '
-    'be decided in the api alone, so a writer with the runtime''s password could queue a payout past the limits, or '
-    'under Manual.';
-
 REVOKE ALL ON FUNCTION public.validate_payout_approval() FROM PUBLIC;
 
--- Rule: a payout enters the queue at its create only as the install's approval lets it: under Off, or under Auto
---   queued as it is created, priced, unapproved and within every limit; any other payout enters waiting for approval.
---   Each payout is stamped with whether its destination is new to the install.
--- Mechanism: advisory lock: BEFORE INSERT row trigger, when ((new.kind = 'payout'::text)), running
---   validate_payout_approval.
--- Without it: approval would be decided in the api alone, so a writer with the runtime's password could queue a
---   payout past the limits, or under Manual.
 CREATE OR REPLACE TRIGGER withdrawals_unapproved_payout_guard BEFORE INSERT ON public.withdrawals FOR EACH ROW WHEN ((new.kind = 'payout'::text)) EXECUTE FUNCTION public.validate_payout_approval();
-COMMENT ON TRIGGER withdrawals_unapproved_payout_guard ON public.withdrawals IS
-    'Rule: a payout enters the queue at its create only as the install''s approval lets it: under Off, or under Auto '
-    'queued as it is created, priced, unapproved and within every limit; any other payout enters waiting for '
-    'approval. Each payout is stamped with whether its destination is new to the install. Mechanism: advisory lock: '
-    'BEFORE INSERT row trigger, when ((new.kind = ''payout''::text)), running validate_payout_approval. Without it: '
-    'approval would be decided in the api alone, so a writer with the runtime''s password could queue a payout past '
-    'the limits, or under Manual.';

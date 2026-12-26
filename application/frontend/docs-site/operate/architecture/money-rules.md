@@ -42,7 +42,7 @@ to be loosened by a migration.
 
 ## How to read the rules {#how-to-read-it}
 
-Each function and trigger opens with its rule, how it holds it, and what breaks without it: `\df+` in `psql` shows the
-same text. A refused write names the constraint it broke.
+Each function's [definition file](../reference/database.md) opens with its rule, how it holds it, and what breaks
+without it. A refused write names the constraint it broke.
 
 A new trigger is added only against a race or a second writer. Everything else is Go, with a test.

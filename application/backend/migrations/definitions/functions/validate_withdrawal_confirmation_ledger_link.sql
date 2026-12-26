@@ -69,31 +69,8 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.validate_withdrawal_confirmation_ledger_link() IS
-    'Rule: a payout''s hash is its linked transaction''s, a confirmed payout''s transaction is confirmed '
-    '(successful on EVM), the transaction carries the role of the payout''s kind, a confirmed payout''s principal '
-    'is debited, or freed as paid by another transaction, and a payout fails on chain only where its transaction '
-    'did. Mechanism: re-check only, deferred to commit, so the debit and the end of its payout are read together. '
-    'Without it: a payout could read confirmed on a transaction that failed or is someone else''s, or that the '
-    'ledger was never charged for, and one the chain paid could read failed, for the merchant to pay again.';
-
 REVOKE ALL ON FUNCTION public.validate_withdrawal_confirmation_ledger_link() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_withdrawal_confirmation_ledger_link() TO fiatless_runtime;
 
--- Rule: a payout's hash is its linked transaction's, a confirmed payout's transaction is confirmed (successful on
---   EVM), the transaction carries the role of the payout's kind, a confirmed payout's principal is debited, or freed
---   as paid by another transaction, and a payout fails on chain only where its transaction did.
--- Mechanism: re-check only: AFTER INSERT or UPDATE OF status, chain_transaction_id, tx_hash, blockchain_id row
---   trigger, deferred to commit, running validate_withdrawal_confirmation_ledger_link.
--- Without it: a payout could read confirmed on a transaction that failed or is someone else's, or that the ledger was
---   never charged for, and one the chain paid could read failed, for the merchant to pay again.
 DROP TRIGGER IF EXISTS withdrawals_confirmation_guard ON public.withdrawals;
 CREATE CONSTRAINT TRIGGER withdrawals_confirmation_guard AFTER INSERT OR UPDATE OF status, chain_transaction_id, tx_hash, blockchain_id ON public.withdrawals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_confirmation_ledger_link();
-COMMENT ON TRIGGER withdrawals_confirmation_guard ON public.withdrawals IS
-    'Rule: a payout''s hash is its linked transaction''s, a confirmed payout''s transaction is confirmed '
-    '(successful on EVM), the transaction carries the role of the payout''s kind, a confirmed payout''s principal '
-    'is debited, or freed as paid by another transaction, and a payout fails on chain only where its transaction '
-    'did. Mechanism: re-check only: AFTER INSERT or UPDATE OF status, chain_transaction_id, tx_hash, blockchain_id '
-    'row trigger, deferred to commit, running validate_withdrawal_confirmation_ledger_link. Without it: a payout '
-    'could read confirmed on a transaction that failed or is someone else''s, or that the ledger was never charged '
-    'for, and one the chain paid could read failed, for the merchant to pay again.';

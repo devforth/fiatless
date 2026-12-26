@@ -26,9 +26,5 @@ CREATE OR REPLACE FUNCTION public.withdrawal_event_payload(withdrawal public.wit
     ));
 $$;
 
-COMMENT ON FUNCTION public.withdrawal_event_payload(withdrawal public.withdrawals) IS
-    'Rule: builds a payout webhook''s data object from the payout row. Mechanism: read only: the lifecycle event '
-    'function calls it. Without it: payout events could differ in shape from what the docs promise.';
-
 REVOKE ALL ON FUNCTION public.withdrawal_event_payload(withdrawal public.withdrawals) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_event_payload(withdrawal public.withdrawals) TO fiatless_runtime;

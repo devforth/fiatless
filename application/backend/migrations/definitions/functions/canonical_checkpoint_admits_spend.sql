@@ -30,11 +30,5 @@ CREATE OR REPLACE FUNCTION public.canonical_checkpoint_admits_spend(checked_bloc
                AND checkpoint.last_error IS NULL)
 $$;
 
-COMMENT ON FUNCTION public.canonical_checkpoint_admits_spend(checked_blockchain_id uuid) IS
-    'Rule: a network admits a spend only while its one canonical checkpoint is live, has scanned, is not stale, '
-    'halted or failing, and its scanner lag is within its confirmations. Mechanism: read only: a helper the '
-    'reservation and payout checks call. Without it: money could leave while the scanner is blind and could not see'
-    ' a reorg or a double spend.';
-
 REVOKE ALL ON FUNCTION public.canonical_checkpoint_admits_spend(checked_blockchain_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.canonical_checkpoint_admits_spend(checked_blockchain_id uuid) TO fiatless_runtime;

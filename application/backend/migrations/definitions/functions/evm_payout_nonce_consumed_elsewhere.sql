@@ -32,11 +32,5 @@ CREATE OR REPLACE FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_bl
            );
 $$;
 
-COMMENT ON FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_blockchain_id uuid, checked_address text, checked_nonce numeric, own_tx_hash text) IS
-    'Rule: answers whether another transaction took a payout''s nonce: a kept proof at a canonical confirmed block '
-    'below the followed reorg depth, while the payout''s own bytes have not landed. Mechanism: read only: a helper '
-    'the reservation and allocation checks call. Without it: a payout could be released and paid again while its '
-    'own transaction can still confirm.';
-
 REVOKE ALL ON FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_blockchain_id uuid, checked_address text, checked_nonce numeric, own_tx_hash text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_blockchain_id uuid, checked_address text, checked_nonce numeric, own_tx_hash text) TO fiatless_runtime;

@@ -49,12 +49,5 @@ CREATE OR REPLACE FUNCTION public.signed_intent_may_land(intent public.signed_tr
                   AND landed.state <> 'reverted');
 $$;
 
-COMMENT ON FUNCTION public.signed_intent_may_land(intent public.signed_transaction_intents) IS
-    'Rule: answers whether a signed transaction can still pay: it is on chain, or nothing proves its window closed: '
-    'past Tron''s expiration, Solana''s blockhash or XRPL''s last ledger, by a healthy scanner and by the depth it '
-    'may rewind. A transaction of any other family has no window. Mechanism: read only: the one place each family''s '
-    'window is read; signed_sends_are_provably_absent and reject_second_live_send ask it. Without it: a payout could '
-    'be signed again while its first transaction can still land, and be paid twice.';
-
 REVOKE ALL ON FUNCTION public.signed_intent_may_land(intent public.signed_transaction_intents) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.signed_intent_may_land(intent public.signed_transaction_intents) TO fiatless_runtime;

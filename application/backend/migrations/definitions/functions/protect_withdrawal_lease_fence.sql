@@ -50,25 +50,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.protect_withdrawal_lease_fence() IS
-    'Rule: a payout''s lease fence only grows and moves by one on each signing claim with its attempt; an attempt '
-    'comes back only by one, as its claim goes back to the queue, never with a send of that claim''s own signing '
-    'still open; and a running lease keeps its owner and never shortens. Mechanism: re-check only, before the '
-    'update. Without it: a stale worker could sign after losing its lease, or one write clear the attempts that end '
-    'a payout.';
-
 REVOKE ALL ON FUNCTION public.protect_withdrawal_lease_fence() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.protect_withdrawal_lease_fence() TO fiatless_runtime;
 
--- Rule: a payout's lease fence only grows and moves by one on each signing claim with its attempt; an attempt comes
---   back only by one, as its claim goes back to the queue, never with a send of that claim's own signing still open;
---   and a running lease keeps its owner and never shortens.
--- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_withdrawal_lease_fence.
--- Without it: a stale worker could sign after losing its lease, or one write clear the attempts that end a payout.
 CREATE OR REPLACE TRIGGER withdrawals_lease_fence_guard BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_lease_fence();
-COMMENT ON TRIGGER withdrawals_lease_fence_guard ON public.withdrawals IS
-    'Rule: a payout''s lease fence only grows and moves by one on each signing claim with its attempt; an attempt '
-    'comes back only by one, as its claim goes back to the queue, never with a send of that claim''s own signing '
-    'still open; and a running lease keeps its owner and never shortens. Mechanism: re-check only: BEFORE UPDATE '
-    'row trigger running protect_withdrawal_lease_fence. Without it: a stale worker could sign after losing its '
-    'lease, or one write clear the attempts that end a payout.';

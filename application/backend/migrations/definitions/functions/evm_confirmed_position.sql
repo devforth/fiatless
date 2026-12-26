@@ -21,10 +21,5 @@ CREATE OR REPLACE FUNCTION public.evm_confirmed_position(checked_blockchain_id u
        AND checkpoint.last_error IS NULL;
 $$;
 
-COMMENT ON FUNCTION public.evm_confirmed_position(checked_blockchain_id uuid) IS
-    'Rule: an EVM network''s confirmed block position: its live canonical checkpoint less the policy''s '
-    'confirmations, while the scanner is neither halted, stale nor failing. Mechanism: read only: a helper the '
-    'nonce proofs call. Without it: a nonce could be proven taken at a block the chain has not confirmed.';
-
 REVOKE ALL ON FUNCTION public.evm_confirmed_position(checked_blockchain_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.evm_confirmed_position(checked_blockchain_id uuid) TO fiatless_runtime;

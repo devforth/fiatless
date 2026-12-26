@@ -17,9 +17,4 @@ SELECT meta.blockchain_id, meta.id AS meta_id,
  WHERE runtime.namespace IN ('tron', 'xrpl', 'solana', 'eip155')
     OR (runtime.namespace = 'bip122' AND bound.main_address ~ '^(bc|tb|bcrt)1[qp]');
 
-COMMENT ON VIEW public.treasury_funding_networks IS
-    'Rule: lists each network whose bound treasury is its root''s first address, with that address as effects spell'
-    ' it, its history status and its family. Mechanism: read only: the treasury funding checks read it. Without it:'
-    ' money at a treasury address could be counted on a network whose treasury is bound elsewhere.';
-
 GRANT SELECT ON TABLE public.treasury_funding_networks TO fiatless_runtime;

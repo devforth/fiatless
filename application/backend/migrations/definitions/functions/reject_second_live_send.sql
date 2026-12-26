@@ -42,25 +42,7 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.reject_second_live_send() IS
-    'Rule: a Tron, Solana or XRPL payout is signed again only once nothing it signed can land; on XRPL also at the '
-    'sequence of an earlier send that is not on chain, since a ledger takes one transaction per sequence. Mechanism: '
-    're-check only, before the insert; signed_transaction_intents_insert_guard fires first and locks the payout, so '
-    'two signings of it serialize. Without it: a payout could be paid twice: nothing on these chains stops both of '
-    'its transactions from landing.';
-
 REVOKE ALL ON FUNCTION public.reject_second_live_send() FROM PUBLIC;
 
--- Rule: a Tron, Solana or XRPL payout is signed again only once nothing it signed can land; on XRPL also at the
---   sequence of an earlier send that is not on chain, since a ledger takes one transaction per sequence.
--- Mechanism: re-check only: BEFORE INSERT row trigger, when the protocol is tron, solana or xrpl, running
---   reject_second_live_send; its name sorts it after signed_transaction_intents_insert_guard, which locks the payout.
--- Without it: a payout could be paid twice: nothing on these chains stops both of its transactions from landing.
+-- Its name sorts it after signed_transaction_intents_insert_guard, which locks the payout.
 CREATE OR REPLACE TRIGGER signed_transaction_intents_single_send_guard BEFORE INSERT ON public.signed_transaction_intents FOR EACH ROW WHEN (new.protocol IN ('tron', 'solana', 'xrpl')) EXECUTE FUNCTION public.reject_second_live_send();
-COMMENT ON TRIGGER signed_transaction_intents_single_send_guard ON public.signed_transaction_intents IS
-    'Rule: a Tron, Solana or XRPL payout is signed again only once nothing it signed can land; on XRPL also at the '
-    'sequence of an earlier send that is not on chain, since a ledger takes one transaction per sequence. Mechanism: '
-    're-check only: BEFORE INSERT row trigger, when the protocol is tron, solana or xrpl, running '
-    'reject_second_live_send; its name sorts it after signed_transaction_intents_insert_guard, which locks the '
-    'payout. Without it: a payout could be paid twice: nothing on these chains stops both of its transactions from '
-    'landing.';

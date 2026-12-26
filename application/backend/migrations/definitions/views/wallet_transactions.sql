@@ -40,8 +40,4 @@ CREATE OR REPLACE VIEW public.wallet_transactions AS
      JOIN public.chain_assets asset ON ((asset.id = movement.chain_asset_id)))
      LEFT JOIN public.coins coin ON ((coin.id = asset.coin_id)));
 
-COMMENT ON VIEW public.wallet_transactions IS
-    'Rule: lists each wallet movement with its transaction''s facts. Mechanism: read only: the console reads it. '
-    'Without it: the console would show movements without their transaction''s state.';
-
 GRANT SELECT ON TABLE public.wallet_transactions TO fiatless_admin;

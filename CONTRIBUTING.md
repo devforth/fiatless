@@ -124,15 +124,15 @@ and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); 
   unless the schema's version is newer than the api's (a rollback, whose newer definitions serve it); one it does not
   ship is named and allowed. So a trigger may move to another function in the release that narrows the old one: neither
   file holds the rule until both have run, but the previous release has stopped by then and the new api has not started.
-  Grants and comments on the object belong in its file: before a changed function or view file runs, `fiatless migrate`
-  clears the ones an earlier file gave it, as `CREATE OR REPLACE` would keep them.
+  Grants on the object belong in its file: before a changed function or view file runs, `fiatless migrate` clears the
+  grants and the comments an earlier file gave it, as `CREATE OR REPLACE` would keep them.
 
-Each function, view and trigger opens with a header of three fields, `-- Rule:`, `-- Mechanism:` and
-`-- Without it:`, and its `COMMENT ON` carries the same text into the catalog, so `\df+` shows it. Every function
-sets `search_path TO 'pg_catalog', 'public'` and names the schema's tables, views and functions `public.<name>`, and
-a body is quoted `$$`. `application/backend/migrations/definitions/README.md` lists the mechanisms a header names,
-the verbs a function's name starts with, the planner settings some functions carry and why, and the schema's known
-design debt; `internal/guards` fails on another search path or an unqualified name.
+Each definition file opens with one header of three fields, `-- Rule:`, `-- Mechanism:` and `-- Without it:`, and
+nothing repeats it, in the file or in the catalog. Every function sets `search_path TO 'pg_catalog', 'public'` and
+names the schema's tables, views and functions `public.<name>`, and a body is quoted `$$`.
+`application/backend/migrations/definitions/README.md` lists the mechanisms a header names, the verbs a function's
+name starts with, the planner settings some functions carry and why, and the schema's known design debt;
+`internal/guards` fails on a missing or repeated header, another search path or an unqualified name.
 
 Put a rule in a trigger only where Go cannot hold it: against a race between writers, or against a second writer,
 such as the console or psql.

@@ -7,8 +7,8 @@ should know about.
 
 ## The header
 
-Each function, view and trigger opens with three fields, and its `COMMENT ON` carries the same text into the
-catalog, so `\df+`, `\d+` and the file say one thing:
+Each file opens with three fields, the one place that says the rule of its function or view. No `COMMENT ON` repeats
+them in the catalog:
 
 ```sql
 -- Rule: what holds once this object exists.
@@ -16,8 +16,7 @@ catalog, so `\df+`, `\d+` and the file say one thing:
 -- Without it: what breaks.
 ```
 
-A long field continues on lines that start with `--   `. A trigger's header is its function's, with the table its
-rule applies to where one function serves several tables.
+A long field continues on lines that start with `--   `.
 
 | Mechanism | Meaning |
 |---|---|
@@ -61,13 +60,14 @@ order, or show the two orders agree.
 
 ## Triggers
 
-A trigger lives in the file of the function it runs, after the function, each with its own header and
-`COMMENT ON TRIGGER`. It is made with `CREATE OR REPLACE TRIGGER`, so a changed file replaces it in place, in the
-transaction that replaces its function: no trigger is missing while the file runs, and none is touched while its
-file is unchanged. PostgreSQL cannot replace a constraint trigger, so its file drops it on the line before its
-`CREATE CONSTRAINT TRIGGER`, in that same transaction. The transaction locks each trigger's table in turn, so a
-writer that holds one and asks for another can deadlock it: PostgreSQL rolls the file back whole, and
-`fiatless migrate` runs it again, up to three attempts in all.
+A trigger lives in the file of the function it runs, after the function. It has no header: a line above it says only
+what the function's header does not, such as why it runs for some rows only, or what breaks without this one. It is
+made with `CREATE OR REPLACE TRIGGER`, so a changed file replaces it in place, in the transaction that replaces its
+function: no trigger is missing while the file runs, and none is touched while its file is unchanged. PostgreSQL
+cannot replace a constraint trigger, so its file drops it on the line before its `CREATE CONSTRAINT TRIGGER`, in
+that same transaction. The transaction locks each trigger's table in turn, so a writer that holds one and asks for
+another can deadlock it: PostgreSQL rolls the file back whole, and `fiatless migrate` runs it again, up to three
+attempts in all.
 
 A function's file is the home of every trigger that runs the function: `fiatless migrate` drops a trigger that runs
 one of the schema's functions when no file makes it any more, and refuses a file that makes a trigger running

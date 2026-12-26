@@ -99,11 +99,4 @@ SELECT movement.wallet_id::text || ':' || movement.chain_asset_id::text || ':' |
  WHERE movement.amount > 0 AND requested.blockchain_id = deposit.blockchain_id
    AND NOT judged.own;
 
-COMMENT ON VIEW public.customer_payments IS
-    'Rule: lists each payment to a customer''s deposit address in an asset it accepts, with its transaction''s '
-    'confirmations and sender, and whether one of our own wallets sent it. Mechanism: read only: the console lists '
-    'payments from it; a payment''s verdict is read by key from own_spend_verdicts while it is pending or confirmed, '
-    'and one with none is judged from its effects. Without it: a merchant could be shown an internal move, or a '
-    'payment in an asset the address refused, as a payment.';
-
 GRANT SELECT ON TABLE public.customer_payments TO fiatless_admin;

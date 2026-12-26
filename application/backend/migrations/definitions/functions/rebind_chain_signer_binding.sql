@@ -102,13 +102,5 @@ BEGIN
 END;
 $$;
 
-COMMENT ON FUNCTION public.rebind_chain_signer_binding(target_network uuid, new_profile text, new_scheme text, new_coin_type bigint, new_address text, new_path text, rebound_by text, rebind_reason text, audit_id uuid) IS
-    'Rule: moves a network''s treasury to a new signer identity, only on a person''s console decision of the last '
-    'few minutes, and only while no customer address came from the old seed, the ledger counts nothing there, no '
-    'payout is unfinished and no history walk of the old treasury runs; it records the revision and re-points the '
-    'custody root. Mechanism: row lock on the binding and the custody root, then the checks; only the console '
-    'writes admin_console audit rows. Without it: a writer with the runtime''s password could point a treasury at '
-    'its own address, and the old seed''s addresses would keep receiving money the new seed can never move.';
-
 REVOKE ALL ON FUNCTION public.rebind_chain_signer_binding(target_network uuid, new_profile text, new_scheme text, new_coin_type bigint, new_address text, new_path text, rebound_by text, rebind_reason text, audit_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.rebind_chain_signer_binding(target_network uuid, new_profile text, new_scheme text, new_coin_type bigint, new_address text, new_path text, rebound_by text, rebind_reason text, audit_id uuid) TO fiatless_runtime;
