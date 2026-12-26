@@ -407,9 +407,13 @@ func TestARestoredPayoutTheChainShowsPaidWaitsForItsMerchantAndIsNeverSentAgain(
 		 WHERE id = ?`, f.payout).Error, "withdrawals")
 
 	const early = "has not yet read the blocks of the first 5 minutes after the recovery opened"
-	requireSaid(t, f.status(t), paidHash, "moved -3.6 trx", "Payouts recovery-accept sends to approval:\n  "+
+	status := f.status(t)
+	requireSaid(t, status, paidHash, "moved -3.6 trx", "Payouts recovery-accept sends to approval:\n  "+
 		"reconciliation resolution test  "+f.payout.String()+"  queued  2.5 trx", early,
 		"if this database was restored after that time, run recovery-begin")
+	if strings.Contains(status, "recovery-accept -operator") {
+		t.Fatalf("recovery-status prints an accept that is refused:\n%s", status)
+	}
 	_, err = f.accept(t)
 	requireSaid(t, requireRecoveryRefusal(t, err, RecoveryNotSettled).Message, early)
 
