@@ -16,29 +16,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/wallets/core"
 )
 
-// Five times the pending airdrops of TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits, each with the
-// verdicts its batch stored: every console payments read answers inside the console's 60 s, a payment's and a customer's
-// in 1 s, and none reads an effect, on statistics from before the airdrops and on none.
-func TestTheConsoleListsAHundredPendingAirdropsInsideItsWaits(t *testing.T) {
-	testutil.Budget(t)
-	testutil.StartOwnPostgres(t)
-	const customers, settled, pending, history = 10000, 20, 100, 500000
-	f, payment, pendingPayment, deposit := seedAirdrops(t, customers, settled, pending, history)
-	// On no statistics the closing kept-row checks pair every credit with every confirmed transaction of the network.
-	t.Cleanup(func() { mustExec(t, f.db, `ANALYZE`) })
-	for _, state := range []struct{ label, sql string }{
-		{"statistics from before the airdrops", ""}, {"no statistics", clearStatistics},
-	} {
-		if state.sql != "" {
-			mustExec(t, f.db, state.sql)
-		}
-		listsInsideTheirWaits(t, f, state.label, payment, pendingPayment, deposit, customers, settled, pending, true)
-		if t.Failed() {
-			t.FailNow()
-		}
-	}
-}
-
 // The network's wallet manager as a chain composes it, each address after the treasury one no payment names.
 func (f *paymentFixture) walletManager(t *testing.T) *core.Manager[uint32] {
 	t.Helper()

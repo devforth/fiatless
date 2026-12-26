@@ -282,6 +282,35 @@ func TestAStillWalletWaitsForNews(t *testing.T) {
 	}
 }
 
+// A pass walks every page of an asset's wallets and reads each once; the next reads none of them.
+func TestAPassReadsTheWalletsOfEveryPageOnce(t *testing.T) {
+	t.Parallel()
+	const wallets = plannerPage + 1
+	f := newPlannerFixture(t, evmPlannerSeed())
+	f.sweepOnly(t, f.native)
+	testutil.MustExec(t, f.db, `
+		WITH made AS (
+		    INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+		    SELECT gen_random_uuid(), '0x' || lpad(to_hex(n + 1000000), 40, '0'), ?, n + 1000, 'm/' || n
+		      FROM generate_series(1, ?) AS n
+		    RETURNING id, address)
+		INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+		       history_sync_status, history_sync_completed_at, requested_by)
+		SELECT made.id, ?, made.id, 'page-' || made.address, 'seeded', made.address, 'active', 'completed', now(), 'planner-test'
+		  FROM made`, f.meta, wallets, f.network)
+	node := newPlannerEVMNode(f.seed.treasury)
+	planner := f.planner(t, f.evmFamily(node))
+	for pass := range 2 {
+		if err := planner.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if verdicts := f.count(t, `SELECT count(*) FROM sweep_verdicts`); node.reads != wallets || verdicts != wallets {
+			t.Fatalf("after pass %d the node was read %d times and %d wallets answered, want %d of each", pass+1, node.reads,
+				verdicts, wallets)
+		}
+	}
+}
+
 // A deposit seen before the planner found the wallet empty, and confirmed after, is news: its effect is older than the
 // verdict, so only its confirmation releases the wallet.
 func TestAConfirmationAfterAVerdictIsNews(t *testing.T) {

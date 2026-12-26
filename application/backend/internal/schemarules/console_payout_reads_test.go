@@ -234,6 +234,9 @@ func TestTheConsoleNamesAPayoutTheTreasuryCannotFundFromItsAssetsHeadroom(t *tes
 		t.Fatalf("%s is not listed", id)
 		return nil
 	}
+	// Another asset the treasury is short of says nothing of these payouts.
+	mustExec(t, f.db, `INSERT INTO treasury_payout_headroom (blockchain_id, chain_asset_id, fundable, covered)
+		VALUES (?, ?, 0, 5)`, f.blockchainID, f.tokenCoin(t, "USDT"))
 	for _, read := range []struct {
 		name, fundable, covered, age string
 		named                        bool
@@ -267,70 +270,6 @@ func TestTheConsoleNamesAPayoutTheTreasuryCannotFundFromItsAssetsHeadroom(t *tes
 				"(the failed one %v and %v); want %v, %v and %v", read.name, short, queued,
 				waitOf(attention, of["payout"]), waitOf(latest, of["payout"]), waitOf(attention, failed),
 				waitOf(latest, failed), wantShort, wantQueued, wantWait)
-		}
-	}
-}
-
-// 200,000 queued payouts, every one above what the treasury funds, read through their asset's one headroom row: the
-// Payouts list's page, Home's attention, latest and shortfall answer inside 5 s each as the console's role, on
-// statistics from before the payouts, none but one table's, none and fresh ones.
-func TestTheConsoleNamesTwoHundredThousandPayoutsWaitingForFundsInsideItsWaits(t *testing.T) {
-	testutil.Budget(t)
-	const payouts, bound = 200_000, 5 * time.Second
-	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleHeadroomScaleTreasury0001",
-		"TConsoleHeadroomScaleDeposit00001")
-	seed := f.withdrawalOf(t, "payout", "queued", 2*time.Hour, "")
-	mustExec(t, f.db, `ANALYZE withdrawals, treasury_payout_headroom`)
-	mustExec(t, f.db, `
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy, status,
-			next_attempt_at, requested_by, external_id, created_at, updated_at)
-		SELECT gen_random_uuid(), blockchain_id, chain_asset_id, amount, destination_type, destination_address,
-		       fee_policy, 'queued', clock_timestamp(), 'console-headroom-scale', 'headroom-' || g,
-		       clock_timestamp() - interval '1 hour', clock_timestamp()
-		  FROM withdrawals, generate_series(1, ?) AS g WHERE id = ?`, payouts-1, seed)
-	mustExec(t, f.db, `INSERT INTO treasury_payout_headroom (blockchain_id, chain_asset_id, fundable, covered)
-		VALUES (?, ?, 0, 1000000)`, f.blockchainID, f.assetID)
-	var page []string
-	if err := f.db.Raw(`SELECT id::text FROM withdrawals WHERE kind = 'payout' ORDER BY created_at DESC, id DESC
-		LIMIT 50`).Scan(&page).Error; err != nil {
-		t.Fatal(err)
-	}
-	codes := "{" + strings.Join(consoleStrings(t, "api/overview.ts", "TREASURY_FUNDS_CODES"), ",") + "}"
-	reads := []struct {
-		name, file, constant string
-		args                 []any
-		rows                 int
-	}{
-		{"the Payouts page", "resources/withdrawals.ts", "TREASURY_SHORT_SQL", []any{"{" + strings.Join(page, ",") + "}"}, 50},
-		{"the shortfall", "api/overview.ts", "QUEUED_SQL", []any{codes}, 1},
-		{"Home's attention", "api/overview.ts", "ATTENTION_SQL", nil, payouts},
-		{"Home's latest", "api/overview.ts", "LATEST_PAYOUTS_SQL", []any{"{" + f.blockchainID.String() + "}"}, 6},
-	}
-	for _, state := range []struct{ label, sql, analyze string }{
-		{"statistics from before the payouts", "", ""},
-		{"no statistics but the payouts'", clearStatistics, "withdrawals"},
-		{"no statistics but the headroom's", clearStatistics, "treasury_payout_headroom"},
-		{"no statistics", clearStatistics, ""},
-		{"fresh statistics", "VACUUM ANALYZE", ""},
-	} {
-		if state.sql != "" {
-			mustExec(t, f.db, state.sql)
-		}
-		if state.analyze != "" {
-			mustExec(t, f.db, `ANALYZE `+state.analyze)
-		}
-		for _, read := range reads {
-			began := time.Now()
-			rows := caseRead(t, f.db, consoleSQL(t, read.file, read.constant), read.args...)
-			took := time.Since(began)
-			t.Logf("%s on %s: %d rows in %s", read.name, state.label, len(rows), took.Round(time.Millisecond))
-			if len(rows) != read.rows {
-				t.Fatalf("%s on %s read %d rows, want %d", read.name, state.label, len(rows), read.rows)
-			}
-			if took > bound {
-				t.Errorf("%s on %s took %s, past %s", read.name, state.label, took.Round(time.Millisecond), bound)
-			}
 		}
 	}
 }

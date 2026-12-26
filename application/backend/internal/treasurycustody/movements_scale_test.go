@@ -1,9 +1,9 @@
 package treasurycustody
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -89,15 +89,31 @@ func TestEachEffectFindsItsWalletByAddressOnNoStatistics(t *testing.T) {
 // Addresses provisioned in one statement count their movements once for the statement: per row, each
 // wallet's recount was planned again, 15 s for 10,000 wallets against 0.22 s.
 func TestWalletsWrittenInOneStatementCountTheirMovementsOnce(t *testing.T) {
-	testutil.Budget(t)
 	n := seedTotalsNetwork(t, "tron", "TProvisionedTreasury00000000001", []string{"TProvisionedDeposit000000000001"},
 		"TProvisionedStranger00000000001", 1453)
-	started := time.Now()
-	testutil.MustExec(t, n.db, `
+	var explained string
+	if err := n.db.Raw(`
+		EXPLAIN (ANALYZE, FORMAT JSON)
 		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT gen_random_uuid(), 'TProvisioned' || lpad(i::text, 22, '0'), ?, 100 + i, 'm/0/' || (100 + i)
-		  FROM generate_series(1, 10000) AS i`, n.meta)
-	if took := time.Since(started); took > 6*time.Second {
-		t.Fatalf("10,000 wallets written in one statement took %s: their movements were counted wallet by wallet", took)
+		  FROM generate_series(1, 20) AS i`, n.meta).Row().Scan(&explained); err != nil {
+		t.Fatal(err)
+	}
+	var plans []struct {
+		Triggers []struct {
+			Name  string `json:"Trigger Name"`
+			Calls int
+		}
+	}
+	if err := json.Unmarshal([]byte(explained), &plans); err != nil {
+		t.Fatal(err)
+	}
+	calls := map[string]int{}
+	for _, trigger := range plans[0].Triggers {
+		calls[trigger.Name] = trigger.Calls
+	}
+	if calls["wallets_count_wallet_movements"] != 1 {
+		t.Fatalf("20 wallets written in one statement counted their movements %d times, want once; the triggers ran %v",
+			calls["wallets_count_wallet_movements"], calls)
 	}
 }

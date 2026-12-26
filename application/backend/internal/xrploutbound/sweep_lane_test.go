@@ -323,7 +323,7 @@ func TestASweepWhoseFeePassesItsCeilingFailsUnsigned(t *testing.T) {
 	}
 }
 
-// What the treasury refuses holds a sweep unclaimed, named, spending no attempt, even while another sweep goes;
+// What the treasury refuses holds a sweep unclaimed, named once, spending no attempt, even while another sweep goes;
 // neither the payout nor a deferred sweep is named.
 func TestWhatTheTreasuryRefusesHoldsASweepUnclaimedAndNamed(t *testing.T) {
 	t.Parallel()
@@ -363,6 +363,11 @@ func TestWhatTheTreasuryRefusesHoldsASweepUnclaimedAndNamed(t *testing.T) {
 			if payout, other := s.lastError(t, s.withdrawalID), s.lastError(t, deferred); payout != "-" ||
 				other != "rpc_estimate_failed" {
 				t.Fatalf("the sweep instance named the treasury's payout %s and a deferred sweep %s", payout, other)
+			}
+			named := s.scalar(t, `SELECT last_error_at::text FROM withdrawals WHERE id = ?`, small)
+			s.run(t)
+			if again := s.scalar(t, `SELECT last_error_at::text FROM withdrawals WHERE id = ?`, small); again != named {
+				t.Fatalf("the next cycle wrote a sweep that already names why it waits, at %s and again at %s", named, again)
 			}
 		})
 	}

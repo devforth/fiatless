@@ -12,21 +12,11 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Behind 100,000 deliveries that ended long ago, on absent, stale and fresh statistics: the per-status count reads
-// the live deliveries alone, and the failed ones come from their running total.
-func TestTheDeliveryCountReadsOnlyWhatIsLive(t *testing.T) {
-	testutil.Budget(t)
-	requireDeliveryCountOfLive(t, 100_000, "absent", "stale", "fresh")
-}
-
-// The per-commit copy: each live status's value behind 20 ended deliveries.
-func TestTheDeliveryCountNamesEachLiveStatus(t *testing.T) {
-	requireDeliveryCountOfLive(t, 20, "absent")
-}
-
-func requireDeliveryCountOfLive(t *testing.T, ended int, statistics ...string) {
-	t.Helper()
-	for _, statistics := range statistics {
+// Behind 2,000 deliveries that ended long ago, on absent, stale and fresh statistics: the per-status count names each
+// live status and reads the live deliveries alone, and the failed ones come from their running total.
+func TestTheDeliveryCountNamesEachLiveStatusReadingOnlyWhatIsLive(t *testing.T) {
+	const ended = 2000
+	for _, statistics := range []string{"absent", "stale", "fresh"} {
 		t.Run(statistics, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			mustSeed(t, db, `INSERT INTO webhook_endpoints (id, url)

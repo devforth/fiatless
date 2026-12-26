@@ -304,3 +304,78 @@ func TestEveryCaseRunbookLinkNamesARunbookHeading(t *testing.T) {
 		}
 	}
 }
+
+// The alarm's outflow behind 2,000 other transactions of its asset, on statistics from before them and on none: it reads
+// the alarm's own address alone, never the asset's history.
+func TestTheAlarmsOutflowReadsOnlyItsOwnAddress(t *testing.T) {
+	const others = 2000
+	f := seedPaymentFixture(t, "tron", "2b6653dc", "TOutflowReadsTreasury000000000001", "TOutflowReadsDeposit0000000000001")
+	mustExec(t, f.db, `ANALYZE`)
+	other := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", "TOutflowReadsStranger000000000001", "1")
+	for _, statement := range []string{
+		`INSERT INTO chain_transactions (id, blockchain_id, tx_hash, inclusion_position, state, effective_policy_id,
+		     effective_policy_version, required_confirmation_count, current_confirmation_count,
+		     remaining_confirmation_count, progress_percent, required_position, confirmed_at,
+		     confirmation_calculated_at, scanner_stale)
+		 SELECT md5('other:' || n)::uuid, blockchain_id, 'other:' || n, inclusion_position, state, effective_policy_id,
+		        effective_policy_version, required_confirmation_count, current_confirmation_count,
+		        remaining_confirmation_count, progress_percent, required_position, now(), now(), false
+		   FROM chain_transactions, generate_series(1, @others) AS n WHERE id = @transaction`,
+		`INSERT INTO chain_events (id, blockchain_id, chain_transaction_id, block_position, event_key, tx_id, event_kind,
+		     source, status, finality, allowlist_revision, event_time)
+		 SELECT md5('other:' || n)::uuid, blockchain_id, md5('other:' || n)::uuid, 1, 'other:' || n, 'other:' || n,
+		        event_kind, source, status, finality, allowlist_revision, event_time
+		   FROM chain_events, generate_series(1, @others) AS n WHERE id = @event`,
+		`INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount,
+		     raw_amount, kind)
+		 SELECT gen_random_uuid(), blockchain_id, md5('other:' || n)::uuid, 'other:' || n, 0, chain_asset_id, address,
+		        amount, raw_amount, kind
+		   FROM chain_effects, generate_series(1, @others) AS n WHERE event_id = @event`,
+	} {
+		mustExec(t, f.db, statement, map[string]any{"others": others, "transaction": other.transactionID, "event": other.eventID})
+	}
+	// Two spends at the alarm's address that name no wallet, below its block.
+	for range 2 {
+		spend := f.effect(t, "confirmed", "canonical", "confirmed", "balance_delta", f.depositAddress, "-1")
+		testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
+			mustExec(t, tx, `UPDATE chain_effects SET wallet_id = NULL WHERE event_id = ?`, spend.eventID)
+			mustExec(t, tx, `UPDATE chain_events SET block_position = 100 WHERE id = ?`, spend.eventID)
+		})
+	}
+	var alarm uuid.UUID
+	if err := f.db.Raw(`
+		INSERT INTO deposit_gap_incidents (blockchain_id, deposit_wallet_id, chain_asset_id, kind, position, chain_balance,
+		                                   ledger_balance, delta)
+		VALUES (?, ?, ?, 'ledger_above_chain', 100, 0, 40, -40) RETURNING id`, f.blockchainID, f.depositID, f.assetID).
+		Row().Scan(&alarm); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []struct{ label, sql string }{
+		{"statistics from before the others", ""}, {"no statistics", clearStatistics}, {"fresh statistics", "ANALYZE"},
+	} {
+		if state.sql != "" {
+			mustExec(t, f.db, state.sql)
+		}
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+			if err := console.Transaction(func(tx *gorm.DB) error {
+				before := testutil.RowsRead(t, tx, "chain_effects")
+				var rows []map[string]any
+				if err := tx.Raw(strings.ReplaceAll(consoleSQL(t, "api/depositGaps.ts", "OUTFLOW_SQL"), "$1", "?"), alarm).
+					Scan(&rows).Error; err != nil {
+					return err
+				}
+				read := testutil.RowsRead(t, tx, "chain_effects") - before
+				t.Logf("%s: read %d effects and index entries", state.label, read)
+				if len(rows) != 1 || rows[0]["tx_hash"] == nil {
+					t.Errorf("%s: the outflow is %v, want the spend no wallet names", state.label, rows)
+				}
+				if read > 20 {
+					t.Errorf("%s: the outflow read %d effects and index entries, want its address's two", state.label, read)
+				}
+				return nil
+			}); err != nil {
+				t.Fatalf("%s: %v", state.label, err)
+			}
+		})
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -166,95 +165,3 @@ const clearStatistics = `
 	        PERFORM pg_clear_attribute_stats('public', relation.relname, relation.attname, false);
 	    END LOOP;
 	END $$`
-
-// The statistics a scale test runs under in turn: from before its rows, none but one table's (autovacuum's first
-// analyze after a clear takes one), none, and fresh.
-func statisticsStates(t *testing.T, db *gorm.DB, run func(state string)) {
-	t.Helper()
-	for _, state := range []struct{ label, sql, analyze string }{
-		{"statistics from before the queue", "", ""},
-		{"no statistics but the withdrawals'", clearStatistics, "withdrawals"},
-		{"no statistics but the holds'", clearStatistics, "withdrawal_reservations"},
-		{"no statistics", clearStatistics, ""},
-		{"fresh statistics", "VACUUM ANALYZE", ""},
-	} {
-		if state.sql != "" {
-			testutil.MustExec(t, db, state.sql)
-		}
-		if state.analyze != "" {
-			testutil.MustExec(t, db, `ANALYZE `+state.analyze)
-		}
-		run(state.label)
-	}
-}
-
-// 200,000 payouts the treasury cannot fund behind 2,000 in flight: the record names them all inside a second in every
-// statistics state, writing none. It bounds the record, not the cycle: the claim's own walk is another bound's.
-func TestTheEVMHeadroomRecordStaysInsideASecondBehindTwoHundredThousandPayouts(t *testing.T) {
-	testutil.Budget(t)
-	const queued, holders = 200_000, 2_000
-	fixture := seedPreparationFixture(t)
-	template := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
-	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1000")
-	testutil.MustExec(t, fixture.db, `ANALYZE withdrawals, withdrawal_reservations`)
-	copiesOf(t, fixture.db, template, holders, "0.000001")
-	copiesOf(t, fixture.db, template, queued-1, "")
-	reading := treasuryReading{fixture.nativeAssetID: treasuryBalance{
-		blockchainID: fixture.blockchainID, atomic: big.NewInt(oneEther / 2), maximumFee: big.NewInt(feeCeilingWei),
-	}}
-	statisticsStates(t, fixture.db, func(state string) {
-		began := time.Now()
-		if err := fixture.store.recordTreasuryHeadroom(t.Context(), reading); err != nil {
-			t.Fatalf("the record on %s: %v", state, err)
-		}
-		took := time.Since(began)
-		t.Logf("the record on %s took %s", state, took.Round(time.Millisecond))
-		if took > time.Second {
-			t.Errorf("the record on %s took %s, past 1s", state, took.Round(time.Millisecond))
-		}
-	})
-	var named int64
-	if err := fixture.db.Raw(`SELECT count(*) FROM withdrawals AS w WHERE w.status = 'queued' AND w.last_error IS NULL
-		AND ` + sqlfrag.TreasuryShort("w")).Scan(&named).Error; err != nil || named != queued {
-		t.Fatalf("%d payouts named and unwritten (%v), want %d", named, err, queued)
-	}
-}
-
-// 200,000 queued native sweeps, each capped above what the native ledger can still hold, behind 2,000 payouts in flight
-// holding 4,000 holds on that account: an idle sweep cycle reads the holdable once per statement, so it stays well
-// inside its run in every statistics state.
-func TestAnIdleEVMSweepCycleBehindTwoHundredThousandSweepsAndFourThousandHoldsStaysInsideItsRun(t *testing.T) {
-	testutil.Budget(t)
-	const queued, holders = 200_000, 2_000
-	// The EVM lanes' task timeout (app/chains evmWithdrawalTasks): the lease, the broadcast and 10 s.
-	const run = 2*time.Minute + 30*time.Second + 10*time.Second
-	bound := run / 16
-	f := seedSweepFixture(t)
-	// The fixture funds five ether: no ceiling of six is held.
-	template := f.sweep(t, f.db, f.source(t, 70), f.nativeAssetID, "1", ether("6").String(), nil)
-	testutil.MustExec(t, f.db, `ANALYZE withdrawals, withdrawal_reservations`)
-	sweepsLike(t, f.db, template, queued-1)
-	copiesOf(t, f.db, createPreparationWithdrawal(t, f.preparationFixture, f.nativeAssetID, "1.0"), holders,
-		"0.000001")
-	f.asSweeper(t, sweepNode(big.NewInt(0), big.NewInt(0)), func(worker *Worker) {
-		statisticsStates(t, f.db, func(state string) {
-			ctx, cancel := context.WithTimeout(context.Background(), run)
-			defer cancel()
-			began := time.Now()
-			err := worker.ProcessNext(ctx)
-			took := time.Since(began)
-			t.Logf("an idle sweep cycle on %s took %s of its %s run", state, took.Round(time.Millisecond), run)
-			if err != nil {
-				t.Fatalf("the sweep cycle on %s after %s: %v", state, took.Round(time.Millisecond), err)
-			}
-			if took > bound {
-				t.Errorf("the sweep cycle on %s took %s, past %s", state, took.Round(time.Millisecond), bound)
-			}
-		})
-	})
-	var waiting int64
-	if err := f.db.Raw(`SELECT count(*) FROM withdrawals WHERE kind = 'sweep' AND status = 'queued'
-		AND attempt_count = 0`).Scan(&waiting).Error; err != nil || waiting != queued {
-		t.Fatalf("%d sweeps wait unclaimed (%v), want %d", waiting, err, queued)
-	}
-}

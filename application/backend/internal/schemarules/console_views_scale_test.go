@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -96,7 +95,7 @@ func TestTheConsoleAndTheMerchantAPIListTwentyAirdropsInsideTheirWaits(t *testin
 		if state.analyze != "" {
 			mustExec(t, f.db, `ANALYZE `+state.analyze)
 		}
-		listsInsideTheirWaits(t, f, state.label, payment, pending, deposit, customers, airdrops, airdrops, false)
+		listsInsideTheirWaits(t, f, state.label, payment, pending, deposit, customers, airdrops, airdrops)
 		if t.Failed() {
 			// Each further state would wait out every cut read again.
 			t.FailNow()
@@ -239,10 +238,10 @@ type consoleRead struct {
 
 // Every console list and count over the payment, movement and balance views, as the console's role, and the merchant
 // API's transaction lists, inside their waits; no console read reads the asset's history at the stranger's address,
-// and no payments read reads an effect. paymentsOnly: the payments reads alone.
+// and no payments read reads an effect.
 func listsInsideTheirWaits(
 	t *testing.T, f *paymentFixture, label string, payment, pendingPayment, deposit uuid.UUID,
-	customers, settledAirdrops, pendingAirdrops int, paymentsOnly bool,
+	customers, settledAirdrops, pendingAirdrops int,
 ) {
 	t.Helper()
 	settled, pending := customers*settledAirdrops, customers*pendingAirdrops
@@ -351,6 +350,8 @@ func listsInsideTheirWaits(
 		// The charts' marks: a window holding every airdrop.
 		{"Home's treasury movements per day", "api/holdings.ts", "TREASURY_COUNTS_SQL",
 			[]any{"2000-01-01", "2100-01-01"}, -1},
+		{"the network page's money in and out", "api/networks.ts", "FLOW_SQL",
+			[]any{network, "2000-01-01", "2100-01-01", network, "2000-01-01", "2100-01-01"}, -1},
 		{"a customer's assets", "api/customerAssets.ts", "ASSETS_SQL", []any{deposit}, 1},
 		{"a customer's payments per day", "api/customerAssets.ts", "RECEIVED_SQL",
 			[]any{deposit, "2000-01-01T00:00:00Z"}, -1},
@@ -360,9 +361,6 @@ func listsInsideTheirWaits(
 	// The S lists' shapes, on the oldest statistics and the freshest.
 	if label == "statistics from before the airdrops" || label == "fresh statistics" {
 		reads = append(reads, ledgerListReads(f, network, deposit, wallet, paymentColumns, movementColumns)...)
-	}
-	if paymentsOnly {
-		reads = slices.DeleteFunc(reads, func(read consoleRead) bool { return !strings.Contains(read.sql, "customer_payments") })
 	}
 	// Of one payment or one customer, a pending payment's verdicts read by key. A customer's page may scan the kept
 	// movements: under a LIMIT the planner sorts in parallel before the verdicts, whose unstored case it prices high.
@@ -436,9 +434,6 @@ func listsInsideTheirWaits(
 			t.Errorf("%s: %s took %s, past the 1 s of one payment's or customer's read", label, read.name,
 				took.Round(time.Millisecond))
 		}
-	}
-	if paymentsOnly {
-		return
 	}
 
 	runtime, err := gorm.Open(postgres.Open(testutil.PostgresRoleDSN(t, f.db, testutil.PostgresRuntimeRole)),

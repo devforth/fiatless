@@ -375,9 +375,14 @@ func TestASolanaSweepWaitsUnclaimedWhileTheFeePayerIsShort(t *testing.T) {
 			}
 			s.node.treasury.Lamports = uint64(treasuryRentExemptLamports + tc.needs - 1)
 
-			s.run(t, 3)
+			s.run(t, 1)
+			named := s.scalar(t, `SELECT last_error_at::text FROM withdrawals WHERE id = ?`, id)
+			s.run(t, 2)
 			if got := s.state(t, id); got != "queued/0/"+treasuryHeldBackCode+"/0/0" {
 				t.Fatalf("the sweep is %s, want queued and never claimed, named for the fee payer", got)
+			}
+			if again := s.scalar(t, `SELECT last_error_at::text FROM withdrawals WHERE id = ?`, id); again != named {
+				t.Fatalf("a later cycle wrote a sweep that already names why it waits, at %s and again at %s", named, again)
 			}
 			if s.node.sent != 0 || len(s.node.dryRuns) != 0 {
 				t.Fatalf("sent %d and ran %d dry runs while the fee payer was short", s.node.sent, len(s.node.dryRuns))

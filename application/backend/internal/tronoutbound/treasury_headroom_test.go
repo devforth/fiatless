@@ -261,6 +261,35 @@ func TestTheTronHeadroomRecordWritesNoPayoutWhateverTheQueue(t *testing.T) {
 	}
 }
 
+// The record reads each payout in flight twice: once as what the treasury still pays, once as what its ledger owes.
+func TestTheTronHeadroomRecordReadsEachHeldTotalOnce(t *testing.T) {
+	t.Parallel()
+	const holders = 500
+	f := newAdoptionFixture(t)
+	token, _ := f.usdtPayout(t, nil)
+	f.inFlight(t, token.withdrawalID, holders)
+	// Without statistics the planner may walk every payout for each hold.
+	mustExec(t, f.db, `ANALYZE withdrawals, withdrawal_reservations`)
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		store, err := NewStore(tx)
+		if err != nil {
+			return err
+		}
+		before := testutil.RowsRead(t, tx, "withdrawals")
+		if err := store.recordTreasuryHeadroom(context.Background(), TreasuryReading{Balances: map[uuid.UUID]*big.Int{
+			f.assetID: big.NewInt(plentySun), token.assetID: big.NewInt(0),
+		}}, big.NewInt(treasuryMaximumFeeSun)); err != nil {
+			return err
+		}
+		if read := testutil.RowsRead(t, tx, "withdrawals") - before; read < 2*holders || read > 5*holders/2 {
+			t.Errorf("the record read %d payouts of %d in flight, want each twice", read, holders)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Another session holds a payout the treasury cannot fund: the cycle names it and goes on without waiting for its lock.
 func TestTheTronHeadroomRecordDoesNotWaitOnALockedPayout(t *testing.T) {
 	t.Parallel()
