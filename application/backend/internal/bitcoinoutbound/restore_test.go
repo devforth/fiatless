@@ -425,7 +425,7 @@ func TestRecoveryStatusNamesAConsolidationTheOldInstanceSentAfterThePoint(t *tes
 			spendsAtPoint := f.spends
 
 			prepared, err := f.store.PrepareSweep(ctx, *run, f.sweepSigner(t), 10, SweepPolicy{
-				MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: 10 * time.Minute, ProviderID: "bitcoin-core"})
+				MinimumSweepSat: settings.MinimumSweepSat, ProviderID: "bitcoin-core"})
 			if err != nil {
 				t.Fatalf("sign: %v", err)
 			}

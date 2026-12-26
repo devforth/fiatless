@@ -43,8 +43,8 @@ func TestABitcoinPayoutOfThePayableFigurePassesPreparation(t *testing.T) {
 			}
 			worker, err := NewWorker(f.store, &stubNode{outcome: SendAccepted}, fees, f.signer, WorkerConfig{
 				Owner: "bitcoin-payable", NetworkIDs: []uuid.UUID{f.blockchainID},
-				LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-				RetryDelay: time.Second, ProviderID: "bitcoin-core",
+				LeaseDuration: 5 * time.Minute,
+				RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 			})
 			if err != nil {
 				t.Fatal(err)

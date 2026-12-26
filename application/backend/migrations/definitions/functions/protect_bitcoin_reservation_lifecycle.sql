@@ -1,8 +1,6 @@
--- Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle, never lowers its fencing token,
---   takes no lease once it ends and keeps its totals while active.
+-- Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle and keeps its totals while active.
 -- Mechanism: re-check only, before the update.
--- Without it: a stale worker's write could land after a newer one, or a reservation could claim value it never
---   held.
+-- Without it: an ended reservation could hold coins again, or a reservation could claim value it never held.
 CREATE OR REPLACE FUNCTION public.protect_bitcoin_reservation_lifecycle() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -25,19 +23,6 @@ BEGIN
             USING ERRCODE = '23514';
     END IF;
 
-    -- The fencing token only ever increases, and only while active. A token that
-    -- could go backwards would let a stale worker's write land after a newer
-    -- worker took over the same reservation.
-    IF NEW.lease_fencing_token < OLD.lease_fencing_token THEN
-        RAISE EXCEPTION 'bitcoin reservation fencing token must not decrease'
-            USING ERRCODE = '23514';
-    END IF;
-    IF NEW.status <> 'active' AND
-       NEW.lease_fencing_token IS DISTINCT FROM OLD.lease_fencing_token THEN
-        RAISE EXCEPTION 'a terminal bitcoin reservation cannot take a new lease'
-            USING ERRCODE = '23514';
-    END IF;
-
     -- Totals are fixed once the coins are attached. Growing them later would let
     -- a reservation claim value it never held.
     IF OLD.status = 'active' AND NEW.status = 'active' AND (
@@ -52,21 +37,17 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.protect_bitcoin_reservation_lifecycle() IS
-    'Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle, never lowers its fencing '
-    'token, takes no lease once it ends and keeps its totals while active. Mechanism: re-check only, before the '
-    'update. Without it: a stale worker''s write could land after a newer one, or a reservation could claim value '
-    'it never held.';
+    'Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle and keeps its totals while '
+    'active. Mechanism: re-check only, before the update. Without it: an ended reservation could hold coins again, '
+    'or a reservation could claim value it never held.';
 
 REVOKE ALL ON FUNCTION public.protect_bitcoin_reservation_lifecycle() FROM PUBLIC;
 
--- Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle, never lowers its fencing token,
---   takes no lease once it ends and keeps its totals while active.
+-- Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle and keeps its totals while active.
 -- Mechanism: re-check only: BEFORE UPDATE row trigger running protect_bitcoin_reservation_lifecycle.
--- Without it: a stale worker's write could land after a newer one, or a reservation could claim value it never
---   held.
+-- Without it: an ended reservation could hold coins again, or a reservation could claim value it never held.
 CREATE OR REPLACE TRIGGER bitcoin_utxo_reservations_protect_lifecycle BEFORE UPDATE ON public.bitcoin_utxo_reservations FOR EACH ROW EXECUTE FUNCTION public.protect_bitcoin_reservation_lifecycle();
 COMMENT ON TRIGGER bitcoin_utxo_reservations_protect_lifecycle ON public.bitcoin_utxo_reservations IS
-    'Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle, never lowers its fencing '
-    'token, takes no lease once it ends and keeps its totals while active. Mechanism: re-check only: BEFORE UPDATE '
-    'row trigger running protect_bitcoin_reservation_lifecycle. Without it: a stale worker''s write could land '
-    'after a newer one, or a reservation could claim value it never held.';
+    'Rule: a Bitcoin reservation keeps its identity, moves only along its lifecycle and keeps its totals while '
+    'active. Mechanism: re-check only: BEFORE UPDATE row trigger running protect_bitcoin_reservation_lifecycle. '
+    'Without it: an ended reservation could hold coins again, or a reservation could claim value it never held.';

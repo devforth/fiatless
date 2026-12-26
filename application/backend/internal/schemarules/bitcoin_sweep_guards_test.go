@@ -397,8 +397,7 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 	err := fixture.db.Exec(`
 		UPDATE bitcoin_utxo_reservations
 		   SET status = 'released', release_reason_code = 'operator_cancelled',
-		       released_by = 'sweep-test', terminal_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
+		       released_by = 'sweep-test', terminal_at = clock_timestamp()
 		 WHERE id = ?`, fixture.reservationID).Error
 	assertRefusedBecause(t, err, "signed by sweep intent", "cannot be released")
 
@@ -413,8 +412,7 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 	}
 	if err := fixture.db.Exec(`
 		UPDATE bitcoin_utxo_reservations
-		   SET status = 'consumed', terminal_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
+		   SET status = 'consumed', terminal_at = clock_timestamp()
 		 WHERE id = ?`, fixture.reservationID).Error; err != nil {
 		t.Fatalf("consume the reservation: %v", err)
 	}
@@ -430,8 +428,7 @@ func TestTheWithdrawalReleaseGuardStillWorks(t *testing.T) {
 	err := fixture.db.Exec(`
 		UPDATE bitcoin_utxo_reservations
 		   SET status = 'released', release_reason_code = 'operator_cancelled',
-		       released_by = 'sweep-test', terminal_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL
+		       released_by = 'sweep-test', terminal_at = clock_timestamp()
 		 WHERE id = ?`, fixture.reservationID).Error
 	assertRefusedBecause(t, err, "was signed by intent", "cannot be released")
 }

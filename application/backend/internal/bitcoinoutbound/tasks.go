@@ -27,18 +27,15 @@ const (
 	Owner = "fiatless-bitcoin-outbound"
 	// LeaseDuration must outlive one sign-and-send cycle.
 	LeaseDuration = 120 * time.Second
-	// The UTXO hold, not an expiry; must be at least LeaseDuration.
-	CoinLeaseDuration = 600 * time.Second
-	RetryDelay        = 30 * time.Second
-	pollInterval      = 30 * time.Second
-	providerID        = "bitcoin-core-rpc"
+	RetryDelay    = 30 * time.Second
+	pollInterval  = 30 * time.Second
+	providerID    = "bitcoin-core-rpc"
 )
 
 func (config TaskConfig) WorkerConfig(networkID uuid.UUID) WorkerConfig {
 	return WorkerConfig{
 		Owner: Owner, NetworkIDs: []uuid.UUID{networkID},
-		LeaseDuration: LeaseDuration, CoinLeaseDuration: CoinLeaseDuration,
-		RetryDelay: RetryDelay, ProviderID: providerID,
+		LeaseDuration: LeaseDuration, RetryDelay: RetryDelay, ProviderID: providerID,
 	}
 }
 

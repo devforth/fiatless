@@ -308,8 +308,7 @@ func TestNothingGoesBackForCoinsSpentElsewhereWithoutTheForeignSpend(t *testing.
 					}
 					return tx.Exec(`
 						UPDATE bitcoin_utxo_reservations
-						   SET status = 'released', lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-						       release_reason_code = 'coins_spent_elsewhere', released_by = 'operator@example.test',
+						   SET status = 'released', release_reason_code = 'coins_spent_elsewhere', released_by = 'operator@example.test',
 						       terminal_at = clock_timestamp(), updated_at = clock_timestamp()
 						 WHERE id = ?`, reservation).Error
 				}

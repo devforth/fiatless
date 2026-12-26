@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/bitcoinutxo"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -115,8 +116,7 @@ func TestACoinCannotPointAtATerminalReservation(t *testing.T) {
 			UPDATE bitcoin_utxo_reservations
 			   SET status = 'released', release_reason_code = 'test',
 			       released_by = 'test', terminal_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL, updated_at = clock_timestamp()
+			       updated_at = clock_timestamp()
 			 WHERE id = ?`, reservation).Error
 	}); err != nil {
 		t.Fatalf("release the reservation: %v", err)
@@ -155,6 +155,47 @@ func TestACoinThatWaitedForAReleaseIsNotHeldByIt(t *testing.T) {
 		return err
 	})
 	testutil.RequireRefusal(t, err, "23514", "released reservation", "hold a coin for a released reservation")
+}
+
+// Every change is whole in all other ways, so only the lifecycle guard refuses it.
+func TestAReservationKeepsItsIdentityItsTotalsAndItsEnd(t *testing.T) {
+	t.Parallel()
+	f, reservation, free := seedHeldAndFreeCoin(t)
+	change := func(db *gorm.DB, set string, args ...any) error {
+		return db.Exec(`UPDATE bitcoin_utxo_reservations SET `+set+` WHERE id = ?`, append(args, reservation)...).Error
+	}
+	withTheFreeCoin := func(set string) error {
+		return f.db.Transaction(func(tx *gorm.DB) error {
+			if err := change(tx, set); err != nil {
+				return err
+			}
+			on := f
+			on.db = tx
+			_, err := on.reserveAffected(free, 0, reservation)
+			return err
+		})
+	}
+
+	for what, err := range map[string]error{
+		"move it to a payout":  change(f.db, `purpose = 'withdrawal', withdrawal_id = ?`, f.seedWithdrawal(t)),
+		"name another creator": change(f.db, `created_by = 'another'`),
+	} {
+		testutil.RequireRefusal(t, err, "23514", "reservation identity is immutable", what)
+	}
+	testutil.RequireRefusal(t, withTheFreeCoin(`reserved_amount_sat = 22000, input_count = 2`),
+		"23514", "totals are fixed while it is active", "take one more coin")
+	testutil.RequireRefusal(t, change(f.db, `status = 'released'`),
+		"23514", "ck_bitcoin_utxo_reservations_terminal", "end it with no time, reason or person")
+
+	if err := f.db.Transaction(func(tx *gorm.DB) error {
+		_, err := bitcoinutxo.ReleaseTx(tx, reservation, "test", "test")
+		return err
+	}); err != nil {
+		t.Fatalf("release the reservation: %v", err)
+	}
+	testutil.RequireRefusal(t,
+		withTheFreeCoin(`status = 'active', terminal_at = NULL, release_reason_code = NULL, released_by = NULL`),
+		"23514", "status transition released -> active", "open a released reservation again")
 }
 
 // A live reservation holding one coin, and the txid of another coin that is free.
@@ -242,8 +283,7 @@ func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 			UPDATE bitcoin_utxo_reservations
 			   SET status = 'released', release_reason_code = 'test',
 			       released_by = 'test', terminal_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL, updated_at = clock_timestamp()
+			       updated_at = clock_timestamp()
 			 WHERE id = ?`, reservation).Error
 	})
 	if err == nil {
@@ -265,8 +305,7 @@ func TestAReservationCannotOutliveItsCoins(t *testing.T) {
 			UPDATE bitcoin_utxo_reservations
 			   SET status = 'released', release_reason_code = 'test',
 			       released_by = 'test', terminal_at = clock_timestamp(),
-			       lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL, updated_at = clock_timestamp()
+			       updated_at = clock_timestamp()
 			 WHERE id = ?`, reservation).Error
 	}); err != nil {
 		t.Fatalf("releasing a reservation and its coins together was refused: %v", err)
@@ -288,11 +327,8 @@ func TestReservationTotalsMustEqualItsCoins(t *testing.T) {
 			reservation := uuid.New()
 			if err := tx.Exec(`
 				INSERT INTO bitcoin_utxo_reservations (
-					id, blockchain_id, purpose, status, lease_owner,
-					lease_acquired_at, lease_expires_at, reserved_amount_sat,
-					input_count, created_by
-				) VALUES (?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
-					clock_timestamp() + interval '1 minute', ?, ?, 'test')`,
+					id, blockchain_id, purpose, status, reserved_amount_sat, input_count, created_by
+				) VALUES (?, ?, 'consolidation', 'active', ?, ?, 'test')`,
 				reservation, fixture.blockchainID, claims.sats, claims.coins).Error; err != nil {
 				return err
 			}
@@ -326,11 +362,8 @@ func TestAWithdrawalGetsAtMostOneActiveReservation(t *testing.T) {
 		duplicate := uuid.New()
 		if err := tx.Exec(`
 			INSERT INTO bitcoin_utxo_reservations (
-				id, blockchain_id, withdrawal_id, purpose, status,
-				lease_owner, lease_acquired_at, lease_expires_at,
-				reserved_amount_sat, input_count, created_by
-			) VALUES (?, ?, ?, 'withdrawal', 'active', 'w', clock_timestamp(),
-				clock_timestamp() + interval '1 minute', 70000, 1, 'test')`,
+				id, blockchain_id, withdrawal_id, purpose, status, reserved_amount_sat, input_count, created_by
+			) VALUES (?, ?, ?, 'withdrawal', 'active', 70000, 1, 'test')`,
 			duplicate, fixture.blockchainID,
 			withdrawal).Error; err != nil {
 			return err
@@ -356,11 +389,8 @@ func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
 
 	err := fixture.db.Exec(`
 		INSERT INTO bitcoin_utxo_reservations (
-			id, blockchain_id, purpose, status, lease_owner,
-			lease_acquired_at, lease_expires_at, reserved_amount_sat,
-			input_count, created_by
-		) VALUES (?, ?, 'withdrawal', 'active', 'w', clock_timestamp(),
-			clock_timestamp() + interval '1 minute', 1000, 1, 'test')`,
+			id, blockchain_id, purpose, status, reserved_amount_sat, input_count, created_by
+		) VALUES (?, ?, 'withdrawal', 'active', 1000, 1, 'test')`,
 		uuid.New(), fixture.blockchainID).Error
 	if err == nil {
 		t.Fatal("a withdrawal reservation with no withdrawal was accepted")
@@ -371,11 +401,8 @@ func TestAConsolidationHasNoWithdrawalAndAWithdrawalMustHaveOne(t *testing.T) {
 
 	err = fixture.db.Exec(`
 		INSERT INTO bitcoin_utxo_reservations (
-			id, blockchain_id, withdrawal_id, purpose, status,
-			lease_owner, lease_acquired_at, lease_expires_at,
-			reserved_amount_sat, input_count, created_by
-		) VALUES (?, ?, ?, 'consolidation', 'active', 'w', clock_timestamp(),
-			clock_timestamp() + interval '1 minute', 1000, 1, 'test')`,
+			id, blockchain_id, withdrawal_id, purpose, status, reserved_amount_sat, input_count, created_by
+		) VALUES (?, ?, ?, 'consolidation', 'active', 1000, 1, 'test')`,
 		uuid.New(), fixture.blockchainID, withdrawal).Error
 	if err == nil {
 		t.Fatal("a consolidation reservation naming a withdrawal was accepted")
@@ -525,11 +552,8 @@ func (f bitcoinUTXOFixture) reserveCoins(
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec(`
 			INSERT INTO bitcoin_utxo_reservations (
-				id, blockchain_id, withdrawal_id, purpose, status,
-				lease_owner, lease_acquired_at, lease_expires_at,
-				reserved_amount_sat, input_count, created_by
-			) VALUES (?, ?, ?, ?, 'active', 'utxo-test', clock_timestamp(),
-				clock_timestamp() + interval '5 minutes', ?, ?, 'utxo-test')`,
+				id, blockchain_id, withdrawal_id, purpose, status, reserved_amount_sat, input_count, created_by
+			) VALUES (?, ?, ?, ?, 'active', ?, ?, 'utxo-test')`,
 			id, f.blockchainID, withdrawalID, purpose,
 			total, len(outpoints),
 		).Error; err != nil {

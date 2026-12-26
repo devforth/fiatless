@@ -108,8 +108,7 @@ func TestTheNetworkPageReadsBitcoinsMinimumItsRunsAndItsLastSweep(t *testing.T) 
 			 WHERE reserved_by_reservation_id = ?::uuid`, txid, reservation)
 		mustExec(t, fixture.db, `
 			UPDATE bitcoin_utxo_reservations
-			   SET status = 'consumed', terminal_at = clock_timestamp(), lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL, updated_at = clock_timestamp()
+			   SET status = 'consumed', terminal_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE id = ?::uuid`, reservation)
 		if err := worker.SettleSweeps(ctx, settings); err != nil {
 			t.Fatalf("settle: %v", err)

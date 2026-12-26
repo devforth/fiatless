@@ -84,9 +84,7 @@ func (p PreparedTransaction) SignedTransactionBytes() []byte { return p.Wire() }
 
 type SigningRequest struct {
 	FeeRateSatPerVByte int64
-	// The UTXO hold, not an expiry: nothing expires on Bitcoin.
-	CoinLeaseDuration time.Duration
-	ProviderID        string
+	ProviderID         string
 }
 
 // An open operator case owns the withdrawal.

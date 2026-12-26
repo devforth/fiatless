@@ -55,9 +55,8 @@ type PreparedSweep struct {
 func (p PreparedSweep) SignedBytes() []byte { return p.signedBytes }
 
 type SweepPolicy struct {
-	MinimumSweepSat   int64
-	CoinLeaseDuration time.Duration
-	ProviderID        string
+	MinimumSweepSat int64
+	ProviderID      string
 }
 
 // ErrNoSweepWork when a run is already in flight (one per network); ErrNothingToConsolidate unless the coins its claim
@@ -296,9 +295,9 @@ func (s *Store) PrepareSweep(
 	if s == nil || s.db == nil || ctx == nil || signer == nil {
 		return PreparedSweep{}, ErrInvalidStore
 	}
-	if feeRateSatPerVByte <= 0 || policy.CoinLeaseDuration <= 0 {
+	if feeRateSatPerVByte <= 0 {
 		return PreparedSweep{}, fmt.Errorf(
-			"%w: a positive fee rate and coin lease are required", ErrInvalidSweepPlan)
+			"%w: a positive fee rate is required", ErrInvalidSweepPlan)
 	}
 	if err := policy.validate(signer, run); err != nil {
 		return PreparedSweep{}, err
@@ -508,7 +507,7 @@ func (s *Store) sweepReservation(
 				BlockchainID: run.BlockchainID, TreasuryScript: treasuryScript, TreasuryAddress: run.TreasuryAddress,
 				FeeRateSatPerVByte: feeRateSatPerVByte,
 				MinimumSweepSat:    policy.MinimumSweepSat,
-				Owner:              run.Owner, LeaseDuration: policy.CoinLeaseDuration,
+				Owner:              run.Owner,
 			})
 		if err != nil {
 			return nil, err

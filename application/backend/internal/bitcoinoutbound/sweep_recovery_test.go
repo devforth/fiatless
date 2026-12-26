@@ -61,7 +61,6 @@ func (f *outboundFixture) consumeSweepReservation(t *testing.T, txID string) {
 	mustExec(t, f.db, `
 		UPDATE bitcoin_utxo_reservations
 		   SET status = 'consumed', terminal_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       updated_at = clock_timestamp()
 		 WHERE id = ?::uuid`, reservationID)
 }
@@ -141,8 +140,8 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	}
 	prepared, err := fixture.store.PrepareSweep(
 		context.Background(), *run, fixture.sweepSigner(t), 10, SweepPolicy{
-			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
-			ProviderID: "bitcoin-core",
+			MinimumSweepSat: settings.MinimumSweepSat,
+			ProviderID:      "bitcoin-core",
 		})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
@@ -165,8 +164,8 @@ func TestACrashedConsolidationSendIsAdoptedFromTheChain(t *testing.T) {
 	}
 	if _, err := fixture.store.PrepareSweep(
 		context.Background(), *reclaimed, fixture.sweepSigner(t), 20, SweepPolicy{
-			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
-			ProviderID: "bitcoin-core",
+			MinimumSweepSat: settings.MinimumSweepSat,
+			ProviderID:      "bitcoin-core",
 		}); err == nil {
 		t.Fatal("a consolidation whose coins are already spent signed a second transaction")
 	}

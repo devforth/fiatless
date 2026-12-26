@@ -397,8 +397,8 @@ func seedTwoBitcoinVersions(t *testing.T) versionsLane {
 	fees := &versionsFees{rate: 10}
 	worker, err := bitcoinoutbound.NewWorker(store, send, fees, signer, bitcoinoutbound.WorkerConfig{
 		Owner: "bitcoin-payouts", NetworkIDs: []uuid.UUID{blockchainID},
-		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-		RetryDelay: time.Second, ProviderID: "bitcoin-core",
+		LeaseDuration: 5 * time.Minute,
+		RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 	})
 	if err != nil {
 		t.Fatal(err)

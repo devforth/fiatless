@@ -282,8 +282,7 @@ func TestSignedCoinsCannotBeReleased(t *testing.T) {
 		}
 		return tx.Exec(`
 			UPDATE bitcoin_utxo_reservations
-			   SET status = 'released', lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL, release_reason_code = 'operator',
+			   SET status = 'released', release_reason_code = 'operator',
 			       released_by = 'operator', terminal_at = clock_timestamp()
 			 WHERE id = ?`, f.reservationID).Error
 	})
@@ -339,8 +338,7 @@ func (f bitcoinUTXOFixture) consumeReservation(
 		}
 		return tx.Exec(`
 			UPDATE bitcoin_utxo_reservations
-			   SET status = 'consumed', lease_owner = NULL, lease_acquired_at = NULL,
-			       lease_expires_at = NULL, terminal_at = clock_timestamp()
+			   SET status = 'consumed', terminal_at = clock_timestamp()
 			 WHERE id = ?`, reservationID).Error
 	}); err != nil {
 		t.Fatalf("consume reservation %s: %v", reservationID, err)

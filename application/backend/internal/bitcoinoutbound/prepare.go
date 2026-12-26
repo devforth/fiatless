@@ -34,10 +34,6 @@ func (s *Store) PrepareSignedTransaction(
 		return PreparedTransaction{}, fmt.Errorf(
 			"%w: a positive fee rate is required", ErrInvalidStore)
 	}
-	if request.CoinLeaseDuration <= 0 {
-		return PreparedTransaction{}, fmt.Errorf(
-			"%w: a positive coin lease duration is required", ErrInvalidStore)
-	}
 
 	var (
 		reservation *bitcoinutxo.Reservation
@@ -119,7 +115,6 @@ func (s *Store) PrepareSignedTransaction(
 				FeeRateSatPerVByte: request.FeeRateSatPerVByte,
 				SourceAddresses:    []string{execution.SourceAddress},
 				Owner:              lease.Owner,
-				LeaseDuration:      request.CoinLeaseDuration,
 			})
 			if err != nil {
 				return outbound.Signed{}, err

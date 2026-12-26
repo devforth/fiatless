@@ -65,8 +65,8 @@ func (f *outboundFixture) sweepWorkerOn(t *testing.T, store *Store, node Node, f
 	t.Helper()
 	worker, err := NewWorker(store, node, fees, f.sweepSigner(t), WorkerConfig{
 		Owner: "sweep-worker", NetworkIDs: []uuid.UUID{f.blockchainID},
-		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-		RetryDelay: time.Second, ProviderID: "bitcoin-core",
+		LeaseDuration: 5 * time.Minute,
+		RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 	})
 	if err != nil {
 		t.Fatalf("build the sweep worker: %v", err)
@@ -301,7 +301,6 @@ func TestASweepSettlesOnlyOnceItsCoinsAreGone(t *testing.T) {
 	mustExec(t, fixture.db, `
 		UPDATE bitcoin_utxo_reservations
 		   SET status = 'consumed', terminal_at = clock_timestamp(),
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       updated_at = clock_timestamp()
 		 WHERE id = ?::uuid`, reservationID)
 
@@ -366,8 +365,8 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	}
 	first, err := fixture.store.PrepareSweep(
 		context.Background(), *run, fixture.sweepSigner(t), 10, SweepPolicy{
-			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
-			ProviderID: "bitcoin-core",
+			MinimumSweepSat: settings.MinimumSweepSat,
+			ProviderID:      "bitcoin-core",
 		})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
@@ -391,8 +390,8 @@ func TestAConsolidationRetrySpendsTheSameCoins(t *testing.T) {
 	}
 	second, err := fixture.store.PrepareSweep(
 		context.Background(), *retry, fixture.sweepSigner(t), 20, SweepPolicy{
-			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
-			ProviderID: "bitcoin-core",
+			MinimumSweepSat: settings.MinimumSweepSat,
+			ProviderID:      "bitcoin-core",
 		})
 	if err != nil {
 		t.Fatalf("re-prepare: %v", err)
@@ -432,8 +431,8 @@ func TestASweepRefusesAMismatchedTreasury(t *testing.T) {
 	run.TreasuryAddress = stranger
 	_, err = fixture.store.PrepareSweep(
 		context.Background(), *run, fixture.sweepSigner(t), 10, SweepPolicy{
-			MinimumSweepSat: 1, CoinLeaseDuration: time.Hour,
-			ProviderID: "bitcoin-core",
+			MinimumSweepSat: 1,
+			ProviderID:      "bitcoin-core",
 		})
 	if !errors.Is(err, ErrInvalidSweepPlan) {
 		t.Fatalf("got %v, want ErrInvalidSweepPlan", err)
@@ -584,8 +583,8 @@ func TestWaitingForMoreCoinsNeverExhaustsTheSweepLane(t *testing.T) {
 	// No retry delay, so every cycle below can claim the run again at once.
 	worker, err := NewWorker(fixture.store, node, &stubFees{rate: 10}, fixture.sweepSigner(t), WorkerConfig{
 		Owner: "sweep-worker", NetworkIDs: []uuid.UUID{fixture.blockchainID},
-		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-		ProviderID: "bitcoin-core",
+		LeaseDuration: 5 * time.Minute,
+		ProviderID:    "bitcoin-core",
 	})
 	if err != nil {
 		t.Fatalf("build the sweep worker: %v", err)

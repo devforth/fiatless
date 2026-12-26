@@ -96,8 +96,8 @@ func TestTheTreasurysCoinsAreReadLargestFirstByAddress(t *testing.T) {
 		}
 		paying, err := NewWorker(store, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}, f.signer, WorkerConfig{
 			Owner: "worker-1", NetworkIDs: []uuid.UUID{f.blockchainID},
-			LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-			RetryDelay: time.Second, ProviderID: "bitcoin-core",
+			LeaseDuration: 5 * time.Minute,
+			RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 		})
 		if err != nil {
 			return err

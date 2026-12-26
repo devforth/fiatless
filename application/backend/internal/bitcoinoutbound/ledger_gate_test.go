@@ -55,8 +55,8 @@ func (f *outboundFixture) asRuntime(t *testing.T, node Node, fees FeeSource, run
 		}
 		worker, err := NewWorker(store, node, fees, f.signer, WorkerConfig{
 			Owner: "bitcoin-gate", NetworkIDs: []uuid.UUID{f.blockchainID},
-			LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-			RetryDelay: time.Second, ProviderID: "bitcoin-core",
+			LeaseDuration: 5 * time.Minute,
+			RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 		})
 		if err != nil {
 			t.Fatalf("build the worker: %v", err)

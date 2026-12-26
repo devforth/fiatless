@@ -464,7 +464,6 @@ func closeSpentReservation(tx *gorm.DB, reservationID uuid.UUID) error {
 	result := tx.Exec(`
 		UPDATE bitcoin_utxo_reservations AS reservation
 		   SET status = 'consumed',
-		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       terminal_at = clock_timestamp(),
 		       updated_at = clock_timestamp()
 		 WHERE reservation.id = ? AND reservation.status = 'active'

@@ -361,8 +361,8 @@ func (p bitcoinPayout) send(t *testing.T) bitcoinoutbound.PreparedTransaction {
 	}
 	sent, err := p.store.PrepareSignedTransaction(t.Context(), execution.Lease, p.signer,
 		bitcoinoutbound.SigningRequest{
-			FeeRateSatPerVByte: 10, CoinLeaseDuration: 10 * time.Minute,
-			ProviderID: "bitcoin-core",
+			FeeRateSatPerVByte: 10,
+			ProviderID:         "bitcoin-core",
 		})
 	if err != nil {
 		t.Fatalf("sign the Bitcoin withdrawal: %v", err)

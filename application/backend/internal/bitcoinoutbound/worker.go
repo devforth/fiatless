@@ -33,12 +33,11 @@ type FeeSource interface {
 }
 
 type WorkerConfig struct {
-	Owner             string
-	NetworkIDs        []uuid.UUID
-	LeaseDuration     time.Duration
-	CoinLeaseDuration time.Duration
-	RetryDelay        time.Duration
-	ProviderID        string
+	Owner         string
+	NetworkIDs    []uuid.UUID
+	LeaseDuration time.Duration
+	RetryDelay    time.Duration
+	ProviderID    string
 }
 
 type Worker struct {
@@ -70,14 +69,8 @@ func NewWorker(
 	config.Owner = strings.TrimSpace(config.Owner)
 	config.ProviderID = strings.TrimSpace(config.ProviderID)
 	if config.Owner == "" || len(config.Owner) > 255 || config.ProviderID == "" ||
-		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
-		config.CoinLeaseDuration <= 0 || config.RetryDelay < 0 {
+		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 || config.RetryDelay < 0 {
 		return nil, ErrInvalidWorker
-	}
-	// A coin hold shorter than the lease could be reclaimed mid-signing.
-	if config.CoinLeaseDuration < config.LeaseDuration {
-		return nil, fmt.Errorf(
-			"%w: coin lease must be at least the withdrawal lease", ErrInvalidWorker)
 	}
 	treasuryScript, err := signer.ScriptFor(signer.TreasuryAddress())
 	if err != nil {
@@ -161,7 +154,6 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	prepared, err := w.store.PrepareSend(ctx, execution.Lease, w.signer,
 		SigningRequest{
 			FeeRateSatPerVByte: feeRate,
-			CoinLeaseDuration:  w.config.CoinLeaseDuration,
 			ProviderID:         w.config.ProviderID,
 		})
 	if err != nil {

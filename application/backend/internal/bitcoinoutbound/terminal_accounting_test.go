@@ -89,8 +89,8 @@ func TestACrashedConsolidationReachesTerminalAccounting(t *testing.T) {
 	}
 	prepared, err := fixture.store.PrepareSweep(
 		context.Background(), *run, fixture.sweepSigner(t), 10, SweepPolicy{
-			MinimumSweepSat: settings.MinimumSweepSat, CoinLeaseDuration: time.Hour,
-			ProviderID: "bitcoin-core",
+			MinimumSweepSat: settings.MinimumSweepSat,
+			ProviderID:      "bitcoin-core",
 		})
 	if err != nil {
 		t.Fatalf("prepare the consolidation: %v", err)

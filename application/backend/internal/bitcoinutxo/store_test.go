@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -120,7 +119,7 @@ func (f fixture) consolidationRequest(targetSat int64, owner string) ReserveRequ
 		BlockchainID: f.blockchainID,
 		Purpose:      PurposeConsolidation, TargetSat: targetSat,
 		RecipientScript: p2wpkhScript(0x22), ChangeScript: p2wpkhScript(0x33),
-		FeeRateSatPerVByte: 10, Owner: owner, LeaseDuration: 5 * time.Minute,
+		FeeRateSatPerVByte: 10, Owner: owner,
 	}
 }
 
@@ -187,50 +186,32 @@ func TestReserveHoldsExactlyTheCoinsItClaims(t *testing.T) {
 	}
 }
 
-// Either caller may lose with insufficient funds; only a shared coin fails the test.
+// While the first lane's transaction is open the second finds no free coin and does not wait; then it takes the other.
 func TestTwoConcurrentReservationsNeverShareACoin(t *testing.T) {
 	f := newFixture(t)
 	store := newStore(t, f.db)
-	for index, byteValue := range []string{"aa", "bb", "cc", "dd"} {
-		f.addCoin(t, byteValue, index, 600_000)
-	}
+	first, second := f.addCoin(t, "aa", 0, 700_000), f.addCoin(t, "bb", 0, 600_000)
 
-	type outcome struct {
-		reservation *Reservation
-		err         error
+	open := f.db.Begin()
+	defer open.Rollback()
+	held, err := ReserveTx(open, f.consolidationRequest(500_000, "worker-1"))
+	if err != nil {
+		t.Fatalf("the first lane reserves: %v", err)
 	}
-	outcomes := make([]outcome, 2)
-	var waitGroup sync.WaitGroup
-	for worker := range 2 {
-		waitGroup.Add(1)
-		go func(index int) {
-			defer waitGroup.Done()
-			request := f.consolidationRequest(500_000, "worker")
-			reservation, err := store.Reserve(context.Background(), request)
-			outcomes[index] = outcome{reservation: reservation, err: err}
-		}(worker)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := store.Reserve(ctx, f.consolidationRequest(500_000, "worker-2")); !errors.Is(err, ErrInsufficientFunds) {
+		t.Fatalf("the second lane beside it: %v, want ErrInsufficientFunds", err)
 	}
-	waitGroup.Wait()
-
-	held := make(map[uuid.UUID]int)
-	succeeded := 0
-	for index, result := range outcomes {
-		if result.err != nil {
-			if !errors.Is(result.err, ErrInsufficientFunds) {
-				t.Fatalf("worker %d failed for an unexpected reason: %v", index, result.err)
-			}
-			continue
-		}
-		succeeded++
-		for _, coin := range result.reservation.Coins {
-			held[coin.ID]++
-			if held[coin.ID] > 1 {
-				t.Fatalf("coin %s was reserved by two reservations at once", coin.ID)
-			}
-		}
+	if err := open.Commit().Error; err != nil {
+		t.Fatalf("the first lane commits: %v", err)
 	}
-	if succeeded == 0 {
-		t.Fatal("with four fundable coins at least one reservation must succeed")
+	beside, err := store.Reserve(ctx, f.consolidationRequest(500_000, "worker-2"))
+	if err != nil {
+		t.Fatalf("the second lane reserves after it: %v", err)
+	}
+	if len(held.Coins) != 1 || held.Coins[0].ID != first || len(beside.Coins) != 1 || beside.Coins[0].ID != second {
+		t.Fatalf("the lanes hold %+v and %+v, want %s and %s", held.Coins, beside.Coins, first, second)
 	}
 }
 

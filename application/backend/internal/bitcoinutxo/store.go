@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -62,24 +61,20 @@ type ReserveRequest struct {
 	// Empty means every coin on the network (consolidation).
 	SourceAddresses []string
 
-	Owner         string
-	LeaseDuration time.Duration
+	Owner string
 }
 
 type Reservation struct {
-	ID             uuid.UUID
-	BlockchainID   uuid.UUID
-	WithdrawalID   *uuid.UUID
-	Purpose        Purpose
-	Status         string
-	Coins          []Candidate
-	ReservedSat    int64
-	FeeSat         int64
-	ChangeSat      int64
-	TargetSat      int64
-	FencingToken   int64
-	LeaseOwner     string
-	LeaseExpiresAt time.Time
+	ID           uuid.UUID
+	BlockchainID uuid.UUID
+	WithdrawalID *uuid.UUID
+	Purpose      Purpose
+	Status       string
+	Coins        []Candidate
+	ReservedSat  int64
+	FeeSat       int64
+	ChangeSat    int64
+	TargetSat    int64
 }
 
 // SKIP LOCKED: under contention a funded wallet can get ErrInsufficientFunds, meaning retry shortly.
@@ -127,9 +122,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 			return err
 		}
 
-		leaseExpiresAt, fencingToken, err := insertReservation(
-			tx, reservationID, request, selection)
-		if err != nil {
+		if err := insertReservation(tx, reservationID, request, selection); err != nil {
 			return err
 		}
 		if err := attachCoins(tx, reservationID, request.BlockchainID, selection.Coins); err != nil {
@@ -142,8 +135,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 			Purpose:      request.Purpose, Status: "active",
 			Coins: selection.Coins, ReservedSat: selection.InputSat,
 			FeeSat: selection.FeeSat, ChangeSat: selection.ChangeSat,
-			TargetSat: request.TargetSat, FencingToken: fencingToken,
-			LeaseOwner: request.Owner, LeaseExpiresAt: leaseExpiresAt,
+			TargetSat: request.TargetSat,
 		}
 		return nil
 	}()
@@ -243,34 +235,25 @@ func availableCoins(
 // Writes final totals: the lifecycle trigger freezes them while active and the deferred trigger checks them at commit.
 func insertReservation(
 	tx *gorm.DB, reservationID uuid.UUID, request ReserveRequest, selection Selection,
-) (time.Time, int64, error) {
-	var result struct {
-		LeaseExpiresAt time.Time `gorm:"column:lease_expires_at"`
-		FencingToken   int64     `gorm:"column:lease_fencing_token"`
-	}
-	// clock_timestamp(), not a Go timestamp: every reader compares the lease window against the database clock.
-	err := tx.Raw(`
+) error {
+	err := tx.Exec(`
 		INSERT INTO bitcoin_utxo_reservations (
 			id, blockchain_id, withdrawal_id, purpose, status,
-			lease_owner, lease_acquired_at, lease_expires_at, lease_fencing_token,
 			reserved_amount_sat, input_count, created_by, created_at, updated_at)
 		VALUES (
 			?, ?, ?, ?, 'active',
-			?, clock_timestamp(), clock_timestamp() + make_interval(secs => ?), 1,
 			?, ?, ?, clock_timestamp(), clock_timestamp())
-		RETURNING lease_expires_at, lease_fencing_token
 	`,
 		reservationID, request.BlockchainID, request.WithdrawalID,
-		string(request.Purpose), request.Owner, request.LeaseDuration.Seconds(),
-		selection.InputSat, len(selection.Coins), request.Owner,
-	).Scan(&result).Error
+		string(request.Purpose), selection.InputSat, len(selection.Coins), request.Owner,
+	).Error
 	if err != nil {
 		if isUniqueViolation(err, "uq_bitcoin_utxo_reservations_active_withdrawal") {
-			return time.Time{}, 0, ErrWithdrawalAlreadyReserved
+			return ErrWithdrawalAlreadyReserved
 		}
-		return time.Time{}, 0, fmt.Errorf("insert bitcoin reservation: %w", err)
+		return fmt.Errorf("insert bitcoin reservation: %w", err)
 	}
-	return result.LeaseExpiresAt, result.FencingToken, nil
+	return nil
 }
 
 // A short row count means a coin changed state since selection.
@@ -314,20 +297,15 @@ func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 		return nil, errors.New("bitcoin reservation load requires a transaction")
 	}
 	var row struct {
-		ID             uuid.UUID  `gorm:"column:id"`
-		BlockchainID   uuid.UUID  `gorm:"column:blockchain_id"`
-		WithdrawalID   *uuid.UUID `gorm:"column:withdrawal_id"`
-		Purpose        string     `gorm:"column:purpose"`
-		Status         string     `gorm:"column:status"`
-		ReservedSat    int64      `gorm:"column:reserved_amount_sat"`
-		FencingToken   int64      `gorm:"column:lease_fencing_token"`
-		LeaseOwner     string     `gorm:"column:lease_owner"`
-		LeaseExpiresAt *time.Time `gorm:"column:lease_expires_at"`
+		ID           uuid.UUID  `gorm:"column:id"`
+		BlockchainID uuid.UUID  `gorm:"column:blockchain_id"`
+		WithdrawalID *uuid.UUID `gorm:"column:withdrawal_id"`
+		Purpose      string     `gorm:"column:purpose"`
+		Status       string     `gorm:"column:status"`
+		ReservedSat  int64      `gorm:"column:reserved_amount_sat"`
 	}
 	result := tx.Raw(`
-		SELECT id, blockchain_id, withdrawal_id, purpose, status,
-		       reserved_amount_sat, lease_fencing_token,
-		       COALESCE(lease_owner, '') AS lease_owner, lease_expires_at
+		SELECT id, blockchain_id, withdrawal_id, purpose, status, reserved_amount_sat
 		  FROM bitcoin_utxo_reservations
 		 WHERE id = ?
 	`, reservationID).Scan(&row)
@@ -342,15 +320,10 @@ func LoadTx(tx *gorm.DB, reservationID uuid.UUID) (*Reservation, error) {
 	if err != nil {
 		return nil, err
 	}
-	reservation := &Reservation{
+	return &Reservation{
 		ID: row.ID, BlockchainID: row.BlockchainID, WithdrawalID: row.WithdrawalID, Purpose: Purpose(row.Purpose),
 		Status: row.Status, Coins: coins, ReservedSat: row.ReservedSat,
-		FencingToken: row.FencingToken, LeaseOwner: row.LeaseOwner,
-	}
-	if row.LeaseExpiresAt != nil {
-		reservation.LeaseExpiresAt = *row.LeaseExpiresAt
-	}
-	return reservation, nil
+	}, nil
 }
 
 func validateReserveRequest(request ReserveRequest) error {
@@ -370,10 +343,7 @@ func validateReserveRequest(request ReserveRequest) error {
 		return fmt.Errorf("unknown bitcoin reservation purpose %q", request.Purpose)
 	}
 	if strings.TrimSpace(request.Owner) == "" || len(request.Owner) > 255 {
-		return errors.New("bitcoin reservation requires a lease owner of 1 to 255 characters")
-	}
-	if request.LeaseDuration <= 0 {
-		return errors.New("bitcoin reservation requires a positive lease duration")
+		return errors.New("bitcoin reservation requires an owner of 1 to 255 characters")
 	}
 	return nil
 }
@@ -400,14 +370,11 @@ func ActiveForWithdrawalTx(
 		return nil, errors.New("bitcoin reservation lookup requires a network and a withdrawal")
 	}
 	var row struct {
-		ID           uuid.UUID `gorm:"column:id"`
-		ReservedSat  int64     `gorm:"column:reserved_amount_sat"`
-		FencingToken int64     `gorm:"column:lease_fencing_token"`
-		LeaseOwner   string    `gorm:"column:lease_owner"`
+		ID          uuid.UUID `gorm:"column:id"`
+		ReservedSat int64     `gorm:"column:reserved_amount_sat"`
 	}
 	result := tx.Raw(`
-		SELECT id, reserved_amount_sat, lease_fencing_token,
-		       COALESCE(lease_owner, '') AS lease_owner
+		SELECT id, reserved_amount_sat
 		  FROM bitcoin_utxo_reservations
 		 WHERE blockchain_id = ? AND withdrawal_id = ? AND status = 'active'
 		   FOR UPDATE
@@ -425,7 +392,6 @@ func ActiveForWithdrawalTx(
 	return &Reservation{
 		ID: row.ID, BlockchainID: blockchainID, WithdrawalID: &withdrawalID, Purpose: PurposeWithdrawal, Status: "active",
 		Coins: coins, ReservedSat: row.ReservedSat,
-		FencingToken: row.FencingToken, LeaseOwner: row.LeaseOwner,
 	}, nil
 }
 
@@ -440,8 +406,8 @@ func ReleaseTx(tx *gorm.DB, reservationID uuid.UUID, owner, code string) (int64,
 	}
 	if err := tx.Exec(`
 		UPDATE bitcoin_utxo_reservations
-		   SET status = 'released', lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-		       release_reason_code = ?, released_by = ?, terminal_at = clock_timestamp(), updated_at = clock_timestamp()
+		   SET status = 'released', release_reason_code = ?, released_by = ?, terminal_at = clock_timestamp(),
+		       updated_at = clock_timestamp()
 		 WHERE id = ? AND status = 'active'`, code, owner, reservationID).Error; err != nil {
 		return 0, fmt.Errorf("release the coin reservation: %w", err)
 	}
@@ -484,8 +450,7 @@ type ConsolidationRequest struct {
 	FeeRateSatPerVByte int64
 	MinimumSweepSat    int64
 
-	Owner         string
-	LeaseDuration time.Duration
+	Owner string
 }
 
 // Excludes treasury coins: sweeping them pays a fee to move nothing and locks coins a withdrawal needs.
@@ -502,10 +467,7 @@ func ReserveConsolidationTx(
 		return nil, errors.New("bitcoin consolidation requires a treasury script and address")
 	}
 	if strings.TrimSpace(request.Owner) == "" || len(request.Owner) > 255 {
-		return nil, errors.New("bitcoin consolidation requires a lease owner of 1 to 255 characters")
-	}
-	if request.LeaseDuration <= 0 {
-		return nil, errors.New("bitcoin consolidation requires a positive lease duration")
+		return nil, errors.New("bitcoin consolidation requires an owner of 1 to 255 characters")
 	}
 
 	// At most one transaction's inputs, largest first: the rest wait for the next run.
@@ -531,11 +493,8 @@ func ReserveConsolidationTx(
 	reservationID := uuid.New()
 	reserve := ReserveRequest{
 		BlockchainID: request.BlockchainID, Purpose: PurposeConsolidation, Owner: request.Owner,
-		LeaseDuration: request.LeaseDuration,
 	}
-	leaseExpiresAt, fencingToken, err := insertReservation(
-		tx, reservationID, reserve, selection)
-	if err != nil {
+	if err := insertReservation(tx, reservationID, reserve, selection); err != nil {
 		return nil, err
 	}
 	if err := attachCoins(tx, reservationID, request.BlockchainID, selection.Coins); err != nil {
@@ -546,8 +505,7 @@ func ReserveConsolidationTx(
 		Purpose: PurposeConsolidation, Status: "active",
 		Coins: selection.Coins, ReservedSat: selection.InputSat,
 		FeeSat: selection.FeeSat, ChangeSat: 0,
-		TargetSat: selection.InputSat - selection.FeeSat, FencingToken: fencingToken,
-		LeaseOwner: request.Owner, LeaseExpiresAt: leaseExpiresAt,
+		TargetSat: selection.InputSat - selection.FeeSat,
 	}, nil
 }
 

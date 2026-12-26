@@ -52,8 +52,8 @@ func (f *outboundFixture) replica(t *testing.T, owner string, node Node) (*Worke
 	}
 	worker, err := NewWorker(store, node, &stubFees{rate: 10}, f.signer, WorkerConfig{
 		Owner: owner, NetworkIDs: []uuid.UUID{f.blockchainID},
-		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-		RetryDelay: time.Second, ProviderID: "bitcoin-core",
+		LeaseDuration: 5 * time.Minute,
+		RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 	})
 	if err != nil {
 		t.Fatalf("build the %s worker: %v", owner, err)

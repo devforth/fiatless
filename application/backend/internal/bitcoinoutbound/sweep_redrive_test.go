@@ -206,7 +206,7 @@ func TestOneSendOfAVersionIsOpenAtATime(t *testing.T) {
 	if err != nil {
 		t.Fatalf("claim: %v", err)
 	}
-	policy := SweepPolicy{MinimumSweepSat: 10_000, CoinLeaseDuration: time.Hour, ProviderID: "bitcoin-core"}
+	policy := SweepPolicy{MinimumSweepSat: 10_000, ProviderID: "bitcoin-core"}
 	if _, err := fixture.store.RedriveSweep(ctx, *run, fixture.sweepSigner(t), 10, policy); err != nil {
 		t.Fatalf("open the resend: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestARepriceIsDearerThanEveryVersionNotJustTheLatest(t *testing.T) {
 		t.Fatalf("claim: %v", err)
 	}
 	cheaper, err := fixture.store.PrepareSweep(ctx, *run, fixture.sweepSigner(t), 10, SweepPolicy{
-		MinimumSweepSat: 10_000, CoinLeaseDuration: time.Hour, ProviderID: "bitcoin-core",
+		MinimumSweepSat: 10_000, ProviderID: "bitcoin-core",
 	})
 	if err != nil {
 		t.Fatalf("sign a cheaper version: %v", err)
@@ -421,8 +421,8 @@ func TestAConsolidationEveryNodeRefusedGivesItsCoinsBack(t *testing.T) {
 		}
 		worker, err := NewWorker(store, node, &stubFees{rate: 10}, fixture.sweepSigner(t), WorkerConfig{
 			Owner: "sweep-worker", NetworkIDs: []uuid.UUID{fixture.blockchainID},
-			LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-			RetryDelay: time.Second, ProviderID: "bitcoin-core",
+			LeaseDuration: 5 * time.Minute,
+			RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 		})
 		if err != nil {
 			t.Fatalf("build the runtime worker: %v", err)
@@ -588,8 +588,7 @@ func TestTheReleaseGuardAdmitsOnlyAConsolidationThatCannotLand(t *testing.T) {
 			return tx.Exec(`
 				UPDATE bitcoin_utxo_reservations
 				   SET status = 'released', release_reason_code = 'test', released_by = 'test',
-				       terminal_at = clock_timestamp(), lease_owner = NULL,
-				       lease_acquired_at = NULL, lease_expires_at = NULL
+				       terminal_at = clock_timestamp()
 				 WHERE id = (SELECT reservation_id FROM bitcoin_sweep_runs WHERE id = ?)`, runID).Error
 		})
 	}
@@ -641,7 +640,7 @@ func TestARecoveredSendIsNeverRecordedAsRefused(t *testing.T) {
 		t.Fatalf("claim: %v", err)
 	}
 	prepared, err := fixture.store.PrepareSweep(ctx, *run, fixture.sweepSigner(t), 10, SweepPolicy{
-		MinimumSweepSat: 10_000, CoinLeaseDuration: time.Hour, ProviderID: "bitcoin-core",
+		MinimumSweepSat: 10_000, ProviderID: "bitcoin-core",
 	})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)

@@ -208,7 +208,7 @@ func TestASendsOutcomeIsRecordedAfterItsCycleIsOver(t *testing.T) {
 			t.Fatalf("claim the run: %v", err)
 		}
 		prepared, err := f.store.PrepareSweep(context.Background(), *run, f.sweepSigner(t), 10, SweepPolicy{
-			MinimumSweepSat: 10_000, CoinLeaseDuration: time.Hour, ProviderID: "bitcoin-core",
+			MinimumSweepSat: 10_000, ProviderID: "bitcoin-core",
 		})
 		if err != nil {
 			t.Fatalf("prepare: %v", err)

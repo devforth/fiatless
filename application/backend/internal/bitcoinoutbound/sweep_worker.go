@@ -24,19 +24,17 @@ type SweepSettings struct {
 }
 
 const (
-	sweepOwner             = "fiatless-bitcoin-sweep"
-	sweepLeaseDuration     = 120 * time.Second
-	sweepCoinLeaseDuration = 600 * time.Second
-	sweepRetryDelay        = 60 * time.Second
-	sweepPollInterval      = 30 * time.Second
-	sweepBroadcastTimeout  = 45 * time.Second
+	sweepOwner            = "fiatless-bitcoin-sweep"
+	sweepLeaseDuration    = 120 * time.Second
+	sweepRetryDelay       = 60 * time.Second
+	sweepPollInterval     = 30 * time.Second
+	sweepBroadcastTimeout = 45 * time.Second
 )
 
 func (settings SweepSettings) SweepWorkerConfig(networkID uuid.UUID) WorkerConfig {
 	return WorkerConfig{
 		Owner: sweepOwner, NetworkIDs: []uuid.UUID{networkID},
-		LeaseDuration: sweepLeaseDuration, CoinLeaseDuration: sweepCoinLeaseDuration,
-		RetryDelay: sweepRetryDelay, ProviderID: providerID,
+		LeaseDuration: sweepLeaseDuration, RetryDelay: sweepRetryDelay, ProviderID: providerID,
 	}
 }
 
@@ -157,9 +155,8 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 		}
 	}
 	policy := SweepPolicy{
-		MinimumSweepSat:   settings.MinimumSweepSat,
-		CoinLeaseDuration: w.config.CoinLeaseDuration,
-		ProviderID:        w.config.ProviderID,
+		MinimumSweepSat: settings.MinimumSweepSat,
+		ProviderID:      w.config.ProviderID,
 	}
 
 	if run.ReservationID != nil {

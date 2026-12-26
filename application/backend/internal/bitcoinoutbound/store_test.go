@@ -224,8 +224,8 @@ func (f *outboundFixture) claim(t *testing.T) *Execution {
 
 func (f *outboundFixture) request() SigningRequest {
 	return SigningRequest{
-		FeeRateSatPerVByte: 10, CoinLeaseDuration: 10 * time.Minute,
-		ProviderID: "bitcoin-core",
+		FeeRateSatPerVByte: 10,
+		ProviderID:         "bitcoin-core",
 	}
 }
 
@@ -635,8 +635,8 @@ func (f *outboundFixture) worker(t *testing.T, node Node, fees FeeSource) *Worke
 	t.Helper()
 	worker, err := NewWorker(f.store, node, fees, f.signer, WorkerConfig{
 		Owner: "worker-1", NetworkIDs: []uuid.UUID{f.blockchainID},
-		LeaseDuration: 5 * time.Minute, CoinLeaseDuration: 10 * time.Minute,
-		RetryDelay: time.Second, ProviderID: "bitcoin-core",
+		LeaseDuration: 5 * time.Minute,
+		RetryDelay:    time.Second, ProviderID: "bitcoin-core",
 	})
 	if err != nil {
 		t.Fatalf("build the worker: %v", err)

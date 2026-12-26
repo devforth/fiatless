@@ -20,7 +20,7 @@ func TestALateSendOfALapsedWorkerIsClosedByTheNextClaim(t *testing.T) {
 	networks := []uuid.UUID{f.blockchainID}
 	signer := f.sweepSigner(t)
 	policy := SweepPolicy{
-		MinimumSweepSat: f.sweepSettings().MinimumSweepSat, CoinLeaseDuration: 10 * time.Minute, ProviderID: "bitcoin-core",
+		MinimumSweepSat: f.sweepSettings().MinimumSweepSat, ProviderID: "bitcoin-core",
 	}
 
 	f.lapseSweepLease(t, runID)
