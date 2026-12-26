@@ -16,7 +16,9 @@ import (
 const (
 	// What the merchant sees, and what the holds are released as: their guard checks that nothing can land.
 	OperatorFailedCode    = "failed_by_operator"
-	operatorFailedMessage = "An operator ended this payout because nothing paid it; its amount and fee are available again."
+	operatorFailedMessage = "An operator ended this payout because the treasury did not pay it; its amount and fee are available again."
+	// What a sweep or a gas top-up keeps: no merchant reads it.
+	operatorEndedMoveMessage = "An operator ended this transfer because it did not land; what it held is available again."
 
 	failPayoutConsoleAction = "admin_console.withdrawals.fail"
 	failPayoutAuditAction   = "withdrawal.failed_by_operator"
@@ -38,7 +40,7 @@ type FailPayoutRefusal = DoorRefusal
 
 type FailPayoutRequest struct {
 	WithdrawalID uuid.UUID
-	// The person's word that they checked on chain that nothing paid the payout.
+	// The person's word that they checked on chain that the treasury did not pay the payout.
 	CheckedNotPaid bool
 	// The transfers that look like this payout and that the person says paid something else.
 	NotPaidBy []string
@@ -54,8 +56,8 @@ type FailedPayout struct {
 	DoorAnswer
 }
 
-// Fails a payout that nothing paid, once nothing it signed can land, and gives back what it held. A confirmed one only
-// where a reorg undid it; one whose own transaction landed short or unclear is ruled failed, and its lane ends it.
+// Fails a payout the treasury did not pay, once nothing it signed can land, and gives back what it held. A confirmed one
+// only where a reorg undid it; one whose own transaction landed short or unclear is ruled failed, and its lane ends it.
 func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (FailedPayout, error) {
 	door, err := request.ConsoleDoor.checked()
 	if err != nil {
@@ -66,8 +68,8 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 		return FailedPayout{}, fmt.Errorf("%w: a payout is required", ErrInvalidConsoleDoor)
 	}
 	if !request.CheckedNotPaid {
-		return FailedPayout{}, fmt.Errorf("%w: check on chain that nothing paid the payout, and send checked_not_paid",
-			ErrInvalidConsoleDoor)
+		return FailedPayout{}, fmt.Errorf("%w: check on chain that the treasury did not pay the payout, and send "+
+			"checked_not_paid", ErrInvalidConsoleDoor)
 	}
 	request.NotPaidBy = append([]string{}, request.NotPaidBy...) // never null in the audit rows
 	var failed FailedPayout
@@ -107,7 +109,9 @@ func failUnpaidPayout(tx *gorm.DB, request FailPayoutRequest, person string) (Fa
 		return FailedPayout{}, err
 	}
 	answer := FailedPayout{WithdrawalID: payout.ID, NetworkID: payout.BlockchainID, Status: "failed"}
+	message := operatorEndedMoveMessage
 	if payout.Kind == "payout" {
+		message = operatorFailedMessage
 		if err := refusePaid(tx, payout.ID, request.NotPaidBy); err != nil {
 			return FailedPayout{}, err
 		}
@@ -155,7 +159,7 @@ func failUnpaidPayout(tx *gorm.DB, request FailPayoutRequest, person string) (Fa
 	if err := payout.giveUpNonce(tx, now); err != nil {
 		return FailedPayout{}, err
 	}
-	if err := payout.fail(tx, operatorFailedMessage, now); err != nil {
+	if err := payout.fail(tx, message, now); err != nil {
 		return FailedPayout{}, err
 	}
 	answer.ReleasedHolds, err = payout.letGo(tx, OperatorFailedCode, person, answer.AuditEventID, now)
@@ -201,6 +205,10 @@ func (payout stuckPayout) proofOfDeath(tx *gorm.DB) (map[string]any, error) {
 		if paidBy != nil {
 			return nil, &DoorRefusal{Code: FailPayoutPaidByItsCoins, Message: "Transaction " + *paidBy + " spent this " +
 				"payout's coins and paid it. Use \"This transaction paid it\" with that hash."}
+		}
+		// A reorg took the spend back between the two reads.
+		if spentBy == nil {
+			return nil, refuseMayLand()
 		}
 		return map[string]any{"spent_by": *spentBy, "reservation_id": payout.Reservation.String()}, nil
 	default:

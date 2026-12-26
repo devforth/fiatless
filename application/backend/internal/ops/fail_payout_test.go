@@ -143,6 +143,15 @@ func TestThePayoutDoorFailsAPayoutQueuedPastTheBound(t *testing.T) {
 	}
 }
 
+// A reorg can take back the transaction that spent a Bitcoin payout's coins between the door's two reads.
+func TestAPayoutWhoseCoinsNothingSpendsAnyMoreIsNotFailed(t *testing.T) {
+	db := testutilDB(t)
+	network, _ := seedTronNetwork(t, db)
+	reservation := uuid.New()
+	_, err := stuckPayout{ID: uuid.New(), BlockchainID: network, Reservation: &reservation}.proofOfDeath(db)
+	requireDoorRefusal(t, err, PayoutSendMayLand)
+}
+
 // The lane claimed the payout and its worker died before signing; the real RequeueStrandedClaims puts it back now.
 func requeueAfterADeadClaim(t *testing.T, db *gorm.DB, network, payout uuid.UUID) {
 	t.Helper()

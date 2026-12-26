@@ -94,7 +94,7 @@ While a payout is `queued`, `getPayout` names what holds it in `waiting_reason`,
 | `treasury_busy` | On EVM the treasury sends one transaction at a time, and an earlier payout or a sweep's gas top-up is in flight. | That transaction confirms. |
 | `treasury_nonce_drift` | On EVM the treasury sent a transaction this gateway did not sign, or the network's node reports the treasury's transactions out of date. | That transaction is final, up to about 26 minutes on Ethereum, or the node reports them correctly again. |
 | `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or the network fee is above the gateway's ceiling on EVM, Tron or Bitcoin, or above the fee it pays on XRPL. On XRPL, also while its node's validated ledger has not moved since the payout was signed. A stop, or a slow database, that cuts the payout's signing short leaves it here too, and so does a restored database until its operator accepts the recovery, and an operator's hold on every payout's send for a planned backup. | The network is usable again, the ledger moves, the operator accepts the recovery or releases the hold, or the next attempt starts. |
-| `needs_operator` | The payout failed the same way several times, its last send waits for the operator's ruling, or a transaction sent outside Fiatless already paid this amount to this address. | The operator returns it to the line or releases it, or [ends it](#a-stuck-payout-the-operator-ends) so it is not paid twice. |
+| `needs_operator` | The payout failed the same way several times, its last send waits for the operator's ruling, or a transaction sent outside Fiatless already paid this amount to this address. | The operator [confirms it](#a-stuck-payout-the-operator-ends) on that transaction, or returns it to the line, releases it or ends it. |
 | `retry_scheduled` | An attempt ended without paying. | The next attempt starts, shortly. When no attempt is left, the payout fails with `attempts_exhausted`. |
 
 While the operator recovers the gateway's database after a restore, a queued payout waits as `network_unavailable` until the recovery ends. Do not send it again meanwhile.
@@ -109,7 +109,7 @@ Each status sends its event at most once per payout, so read `getPayout` for the
 |---|---|
 | `payout.needs_approval` | The install holds the payout for a person's approval; `approval_reason` says why. |
 | `payout.confirmed` | The payout arrived. |
-| `payout.failed` | Final: the amount did not leave. Read `failure.code`, `attempts_exhausted` when every attempt was spent, then create a new payout to try again. |
+| `payout.failed` | Final: the amount did not leave. Read `failure.code`, `attempts_exhausted` when every attempt was spent, then create a new payout to try again. After `failed_by_operator` [ask the operator first](#a-stuck-payout-the-operator-ends). |
 
 An event's `data` holds part of what `getPayout` returns, with the same meanings: `payout_id` (its `id`), `external_id`, `network_id`, `network`, `asset_id`, `asset`, `amount`, `status`, `approval_reason` (for a payout that waited for approval), `transaction_id` (its transaction's `id`), `tx_hash`, and `failure`. `network` and `asset` are the codes `listNetworks` and `listAssets` report; two assets of one network can share a code, so `asset_id` is the asset's identity.
 
@@ -117,11 +117,11 @@ The network fee a payout paid is its `transaction.fee`, in the network's native 
 
 Missed some webhooks? `listPayouts` lists your payouts, the newest first, filtered by `status`, `network`, `asset` or creation time; a payout with no transaction yet is listed too.
 
-A reorg does not change a `confirmed` or `failed` payout, and no event announces one. The gateway puts the payout's transaction back on the chain where the network allows it. In the rare case that a confirmed payout can never land again, the operator fails it: `payout.failed` follows with `failed_by_operator`, nothing having reached the destination, and you create a new payout. [Payout events](./webhooks/events/payout.md) lists every `payout.*` event.
+A reorg does not change a `confirmed` or `failed` payout, and no event announces one. The gateway puts the payout's transaction back on the chain where the network allows it. In the rare case that a confirmed payout can never land again, the operator fails it: `payout.failed` follows with `failed_by_operator`, and you create a new payout. [Payout events](./webhooks/events/payout.md) lists every `payout.*` event.
 
 ### A stuck payout the operator ends
 
-The operator can end a payout that is stuck, once nothing it signed can land. If another transaction of the treasury already paid it, the payout becomes `confirmed`, and its `tx_hash` is that transaction's. For one that was not sent yet, `payout.broadcast` and `payout.confirmed` come together, both with that hash. If nothing paid it, it fails with `failed_by_operator`, and the amount and fee are available again.
+The operator can end a payout that is stuck, once nothing it signed can land. If another transaction of the treasury already paid it, the payout becomes `confirmed`, and its `tx_hash` is that transaction's. For one that was not sent yet, `payout.broadcast` and `payout.confirmed` come together, both with that hash. If the treasury did not pay it, it fails with `failed_by_operator`, and the amount and fee are available again. A person ended it, so ask them before you create a new payout: it may have been paid another way.
 
 ## Handle an event
 

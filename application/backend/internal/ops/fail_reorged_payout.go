@@ -17,9 +17,9 @@ const (
 
 	// What the merchant reads beside failed_by_operator.
 	reorgedOutMessage = "An operator failed this payout after a chain reorganisation removed the block that held " +
-		"it, once it could no longer land; nothing reached the destination, and its amount and fee are available again."
+		"it, once it could no longer land; the treasury did not pay it, and its amount and fee are available again."
 	reorgedFailedMessage = "An operator failed this payout after a chain reorganisation ran its transaction again and " +
-		"it failed; nothing reached the destination, and its amount is available again."
+		"it failed; the treasury did not pay it, and its amount is available again."
 )
 
 // Fails a confirmed payout a reorg undid and reverses what it charged the ledger, once: its transaction landed again as

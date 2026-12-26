@@ -127,6 +127,11 @@ func TestASweepWhoseNonceAnotherTransactionTookFailsThroughTheDoor(t *testing.T)
 		!strings.HasSuffix(state, "/1/0/"+ops.OperatorFailedCode) {
 		t.Fatalf("the failed sweep is %s, want no active hold", state)
 	}
+	var message string
+	if err := f.db.Raw(`SELECT failure_message FROM withdrawals WHERE id = ?`, sweepID).Scan(&message).Error; err != nil ||
+		strings.Contains(message, "payout") {
+		t.Fatalf("the failed sweep says %q (%v), want nothing about a payout", message, err)
+	}
 }
 
 // A sweep signed by a worker that stopped before sending is recovered as a payout is: its one fee hold is the

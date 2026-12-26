@@ -624,6 +624,9 @@ paths:
           payout's amount, from the treasury, to its destination (and tag), in
           a transfer no other payout stands on.
         - `transaction_is_the_payouts_own`: the payout ends on it by itself.
+        - `own_transaction_landed`: the payout's own transaction landed without
+          the full amount at the destination. Send its hash if it paid, or end
+          the payout as not paid (`failPayout`).
         - `payout_in_flight`: Fiatless works on it now; try again in a minute.
         - `payout_ended`: it is confirmed or failed already.
 
@@ -698,9 +701,9 @@ paths:
       summary: Fail an unpaid payout
       description: |
         For the operator console: the button "It was not paid". Ends a stuck
-        payout that nothing paid and gives back what it held. The payout fails
-        with `failed_by_operator` and `payout.failed` is sent. Nothing is sent
-        to the chain.
+        payout the treasury did not pay and gives back what it held. The payout
+        fails with `failed_by_operator` and `payout.failed` is sent. Nothing is
+        sent to the chain.
 
         Refused with `409`:
 
@@ -734,9 +737,9 @@ paths:
         payout ends on it in a minute.
 
         Send `checked_not_paid: true` once a person has checked on chain that
-        nothing paid the payout, a `reason`, and the id of the audit event the
-        console recorded for the person, a few minutes ago at most, with these
-        very values.
+        the treasury did not pay the payout, a `reason`, and the id of the audit
+        event the console recorded for the person, a few minutes ago at most,
+        with these very values.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -3872,7 +3875,7 @@ components:
         checked_not_paid:
           type: boolean
           const: true
-          description: A person checked on chain that nothing paid the payout.
+          description: A person checked on chain that the treasury did not pay the payout.
         not_paid_by:
           type: array
           default: []

@@ -48,8 +48,8 @@ Open the payout. Both buttons are in **Details** and need `custom:withdrawals.en
 node: did a transaction from the treasury pay it?
 
 - **Yes.** Press **This transaction paid it** and paste its hash. Fiatless checks it on chain and confirms the payout.
-- **No, nothing paid it.** Press **It was not paid**. The payout fails, its amount and fee are available again, and the
-  merchant gets `payout.failed`.
+- **No, the treasury did not pay it.** Press **It was not paid**. The payout fails, its amount and fee are available
+  again, and the merchant gets `payout.failed`.
 - **It was paid from a wallet that is not the treasury.** Fiatless never sees such a payment. Tell the merchant first that
   it was paid, so nobody pays it again, then press **It was not paid**.
 - **"It may still land."** Wait. Fiatless signed a transaction that the network can still include. If it lands, the payout
@@ -238,7 +238,8 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
 Look a confirmed payout up on an explorer that is not your node. If a block holds it, it paid: replace your node. If none
 does, press **It was not paid** in **Details** on its page. The money goes back to the ledger, and the merchant gets
 `payout.failed` and pays with a new payout. The button accepts this on Tron once the transaction has expired, and on EVM
-once another transaction holds its nonce. It refuses the others: escalate those to whoever owns the deployment's funds.
+once another transaction holds its nonce. On Bitcoin, Solana and XRPL there is no button: escalate it to whoever owns the
+deployment's funds.
 
 On Bitcoin another transaction may have spent the coin meanwhile: [Rare cases](#reorged-coin-spent).
 
@@ -439,6 +440,7 @@ the console's **Audit log** and check that a person you know made it. If nobody 
 | Fiatless has seen no confirmed transaction with this hash | Check the hash. A new transaction counts once it confirms. A payment from a wallet that is not the treasury is never seen here: tell the merchant first that it was paid, then end the payout as not paid |
 | This transaction did not pay this payout | It must send exactly the payout's amount, from the treasury, to its address, and pay no other payout. If you paid by hand in another way, first tell the merchant that it was paid, so nobody pays it again, then end the payout as not paid |
 | This is the payout's own transaction | Wait: the payout ends on it by itself |
+| This payout's own transaction landed, but without the full amount | Look that hash up: paste it if it paid the payout, or press **It was not paid** |
 | Fiatless may still pay this payout by itself | It is less than an hour old and not set aside. Wait |
 | A transaction spent this payout's coins and paid it | Press **This transaction paid it** with that hash |
 | A reorganisation took back the transaction that paid it | It may land again: [tell the merchant what the chain shows](#paid-by-reorged) |

@@ -973,9 +973,10 @@ paths:
 
         The operator may end a stuck payout, once nothing it signed can land.
         If another transaction of the treasury paid it, the payout is
-        `confirmed` with that transaction's `tx_hash`. If nothing paid it, it
-        fails with `failed_by_operator`, and its amount and fee are available
-        again.
+        `confirmed` with that transaction's `tx_hash`. If the treasury did not
+        pay it, it fails with `failed_by_operator`, and its amount and fee are
+        available again. A person ended it, so ask them before you create a new
+        payout: it may have been paid another way.
 
         `external_id`, your own reference for the payout, makes a retry safe
         at any age: every payout keeps it for good, so a repeat with the same
@@ -2827,8 +2828,8 @@ components:
         its last send waits for the operator's ruling, and an operator returns
         it to the line or fails it with `failed_by_operator`. It also waits so
         when a treasury transaction the gateway did not send already moved the
-        payout's amount of its asset to its destination: the operator fails
-        it, so it is not paid twice, or releases it once that transaction
+        payout's amount of its asset to its destination: the operator confirms
+        the payout on that transaction, or releases it once that transaction
         proves to pay something else. It waits so too while the operator has
         this asset's payouts turned off, until they are on again or the
         operator fails it.
@@ -2933,7 +2934,7 @@ components:
             - type: 'null'
           examples:
             - code: failed_by_operator
-              message: An operator ended this payout because nothing paid it; its amount and fee are available again.
+              message: An operator ended this payout because the treasury did not pay it; its amount and fee are available again.
         created_at:
           type: string
           format: date-time
@@ -3042,7 +3043,7 @@ components:
       x-enum-descriptions:
         insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
         attempts_exhausted: Every attempt was spent and no transaction of the payout reached the chain.
-        failed_by_operator: The operator ended a payout that was not paid. Nothing it signed can land, and its amount and fee are available again.
+        failed_by_operator: The operator ended a payout that the treasury did not pay. Nothing it signed can land, and its amount and fee are available again. A person ended it, so ask them before you create a new payout, because it may have been paid another way.
         rejected_by_operator: The operator rejected a payout that waited for approval; nothing was sent.
         protocol_execution_failed: The transaction is on chain but moved nothing to the destination, such as an EVM revert; its fee was spent.
         signing_failed: The install could not sign the transaction; nothing was sent.
