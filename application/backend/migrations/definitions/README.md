@@ -113,9 +113,11 @@ One column carries a statistics pin: `deposit_wallets.blockchain_id` has `n_dist
 few wallets called the network column unique, and each key check then read the network's every wallet; a network
 is never that selective.
 
-The plan shapes are pinned by the scale tests that call `testutil.Budget` (`.github/ci/budget-tests.sh` runs them
-alone), which pass on PostgreSQL 19 with these settings. A setting is dropped only when those tests pass without
-it. A function whose header says it runs with JIT or sequential scans off points here.
+The plan shapes are pinned by ordinary tests that count the rows a statement reads or read its plan, and by the scale
+tests that call `testutil.Budget` (`.github/ci/budget-tests.sh` runs them alone). Both pass on PostgreSQL 19 with
+these settings, and a setting is dropped only when both pass without it. PostgreSQL 19 ships with JIT off, so what the
+JIT setting saves shows only with `jit = on`. A function whose header says it runs with JIT or sequential scans off
+points here.
 
 ## Known design debt
 

@@ -243,14 +243,18 @@ func TestTheFreshGateHoldsEveryPassAndSweepNowSaysWhy(t *testing.T) {
 	}
 }
 
-// A wallet the planner found empty is not read again until news, here a changed policy and then a deposit.
+// A wallet the planner found empty, or holding dust, is not read again until news, here a changed policy and then a
+// deposit.
 func TestAStillWalletWaitsForNews(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	f := newPlannerFixture(t, evmPlannerSeed())
 	f.sweepOnly(t, f.native)
 	wallet, address := f.wallet(t)
+	dust, dustAddress := f.wallet(t)
+	f.credit(t, dust, f.native, "0.000001")
 	node := newPlannerEVMNode(f.seed.treasury)
+	node.native[common.HexToAddress(dustAddress)] = units(1e12)
 	planner := f.planner(t, f.evmFamily(node))
 	pass := func(reads int) {
 		t.Helper()
@@ -261,22 +265,23 @@ func TestAStillWalletWaitsForNews(t *testing.T) {
 			t.Fatalf("the node was read %d times, want %d", node.reads, reads)
 		}
 	}
-	pass(1)
-	if verdict := f.verdict(t, wallet, f.native); verdict != string(VerdictZeroBalance) {
-		t.Fatalf("an empty wallet's verdict is %q", verdict)
+	pass(2)
+	empty, small := f.verdict(t, wallet, f.native), f.verdict(t, dust, f.native)
+	if empty != string(VerdictZeroBalance) || small != string(VerdictBelowThreshold) {
+		t.Fatalf("an empty wallet's verdict is %q and a dusted one's %q", empty, small)
 	}
-	pass(1)
+	pass(2)
 	outcome, err := planner.RunNow(ctx, f.network)
-	if err != nil || outcome.Reasons[ReasonBelowMinimum] != 1 || node.reads != 1 {
-		t.Fatalf("Sweep now over a still wallet: %+v (%v) after %d reads, want it held below its minimum", outcome,
+	if err != nil || outcome.Reasons[ReasonBelowMinimum] != 2 || node.reads != 2 {
+		t.Fatalf("Sweep now over still wallets: %+v (%v) after %d reads, want them held below the minimum", outcome,
 			err, node.reads)
 	}
 	f.policy(t, f.native, "0.000002", "0")
-	pass(2)
-	pass(2)
+	pass(4)
+	pass(4)
 	f.credit(t, wallet, f.native, "25")
 	node.native[common.HexToAddress(address)] = ether(25)
-	pass(3)
+	pass(5)
 	if rows := rowsFrom(f.rows(t), wallet, "sweep"); len(rows) != 1 {
 		t.Fatalf("a deposit to a held wallet queued %+v, want its sweep", rows)
 	}

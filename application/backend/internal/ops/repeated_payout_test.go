@@ -154,7 +154,7 @@ func TestFailPayoutEndsAPayoutAnOutflowAlreadyPaid(t *testing.T) {
 }
 
 // Only the payout the outflow pays exactly waits: one of its amount elsewhere and one of another amount to its
-// destination are claimed, and the door refuses them.
+// destination are claimed, and the door refuses them. A claim asks payout_repeats_outflow of the first alone.
 func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 	f := newRecoveryFixture(t)
 	f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
@@ -175,15 +175,22 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 		requireDoorRefusal(t, err, RepeatedPayoutNotHeld)
 	}
 	claimed := map[uuid.UUID]bool{}
-	for range 2 {
-		lease, err := f.claim(t)
+	asked := testutil.FunctionCalls(t, f.db, "payout_repeats_outflow", func(tx *gorm.DB) {
+		lane, err := outbound.NewStore(tx, outbound.Lane{Name: "tron", Namespace: "tron", Protocol: "tron"})
 		if err != nil {
-			t.Fatalf("claim: %v", err)
+			t.Fatal(err)
 		}
-		claimed[lease.WithdrawalID] = true
-	}
-	if !claimed[amountOnly] || !claimed[destinationOnly] {
-		t.Fatalf("the lane claimed %v, want the amount-only and destination-only payouts", claimed)
+		for range 2 {
+			lease, err := (&recoveryFixture{network: f.network, lane: lane}).claim(t)
+			if err != nil {
+				t.Fatalf("claim: %v", err)
+			}
+			claimed[lease.WithdrawalID] = true
+		}
+	})
+	if !claimed[amountOnly] || !claimed[destinationOnly] || asked != 2 {
+		t.Fatalf("the lane claimed %v asking the repeat rule %d times, want the amount-only and destination-only payouts "+
+			"and the repeated one alone asked, once a claim", claimed, asked)
 	}
 	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the lane claimed %s (%v), want the repeated payout left queued", lease.WithdrawalID, err)

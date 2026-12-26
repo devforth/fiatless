@@ -405,14 +405,21 @@ func TestDatabaseRoleBoundaryMatchesAdminForthResources(t *testing.T) {
 		t.Fatalf("AdminForth readable relations = %v, want %v", got, want)
 	}
 	// The reviewed console write surface: a new grant must fail here until someone accepts it.
-	// treasury_incidents: the three acknowledgement columns only; a trigger allows one acknowledgement.
+	// treasury_incidents: the acknowledgement columns only; a trigger allows one acknowledgement.
 	// admin_console_sessions: console sign-in sessions.
 	// agent_sessions, agent_turns: the assistant's conversations.
 	// mcp_connections: the operators' own AI clients' connections.
 	// lane_item_quarantine: DELETE only, the Retry door that returns a set-aside item to its lane.
 	// node_read_modes: the two check_requested columns only: Check again asks the api to check a plan.
-	if got := databaseRoleMutableRelations(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns", "audit_events", "lane_item_quarantine", "mcp_connections", "node_read_modes", "treasury_incidents"}) {
-		t.Fatalf("AdminForth mutable relations = %v, want [admin_console_sessions admin_roles admin_users agent_sessions agent_turns audit_events lane_item_quarantine mcp_connections node_read_modes treasury_incidents]", got)
+	writes := []string{"audit_events INSERT", "lane_item_quarantine DELETE",
+		"node_read_modes UPDATE(check_requested_at,check_requested_by)",
+		"treasury_incidents UPDATE(acknowledged_at,acknowledged_by,acknowledgement_reason,paid_no_payout)"}
+	for _, owned := range []string{"admin_console_sessions", "admin_roles", "admin_users", "agent_sessions", "agent_turns",
+		"mcp_connections"} {
+		writes = append(writes, owned+" INSERT", owned+" UPDATE", owned+" DELETE")
+	}
+	if got := databaseRoleWrites(t, db, testutil.PostgresAdminRole); !databaseRoleEqualStrings(got, writes) {
+		t.Fatalf("AdminForth writes = %q, want %q", got, writes)
 	}
 
 	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
@@ -775,28 +782,28 @@ func databaseRoleReadableRelations(t *testing.T, db *gorm.DB, role string) []str
 	return relations
 }
 
-func databaseRoleMutableRelations(t *testing.T, db *gorm.DB, role string) []string {
+// Each write the role may make, as "table VERB", with the columns where only some are granted.
+func databaseRoleWrites(t *testing.T, db *gorm.DB, role string) []string {
 	t.Helper()
-	var relations []string
+	var writes []string
 	if err := db.Raw(`
-		SELECT relation.relname
+		SELECT relation.relname || ' ' || held.write
 		  FROM pg_class AS relation
-		  JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-		 WHERE namespace.nspname = 'public'
-		   AND relation.relkind IN ('r','p','v','m','f')
-		   AND (
-		       has_table_privilege(?, relation.oid, 'INSERT') OR
-		       has_table_privilege(?, relation.oid, 'UPDATE') OR
-		       has_table_privilege(?, relation.oid, 'DELETE') OR
-		       has_table_privilege(?, relation.oid, 'TRUNCATE') OR
-		       has_any_column_privilege(?, relation.oid, 'INSERT') OR
-		       has_any_column_privilege(?, relation.oid, 'UPDATE')
-		   )
-		 ORDER BY relation.relname
-	`, role, role, role, role, role, role).Scan(&relations).Error; err != nil {
+		 CROSS JOIN LATERAL (
+		       SELECT verb FROM unnest(ARRAY['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS verb
+		        WHERE has_table_privilege(@role, relation.oid, verb)
+		       UNION ALL
+		       SELECT verb || '(' || string_agg(attname, ',' ORDER BY attname) || ')'
+		         FROM unnest(ARRAY['INSERT', 'UPDATE']) AS verb
+		         JOIN pg_attribute ON attrelid = relation.oid AND attnum > 0 AND NOT attisdropped
+		          AND has_column_privilege(@role, relation.oid, attnum, verb)
+		        WHERE NOT has_table_privilege(@role, relation.oid, verb)
+		        GROUP BY verb) AS held (write)
+		 WHERE relation.relnamespace = 'public'::regnamespace AND relation.relkind IN ('r','p','v','m','f')
+	`, map[string]any{"role": role}).Scan(&writes).Error; err != nil {
 		t.Fatal(err)
 	}
-	return relations
+	return writes
 }
 
 func databaseRoleRequireSQLState(t *testing.T, err error, want, operation string) {

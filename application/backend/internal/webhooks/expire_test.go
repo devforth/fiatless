@@ -230,14 +230,18 @@ func TestAnEndedDeliveryExpiresOnlyPastTheReplayWindow(t *testing.T) {
 	}
 }
 
-// Behind 2,000 live deliveries made long ago and 2,000 that ended inside the window, on absent, stale and fresh
-// statistics: an expiry reads a handful of rows and takes only the ten that ended past the window.
+// Behind 5,000 live deliveries made long ago and 5,000 that ended inside the window, on absent, stale and fresh
+// statistics: an expiry by the plan the server chooses reads a handful of rows and takes only the ten that ended past
+// the window.
 func TestExpiryReadsAHandfulOfRowsBehindLiveAndYoungDeliveries(t *testing.T) {
-	const crowd = 2000
+	const crowd = 5000
 	past := fmt.Sprintf("%d seconds", int64(webhooks.ReplayWindow.Seconds())+60)
 	for _, statistics := range []string{"absent", "stale", "fresh"} {
 		t.Run(statistics, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
+			// One row a page: the planner weighs a table as long as one of 250,000 deliveries.
+			testutil.MustExec(t, db, `ALTER TABLE webhook_deliveries
+				ADD COLUMN padding text DEFAULT repeat('x', 500), SET (fillfactor = 10)`)
 			testutil.MustExec(t, db, `INSERT INTO webhook_endpoints (id, url)
 				VALUES (gen_random_uuid(), 'https://merchant.example.com/a')`)
 			testutil.MustExec(t, db, `
@@ -266,10 +270,6 @@ func TestExpiryReadsAHandfulOfRowsBehindLiveAndYoungDeliveries(t *testing.T) {
 				testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 					tx := runtime.Begin()
 					defer tx.Rollback()
-					// By index alone: a table this small is cheaper to read whole.
-					testutil.MustExec(t, tx, `SET LOCAL enable_seqscan = off`)
-					testutil.MustExec(t, tx, `SET LOCAL enable_hashjoin = off`)
-					testutil.MustExec(t, tx, `SET LOCAL enable_mergejoin = off`)
 					testutil.MustExec(t, tx, `SET LOCAL plan_cache_mode = `+plans)
 					before := testutil.RowsRead(t, tx, "webhook_deliveries")
 					store, err := webhooks.NewStore(tx)

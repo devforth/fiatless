@@ -135,21 +135,25 @@ func TestThePaymentsViewAgreesWithTheVerdictsKeptForIt(t *testing.T) {
 		sender, status string
 		moved          []verdictEffect // in an event of status, beside the customer's credit
 		unlisted       bool
+		token          bool // moved credits the customer a token too
 	}{
 		{sender: n.stranger},
 		{sender: strings.ToLower(n.walletAddress), unlisted: true},
-		// No sender, as on Bitcoin: a coin of ours it spends is enough, even with all of it back as change.
+		// No sender, as on Bitcoin: a coin of ours it spends is enough, even with all of it back as change or in an
+		// orphaned event.
 		{status: "observed", unlisted: true, moved: []verdictEffect{{address: n.hot, amount: "-9", kind: "utxo_spent"}, {address: n.hot, amount: "9"}}},
+		{status: "orphaned", unlisted: true, moved: []verdictEffect{{address: n.hot, amount: "-9", kind: "utxo_spent"}}},
 		{status: "observed", moved: []verdictEffect{{address: n.stranger, amount: "-9", kind: "utxo_spent"}}},
 		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.hot, amount: "-1", kind: "fee"}}, unlisted: true},
 		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.hot, amount: "-1", token: true}}},
 		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.hot, amount: "-1"}, {address: n.hot, amount: "1"}}},
 		{sender: n.stranger, status: "orphaned", moved: []verdictEffect{{address: n.hot, amount: "-1"}}},
+		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.depositAddress, amount: "7", token: true}}, token: true},
 		// All of it left again: no payment.
 		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.depositAddress, amount: "-9"}}, unlisted: true},
 	}
 	var pending []uuid.UUID
-	var settled, strangers []string // the payments to list
+	var settled, strangers []string // the payments to list, each as transaction:asset
 	for _, state := range []string{"detected", "confirming", "confirmed", "reverted"} {
 		for _, shape := range shapes {
 			payment := n.transaction(t, state, shape.sender)
@@ -163,11 +167,16 @@ func TestThePaymentsViewAgreesWithTheVerdictsKeptForIt(t *testing.T) {
 			} else {
 				pending = append(pending, payment)
 			}
+			var listed []string
 			if !shape.unlisted {
-				strangers = append(strangers, payment.String())
-				if judged {
-					settled = append(settled, payment.String())
-				}
+				listed = append(listed, payment.String()+":"+n.assetID.String())
+			}
+			if shape.token {
+				listed = append(listed, payment.String()+":"+n.token.String())
+			}
+			strangers = append(strangers, listed...)
+			if judged {
+				settled = append(settled, listed...)
 			}
 		}
 	}
@@ -176,7 +185,7 @@ func TestThePaymentsViewAgreesWithTheVerdictsKeptForIt(t *testing.T) {
 	requireListed := func(when string, want []string) {
 		t.Helper()
 		var listed []string
-		if err := n.db.Raw(`SELECT chain_transaction_id::text FROM customer_payments`).Scan(&listed).Error; err != nil {
+		if err := n.db.Raw(`SELECT chain_transaction_id || ':' || chain_asset_id FROM customer_payments`).Scan(&listed).Error; err != nil {
 			t.Fatal(err)
 		}
 		slices.Sort(listed)

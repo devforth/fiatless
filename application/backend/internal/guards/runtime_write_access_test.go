@@ -161,13 +161,18 @@ func TestRuntimePrivilegeComplementIsExactForEveryVerb(t *testing.T) {
 
 	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {
 		t.Run(privilege, func(t *testing.T) {
+			// A SELECT or INSERT of one column opens the table too; an UPDATE of some is named beside its table above.
+			held := "has_any_column_privilege"
+			if privilege == "UPDATE" || privilege == "DELETE" {
+				held = "has_table_privilege"
+			}
 			var withheld []string
 			if err := db.Raw(`
 				SELECT c.relname
 				  FROM pg_class AS c
 				  JOIN pg_namespace AS n ON n.oid = c.relnamespace AND n.nspname = 'public'
 				 WHERE c.relkind IN ('r', 'p')
-				   AND NOT has_table_privilege('fiatless_runtime', c.oid, ?)
+				   AND NOT `+held+`('fiatless_runtime', c.oid, ?)
 				 ORDER BY 1
 			`, privilege).Scan(&withheld).Error; err != nil {
 				t.Fatalf("read %s privileges: %v", privilege, err)
@@ -192,6 +197,16 @@ func TestRuntimePrivilegeComplementIsExactForEveryVerb(t *testing.T) {
 				}
 			}
 		})
+	}
+
+	// Withheld of every table: the row triggers that refuse a DELETE do not fire on it.
+	var truncates []string
+	if err := db.Raw(`
+		SELECT relname FROM pg_class
+		 WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
+		   AND has_table_privilege('fiatless_runtime', oid, 'TRUNCATE')
+		 ORDER BY 1`).Scan(&truncates).Error; err != nil || len(truncates) != 0 {
+		t.Errorf("fiatless_runtime may TRUNCATE %v (%v), want no table", truncates, err)
 	}
 
 	for _, privilege := range []string{"SELECT", "INSERT", "UPDATE", "DELETE"} {

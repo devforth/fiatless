@@ -40,6 +40,26 @@ func RowsRead(t testing.TB, tx *gorm.DB, tables ...string) int64 {
 	return total
 }
 
+// The calls of a function made while run holds the transaction, as the api's role: its triggers' calls included.
+func FunctionCalls(t *testing.T, db *gorm.DB, function string, run func(tx *gorm.DB)) int64 {
+	t.Helper()
+	var calls int64
+	WithPostgresRole(t, db, PostgresRuntimeRole, func(runtime *gorm.DB) {
+		// track_functions is a superuser's to set, as the session under the role is.
+		MustExec(t, runtime, `RESET ROLE`)
+		MustExec(t, runtime, `SET track_functions = 'all'`)
+		MustExec(t, runtime, `SET ROLE `+PostgresRuntimeRole)
+		if err := runtime.Transaction(func(tx *gorm.DB) error {
+			run(tx)
+			return tx.Raw(`SELECT COALESCE(sum(calls), 0) FROM pg_stat_xact_user_functions WHERE funcname = ?`, function).
+				Row().Scan(&calls)
+		}); err != nil {
+			t.Fatalf("count the calls of %s: %v", function, err)
+		}
+	})
+	return calls
+}
+
 // SettledCopies adds count payouts like the settled one, each with a transaction, an intent and, where it holds one, a
 // nonce of its own: the history a query must not read whole.
 func SettledCopies(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, count int) {
