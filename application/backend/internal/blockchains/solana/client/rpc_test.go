@@ -38,42 +38,25 @@ func TestBoundedBodyRefusesPastTheCeiling(t *testing.T) {
 	}
 }
 
-// The node writes without end on purpose: a finite body fails decoding with or without the bound.
-func TestRPCRefusesAnEndlessNodeResponse(t *testing.T) {
+// The answer ends one MiB past the ceiling: an endless one takes all the host's memory once the bound is gone.
+func TestRPCRefusesAnAnswerPastItsOwnCeiling(t *testing.T) {
 	t.Parallel()
-	var served atomic.Int64
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":1,"result":"`))
 		chunk := bytes.Repeat([]byte("A"), 1<<20)
-		for {
-			written, err := w.Write(chunk)
-			served.Add(int64(written))
-			if err != nil || r.Context().Err() != nil {
+		for range MaximumResponseBytes>>20 + 1 {
+			if _, err := w.Write(chunk); err != nil {
 				return
 			}
 		}
 	}))
 	t.Cleanup(node.Close)
 
-	client := NewRPC(node.URL, 0)
-	done := make(chan error, 1)
-	go func() {
-		_, err := client.GetSignaturesForAddressWithOpts(
-			context.Background(), solanago.SystemProgramID,
-			&solana_rpc.GetSignaturesForAddressOpts{Commitment: solana_rpc.CommitmentFinalized},
-		)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("an endless node response was accepted")
-		}
-	case <-time.After(30 * time.Second):
-		t.Fatalf("the client was still reading an endless response after 30s "+
-			"(%d bytes served); an unbounded body ends when the process runs out of memory",
-			served.Load())
+	if _, err := NewRPC(node.URL, 0).GetSignaturesForAddressWithOpts(t.Context(), solanago.SystemProgramID,
+		&solana_rpc.GetSignaturesForAddressOpts{Commitment: solana_rpc.CommitmentFinalized},
+	); !errors.Is(err, ErrResponseTooLarge) {
+		t.Fatalf("an answer past the ceiling = %v, want ErrResponseTooLarge", err)
 	}
 }
 
