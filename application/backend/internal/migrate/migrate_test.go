@@ -924,6 +924,9 @@ func TestADefinitionKeepsOnlyTheCommentsAndGrantsItsFileGives(t *testing.T) {
 COMMENT ON FUNCTION public.answer() IS 'one';
 REVOKE ALL ON FUNCTION public.answer() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.answer() TO fiatless_admin;`,
+		"definitions/functions/stamp.sql", `CREATE OR REPLACE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END';
+CREATE OR REPLACE TRIGGER a_stamp BEFORE UPDATE ON public.a FOR EACH ROW EXECUTE FUNCTION public.stamp();
+COMMENT ON TRIGGER a_stamp ON public.a IS 'stamps';`,
 		"definitions/views/a_ids.sql", `CREATE OR REPLACE VIEW public.a_ids AS SELECT id FROM public.a;
 COMMENT ON VIEW public.a_ids IS 'ids';
 COMMENT ON COLUMN public.a_ids.id IS 'an id';
@@ -931,12 +934,15 @@ GRANT SELECT ON public.a_ids TO fiatless_admin;`)
 	second := with(twoTables,
 		"definitions/functions/answer.sql", `CREATE OR REPLACE FUNCTION public.answer() RETURNS int LANGUAGE sql AS 'SELECT 2';
 REVOKE ALL ON FUNCTION public.answer() FROM PUBLIC;`,
+		"definitions/functions/stamp.sql", `CREATE OR REPLACE FUNCTION public.stamp() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN OLD; END';
+CREATE OR REPLACE TRIGGER a_stamp BEFORE UPDATE ON public.a FOR EACH ROW EXECUTE FUNCTION public.stamp();`,
 		"definitions/views/a_ids.sql", `CREATE OR REPLACE VIEW public.a_ids AS SELECT id FROM public.a WHERE id > 0;
 GRANT SELECT ON public.a_ids TO fiatless_runtime;`)
 	const state = `
 		SELECT COALESCE(p.proacl::text, '') || '|' || COALESCE(obj_description(p.oid, 'pg_proc'), '') || '|' ||
 		       COALESCE(c.relacl::text, '') || '|' || COALESCE(obj_description(c.oid, 'pg_class'), '') || '|' ||
-		       COALESCE(col_description(c.oid, 1), '')
+		       COALESCE(col_description(c.oid, 1), '') || '|' ||
+		       COALESCE((SELECT obj_description(t.oid, 'pg_trigger') FROM pg_trigger t WHERE t.tgname = 'a_stamp'), '')
 		  FROM pg_proc p, pg_class c WHERE p.oid = 'public.answer()'::regprocedure AND c.oid = 'public.a_ids'::regclass`
 	fresh, upgraded := testutil.NewEmptyPostgresDatabase(t), testutil.NewEmptyPostgresDatabase(t)
 	mustMigrate(t, fresh, second)

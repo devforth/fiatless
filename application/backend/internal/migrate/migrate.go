@@ -385,13 +385,18 @@ SELECT t.tgname, c.relname, age(t.xmin) = 0 FROM pg_trigger t JOIN pg_class c ON
  WHERE c.relnamespace = 'public'::regnamespace AND NOT t.tgisinternal
    AND p.pronamespace = 'public'::regnamespace AND p.proname = $1`
 
-// CREATE OR REPLACE keeps a function's or a view's comments and grants: the statements that clear them, so a changed
+// CREATE OR REPLACE keeps a function's, trigger's or view's comments and grants: what clears them, so a changed
 // file's own are all the object keeps, as on a fresh install. The schema owner's default privileges give PUBLIC nothing.
 var resetStatements = map[string]string{
 	"functions": `
 		SELECT format('COMMENT ON FUNCTION %s IS NULL', p.oid::regprocedure)
 		  FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1
 		   AND obj_description(p.oid, 'pg_proc') IS NOT NULL
+		UNION
+		SELECT format('COMMENT ON TRIGGER %I ON %s IS NULL', t.tgname, t.tgrelid::regclass)
+		  FROM pg_trigger t JOIN pg_proc p ON p.oid = t.tgfoid
+		 WHERE p.pronamespace = 'public'::regnamespace AND p.proname = $1 AND NOT t.tgisinternal
+		   AND obj_description(t.oid, 'pg_trigger') IS NOT NULL
 		UNION
 		SELECT format('REVOKE ALL ON FUNCTION %s FROM %s', p.oid::regprocedure,
 		              CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE quote_ident(a.grantee::regrole::text) END)
