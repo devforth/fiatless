@@ -92,6 +92,15 @@ func TestAShortfallNoWalletOfOursCanNameSettlesOnlyAsRuled(t *testing.T) {
 		"broadcast/- holds=network_fee:active,principal:active postings=- events=-" {
 		t.Fatalf("the refused payout is %s, want it untouched", got)
 	}
+	// Then paid by hand: the refusal names the payout's own transaction, which decides.
+	byHand := strings.Repeat("ab", 32)
+	testutil.RecordPaymentByHand(t, f.db, token.withdrawalID, byHand, 1000, 1_100_000, 0)
+	_, err = opstest.PaidBy(t, f.db, token.withdrawalID, byHand)
+	opstest.RequireRefusal(t, err, ops.PaidByOwnUnclear, "another payment over a landing that waits for a ruling")
+	if own := f.text(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`,
+		token.withdrawalID); !strings.Contains(err.Error(), own) {
+		t.Fatalf("the refusal %q does not name the payout's own transaction %s", err, own)
+	}
 	opstest.Rule(t, f.db, token.withdrawalID, "delivered")
 	if err := f.trySettle(t); err != nil {
 		t.Fatalf("settle as ruled: %v", err)

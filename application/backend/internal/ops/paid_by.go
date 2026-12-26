@@ -24,6 +24,7 @@ const (
 	// Why the door refused.
 	PaidByNotConfirmed = "transaction_not_confirmed"
 	PaidByOwnSend      = "transaction_is_the_payouts_own"
+	PaidByOwnUnclear   = "own_transaction_landed"
 	PaidByNotThis      = "transaction_does_not_pay_this_payout"
 )
 
@@ -132,6 +133,11 @@ func confirmPaidPayout(tx *gorm.DB, request PaidByRequest, person string) (PaidP
 		answer.Status = payout.Status
 		answer.DoorAnswer, err = ruleSettlement(tx, request.ConsoleDoor, person, payout, "delivered")
 		return answer, err
+	}
+	if payout.Unclear != nil {
+		return PaidPayout{}, &DoorRefusal{Code: PaidByOwnUnclear, Message: "This payout's own transaction " +
+			payout.Unclear.TxHash + " landed, but the chain does not show the full amount at the destination. If it paid " +
+			"this payout, paste that hash. If not, use \"It was not paid\"."}
 	}
 	var own, paid bool
 	if err := tx.Raw(`
