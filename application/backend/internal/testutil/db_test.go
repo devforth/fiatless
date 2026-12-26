@@ -78,20 +78,26 @@ func TestASuiteStopsAtItsStartOnAServerOfAnotherRelease(t *testing.T) {
 
 // Data in swap is data on the disk, and so is a volume the image mounts over the tmpfs.
 func TestATestServersDataNeverReachesTheDisk(t *testing.T) {
+	ownDB(t)
+	servers := map[string]*gorm.DB{"the suites' server": shared.admin}
 	for _, image := range []string{PostgresImage, otherReleaseImage} {
 		server, err := gorm.Open(postgres.Open(StartPostgresRelease(t, image)), gormConfig())
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer closeGorm(server)
-		var mounts, swap string
-		if err := server.Raw(`SELECT pg_read_file('/proc/mounts'), pg_read_file('/sys/fs/cgroup/memory.swap.max')`).
-			Row().Scan(&mounts, &swap); err != nil {
+		servers[image] = server
+	}
+	for name, server := range servers {
+		var directory, mounts, swap string
+		if err := server.Raw(`SELECT current_setting('data_directory'), pg_read_file('/proc/mounts'),
+			pg_read_file('/sys/fs/cgroup/memory.swap.max')`).Row().Scan(&directory, &mounts, &swap); err != nil {
 			t.Fatal(err)
 		}
 		data := regexp.MustCompile(`(?m)^\S+ /var/lib/postgresql\S* \S+`).FindAllString(mounts, -1)
-		if len(data) != 1 || !strings.HasSuffix(data[0], " tmpfs") || swap != "0\n" {
-			t.Errorf("%s keeps its data on %q and may swap %q bytes, want one tmpfs and 0", image, data, swap)
+		if len(data) != 1 || !strings.HasSuffix(data[0], " tmpfs") || swap != "0\n" ||
+			!strings.HasPrefix(directory+"/", strings.Fields(data[0])[1]+"/") {
+			t.Errorf("%s keeps %s on %q and may swap %q bytes, want it on one tmpfs and 0", name, directory, data, swap)
 		}
 	}
 }

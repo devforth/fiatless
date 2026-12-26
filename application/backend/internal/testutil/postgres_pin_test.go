@@ -54,6 +54,9 @@ func postgresFiles(t *testing.T) map[string]string {
 // script or CI job starts is PostgresImage, and so are the image's embedded server and the demo stack; a test of a
 // refusal may start another release, by its digest.
 func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
+	if !strings.Contains(PostgresImage, "@sha256:") || postgresImageRef.FindString(PostgresImage) != PostgresImage {
+		t.Errorf("PostgresImage %s is not pinned by its digest", PostgresImage)
+	}
 	found := 0
 	for file, text := range postgresFiles(t) {
 		for _, image := range postgresImageRef.FindAllString(text, -1) {
@@ -71,7 +74,7 @@ func TestEveryPostgresPinIsTheTestServers(t *testing.T) {
 // A container a script or an e2e harness starts, continuation lines included, or a workflow's service container.
 var startedContainer = regexp.MustCompile(`docker (?:run|create) (?:[^\\\n]|\\[\s\S])*|docker\(\s*"(?:run|create)"[^;]*;|image: postgres:.*`)
 
-var dataInMemory = regexp.MustCompile(`--tmpfs /var/lib/postgresql\S* .*--memory (\S+) --memory-swap (\S+) `)
+var dataInMemory = regexp.MustCompile(`--tmpfs /var/lib/postgresql(?::\S*)? .*--memory (\S+) --memory-swap (\S+) `)
 
 // The PostgreSQL servers one file starts (the image needs POSTGRES_PASSWORD), and those whose data can reach the disk.
 func postgresOnDisk(file, text string) (servers int, problems []string) {
@@ -125,6 +128,7 @@ func TestEveryTestPostgresKeepsItsDataInMemory(t *testing.T) {
 		{"a.sh", start + "--tmpfs /var/lib/postgresql:rw --memory 8g --memory-swap 9g i\n", false},
 		{"a.sh", start + "--tmpfs /var/lib/postgresql:rw i\n--memory 8g --memory-swap 8g ", false},
 		{"a.sh", start + "--memory 8g --memory-swap 8g i\n", false},
+		{"a.sh", start + "--tmpfs /var/lib/postgresql-wal:rw --memory 8g --memory-swap 8g i\n", false},
 	} {
 		if servers, problems := postgresOnDisk(c.file, c.text); servers != 1 || (len(problems) == 0) != c.kept {
 			t.Errorf("%q: %d servers, problems %q", c.text, servers, problems)

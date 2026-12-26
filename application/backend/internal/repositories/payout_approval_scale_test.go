@@ -5,12 +5,13 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Each create counts what went out in the last 24 hours, twice: behind 3,000 older payouts it reads the last day's alone.
+// Each create counts what went out in the last 24 hours, twice: behind 20,000 older payouts it reads the last day's alone.
 func TestTheApprovalLimitsReadTheLastDaysPayoutsAlone(t *testing.T) {
-	const older, recent = 3000, 50
+	const older, recent = 20_000, 50
 	f := seedApprovalFixture(t)
 	testutil.WithTriggersDisabled(t, f.DB, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -35,6 +36,20 @@ func TestTheApprovalLimitsReadTheLastDaysPayoutsAlone(t *testing.T) {
 		if read := testutil.RowsRead(t, tx, "withdrawals") - before; counted != recent || read < 2*recent || read > 3*recent {
 			t.Errorf("the limits count %d payouts reading %d payouts and index entries of %d, want the last day's %d", counted,
 				read, older+recent, recent)
+		}
+		var code string
+		if err := tx.Raw(`SELECT coin.code FROM coins AS coin JOIN chain_assets AS asset ON asset.coin_id = coin.id
+			WHERE asset.id = ?`, f.asset).Row().Scan(&code); err != nil {
+			return err
+		}
+		before = testutil.RowsRead(t, tx, "withdrawals")
+		if err := tx.Raw(repositories.PayoutPriceGuardSQL, map[string]any{"code": code}).Scan(&map[string]any{}).
+			Error; err != nil {
+			return err
+		}
+		if read := testutil.RowsRead(t, tx, "withdrawals") - before; read > 3*recent {
+			t.Errorf("the price guard reads %d payouts and index entries of %d, want the last day's %d alone", read,
+				older+recent, recent)
 		}
 		return nil
 	}); err != nil {

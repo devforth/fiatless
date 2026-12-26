@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
 // What the payout approval alerts read: the last 24 hours' payouts that left without a person, what people approved
@@ -107,4 +110,34 @@ func TestTheOldestApprovalWaitCountsFromTheRequest(t *testing.T) {
 	rendered = renderAsRuntime(t, db, nil)
 	requireGauge(t, rendered, "fiatless_payouts_awaiting_approval", 2, 0)
 	requireGauge(t, rendered, "fiatless_payout_approval_oldest_wait_seconds", 7200, 60)
+}
+
+// Every scrape sums the last day's payouts and those that wait for a person: behind 3,000 older ones it reads those alone.
+func TestTheApprovalGaugesReadTheLastDaysPayoutsAlone(t *testing.T) {
+	const older, recent = 3000, 50
+	db, n := evmMoneyNetwork(t)
+	mustSeed(t, db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy, status,
+			next_attempt_at, requested_by, external_id, usd_value, created_at, updated_at)
+		SELECT gen_random_uuid(), ?, ?, 1, 'address', '0x00000000000000000000000000000000000000d4', 'normal', 'queued',
+		       now(), 'approval gauges', 'scale-' || g, 1, at, at
+		  FROM generate_series(1, ?::int) AS g,
+		       LATERAL (SELECT now() - make_interval(mins => g) - CASE WHEN g > ? THEN interval '2 days' ELSE '0' END) AS made (at)`,
+		n.blockchainID, n.assetID, older+recent, recent)
+	mustSeed(t, db, `ANALYZE withdrawals`)
+	for statement, want := range map[string]int64{payoutApprovalMetricsSQL: 3 * recent, payoutsAwaitingApprovalSQL: 10} {
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			before := testutil.RowsRead(t, tx, "withdrawals")
+			if err := tx.Raw(statement).Scan(&map[string]any{}).Error; err != nil {
+				return err
+			}
+			if read := testutil.RowsRead(t, tx, "withdrawals") - before; read > want {
+				t.Errorf("%s\nread %d payouts and index entries of %d, want at most %d", statement, read, older+recent, want)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 }

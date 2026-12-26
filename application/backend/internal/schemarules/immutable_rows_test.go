@@ -242,7 +242,7 @@ func TestNoLaneMovesAWallet(t *testing.T) {
 	}
 }
 
-// The arm-coverage floor sees one arm for all of them, so each table's refusal is proved here: an UPDATE and a
+// One function refuses for all of them, so each table's refusal is proved here: an UPDATE and a
 // DELETE of a row are refused with 55000 and the table's own text, raised by public.reject_mutation.
 func TestEveryImmutableTableRefusesItsWritesWithItsOwnText(t *testing.T) {
 	t.Parallel()

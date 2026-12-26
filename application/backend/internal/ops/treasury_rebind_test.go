@@ -274,9 +274,27 @@ func TestAResetTestNetworkStartsOverOnTheSeedItHas(t *testing.T) {
 func TestStartingOverWaitsForEveryPayoutAndSweepOfTheNetwork(t *testing.T) {
 	f := newRebindFixture(t)
 	payout := seedQueuedPayout(t, f.db, f.network, f.asset, 0)
-	_, err := f.rebind(t, startOverName, f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0),
-		f.halt())
-	requireRebindRefusal(t, err, RebindPayoutInFlight)
+	refused := func(waits, set string, values ...any) {
+		t.Helper()
+		testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `UPDATE withdrawals SET `+set+` WHERE id = ?`, append(values, payout)...)
+		})
+		_, err := f.rebind(t, startOverName, f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0),
+			f.halt())
+		t.Log(waits)
+		requireRebindRefusal(t, err, RebindPayoutInFlight)
+	}
+	refused("a queued payout", `status = status`)
+	refused("a payout waiting for approval", `status = 'needs_approval', next_attempt_at = NULL, approval_reason = 'held'`)
+	refused("a gas top-up", `status = 'queued', next_attempt_at = now(), approval_reason = NULL, kind = 'gas_top_up',
+		external_id = NULL, new_destination = NULL`)
+	source := testutil.SeedDepositWallet(t, f.db, f.network, "sweeping-customer")
+	refused("a sweep", `kind = 'sweep', max_fee_atomic = 1, (source_wallet_id, source_address) = (
+		SELECT id, address FROM deposit_wallets WHERE id = ?)`, source)
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET kind = 'payout', external_id = 'again', new_destination = false, max_fee_atomic = NULL,
+			source_wallet_id = NULL, source_address = NULL WHERE id = ?`, payout)
+	})
 	if got := f.state(t); got != unboundState {
 		t.Fatalf("a refused start changed %s", got)
 	}

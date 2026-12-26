@@ -170,7 +170,6 @@ func StartNetworkOver(
 			return &refusal
 		}
 		var removed string
-		// Scan, not Row().Scan: db.Error reaches gorm's logger, so the refusal-arm record sees what it refuses.
 		if err := tx.Raw(`SELECT public.purge_network_data(?, ?)::text`, request.NetworkID, !reseeded).
 			Scan(&removed).Error; err != nil {
 			return databaseRefusal("remove the network's rows", err)

@@ -57,7 +57,7 @@ func (n *moneyNetwork) sweep(
 	return id
 }
 
-// A gas top-up of the native asset from the treasury to wallet, created createdAgo: queued, or failed ago.
+// A gas top-up of the native asset from the treasury to wallet, created createdAgo: queued, or broadcast or failed ago.
 func (n *moneyNetwork) gasTopUp(t *testing.T, wallet moneyWallet, status string, createdAgo, ago time.Duration) uuid.UUID {
 	t.Helper()
 	id := uuid.New()
@@ -74,6 +74,12 @@ func (n *moneyNetwork) gasTopUp(t *testing.T, wallet moneyWallet, status string,
 			 WHERE asset.id = ?`, createdAgo.Seconds(), id, n.blockchainID, wallet.address, n.assetID)
 		switch status {
 		case "queued":
+		case "broadcast":
+			testutil.MustExec(t, tx, `
+				UPDATE withdrawals
+				   SET status = 'broadcast', next_attempt_at = NULL, tx_hash = ?,
+				       broadcast_at = now() - make_interval(secs => ?), updated_at = now()
+				 WHERE id = ?`, n.hash(), ago.Seconds(), id)
 		case "failed":
 			testutil.MustExec(t, tx, `
 				UPDATE withdrawals
@@ -119,6 +125,8 @@ func TestEveryWithdrawalGaugeNamesItsKind(t *testing.T) {
 	n.sweep(t, n.depositWallet(t), "queued", time.Hour, 0, "", outbound.FeeAboveLimitCode)
 	n.payout(t, "broadcast", 4*time.Hour, 3*time.Hour, n.hash())
 	n.sweep(t, n.depositWallet(t), "broadcast", 2*time.Hour, time.Hour, n.hash(), "")
+	n.overTheFeeLimit(t, n.gasTopUp(t, n.depositWallet(t), "queued", time.Hour, 0))
+	n.gasTopUp(t, n.depositWallet(t), "broadcast", 3*time.Hour, 2*time.Hour)
 
 	rendered := renderAsRuntime(t, db, nil)
 	network := fmt.Sprintf(`network="%s",network_id="%s"`, n.code(), n.blockchainID)
@@ -128,12 +136,16 @@ func TestEveryWithdrawalGaugeNamesItsKind(t *testing.T) {
 	}{
 		{`fiatless_withdrawals{kind="payout",status="queued"}`, 2, 0},
 		{`fiatless_withdrawals{kind="sweep",status="queued"}`, 1, 0},
+		{`fiatless_withdrawals{kind="gas_top_up",status="queued"}`, 1, 0},
 		{`fiatless_withdrawals{kind="payout",status="broadcast"}`, 1, 0},
 		{`fiatless_withdrawals{kind="sweep",status="broadcast"}`, 1, 0},
+		{`fiatless_withdrawals{kind="gas_top_up",status="broadcast"}`, 1, 0},
 		{`fiatless_withdrawals_over_the_fee_limit{kind="payout",` + network + `}`, 1, 0},
 		{`fiatless_withdrawals_over_the_fee_limit{kind="sweep",` + network + `}`, 1, 0},
+		{`fiatless_withdrawals_over_the_fee_limit{kind="gas_top_up",` + network + `}`, 1, 0},
 		{`fiatless_withdrawal_unlanded_seconds{kind="payout",` + network + `}`, (3 * time.Hour).Seconds(), ageSlack},
 		{`fiatless_withdrawal_unlanded_seconds{kind="sweep",` + network + `}`, time.Hour.Seconds(), ageSlack},
+		{`fiatless_withdrawal_unlanded_seconds{kind="gas_top_up",` + network + `}`, (2 * time.Hour).Seconds(), ageSlack},
 	} {
 		requireGauge(t, rendered, gauge.series, gauge.want, gauge.slack)
 	}

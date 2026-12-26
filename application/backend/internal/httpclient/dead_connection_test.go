@@ -100,12 +100,13 @@ func TestAConnectionThatStopsAnsweringIsReplacedWithinTheBound(t *testing.T) {
 
 // Each opens a connection of its own, around the checked transports.
 var ownConnection = regexp.MustCompile(`^(net/http\.(Get|Head|Post|PostForm|DefaultClient|DefaultTransport)|` +
-	`(net|crypto/tls)\.Dial\w*|google\.golang\.org/grpc\.(NewClient|Dial(Context)?)|` +
+	`(net|crypto/tls)\.Dial\w*|google\.golang\.org/grpc\.(NewClient|Dial(Context)?|WithKeepaliveParams)|` +
 	`github\.com/ethereum/go-ethereum/(ethclient|rpc)\.Dial\w*|` +
 	`github\.com/gagliardetto/solana-go/rpc(\.New(With(Headers|Commitment|Timeout\w*))?|/jsonrpc\.NewClient))$`)
 
 // The shared client that may call one, each with its own dead-connection test.
 var sharedClient = map[string]string{
+	"google.golang.org/grpc.WithKeepaliveParams":      "internal/grpcclient/keepalive.go",
 	"github.com/ethereum/go-ethereum/rpc.DialOptions": "internal/blockchains/ethereum/utils/client/jsonrpc.go",
 	"google.golang.org/grpc.NewClient":                "internal/grpcclient/keepalive.go",
 }
@@ -114,7 +115,8 @@ var sharedClient = map[string]string{
 var testSupport = []string{"internal/testutil/", "internal/mainnetcorpus/"}
 
 // A client built any other way keeps a dead connection until the kernel gives up on it, about 16 minutes: each
-// http.Client literal names its Transport, and no library opens a connection of its own.
+// http.Client is a literal that names its Transport, no http.Transport is built here, and no library opens a connection
+// of its own.
 func TestEveryOutboundClientDialsThroughTheCheckedTransports(t *testing.T) {
 	scanned := 0
 	err := filepath.WalkDir("../..", func(path string, entry fs.DirEntry, err error) error {
@@ -148,20 +150,24 @@ func TestEveryOutboundClientDialsThroughTheCheckedTransports(t *testing.T) {
 			}
 			return ""
 		}
+		// Where a type only names a pointer, or a literal gives the client its transport; anywhere else it builds one.
+		checked := map[ast.Expr]bool{}
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch node := node.(type) {
+			case *ast.StarExpr:
+				checked[node.X] = true
 			case *ast.CompositeLit:
-				built := imported(node.Type)
-				if built == "net/http.Transport" || built == "net/http.Client" &&
-					!slices.ContainsFunc(node.Elts, func(element ast.Expr) bool {
+				checked[node.Type] = imported(node.Type) == "net/http.Client" &&
+					slices.ContainsFunc(node.Elts, func(element ast.Expr) bool {
 						field, ok := element.(*ast.KeyValueExpr)
-						return ok && fmt.Sprint(field.Key) == "Transport"
-					}) {
-					t.Errorf("%s:%d: a %s without a transport of internal/httpclient", name, files.Position(node.Pos()).Line, built)
-				}
+						return ok && fmt.Sprint(field.Key) == "Transport" && fmt.Sprint(field.Value) != "nil"
+					})
 			case *ast.SelectorExpr:
-				if called := imported(node); ownConnection.MatchString(called) && sharedClient[called] != name {
-					t.Errorf("%s:%d: %s dials around the checked transports", name, files.Position(node.Pos()).Line, called)
+				used := imported(node)
+				if (used == "net/http.Client" || used == "net/http.Transport") && !checked[node] ||
+					ownConnection.MatchString(used) && sharedClient[used] != name {
+					t.Errorf("%s:%d: %s goes around the transports of internal/httpclient", name,
+						files.Position(node.Pos()).Line, used)
 				}
 			}
 			return true
