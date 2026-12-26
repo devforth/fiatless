@@ -120,6 +120,11 @@ func confirmPaidPayout(tx *gorm.DB, request PaidByRequest, person string) (PaidP
 	if err := payout.refuseInFlight(); err != nil {
 		return PaidPayout{}, err
 	}
+	if payout.Unclear != nil && payout.Unclear.TransactionID != paying.ID {
+		return PaidPayout{}, &DoorRefusal{Code: PaidByOwnUnclear, Message: "This payout's own transaction " +
+			payout.Unclear.TxHash + " landed, but the chain does not show the full amount at the destination. If it paid " +
+			"this payout, paste that hash. If not, use \"It was not paid\"."}
+	}
 	if paying.State != "confirmed" {
 		return PaidPayout{}, &DoorRefusal{Code: PaidByNotConfirmed, Message: "Fiatless has seen no confirmed transaction " +
 			"with this hash on the payout's network. Check the hash. If the transaction is new, wait until it confirms. " +
@@ -129,15 +134,10 @@ func confirmPaidPayout(tx *gorm.DB, request PaidByRequest, person string) (PaidP
 	answer := PaidPayout{
 		WithdrawalID: payout.ID, NetworkID: payout.BlockchainID, TxHash: paying.TxHash, Status: "confirmed",
 	}
-	if payout.Unclear != nil && payout.Unclear.TransactionID == paying.ID {
+	if payout.Unclear != nil {
 		answer.Status = payout.Status
 		answer.DoorAnswer, err = ruleSettlement(tx, request.ConsoleDoor, person, payout, "delivered")
 		return answer, err
-	}
-	if payout.Unclear != nil {
-		return PaidPayout{}, &DoorRefusal{Code: PaidByOwnUnclear, Message: "This payout's own transaction " +
-			payout.Unclear.TxHash + " landed, but the chain does not show the full amount at the destination. If it paid " +
-			"this payout, paste that hash. If not, use \"It was not paid\"."}
 	}
 	var own, paid bool
 	if err := tx.Raw(`
