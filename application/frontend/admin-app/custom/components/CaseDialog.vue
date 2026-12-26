@@ -55,7 +55,7 @@
             <p v-if="reasonError" :id="`${uid}-reason-error`" class="case-dialog-hint s-bad">{{ reasonError }}</p>
           </div>
           <slot />
-          <p v-if="failure" role="alert" class="m-0 s-bad"><DocsText :text="failure" /></p>
+          <p v-if="failure" role="alert" class="m-0 s-bad break-words"><DocsText :text="failure" /></p>
           <div class="case-dialog-actions">
             <button type="button" class="s-btn" :disabled="sending" @click="dismiss">Cancel</button>
             <button
