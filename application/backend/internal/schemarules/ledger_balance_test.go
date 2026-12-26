@@ -216,8 +216,8 @@ func TestEachLedgerAccountKeepsTheSumOfItsPostings(t *testing.T) {
 }
 
 // The reservation guards read the account's posted total by key, not every posting once per payout (5.6-9.8 s cold at
-// 1,000,000 postings): no function sums an account's postings (closing one, disabled in v1, did too), and a payout's
-// hold reads none of the account's 2,001 postings whether the total refuses it or covers it.
+// 1,000,000 postings): no function sums an account's postings, and a payout's hold reads none of the account's 2,001
+// postings whether the total refuses it or covers it.
 func TestNoGuardSumsAnAccountsPostings(t *testing.T) {
 	f := seedLiveFixture(t)
 	var summing []string

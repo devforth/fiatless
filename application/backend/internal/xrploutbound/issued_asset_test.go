@@ -18,7 +18,7 @@ func TestAPayoutOfAnIssuedAssetSignsNothing(t *testing.T) {
 		       registered_revision, 'active', true, 0
 		  FROM chain_assets WHERE id = ?`, issued, f.assetID)
 	mustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status) VALUES (?, ?, ?, 'active')`,
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
 		account, f.blockchainID, issued)
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)

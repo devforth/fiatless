@@ -145,8 +145,8 @@ func seedProjectionFailureBalance(t *testing.T, fixture scannerFixture) *reposit
 	}
 	account := models.LedgerAccount{
 		ID: uuid.New(), BlockchainID: fixture.blockchainID,
-		ChainAssetID: fixture.assetID, Status: models.LedgerAccountStatusActive,
-		Metadata: datatypes.JSON([]byte(`{"projection_failure_test":true}`)),
+		ChainAssetID: fixture.assetID,
+		Metadata:     datatypes.JSON([]byte(`{"projection_failure_test":true}`)),
 	}
 	if err := fixture.db.Omit(clause.Associations).Create(&account).Error; err != nil {
 		t.Fatalf("seed projection failure account: %v", err)

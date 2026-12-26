@@ -759,8 +759,8 @@ func seedLedgerAccount(
 	accountID, auditID := uuid.New(), uuid.New()
 	mustExec(t, db, `
 		INSERT INTO ledger_accounts (
-			id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, 'active', now(), now())`,
+			id, blockchain_id, chain_asset_id, created_at, updated_at
+		) VALUES (?, ?, ?, now(), now())`,
 		accountID, blockchainID, assetID)
 	mustExec(t, db, `
 		INSERT INTO audit_events (

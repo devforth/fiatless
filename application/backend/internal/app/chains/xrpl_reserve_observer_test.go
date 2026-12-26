@@ -178,8 +178,8 @@ func creditNativeXRP(t *testing.T, db *gorm.DB, networkID uuid.UUID, amount stri
 	t.Helper()
 	if err := db.Exec(`
 		WITH account AS (
-		    INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, created_at, updated_at)
-		    SELECT gen_random_uuid(), blockchain_id, id, 'active', now(), now()
+		    INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, created_at, updated_at)
+		    SELECT gen_random_uuid(), blockchain_id, id, now(), now()
 		      FROM chain_assets WHERE blockchain_id = ? AND standard = 'native'
 		    RETURNING id, blockchain_id, chain_asset_id),
 		audit AS (

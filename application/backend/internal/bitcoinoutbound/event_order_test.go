@@ -113,14 +113,14 @@ func TestABitcoinPayoutAReorgTookAfterItsInclusionSettlesByTheVersionThatLands(t
 
 	included := f.detectedIn(t, 20, second.TxID)
 	f.passAsRuntime(t)
-	if got, want := f.reorgState(t), "confirming tx="+second.TxID+" off_chain=false account=active"; got != want {
+	if got, want := f.reorgState(t), "confirming tx="+second.TxID+" off_chain=false"; got != want {
 		t.Fatalf("in a block the payout is %q, want %q", got, want)
 	}
 	if err := f.rewind(t, included); err != nil {
 		t.Fatalf("revert the included version: %v", err)
 	}
 	f.passAsRuntime(t)
-	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false account=active"; got != want ||
+	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false"; got != want ||
 		f.scalar(t, `SELECT (chain_transaction_id IS NULL)::text FROM withdrawals WHERE id = ?`, f.withdrawalID) != "true" {
 		t.Fatalf("after the reorg the payout is %q, want %q and unlinked", got, want)
 	}
@@ -134,7 +134,7 @@ func TestABitcoinPayoutAReorgTookAfterItsInclusionSettlesByTheVersionThatLands(t
 
 	f.observeSpend(t, first.TxID, []string{nonPalindromicTxID + ":0"})
 	f.settleAsRuntime(t)
-	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+" off_chain=false account=active"; got != want {
+	if got, want := f.reorgState(t), "confirmed tx="+first.TxID+" off_chain=false"; got != want {
 		t.Fatalf("after the other version settled the payout is %q, want %q", got, want)
 	}
 	if got := f.scalar(t, `SELECT count(*)::text FROM ledger_postings WHERE withdrawal_id = ?`, f.withdrawalID); got != "2" {

@@ -38,8 +38,8 @@ func TestTheReservationRefusalsAreReadByTheirNames(t *testing.T) {
 	}
 }
 
-// No active account to hold the money is a precondition the lane fails by name, not a signing fault to retry.
-func TestAPayoutWithNoActiveAccountIsAnInsufficientBalance(t *testing.T) {
+// No account to hold the money is a precondition the lane fails by name, not a signing fault to retry.
+func TestAPayoutWithNoAccountIsAnInsufficientBalance(t *testing.T) {
 	principalAsset, nativeAsset := uuid.New(), uuid.New()
 	lease := Lease{WithdrawalID: uuid.New(), ChainAssetID: principalAsset}
 	amount, err := ledger.ParseExactAmount("1")

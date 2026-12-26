@@ -9,10 +9,6 @@ import (
 	"gorm.io/datatypes"
 )
 
-type LedgerAccountStatus string
-
-const LedgerAccountStatusActive LedgerAccountStatus = "active"
-
 type LedgerPostingDirection string
 
 const (
@@ -58,15 +54,12 @@ const (
 )
 
 type LedgerAccount struct {
-	ID               uuid.UUID `gorm:"type:uuid;primaryKey"`
-	BlockchainID     uuid.UUID `gorm:"type:uuid"`
-	ChainAssetID     uuid.UUID `gorm:"type:uuid"`
-	Status           LedgerAccountStatus
-	LockVersion      int64
-	StatusReasonCode *string
-	Metadata         datatypes.JSON `gorm:"type:jsonb;not null"`
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
+	ID           uuid.UUID      `gorm:"type:uuid;primaryKey"`
+	BlockchainID uuid.UUID      `gorm:"type:uuid"`
+	ChainAssetID uuid.UUID      `gorm:"type:uuid"`
+	Metadata     datatypes.JSON `gorm:"type:jsonb;not null"`
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 func (LedgerAccount) TableName() string { return "ledger_accounts" }

@@ -406,8 +406,8 @@ func TestARebindRefusesWhileTheLedgerCountsMoneyOnTheNetwork(t *testing.T) {
 	premise.Rollback()
 
 	account, audit := uuid.New(), uuid.New()
-	testutil.MustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{}'::jsonb)`, account, f.network, f.asset)
+	testutil.MustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{}'::jsonb)`, account, f.network, f.asset)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 		VALUES (?, 'system', 'rebind-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now())`,

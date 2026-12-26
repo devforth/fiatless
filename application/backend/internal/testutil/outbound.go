@@ -171,7 +171,6 @@ func CreateOutboundAccount(
 	account := models.LedgerAccount{
 		ID:           uuid.New(),
 		BlockchainID: fixture.BlockchainID, ChainAssetID: assetID,
-		Status:   models.LedgerAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	if err := db.Omit(clause.Associations).Create(&account).Error; err != nil {

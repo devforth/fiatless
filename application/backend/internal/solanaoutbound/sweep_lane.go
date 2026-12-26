@@ -433,7 +433,7 @@ func (s *Store) PrepareSignedSweep(
 		account, ok := accounts[execution.NativeChainAssetID]
 		if !ok {
 			return outbound.Signed{}, fmt.Errorf(
-				"%w: active ledger native fee account is unavailable", outbound.ErrInsufficientBalance)
+				"%w: ledger native fee account is unavailable", outbound.ErrInsufficientBalance)
 		}
 		signed, err := BuildSignedSweep(treasury, source, SweepPlan{
 			Treasury: execution.DestinationAddress, Source: execution.SourceAddress, Amount: execution.AmountAtomic,

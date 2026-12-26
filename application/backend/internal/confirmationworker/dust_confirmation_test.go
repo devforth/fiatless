@@ -354,8 +354,8 @@ func TestEveryDustEffectPostsOnceAcrossACutWriteAShutdownAndARestart(t *testing.
 	node.move("a", 15)
 	runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
 	mustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
-		VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata, created_at, updated_at)
+		VALUES (gen_random_uuid(), ?, ?, '{}', now(), now())`, f.blockchainID, f.token)
 	// The write waits on the token's account while another session holds it.
 	hold := func() func() {
 		holder := f.db.Begin()
@@ -447,8 +447,8 @@ func TestAConfirmationCutAtItsLeaseIsWrittenAgainUnderTwiceTheLease(t *testing.T
 	node.move("a", 15)
 	runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
 	mustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
-		VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata, created_at, updated_at)
+		VALUES (gen_random_uuid(), ?, ?, '{}', now(), now())`, f.blockchainID, f.token)
 	// The write waits on the token's account while another session holds it, for hold.
 	held := func(hold time.Duration) {
 		holder := f.db.Begin()

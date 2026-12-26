@@ -95,8 +95,8 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 	exec(`INSERT INTO own_spend_verdicts (chain_transaction_id, chain_asset_id, sent_by_own_wallet) VALUES (?, ?, false)`,
 		transaction, asset)
 	account, audit, posting, payout := uuid.New(), uuid.New(), uuid.New(), uuid.New()
-	exec(`INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{}'::jsonb)`, account, id, asset)
+	exec(`INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{}'::jsonb)`, account, id, asset)
 	exec(`
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
 		VALUES (?, 'system', 'start-over-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now())`,

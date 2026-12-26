@@ -37,8 +37,8 @@ func (f adoptionFixture) otherTronNetwork(t *testing.T, ledger string) uuid.UUID
 		t.Fatalf("provision the other network: %v", err)
 	}
 	native := provisioning.DeriveCanonicalAssetID(networkID, "native")
-	mustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{}'::jsonb)`, accountID, networkID, native)
+	mustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{}'::jsonb)`, accountID, networkID, native)
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at,
 			created_at)

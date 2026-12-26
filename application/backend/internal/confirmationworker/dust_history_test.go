@@ -239,8 +239,8 @@ func TestAConfirmationCutAtItsLeaseWaitsBehindYoungerOnes(t *testing.T) {
 
 	// The slow payment's write waits on the token's account while another session holds it.
 	mustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
-		VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata, created_at, updated_at)
+		VALUES (gen_random_uuid(), ?, ?, '{}', now(), now())`, f.blockchainID, f.token)
 	holder := f.db.Begin()
 	if err := holder.Exec(`SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? FOR UPDATE`,
 		f.token).Error; err != nil {

@@ -34,13 +34,13 @@ func TestAPayoutKeepsItsRecordedVersionWhicheverAReorgTakes(t *testing.T) {
 			if err := f.rewind(t, f.detectedIn(t, 20, versions[reverted].TxID)); err != nil {
 				t.Fatalf("reverting it failed, which halts the chain: %v", err)
 			}
-			if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false account=active"; got != want {
+			if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false"; got != want {
 				t.Fatalf("after the reorg the payout is %q, want %q", got, want)
 			}
 			landed := versions[1-reverted].TxID
 			f.observeSpend(t, landed, []string{nonPalindromicTxID + ":0"})
 			f.settleAsRuntime(t)
-			if got, want := f.reorgState(t), "confirmed tx="+landed+" off_chain=false account=active"; got != want {
+			if got, want := f.reorgState(t), "confirmed tx="+landed+" off_chain=false"; got != want {
 				t.Fatalf("after the other version landed the payout is %q, want %q", got, want)
 			}
 			// The merchant sees the payout end by the version that landed.
@@ -85,7 +85,7 @@ func TestAReorgLeavesAPayoutSettledByEitherVersion(t *testing.T) {
 				t.Fatalf("reverting the settled version failed, which halts the chain: %v", err)
 			}
 			f.ingest(t)
-			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=true account=active"; got != want {
+			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=true"; got != want {
 				t.Fatalf("after the rewind the payout is %q, want %q", got, want)
 			}
 			if got := f.ledgerBalance(t) + "/" + f.countWaits(t); got != onChain+"/true" {
@@ -111,7 +111,7 @@ func TestAReorgLeavesAPayoutSettledByEitherVersion(t *testing.T) {
 			}
 
 			replacing, otherOnChain := f.landPayoutVersion(t, other)
-			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=false account=active"; got != want {
+			if got, want := f.reorgState(t), "confirmed tx="+txID+" off_chain=false"; got != want {
 				t.Fatalf("after the other version landed the payout is %q, want %q", got, want)
 			}
 			if got := f.countWaits(t); got != "true" {
@@ -226,7 +226,7 @@ func TestAPayoutSettlesByTheVersionThatLandedAfterItsCoinsFirstSpendWasTaken(t *
 			held := f.scalar(t, `SELECT count(*)::text FROM withdrawal_reservations WHERE withdrawal_id = ?
 				AND status = 'active'`, f.withdrawalID)
 			if got, want := f.reorgState(t)+" ledger="+f.ledgerBalance(t)+" held="+held+" waits="+f.countWaits(t),
-				"confirmed tx="+second.TxID+" off_chain=false account=active ledger="+onChain+" held=0 waits=false"; got != want {
+				"confirmed tx="+second.TxID+" off_chain=false ledger="+onChain+" held=0 waits=false"; got != want {
 				t.Fatalf("after the other version confirmed the payout is %q, want %q", got, want)
 			}
 			waits("it is settled")
@@ -436,7 +436,7 @@ func TestEachSpentCoinsDoorEndsTheSetAsideItemsOfAReorgedPayout(t *testing.T) {
 				t.Fatalf("end the payout whose coin was taken: %v", err)
 			}
 			want := name + " tx=" + map[bool]string{true: spender, false: version}[name == "confirmed"] +
-				" off_chain=false account=active"
+				" off_chain=false"
 			if got := f.reorgState(t); got != want {
 				t.Fatalf("after the door the payout is %q, want %q", got, want)
 			}
@@ -474,7 +474,7 @@ func (f *outboundFixture) twoVersions(t *testing.T) (first, second PreparedTrans
 			second = prepared
 		}
 	}
-	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false account=active"; got != want ||
+	if got, want := f.reorgState(t), "broadcast tx="+second.TxID+" off_chain=false"; got != want ||
 		first.TxID == second.TxID {
 		t.Fatalf("after two sends the payout is %q (versions %s, %s), want %q", got, first.TxID, second.TxID, want)
 	}
@@ -565,8 +565,6 @@ func (f *outboundFixture) reorgState(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `
 		SELECT w.status || ' tx=' || COALESCE(w.tx_hash, '-') ||
-		       ' off_chain=' || `+outbound.OffChain("w")+` ||
-		       ' account=' || (SELECT string_agg(status, ',') FROM ledger_accounts
-		                        WHERE blockchain_id = w.blockchain_id)
+		       ' off_chain=' || `+outbound.OffChain("w")+`
 		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID)
 }

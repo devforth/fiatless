@@ -81,8 +81,8 @@ func newRecoveryFixtureOn(t *testing.T, family recoveryFamily) *recoveryFixture 
 		uuid.New(), family.treasury, metaID, path)
 	account, audit := uuid.New(), uuid.New()
 	testutil.MustExec(t, db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{"recovery_test":true}'::jsonb)`, account, network, native)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{"recovery_test":true}'::jsonb)`, account, network, native)
 	testutil.MustExec(t, db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at, created_at)
 		VALUES (?, 'system', 'recovery-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now(), now())`,

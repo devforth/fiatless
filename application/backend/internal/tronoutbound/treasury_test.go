@@ -187,8 +187,8 @@ func (f adoptionFixture) seedPayoutOfToken(t *testing.T, fill byte) trc20Payout 
 			jsonb_build_object('contract_address', ?::text), 1, 'active', true, true, 0)`,
 		payout.assetID, f.blockchainID, coinID, "tron:trc20:"+payout.contract, payout.contract)
 	mustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{"tron_treasury_test":true}'::jsonb)`,
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{"tron_treasury_test":true}'::jsonb)`,
 		accountID, f.blockchainID, payout.assetID)
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (

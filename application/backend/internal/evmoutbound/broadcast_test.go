@@ -209,8 +209,8 @@ func seedBroadcastAccount(
 	t.Helper()
 	account := models.LedgerAccount{
 		ID: uuid.New(), BlockchainID: blockchainID,
-		ChainAssetID: assetID, Status: models.LedgerAccountStatusActive,
-		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
+		ChainAssetID: assetID,
+		Metadata:     datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	createModel(t, db, &account)
 	now := databaseTime(t, db)

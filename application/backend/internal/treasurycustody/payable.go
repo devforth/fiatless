@@ -33,7 +33,7 @@ type PayableInputs struct {
 	Native         bool
 	NativeDecimals int32
 	Ceiling        *PayoutCeiling
-	// Posted to the active account, less every active hold: what a new payout's reservation may take.
+	// Posted to the asset's account, less every active hold: what a new payout's reservation may take.
 	Ledger, NativeLedger decimal.Decimal
 	// On chain: the asset, and the native asset that pays the fee (XRPL: already above its reserve).
 	Treasury, NativeTreasury *decimal.Decimal

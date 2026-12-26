@@ -182,8 +182,8 @@ func TestASweepsPreparationLocksTheAccountsAsTheSendGateDoes(t *testing.T) {
 		token = uuid.MustParse("ffffffff-ffff-ffff-ffff-ffffffffffff")
 	}
 	testutil.MustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{}'::jsonb)`, token, f.blockchainID, f.tokenAssetID)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{}'::jsonb)`, token, f.blockchainID, f.tokenAssetID)
 	first, second := native, token
 	if strings.Compare(token.String(), native.String()) < 0 {
 		first, second = token, native

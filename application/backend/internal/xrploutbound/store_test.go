@@ -164,8 +164,8 @@ func (f *fixture) seedAccount(t *testing.T) {
 	accountID := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO ledger_accounts (
-			id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, 'active', now(), now())`,
+			id, blockchain_id, chain_asset_id, created_at, updated_at
+		) VALUES (?, ?, ?, now(), now())`,
 		accountID, f.blockchainID, f.assetID)
 	auditID := uuid.New()
 	mustExec(t, f.db, `

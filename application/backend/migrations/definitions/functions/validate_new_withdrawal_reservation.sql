@@ -1,4 +1,4 @@
--- Rule: a payout hold opens active, by the payout's live signing claim, on its active ledger account, the exact
+-- Rule: a payout hold opens active, by the payout's live signing claim, on its ledger account, the exact
 --   principal or the native fee (a sweep holds no principal), within the confirmed balance.
 -- Mechanism: row lock on the payout and the ledger account, before the insert.
 -- Without it: a payout could spend money the ledger does not hold, or two holds overdraw one account.
@@ -7,7 +7,6 @@ CREATE OR REPLACE FUNCTION public.validate_new_withdrawal_reservation() RETURNS 
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 DECLARE
-    account_status text;
     withdrawal_kind text;
     withdrawal_asset UUID;
     withdrawal_amount NUMERIC;
@@ -26,15 +25,14 @@ BEGIN
             USING ERRCODE = '40001';
     END IF;
 
-    SELECT account.status
-      INTO account_status
+    PERFORM 1
       FROM public.ledger_accounts AS account
      WHERE account.id = NEW.ledger_account_id
        AND account.blockchain_id = NEW.blockchain_id
        AND account.chain_asset_id = NEW.chain_asset_id
      FOR UPDATE;
-    IF NOT FOUND OR account_status <> 'active' THEN
-        RAISE EXCEPTION 'withdrawal reservation requires an active matching ledger account'
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'withdrawal reservation requires a matching ledger account'
             USING ERRCODE = '23514';
     END IF;
 
@@ -85,7 +83,7 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.validate_new_withdrawal_reservation() IS
-    'Rule: a payout hold opens active, by the payout''s live signing claim, on its active ledger account, the exact'
+    'Rule: a payout hold opens active, by the payout''s live signing claim, on its ledger account, the exact'
     ' principal or the native fee (a sweep holds no principal), within the confirmed balance. Mechanism: row lock '
     'on the payout and the ledger account, before the insert. Without it: a payout could spend money the ledger '
     'does not hold, or two holds overdraw one account.';
@@ -93,13 +91,13 @@ COMMENT ON FUNCTION public.validate_new_withdrawal_reservation() IS
 REVOKE ALL ON FUNCTION public.validate_new_withdrawal_reservation() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_new_withdrawal_reservation() TO fiatless_runtime;
 
--- Rule: a payout hold opens active, by the payout's live signing claim, on its active ledger account, the exact
+-- Rule: a payout hold opens active, by the payout's live signing claim, on its ledger account, the exact
 --   principal or the native fee (a sweep holds no principal), within the confirmed balance.
 -- Mechanism: row lock: BEFORE INSERT row trigger running validate_new_withdrawal_reservation.
 -- Without it: a payout could spend money the ledger does not hold, or two holds overdraw one account.
 CREATE OR REPLACE TRIGGER withdrawal_reservations_insert_guard BEFORE INSERT ON public.withdrawal_reservations FOR EACH ROW EXECUTE FUNCTION public.validate_new_withdrawal_reservation();
 COMMENT ON TRIGGER withdrawal_reservations_insert_guard ON public.withdrawal_reservations IS
-    'Rule: a payout hold opens active, by the payout''s live signing claim, on its active ledger account, the exact'
+    'Rule: a payout hold opens active, by the payout''s live signing claim, on its ledger account, the exact'
     ' principal or the native fee (a sweep holds no principal), within the confirmed balance. Mechanism: row lock: '
     'BEFORE INSERT row trigger running validate_new_withdrawal_reservation. Without it: a payout could spend money '
     'the ledger does not hold, or two holds overdraw one account.';

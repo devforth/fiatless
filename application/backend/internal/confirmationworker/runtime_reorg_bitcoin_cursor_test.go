@@ -175,7 +175,7 @@ func TestABitcoinPayoutThatLandsBelowTheCoinCursorAfterAReorgSettles(t *testing.
 	if err := lane.worker.SettleNext(t.Context()); err != nil {
 		t.Fatalf("settle the payout: %v", err)
 	}
-	if got, want := lane.payout(t), "confirmed tx="+lane.txids[1]+" account=active"; got != want {
+	if got, want := lane.payout(t), "confirmed tx="+lane.txids[1]; got != want {
 		t.Fatalf("the payout ended as %q, want %q", got, want)
 	}
 	lane.paysAgain(t)

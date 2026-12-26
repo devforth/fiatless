@@ -15,8 +15,8 @@ import (
 func (n *moneyNetwork) fundNative(t *testing.T, amount string) {
 	t.Helper()
 	mustSeed(t, n.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status)
-		VALUES (gen_random_uuid(), ?, ?, 'active') ON CONFLICT DO NOTHING`, n.blockchainID, n.assetID)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
+		VALUES (gen_random_uuid(), ?, ?) ON CONFLICT DO NOTHING`, n.blockchainID, n.assetID)
 	audit := uuid.New()
 	mustSeed(t, n.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)

@@ -107,8 +107,8 @@ func (f *kindsFixture) fund(t *testing.T, asset uuid.UUID) uuid.UUID {
 	t.Helper()
 	account, audit := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{"kinds_test":true}'::jsonb)`, account, f.network, asset)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{"kinds_test":true}'::jsonb)`, account, f.network, asset)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at, created_at)
 		VALUES (?, 'system', 'kinds-test', 'balance.seed', 'ledger_account', ?, '{}'::jsonb, now(), now())`,

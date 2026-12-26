@@ -121,8 +121,8 @@ func seedTronOutboundFixture(t *testing.T) tronOutboundFixture {
 
 	if err := db.Exec(`
 		INSERT INTO ledger_accounts (
-			id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, 'active', '{"tron_outbound_test":true}'::jsonb)
+			id, blockchain_id, chain_asset_id, metadata
+		) VALUES (?, ?, ?, '{"tron_outbound_test":true}'::jsonb)
 	`, accountID, blockchainID, assetID).Error; err != nil {
 		t.Fatalf("seed ledger account: %v", err)
 	}

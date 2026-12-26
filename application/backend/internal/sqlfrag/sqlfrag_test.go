@@ -43,6 +43,8 @@ func TestANetworksNativeHoldableSumsEveryNativeLedgerRow(t *testing.T) {
 		t.Fatalf("seed a second native asset: %v", err)
 	}
 	fixture.Credit(t, db, second.ID, "2")
+	// A token pays no fee.
+	fixture.Credit(t, db, fixture.TokenAssetID, "5")
 	holdable := func(network uuid.UUID) string {
 		t.Helper()
 		var atomic string

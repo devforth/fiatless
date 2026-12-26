@@ -316,7 +316,7 @@ func NativeHoldable(filter string) string {
 	       * power(10::numeric, asset.decimals) AS atomic
 	  FROM ledger_accounts AS account
 	  JOIN chain_assets AS asset ON asset.id = account.chain_asset_id AND asset.blockchain_id = account.blockchain_id
-	 WHERE account.status = 'active' AND asset.standard = 'native' AND ` + filter
+	 WHERE asset.standard = 'native' AND ` + filter
 }
 
 // NativeHoldable at the network (SQL), every network's read once per statement (uncorrelated, an InitPlan): correlated,

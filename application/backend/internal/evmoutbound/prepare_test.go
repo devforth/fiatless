@@ -149,7 +149,6 @@ func fundPreparationAccount(
 	account := models.LedgerAccount{
 		ID:           uuid.New(),
 		BlockchainID: fixture.blockchainID, ChainAssetID: assetID,
-		Status:   models.LedgerAccountStatusActive,
 		Metadata: datatypes.JSON([]byte(`{"test":true}`)),
 	}
 	createModel(t, fixture.db, &account)

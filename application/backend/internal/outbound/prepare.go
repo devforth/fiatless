@@ -191,12 +191,12 @@ func HoldsFor(
 	principalAccount, ok := accounts[lease.ChainAssetID]
 	if !ok {
 		return Hold{}, Hold{}, fmt.Errorf(
-			"%w: active ledger principal asset account is unavailable", ErrInsufficientBalance)
+			"%w: ledger principal asset account is unavailable", ErrInsufficientBalance)
 	}
 	feeAccount, ok := accounts[nativeAssetID]
 	if !ok {
 		return Hold{}, Hold{}, fmt.Errorf(
-			"%w: active ledger native fee account is unavailable", ErrInsufficientBalance)
+			"%w: ledger native fee account is unavailable", ErrInsufficientBalance)
 	}
 	return Hold{Purpose: "principal", AccountID: principalAccount, AssetID: lease.ChainAssetID, Amount: principal},
 		Hold{Purpose: "network_fee", AccountID: feeAccount, AssetID: nativeAssetID, Amount: fee}, nil
@@ -336,7 +336,7 @@ func LedgerCovers(feeAtomic *big.Int) string {
 		fee+"::numeric / power(10::numeric, covered_native.decimals)")
 }
 
-// Mirrors validate_new_withdrawal_reservation: posted to the active account minus its holds but the payout's own.
+// Mirrors validate_new_withdrawal_reservation: posted to the asset's account minus its holds but the payout's own.
 func ledgerAvailable(asset string) string {
 	return ledgerPostedLess(asset, ledgerHolds.HeldByOthers(asset))
 }
@@ -347,7 +347,7 @@ func ledgerPostedLess(asset, held string) string {
 	    SELECT sum(balance.posted)
 	      FROM ledger_accounts AS account
 	      JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
-	     WHERE account.chain_asset_id = ` + asset + ` AND account.status = 'active'), 0)
+	     WHERE account.chain_asset_id = ` + asset + `), 0)
 	  - ` + held + `)`
 }
 

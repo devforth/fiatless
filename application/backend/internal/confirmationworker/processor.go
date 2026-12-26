@@ -945,8 +945,7 @@ func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now t
 func ensureLedgerAccount(tx *gorm.DB, effect confirmedEffectRow, now time.Time) (models.LedgerAccount, error) {
 	record := models.LedgerAccount{
 		ID: uuid.New(), BlockchainID: effect.BlockchainID,
-		ChainAssetID: effect.ChainAssetID, Status: models.LedgerAccountStatusActive,
-		Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
+		ChainAssetID: effect.ChainAssetID, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).Create(&record).Error; err != nil {
 		return models.LedgerAccount{}, fmt.Errorf("ensure ledger account: %w", err)

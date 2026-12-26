@@ -18,8 +18,8 @@ SELECT '6e1f3b8a-4c2d-4a9e-b7f0-3d5c8e2a1b9f', block.blockchain_id, 'live:bitcoi
   FROM chain_blocks AS block
  WHERE block.id = '2a7d4c1e-9b3f-4e6a-8d2c-5f1b0e9a7c3d';
 
-INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status)
-SELECT '5f0c2d4e-8b1a-4c3d-9e7f-2a6b8c0d1e3f', blockchain_id, id, 'active'
+INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
+SELECT '5f0c2d4e-8b1a-4c3d-9e7f-2a6b8c0d1e3f', blockchain_id, id
   FROM chain_assets
  WHERE blockchain_id = '3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3' AND asset_key = 'native';
 

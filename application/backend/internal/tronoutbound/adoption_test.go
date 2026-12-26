@@ -115,8 +115,8 @@ func newAdoptionFixtureFor(t *testing.T, destinationAddress string) adoptionFixt
 
 	mustExec(t, db, `
 		INSERT INTO ledger_accounts (
-			id, blockchain_id, chain_asset_id, status, metadata
-		) VALUES (?, ?, ?, 'active', '{"tron_adoption_test":true}'::jsonb)`,
+			id, blockchain_id, chain_asset_id, metadata
+		) VALUES (?, ?, ?, '{"tron_adoption_test":true}'::jsonb)`,
 		accountID, blockchainID, assetID)
 
 	auditID := uuid.New()

@@ -148,11 +148,11 @@ func (s *Store) PrepareSignedAttempt(
 		}
 		principalAccountID, ok := accounts[execution.ChainAssetID]
 		if !ok && !execution.Sweep() {
-			return errors.New("active ledger principal asset account is unavailable")
+			return errors.New("ledger principal asset account is unavailable")
 		}
 		feeAccountID, ok := accounts[execution.NativeChainAssetID]
 		if !ok {
-			return errors.New("active ledger native fee account is unavailable")
+			return errors.New("ledger native fee account is unavailable")
 		}
 
 		prepared = PreparedSignedAttempt{

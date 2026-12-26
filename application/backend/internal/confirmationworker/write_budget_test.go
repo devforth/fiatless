@@ -28,8 +28,8 @@ func TestADenseTransactionsWriteGetsItsEffectsBudget(t *testing.T) {
 		node.move("a", 15)
 		runPast(t, f.db, f.blockchainID, chainevm.Stream, 14, 6, run, bscLeaseWait)
 		mustExec(t, f.db, `
-			INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata, created_at, updated_at)
-			VALUES (gen_random_uuid(), ?, ?, 'active', '{}', now(), now())`, f.blockchainID, f.token)
+			INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata, created_at, updated_at)
+			VALUES (gen_random_uuid(), ?, ?, '{}', now(), now())`, f.blockchainID, f.token)
 		processor, err := NewProcessor(runtimeConnection(t, f.db), "write-budget")
 		if err != nil {
 			t.Fatal(err)

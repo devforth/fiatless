@@ -183,7 +183,7 @@ var overviewSQL = `
 	           SELECT sum(balance.posted)
 	             FROM ledger_accounts AS account
 	             JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
-	            WHERE account.chain_asset_id = asset.id AND account.status = 'active'), 0)
+	            WHERE account.chain_asset_id = asset.id), 0)
 	        - COALESCE((
 	           SELECT sum(hold.amount)
 	             FROM ledger_accounts AS account

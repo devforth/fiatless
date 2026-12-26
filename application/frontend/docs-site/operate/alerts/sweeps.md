@@ -112,7 +112,7 @@ SELECT account.blockchain_id, asset.asset_key,
           FROM active_ledger_holds AS hold WHERE hold.ledger_account_id = account.id) AS held
   FROM ledger_accounts AS account
   JOIN chain_assets AS asset ON asset.id = account.chain_asset_id
- WHERE asset.standard = 'native' AND account.status = 'active';
+ WHERE asset.standard = 'native';
 ```
 
 Send the network's native coin to its treasury address, then press **Count** for it on the console's Home page. The

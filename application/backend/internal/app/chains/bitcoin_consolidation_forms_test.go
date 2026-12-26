@@ -298,8 +298,8 @@ func seedBitcoinLedgerAccount(t *testing.T, db *gorm.DB, networkID, assetID uuid
 	accountID := uuid.New()
 	testutil.MustExec(t, db, `
 		INSERT INTO ledger_accounts (
-			id, blockchain_id, chain_asset_id, status, created_at, updated_at
-		) VALUES (?, ?, ?, 'active', now(), now())`,
+			id, blockchain_id, chain_asset_id, created_at, updated_at
+		) VALUES (?, ?, ?, now(), now())`,
 		accountID, networkID, assetID)
 }
 

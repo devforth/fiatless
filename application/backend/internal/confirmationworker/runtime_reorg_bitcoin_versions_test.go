@@ -64,7 +64,7 @@ func TestABitcoinPayoutEndsByWhicheverVersionLandsAcrossAReorg(t *testing.T) {
 			if halted := lane.halted(t); halted != "-" {
 				t.Fatalf("the reorg halted the Bitcoin chain: %s", halted)
 			}
-			want := "broadcast tx=" + lane.txids[recorded] + " account=active"
+			want := "broadcast tx=" + lane.txids[recorded]
 			if got := lane.payout(t); got != want {
 				t.Fatalf("after the reorg the payout is %q, want %q", got, want)
 			}
@@ -83,7 +83,7 @@ func TestABitcoinPayoutEndsByWhicheverVersionLandsAcrossAReorg(t *testing.T) {
 			if err := lane.worker.SettleNext(t.Context()); err != nil {
 				t.Fatalf("settle the payout: %v", err)
 			}
-			want = "confirmed tx=" + lane.txids[race.replacing] + " account=active"
+			want = "confirmed tx=" + lane.txids[race.replacing]
 			if got := lane.payout(t); got != want {
 				t.Fatalf("the payout ended as %q, want %q", got, want)
 			}
@@ -173,7 +173,7 @@ func TestAPayoutWhoseCoinsAnotherTransactionTakesAfterAReorgEndsThroughItsDoor(t
 			if err := right(); err != nil {
 				t.Fatalf("the payout's door: %v", err)
 			}
-			if got := lane.payout(t); got != want+" account=active" {
+			if got := lane.payout(t); got != want {
 				t.Fatalf("the payout ended as %q, want %q", got, want)
 			}
 			if got, want := lane.lost(t, owned)+", count "+lane.count(t), fmt.Sprintf("%d sat lost, count open", lost); got != want {
@@ -449,7 +449,7 @@ func seedTwoBitcoinVersions(t *testing.T) versionsLane {
 			version.TxID, bitcoinNonPalindromicTxID, satoshisAsBTC(900_000), treasury,
 			hex.EncodeToString(script), outputs)
 	}
-	if got := lane.payout(t); got != "broadcast tx="+lane.txids[1]+" account=active" {
+	if got := lane.payout(t); got != "broadcast tx="+lane.txids[1] {
 		t.Fatalf("after two sends the payout is %q", got)
 	}
 	return lane
@@ -507,9 +507,7 @@ func (l versionsLane) payout(t *testing.T) string {
 	t.Helper()
 	var row struct{ S string }
 	if err := l.db.Raw(`
-		SELECT w.status || ' tx=' || COALESCE(w.tx_hash, '-') ||
-		       ' account=' || (SELECT string_agg(status, ',') FROM ledger_accounts
-		                        WHERE blockchain_id = w.blockchain_id) AS s
+		SELECT w.status || ' tx=' || COALESCE(w.tx_hash, '-') AS s
 		  FROM withdrawals AS w WHERE w.id = ?`, l.withdrawalID).Scan(&row).Error; err != nil {
 		t.Fatal(err)
 	}

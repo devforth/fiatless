@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -122,60 +123,104 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	}
 }
 
+// A hold judges its account's balance under the account's row lock: it waits for another payout's hold or a debit that
+// has not committed, and counts it.
 func TestOutboundReservationsSerializeConcurrentSpend(t *testing.T) {
+	t.Parallel()
+	const owner = "withdrawal-worker-concurrent"
+	for _, first := range []string{"another payout's hold", "a debit"} {
+		t.Run(first, func(t *testing.T) {
+			t.Parallel()
+			db := testutil.NewPostgresDB(t)
+			fixture := testutil.SeedOutboundAssetFixture(t, db)
+			account := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
+			testutil.CreditOutboundAccount(t, db, account, testutil.MustParseExactAmount("100"))
+			hold := func() testutil.WithdrawalReservation {
+				payout := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "60")
+				return testutil.NewOutboundReservation(account, payout, models.WithdrawalReservationPurposePrincipal,
+					"60", testutil.ClaimOutboundWithdrawal(t, db, payout.ID, owner), owner)
+			}
+			earlier, later := hold(), hold()
+			debit := debitOf(t, db, account, "60")
+
+			writer := db.Begin()
+			t.Cleanup(func() { writer.Rollback() })
+			var err error
+			if first == "a debit" {
+				err = writer.Omit(clause.Associations).Create(&debit).Error
+			} else {
+				err = writer.Omit(clause.Associations).Create(&earlier).Error
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- db.Omit(clause.Associations).Create(&later).Error }()
+			testutil.WaitForLockWait(t, db, "withdrawal_reservations")
+			if err := writer.Commit().Error; err != nil {
+				t.Fatal(err)
+			}
+			testutil.RequireRefusal(t, <-done, "23514", "reservation_within_posted_balance",
+				"a hold of 60 over the 40 that "+first+" left")
+		})
+	}
+}
+
+// Postings to one account are written one at a time: the second waits for the account's row and holds nothing, so the
+// first can lock the account again, as a confirmation does before each batch it posts, and neither deadlocks.
+func TestASecondPostingWaitsForItsAccountHoldingNothing(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	account := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
 	testutil.CreditOutboundAccount(t, db, account, testutil.MustParseExactAmount("100"))
+	first, second := debitOf(t, db, account, "60"), debitOf(t, db, account, "30")
 
-	const owner = "withdrawal-worker-concurrent"
-	withdrawals := []models.Withdrawal{
-		testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "60"),
-		testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "60"),
+	writer := db.Begin()
+	t.Cleanup(func() { writer.Rollback() })
+	if err := writer.Omit(clause.Associations).Create(&first).Error; err != nil {
+		t.Fatal(err)
 	}
-	fences := []int64{
-		testutil.ClaimOutboundWithdrawal(t, db, withdrawals[0].ID, owner),
-		testutil.ClaimOutboundWithdrawal(t, db, withdrawals[1].ID, owner),
+	done := make(chan error, 1)
+	go func() { done <- db.Omit(clause.Associations).Create(&second).Error }()
+	testutil.WaitForLockWait(t, db, "ledger_postings")
+	if err := writer.Exec(`SELECT 1 FROM ledger_accounts WHERE id = ? FOR UPDATE NOWAIT`, account.ID).Error; err != nil {
+		t.Fatalf("the waiting posting holds the account: %v", err)
 	}
+	if err := writer.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the second posting: %v", err)
+	}
+}
 
-	errs := make(chan error, len(withdrawals))
-	var wg sync.WaitGroup
-	for i := range withdrawals {
-		wg.Go(func() {
-			reservation := testutil.NewOutboundReservation(
-				account, withdrawals[i], models.WithdrawalReservationPurposePrincipal,
-				"60", fences[i], owner,
-			)
-			errs <- db.Omit(clause.Associations).Create(&reservation).Error
-		})
+func debitOf(t *testing.T, db *gorm.DB, account models.LedgerAccount, amount string) models.LedgerPosting {
+	t.Helper()
+	audit := testutil.CreateOutboundAudit(t, db, "outbound.balance.adjustment")
+	return models.LedgerPosting{
+		ID: uuid.New(), LedgerAccountID: account.ID,
+		BlockchainID: account.BlockchainID, ChainAssetID: account.ChainAssetID,
+		Direction: models.LedgerPostingDirectionDebit, Amount: testutil.MustParseExactAmount(amount),
+		Role: models.LedgerPostingRoleAdjustment, SourceType: models.LedgerPostingSourceOperatorAdjustment,
+		AuditEventID: &audit, CreatedBy: "operator@example.test", EffectiveAt: time.Now().UTC(),
 	}
-	wg.Wait()
-	close(errs)
+}
 
-	succeeded := 0
-	failedInsufficient := 0
-	for err := range errs {
-		if err == nil {
-			succeeded++
-		} else if strings.Contains(err.Error(), "insufficient confirmed") {
-			failedInsufficient++
-		} else {
-			t.Fatalf("concurrent reservation unexpected error: %v", err)
-		}
-	}
-	if succeeded != 1 || failedInsufficient != 1 {
-		t.Fatalf("concurrent reservations succeeded=%d insufficient=%d, want 1/1", succeeded, failedInsufficient)
-	}
-	var activeCount int64
-	if err := db.Model(&testutil.WithdrawalReservation{}).
-		Where("ledger_account_id = ? AND status = 'active'", account.ID).
-		Count(&activeCount).Error; err != nil {
-		t.Fatalf("count active reservations: %v", err)
-	}
-	if activeCount != 1 {
-		t.Fatalf("active reservation count = %d, want 1", activeCount)
-	}
+// The balance a hold is judged by is its own asset's.
+func TestAHoldOnAnotherAssetsAccountIsRefused(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	native := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
+	testutil.CreditOutboundAccount(t, db, native, testutil.MustParseExactAmount("100"))
+	const owner = "withdrawal-worker-other-account"
+	payout := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1")
+	hold := testutil.NewOutboundReservation(native, payout, models.WithdrawalReservationPurposePrincipal, "1",
+		testutil.ClaimOutboundWithdrawal(t, db, payout.ID, owner), owner)
+	hold.ChainAssetID = fixture.TokenAssetID
+	testutil.RequireRefusal(t, db.Omit(clause.Associations).Create(&hold).Error, "23514",
+		"requires a matching ledger account", "a token payout's hold on the native coin's account")
 }
 
 func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {

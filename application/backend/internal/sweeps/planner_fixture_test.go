@@ -232,8 +232,8 @@ func (f *plannerFixture) fund(t *testing.T, amount string) {
 	t.Helper()
 	account, audit := uuid.New(), uuid.New()
 	testutil.MustExec(t, f.db, `
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, status, metadata)
-		VALUES (?, ?, ?, 'active', '{"planner_test":true}'::jsonb)
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id, metadata)
+		VALUES (?, ?, ?, '{"planner_test":true}'::jsonb)
 		ON CONFLICT DO NOTHING`, account, f.network, f.native)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at,

@@ -101,14 +101,14 @@ func TestNoBitcoinRuntimeFollowsAReorgAsDeepAsTheCount(t *testing.T) {
 			_, second := f.twoVersions(t)
 			f.observeSpend(t, second.TxID, []string{coin})
 			f.settleAsRuntime(t)
-			return f.reorgState(t), "confirmed tx=" + second.TxID + " off_chain=false account=active"
+			return f.reorgState(t), "confirmed tx=" + second.TxID + " off_chain=false"
 		}},
 		{"a settled cheaper version", func(t *testing.T, f *outboundFixture) (string, string) {
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
 			first, _ := f.twoVersions(t)
 			f.observeSpend(t, first.TxID, []string{coin})
 			f.settleAsRuntime(t)
-			return f.reorgState(t), "confirmed tx=" + first.TxID + " off_chain=false account=active"
+			return f.reorgState(t), "confirmed tx=" + first.TxID + " off_chain=false"
 		}},
 		{"a version ingested before it settled", func(t *testing.T, f *outboundFixture) (string, string) {
 			f.fund(t, nonPalindromicTxID, 0, 900_000)
