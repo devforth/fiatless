@@ -3,6 +3,7 @@
 115 github.com/devforth/fiatless/application/backend/internal/server
 114 github.com/devforth/fiatless/application/backend/internal/confirmationworker
 99 github.com/devforth/fiatless/application/backend/internal/evmoutbound
+97 github.com/devforth/fiatless/application/backend/internal/chainsync/evm
 87 github.com/devforth/fiatless/application/backend/internal/depositrecon
 87 github.com/devforth/fiatless/application/backend/internal/solanaoutbound
 84 github.com/devforth/fiatless/application/backend/internal/tronoutbound
@@ -49,7 +50,6 @@
 5 github.com/devforth/fiatless/application/backend/internal/historybackfill/bitcoin
 5 github.com/devforth/fiatless/application/backend/internal/dbclock
 5 github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl
-5 github.com/devforth/fiatless/application/backend/internal/chainsync/evm
 5 github.com/devforth/fiatless/application/backend/internal/sweeps
 5 github.com/devforth/fiatless/application/backend/internal/chainsync/canonical
 4 github.com/devforth/fiatless/application/backend/internal/quarantine

@@ -1,8 +1,8 @@
 name: Budget
 
 # The tests that call testutil.Budget: wall-clock budgets and attacker-scale data, measured on a 16-core host, so
-# each runs alone, one at a time. About 95 minutes on a 4-core runner while there were 69; 17 of them went, so the time
-# is to be measured again. They run nightly, by hand (Actions, Budget, Run workflow) and from a release workflow
+# each runs alone, one at a time. About 95 minutes on a 4-core runner while there were 69; there are fewer now, so the
+# time is to be measured again. They run nightly, by hand (Actions, Budget, Run workflow) and from a release workflow
 # through workflow_call, not on every push.
 on:
   schedule:
