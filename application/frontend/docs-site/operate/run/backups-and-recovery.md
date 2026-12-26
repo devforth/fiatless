@@ -123,9 +123,9 @@ Run each command with the newest image, and leave no api of an older release run
    - **Bitcoin.** Look at the treasury address it prints on an explorer. Is an outgoing transaction there unconfirmed, or
      not in the list? Wait until the list shows it as confirmed.
    - **`GET /api/v1/networks`** lists every network that ran before.
-2. **Accept: `fiatless recovery-accept`.** For each EVM network with a treasury, give the highest nonce of a transaction
-   the old instance sent, as an explorer or the old database shows it, or `none` if it never sent. One only signed does
-   not count:
+2. **Accept,** with the `fiatless recovery-accept` command `recovery-status` prints. For each EVM network with a treasury,
+   give the highest nonce of a transaction the old instance sent, as an explorer or the old database shows it, or `none`
+   if it never sent. One only signed does not count:
 
    ```sh
    fiatless recovery-accept -operator alice -reason "every list read, explorers checked" \
@@ -186,6 +186,7 @@ docker stop fiatless
 docker volume create fiatless-data-restored
 docker run --rm --user 0 -v fiatless-data-restored:/var/lib/fiatless -v "$PWD":/backup:ro --entrypoint tar <image> \
   -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless
+docker logs fiatless 2>&1 | grep 'deposit address issued' | tail -1
 docker rm fiatless
 docker create --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
 FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the copy's time> \
@@ -205,6 +206,7 @@ docker exec -i fiatless-restore /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/s
   < fiatless-<time>.dump
 docker rm -f fiatless-restore
 docker stop fiatless
+docker logs fiatless 2>&1 | grep 'deposit address issued' | tail -1
 docker rm fiatless
 docker create --name fiatless ... -v fiatless-data-new:/var/lib/fiatless --env-file fiatless.env <image>
 FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the dump's start> \
@@ -212,8 +214,9 @@ FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the 
 docker start fiatless
 ```
 
-After either one, follow [Recovering after a restore](#recovering-after-a-restore). Keep the old volume until the recovery
-is accepted. To restore such a dump into your own PostgreSQL, follow [Restoring Fiatless](#restoring-fiatless).
+After either one, follow [Recovering after a restore](#recovering-after-a-restore), whose first step asks for the address
+line printed before `docker rm`. Keep the old volume until the recovery is accepted. To restore such a dump into your own
+PostgreSQL, follow [Restoring Fiatless](#restoring-fiatless).
 
 ## The local compose stack {#the-local-compose-stack}
 
@@ -331,8 +334,7 @@ payout failed, but a transaction paid it: the customer may have got the money tw
 ### Two equal payouts, one transfer {#two-equal-payouts}
 
 Two payouts of the same amount to the same address both look like the one transfer. Ask the merchant which hash it has for
-each. Press **This transaction paid it** on the one the transfer paid, and **Send anyway** on the other once it is
-approved.
+each, and press **This transaction paid it** on the one the transfer paid. The other, once approved, goes out by itself.
 
 ### The transfer paid another amount {#paid-by-hand}
 
@@ -351,12 +353,10 @@ one. If that one has not landed, the accept waits for it.
 
 ### Customer addresses after the accept {#restored-addresses}
 
-The accept moves each seed's address counter on, past every index a lost database can have used. It does not know how many
-were issued after the backup:
+The accept moves each seed's address counter on, but it does not know how many addresses were issued after the backup:
 
-- **More than 1,000,000 since the backup.** Run `raise-deposit-index` with the highest index first, before the accept.
-- **The same copy restored a second time.** If more than one address a second was issued in between, run
-  `raise-deposit-index` first too, with the highest index from the logs.
+- **More than 1,000,000 since the backup, or, where a recovery was accepted on this install before, more than one a second
+  since then.** Run `raise-deposit-index` first, with the highest index from the logs.
 - **A wallet of your own on the same seed** looks for customer addresses only a little past the last one it found. Tell it
   to look further: `recovery-accept` prints the index they now start above.
 - **A network of the lost database that first runs here after the accept** may start at the seed's first address. Run

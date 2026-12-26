@@ -145,7 +145,8 @@ func raiseCounters(
 	return raised, nil
 }
 
-// A lost database handed out fewer addresses than this since its backup, or the operator raises the index first.
+// The operator raises the index first for a lost database that handed out more addresses than this since its backup, or,
+// after an accept before it, more than one a second since that accept.
 const restoredIndexJump = 1_000_000
 
 // It never moves: the seconds since it put every accept's line above the ones before, on whichever copy.
