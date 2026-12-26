@@ -68,6 +68,9 @@ func NewWorker(store *Store, node Node, signer Signer, config WorkerConfig) (*Wo
 	return &Worker{store: store, node: node, signer: signer, config: config}, nil
 }
 
+// One XRP: a higher XRPL_OUTBOUND_FEE_DROPS is a mistyped setting, burned with every send.
+const MaxFeeDrops = int64(1_000_000)
+
 // Either instance's configuration, trimmed.
 func (config WorkerConfig) checked() (WorkerConfig, error) {
 	config.Owner = strings.TrimSpace(config.Owner)
@@ -76,6 +79,10 @@ func (config WorkerConfig) checked() (WorkerConfig, error) {
 		len(config.NetworkIDs) == 0 || config.LeaseDuration <= 0 ||
 		config.RetryDelay < 0 || config.FeeDrops <= 0 {
 		return WorkerConfig{}, ErrInvalidWorker
+	}
+	if config.FeeDrops > MaxFeeDrops {
+		return WorkerConfig{}, fmt.Errorf("%w: a fee of %d drops is above the %d drops a send may pay",
+			ErrInvalidWorker, config.FeeDrops, MaxFeeDrops)
 	}
 	if config.LedgerWindow == 0 || config.LedgerWindow > maxLedgerWindow {
 		return WorkerConfig{}, fmt.Errorf("%w: ledger window must be between 1 and %d",

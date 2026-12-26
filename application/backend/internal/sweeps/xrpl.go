@@ -20,8 +20,6 @@ var (
 	)
 )
 
-const XRPLMaxFeeDrops = int64(1_000_000)
-
 func XRPLMaximumFeeDrops(feeDrops int64) (int64, error) {
 	if feeDrops <= 0 {
 		return 0, fmt.Errorf(
@@ -29,10 +27,10 @@ func XRPLMaximumFeeDrops(feeDrops int64) (int64, error) {
 				"fee would quote a consolidation as costing nothing", feeDrops,
 		)
 	}
-	if feeDrops > XRPLMaxFeeDrops {
+	if feeDrops > xrploutbound.MaxFeeDrops {
 		return 0, fmt.Errorf(
 			"an XRPL consolidation fee of %d drops exceeds the %d drop ceiling this lane accepts",
-			feeDrops, XRPLMaxFeeDrops,
+			feeDrops, xrploutbound.MaxFeeDrops,
 		)
 	}
 	return feeDrops, nil
