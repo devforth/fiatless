@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -302,6 +303,20 @@ func (f *recoveryFixture) status(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// The accept as recovery-status prints it, a person's words in place of <...>.
+func (f *recoveryFixture) printedAccept(t *testing.T, highestNonce string) []string {
+	t.Helper()
+	status := f.status(t)
+	_, command, printed := strings.Cut(status, ": recovery-accept ")
+	if !printed {
+		t.Fatalf("recovery-status prints no accept:\n%s", status)
+	}
+	command, _, _ = strings.Cut(command, "\n")
+	command = strings.NewReplacer("<you>", "alice", `"<what you checked>"`, "checked").Replace(command)
+	command = regexp.MustCompile(`<highest[^>]*>`).ReplaceAllString(command, highestNonce)
+	return append([]string{"recovery-accept"}, strings.Fields(command)...)
 }
 
 func requireSaid(t *testing.T, said string, wants ...string) {
@@ -917,8 +932,7 @@ func TestTheAcceptStopsAtATransferThatPaidAPayoutMarkedFailed(t *testing.T) {
 				FROM treasury_incidents`, f.payout); got != incidents+" queued" {
 				t.Fatalf("the stopped accept wrote %s", got)
 			}
-			out, err := cliAs(t, f.db, "recovery-accept", "-operator", "alice", "-reason", "its merchant knows",
-				"-paid-failed-payout", failed.String())
+			out, err := cliAs(t, f.db, f.printedAccept(t, "")...)
 			if err != nil {
 				t.Fatalf("accept naming the payout: %v\n%s", err, out)
 			}
@@ -1122,8 +1136,7 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 			}
 			f.nonceAnswered(t, 6)
 			f.scanned(t)
-			if out, err := cliAs(t, f.db, "recovery-accept", "-old-evm-nonce", f.network.String()+"=5", "-operator", "alice",
-				"-reason", "done"); err != nil {
+			if out, err := cliAs(t, f.db, f.printedAccept(t, "5")...); err != nil {
 				t.Fatalf("accept with nonce 5 taken: %v\n%s", err, out)
 			}
 			if got := f.scalar(t, `SELECT metadata -> 'old_evm_nonces' ->> ? FROM audit_events WHERE action = 'recovery.accepted'`,
@@ -1618,7 +1631,7 @@ func TestADriftNoLandedSendExplainsHoldsTheAccept(t *testing.T) {
 				// Dropped by the nodes this one reads, X's bytes may still wait in another's mempool.
 				_, err := f.accept(t, stated)
 				requireSaid(t, requireRecoveryRefusal(t, err, RecoveryOldSendsUnstated).Message,
-					"so nonce 8, stated sent, may still land")
+					"nonce 8 is stated sent", "Only if no node or explorer shows it, state the highest one that was sent")
 				// The operator spends nonce 8 by hand, as the restore runbook says.
 				f.nonceAnswered(t, 9)
 			}

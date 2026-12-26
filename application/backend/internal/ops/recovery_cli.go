@@ -205,11 +205,41 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 		if err := printTreasuriesToLookAt(tx, out); err != nil {
 			return err
 		}
-		if len(plan.Waits)+len(plan.PaidFailed) == 0 {
-			fmt.Fprintln(out, `  nothing holds it: recovery-accept -operator <you> -reason "<what you checked>"`)
+		if len(plan.Waits) > 0 {
+			return nil
 		}
-		return nil
+		return printAcceptCommand(tx, plan.PaidFailed, out)
 	})
+}
+
+// The command that passes: each statement the accept refuses without (checkOldEVMNonces, paidFailedPayouts) is in it.
+func printAcceptCommand(tx *gorm.DB, paidFailed []paidFailedPayout, out io.Writer) error {
+	var treasuries []struct {
+		BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
+		Network      string    `gorm:"column:name"`
+	}
+	if err := tx.Raw(`
+		SELECT signer.blockchain_id, blockchain.name
+		  FROM chain_signer_bindings AS signer
+		  JOIN blockchains AS blockchain ON blockchain.id = signer.blockchain_id
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = signer.blockchain_id
+		 WHERE runtime.namespace = ?
+		 ORDER BY blockchain.name, signer.blockchain_id`, evmNamespace).Scan(&treasuries).Error; err != nil {
+		return fmt.Errorf("read the EVM treasuries: %w", err)
+	}
+	said := "nothing holds it"
+	if len(paidFailed) > 0 {
+		said = "once each merchant is told"
+	}
+	fmt.Fprintf(out, `  %s: recovery-accept -operator <you> -reason "<what you checked>"`, said)
+	for _, treasury := range treasuries {
+		fmt.Fprintf(out, " -old-evm-nonce %s=<highest nonce sent on %s, or none>", treasury.BlockchainID, treasury.Network)
+	}
+	for _, payout := range paidFailed {
+		fmt.Fprintf(out, " -paid-failed-payout %s", payout.ID)
+	}
+	fmt.Fprintln(out)
+	return nil
 }
 
 // Holds nothing: a Bitcoin node that never showed the old database's send cannot be told from one that saw none.
