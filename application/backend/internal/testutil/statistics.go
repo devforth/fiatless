@@ -43,12 +43,17 @@ func RowsRead(t testing.TB, tx *gorm.DB, tables ...string) int64 {
 // The calls of a function made while run holds the transaction, as the api's role: its triggers' calls included.
 func FunctionCalls(t *testing.T, db *gorm.DB, function string, run func(tx *gorm.DB)) int64 {
 	t.Helper()
+	var database string
+	if err := db.Raw(`SELECT current_database()`).Row().Scan(&database); err != nil {
+		t.Fatal(err)
+	}
+	// track_functions is a superuser's to set: on the database, for the role's next login.
+	sharedMu.RLock()
+	admin := shared.admin
+	sharedMu.RUnlock()
+	MustExec(t, admin, `ALTER DATABASE `+database+` SET track_functions = 'all'`)
 	var calls int64
 	WithPostgresRole(t, db, PostgresRuntimeRole, func(runtime *gorm.DB) {
-		// track_functions is a superuser's to set, as the session under the role is.
-		MustExec(t, runtime, `RESET ROLE`)
-		MustExec(t, runtime, `SET track_functions = 'all'`)
-		MustExec(t, runtime, `SET ROLE `+PostgresRuntimeRole)
 		if err := runtime.Transaction(func(tx *gorm.DB) error {
 			run(tx)
 			return tx.Raw(`SELECT COALESCE(sum(calls), 0) FROM pg_stat_xact_user_functions WHERE funcname = ?`, function).
