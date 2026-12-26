@@ -189,9 +189,6 @@ func TestAnSPLWithdrawalSignsInTheMintsOwnDecimals(t *testing.T) {
 		t.Fatal("the fixture cannot tell an owner from its token account")
 	}
 
-	if got := f.intentScalar(t, "token_mint"); got != f.mint {
-		t.Fatalf("intent mint = %s, want %s", got, f.mint)
-	}
 	if got := f.intentScalar(t, "rent_lamports"); got != "0" {
 		t.Fatalf("intent rent = %s, want none", got)
 	}

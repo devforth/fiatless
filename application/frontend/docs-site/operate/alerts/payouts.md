@@ -64,7 +64,7 @@ These failed unsigned and cost nothing. Fix the cause and have the merchant crea
 | `token_refuses_the_treasury` | The coin's issuer froze the treasury or paused the coin. "Ready to pay out" reads 0 for it, and its sweeps wait. Settle it with the issuer |
 | `token_refuses_the_transfer` | The coin refuses this destination or amount |
 | `node_refuses_the_transfer` | The network would refuse it. The log says why: "the node refuses a payout; it fails unsigned" |
-| `destination_account_below_reserve`, `destination_account_not_found`, `destination_tag_required`, `destination_refuses_the_sender` | The XRPL destination cannot take it. The merchant changes the payout |
+| `destination_account_below_reserve`, `destination_account_not_found`, `destination_tag_required`, `destination_refuses_the_sender`, `destination_is_the_treasury` | The XRPL destination cannot take it. The merchant changes the payout |
 | `amount_below_dust_limit` | Too small for Bitcoin |
 
 ### Check the ledger's balances {#check-ledger-balances}

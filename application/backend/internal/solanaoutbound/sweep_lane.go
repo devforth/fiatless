@@ -472,7 +472,7 @@ func (s *Store) PrepareSignedSweep(
 				Purpose: "account_rent", AccountID: account, AssetID: execution.NativeChainAssetID, Amount: rent,
 			}}
 		}
-		held.Columns = intentColumns(execution.Mint, window, execution.DestinationAddress, request.RentLamports)
+		held.Columns = intentColumns(window, request.RentLamports)
 		wire = signed.WireBytes()
 		return held, nil
 	})

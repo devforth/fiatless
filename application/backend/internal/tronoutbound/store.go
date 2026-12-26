@@ -297,10 +297,7 @@ func (s *Store) PrepareSignedTransaction(
 }
 
 func intentColumns(signed SignedTransaction) map[string]any {
-	parameters := signed.Parameters()
-	return map[string]any{
-		"tron_expiration": parameters.Expiration, "tron_contract_address": parameters.ContractAddress,
-	}
+	return map[string]any{"tron_expiration": signed.Parameters().Expiration}
 }
 
 func (s *Store) FailUnsignedClaim(ctx context.Context, lease Lease, code, message string) error {

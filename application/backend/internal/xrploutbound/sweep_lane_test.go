@@ -232,13 +232,12 @@ func TestAnXRPLSweepLeavesItsDepositUnderItsOwnKeyAndSequenceAndHoldsOnlyItsFee(
 	if got := s.holds(t, id); got != fmt.Sprintf("network_fee:active:%d", sweepFeeDrops) {
 		t.Fatalf("the sweep holds %s, want its fee alone", got)
 	}
-	want := s.deposit.Reference() + "|" + s.deposit.Address + "|5|1020|20|23999980|" + treasuryAddress
+	want := s.deposit.Reference() + "|" + s.deposit.Address + "|5|1020"
 	if got := s.scalar(t, `
 		SELECT signer_key_reference || '|' || xrpl_source_address || '|' || xrpl_account_sequence || '|' ||
-		       xrpl_last_ledger_sequence || '|' || xrpl_fee_drops || '|' || xrpl_amount_drops || '|' ||
-		       xrpl_destination_address
+		       xrpl_last_ledger_sequence
 		  FROM signed_transaction_intents WHERE withdrawal_id = ?`, id); got != want {
-		t.Fatalf("the intent records %s, want %s: the deposit's key, account and sequence, the window and the fee", got,
+		t.Fatalf("the intent records %s, want %s: the deposit's key, account, sequence and window", got,
 			want)
 	}
 	if len(s.node.sent) != 1 {

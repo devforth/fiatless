@@ -45,7 +45,7 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 				RETURNING lease_fencing_token`, withdrawalID).Row().Scan(&fence); err != nil {
 				t.Fatalf("claim the payout: %v", err)
 			}
-			columns, values := intentTerms(test.protocol, test.network.treasury)
+			columns, values := intentTerms(test.protocol)
 			mustExec(t, f.db, `
 				INSERT INTO signed_transaction_intents (
 					id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,

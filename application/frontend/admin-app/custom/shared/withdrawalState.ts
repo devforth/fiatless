@@ -103,7 +103,7 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "The network's node would refuse this payout, so it was never signed and paid no fee. The server log names the node's answer (\"the node refuses a payout\"); its payouts fail until a payout's dry run passes.",
     broadcast: false,
   },
-  // The XRPL node's dry run refused these for the destination (xrploutbound/runner.go destinationRefusals).
+  // XRPL refuses these for the destination (xrploutbound/runner.go destinationRefusals and processFundable).
   destination_account_below_reserve: {
     reason: "Too small to open the account · funds untouched",
     why: "The destination account does not exist yet, and a payment that opens it must carry at least the network's base reserve, so it was never signed and paid no fee. Send at least the reserve, or ask the recipient to open the account first.",
@@ -122,6 +122,11 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
   destination_refuses_the_sender: {
     reason: "Recipient refuses the treasury · funds untouched",
     why: "The destination account takes payments only from senders it has authorized, and the treasury is not one, so it was never signed and paid no fee. Ask the recipient to authorize the treasury, then request the payout again.",
+    broadcast: false,
+  },
+  destination_is_the_treasury: {
+    reason: "Pays the treasury itself · funds untouched",
+    why: "The destination is the treasury the payout leaves, and the XRP Ledger takes no payment to its own sender, so it was never signed and paid no fee. Check the address with whoever requested it.",
     broadcast: false,
   },
   coins_spent_elsewhere: {

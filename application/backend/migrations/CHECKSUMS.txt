@@ -9,7 +9,7 @@
 # and proven to give the same catalog once their renames, constraint names and types are applied. Those versions
 # live in the repository's history, and a comment that names a version below 208 means one of them. A database they
 # migrated is recreated, not upgraded: fiatless migrate refuses a version this binary does not ship.
-# The NEXT repair starts at version 238.
+# The NEXT repair starts at version 239.
 # A new versioned migration is one .up.sql at that version: a schema only goes forward. It adds its line below and
 # moves the line above, in one commit:
 #   cd application/backend/migrations && sha256sum $(ls *.sql | sort -t_ -k1 -n)
@@ -44,3 +44,4 @@ af35459fcc2992ae3b896c390c9ac9c6c7c8b8d5710daad05d5da0493c183e18  234_a_saved_ro
 b150d6ca088371d22bffed4eb1fc0bd304581dc0fcedd09e85c3f2283006f9ee  235_whether_our_own_wallet_sent_a_payment_is_kept_in_one_table.up.sql
 71c9fdac417d825783da1987ec550c004531f3481d627039b76d01889977087e  236_a_withdrawn_nonce_proof_is_marked_on_its_own_row.up.sql
 b9c7bd85198ba8eaf91653581ffefc2266f9ef12a0fc5b6ce30d8ad357a7fe1e  237_go_decides_who_gets_a_payout_attempt_back.up.sql
+dd8cefbba2ed87c5cab38fa9c293bf89a560671d834587fd4236ad14087b11a4  238_a_signed_transaction_keeps_only_the_columns_something_reads.up.sql

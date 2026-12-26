@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/big"
 	"strings"
 	"testing"
 	"time"
@@ -236,13 +237,11 @@ func TestASolanaSweepIsCoSignedByTheDepositAndTheTreasuryAndHoldsOnlyItsFee(t *t
 	if got := s.holds(t, id); got != fmt.Sprintf("network_fee:active:%d", sweepFee) {
 		t.Fatalf("the sweep holds %s, want its two signatures' fee alone", got)
 	}
-	want := (outbound.DepositKey{WalletID: s.wallet}).Reference() + "|" + s.treasury.Address() + "|0|-|" +
-		s.deposit.Address()
+	want := (outbound.DepositKey{WalletID: s.wallet}).Reference() + "|0|" + s.deposit.Address()
 	if got := s.scalar(t, `
-		SELECT signer_key_reference || '|' || solana_fee_payer_address || '|' || solana_rent_lamports || '|' ||
-		       COALESCE(solana_token_mint, '-') || '|' || (protocol_identity ->> 'from_address')
+		SELECT signer_key_reference || '|' || solana_rent_lamports || '|' || (protocol_identity ->> 'from_address')
 		  FROM signed_transaction_intents WHERE withdrawal_id = ?`, id); got != want {
-		t.Fatalf("the intent records %s, want %s: the deposit's key, the treasury paying, no rent", got, want)
+		t.Fatalf("the intent records %s, want %s: the deposit's key, no rent", got, want)
 	}
 	decoded := s.sent(t)
 	assertSweepIsPaidByTheTreasury(t, decoded, s.treasury, s.deposit)
@@ -253,6 +252,56 @@ func TestASolanaSweepIsCoSignedByTheDepositAndTheTreasuryAndHoldsOnlyItsFee(t *t
 	}
 	if len(s.node.dryRuns) != 1 {
 		t.Fatalf("ran %d dry runs, want one before the signing", len(s.node.dryRuns))
+	}
+}
+
+// Nothing stored says who pays or for what, so the store refuses before it signs: rent on a native transfer, which
+// opens no token account, and a fee another key than the bound treasury would pay.
+func TestASolanaSendWithRentItCannotUseOrAnotherFeePayerSignsNothing(t *testing.T) {
+	for name, test := range map[string]struct {
+		rent     int64
+		stranger bool
+		want     error
+	}{
+		"rent on a native transfer": {rent: destinationRentLamports, want: ErrInvalidStore},
+		"another fee payer":         {stranger: true, want: ErrNotAdmitted},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSweepFixture(t)
+			payer := s.treasury
+			if test.stranger {
+				payer = seedKey(t, s.generator, 1)
+			}
+			refused := func(what string, err error) {
+				t.Helper()
+				if signed := s.scalar(t, `SELECT count(*)::text FROM signed_transaction_intents`); !errors.Is(err, test.want) ||
+					signed != "0" {
+					t.Fatalf("the %s = %v and signed %s transactions, want %v and none", what, err, signed, test.want)
+				}
+			}
+			ctx := context.Background()
+			s.seedWithdrawal(t, s.nativeAssetID, destinationPubkey)
+			_, err := s.store.PrepareSignedTransaction(ctx, s.claim(t).Lease, payer,
+				s.splRequest(100_000, 100_100, test.rent))
+			refused("payout", err)
+
+			s.sweep(t, s.nativeAssetID, "1.5", sweepFee+test.rent)
+			s.withWorker(t, func(worker *SweepWorker) {
+				sweep, err := worker.store.claimSweep(ctx, worker.config, feePayer{TreasuryBalance: fundedTreasury, fee: sweepFee})
+				if err != nil {
+					t.Fatalf("claim the sweep: %v", err)
+				}
+				source, err := worker.deposits.Signer(ctx, sweep.Key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, err = worker.store.PrepareSignedSweep(ctx, sweep.Lease, payer, source, SweepRequest{
+					Window: s.request(100_000, 100_100).Window, FeeLamports: sweepFee, RentLamports: test.rent,
+					ProviderID: "solana-rpc", Room: big.NewInt(1_000_000_000),
+				})
+				refused("sweep", err)
+			})
+		})
 	}
 }
 
@@ -283,13 +332,15 @@ func TestASolanaTokenSweepHoldsTheRentOfTheTreasuryAccountItOpens(t *testing.T) 
 			if got := s.holds(t, id); got != tc.holds {
 				t.Fatalf("the token sweep holds %s, want %s", got, tc.holds)
 			}
-			if got := s.scalar(t, `SELECT solana_rent_lamports || '|' || solana_token_mint FROM signed_transaction_intents
-				 WHERE withdrawal_id = ?`, id); got != fmt.Sprintf("%d|%s", tc.rent, s.token.mint) {
-				t.Fatalf("the intent records %s", got)
+			if got := s.scalar(t, `SELECT solana_rent_lamports::text FROM signed_transaction_intents
+				 WHERE withdrawal_id = ?`, id); got != fmt.Sprint(tc.rent) {
+				t.Fatalf("the intent records a rent of %s, want %d", got, tc.rent)
 			}
 			decoded := s.sent(t)
 			assertSweepIsPaidByTheTreasury(t, decoded, s.treasury, s.deposit)
-			data, _ := decoded.instructionFor(t, token.ProgramID)
+			data, accounts := decoded.instructionFor(t, token.ProgramID)
+			requireAccounts(t, "the transfer", accounts, mustDeriveTokenAccount(t, s.deposit.Address(), s.token.mint),
+				s.token.mint, mustDeriveTokenAccount(t, s.treasury.Address(), s.token.mint), s.deposit.Address())
 			if data[0] != tokenTransferCheckedOpcode || data[9] != splDecimals ||
 				string(data[1:9]) != string([]byte{0x40, 0x78, 0x7d, 0x01, 0, 0, 0, 0}) {
 				t.Fatalf("the token instruction is %x, want TransferChecked of 25 at %d decimals", data, splDecimals)

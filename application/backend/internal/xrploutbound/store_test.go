@@ -390,7 +390,7 @@ func (f *fixture) observeOutcomeAt(
 		Tag         *int64  `gorm:"column:destination_tag"`
 	}
 	if err := f.db.Raw(`
-		SELECT intent.xrpl_destination_address AS destination_address, withdrawal.destination_tag
+		SELECT withdrawal.destination_address, withdrawal.destination_tag
 		  FROM signed_transaction_intents AS intent
 		  JOIN withdrawals AS withdrawal ON withdrawal.id = intent.withdrawal_id
 		 WHERE intent.tx_hash = ?`, txHash).Scan(&named).Error; err != nil {

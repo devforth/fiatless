@@ -36,7 +36,7 @@ func TestASolanaSweepToATreasuryReboundSinceItWasPlannedEndsAtItsClaim(t *testin
 	}); err != nil {
 		t.Fatalf("re-bind the treasury: %v", err)
 	}
-	// The state first: past a missing load check only the intent's fee-payer fence would stop the signing.
+	// The state first: past a missing load check nothing would stop the signing.
 	err := s.cycle(t)
 	if got := s.state(t, id); got != "failed/1/"+outbound.SweepNotAdmittedCode+"/0/1" {
 		t.Fatalf("the sweep to the old treasury is %s (cycle: %v), want ended at its claim", got, err)

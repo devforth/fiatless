@@ -21,7 +21,7 @@ var signingWindows = map[string]struct {
 	later  map[string]any
 }{
 	"tron": {"live:tron:canonical:v1", 64, map[string]any{
-		"tx_hash": strings.Repeat("cd", 32), "tron_expiration": "2099-12-01T00:00:00Z"}},
+		"tx_hash": strings.Repeat("cd", 32), "signed_at": "2099-11-30T23:59:00Z", "tron_expiration": "2099-12-01T00:00:00Z"}},
 	"solana": {"live:solana:canonical:v1", 33, map[string]any{
 		"tx_hash": strings.Repeat("6", 87), "solana_signed_at_block_height": 100_001, "solana_last_valid_block_height": 100_151}},
 	"xrpl": {"live:xrpl:canonical:v1", 2, map[string]any{
@@ -219,10 +219,7 @@ func TestAPayoutIsSignedAgainOnlyOnceItsEarlierSendCannotLand(t *testing.T) {
 		"xrpl":   {"xrpl_account_sequence": 43, "xrpl_last_ledger_sequence": 1041},
 	}
 	sign := func(t *testing.T, tx *gorm.DB, protocol, hash string, changes ...map[string]any) error {
-		terms := map[string]any{"tx_hash": hash, "signed_by": owner, "tron_contract_address": nil, "solana_token_mint": nil}
-		if protocol == "solana" {
-			terms["solana_rent_lamports"] = 0
-		}
+		terms := map[string]any{"tx_hash": hash, "signed_by": owner}
 		for _, change := range changes {
 			maps.Copy(terms, change)
 		}
@@ -333,14 +330,10 @@ func TestARefundedClaimSignsNoSecondSendThatMayPay(t *testing.T) {
 	for protocol, window := range signingWindows {
 		t.Run(protocol, func(t *testing.T) {
 			withdrawal := f.signingWithdrawal(t, owner)
-			terms := map[string]any{"tron_contract_address": nil, "solana_token_mint": nil}
-			if protocol == "solana" {
-				terms["solana_rent_lamports"] = 0
-			}
-			if err := storeIntent(t, f, f.db, withdrawal, protocol, terms); err != nil {
+			if err := storeIntent(t, f, f.db, withdrawal, protocol, nil); err != nil {
 				t.Fatalf("the first signature: %v", err)
 			}
-			maps.Copy(terms, window.later)
+			terms := maps.Clone(window.later)
 			terms["withdrawal_fencing_token"] = refundAndClaim(t, f.db, withdrawal, owner)
 			testutil.RequireRefusal(t, storeIntent(t, f, f.db, withdrawal, protocol, terms), "55000",
 				"earlier_send_may_land", "a second signature")
@@ -356,10 +349,7 @@ func TestTwoSignaturesOfOnePayoutAtOnceStoreOne(t *testing.T) {
 	for protocol, window := range signingWindows {
 		t.Run(protocol, func(t *testing.T) {
 			withdrawal := f.signingWithdrawal(t, owner)
-			terms := map[string]any{"signed_by": owner, "tron_contract_address": nil, "solana_token_mint": nil}
-			if protocol == "solana" {
-				terms["solana_rent_lamports"] = 0
-			}
+			terms := map[string]any{"signed_by": owner}
 			first := f.db.Begin()
 			defer first.Rollback()
 			if err := storeIntent(t, f, first, withdrawal, protocol, terms); err != nil {

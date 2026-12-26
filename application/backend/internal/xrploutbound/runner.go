@@ -175,6 +175,12 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 		return nil
 	}
 
+	// Before the dry run: a node may not have it, and its temREDUNDANT would read as a refusal of XRP itself.
+	if execution.DestinationAddress == execution.SourceAddress {
+		return w.store.FailUnsignedClaim(ctx, execution.Lease, "destination_is_the_treasury", "the destination is "+
+			"the treasury, and the XRP Ledger takes no payment to its own sender, so it was not signed and paid no fee")
+	}
+
 	// An unfunded account pays nothing the node could run.
 	if !unfunded {
 		if passed, err := w.checkPayment(ctx, *execution); !passed {

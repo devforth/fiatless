@@ -213,6 +213,7 @@ test("every described failure has a one-line reason that fits under the pill", (
     "destination_account_not_found",
     "destination_tag_required",
     "destination_refuses_the_sender",
+    "destination_is_the_treasury",
     "coins_spent_elsewhere",
     "amount_below_dust_limit",
     "rejected_by_operator",
@@ -249,8 +250,8 @@ test("a payout refused in its dry run reads as unsent, names who refused it, and
   }
 });
 
-// XRPL's four destination refusals once read as their raw codes.
-test("a payout the XRPL node refused for its destination reads as unsent and says what the destination needs", () => {
+// XRPL's destination refusals once read as their raw codes.
+test("a payout XRPL refuses for its destination reads as unsent and says what the destination needs", () => {
   const view = (code: string) => withdrawalView({ status: "failed", failure_code: code });
   const needs: Record<string, RegExp> = {
     destination_account_below_reserve: /must carry at least the network's base reserve/,
@@ -258,6 +259,7 @@ test("a payout the XRPL node refused for its destination reads as unsent and say
       /does not exist, and only an XRP payment of at least the network's base reserve opens one/,
     destination_tag_required: /only payments that carry a destination tag/,
     destination_refuses_the_sender: /only from senders it has authorized/,
+    destination_is_the_treasury: /takes no payment to its own sender/,
   };
   for (const [code, cause] of Object.entries(needs)) {
     const refused = view(code);

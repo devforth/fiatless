@@ -87,10 +87,6 @@ type solanaIntent struct {
 	lastValid      int64
 	signedAtHeight int64
 	seed           byte
-	// The treasury when nil; a nil *string writes none.
-	feePayer any
-	// An SPL transfer's; empty on a native one.
-	mint string
 }
 
 func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
@@ -98,10 +94,6 @@ func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
 	f.generation++
 	digest := make([]byte, 32)
 	digest[0] = intent.seed
-	var feePayer any = solanaSource
-	if intent.feePayer != nil {
-		feePayer = intent.feePayer
-	}
 	return f.db.Exec(`
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id,
@@ -109,40 +101,14 @@ func (f *solanaIntentFixture) sign(t *testing.T, intent solanaIntent) error {
 			protocol_identity, tx_hash, signed_transaction_bytes,
 			signed_transaction_sha256, signer_key_reference,
 			signed_by, signed_at, solana_last_valid_block_height, solana_signed_at_block_height,
-			solana_fee_payer_address, solana_token_mint, solana_rent_lamports
+			solana_rent_lamports
 		) VALUES (gen_random_uuid(), ?, ?, ?, ?, ?, 'solana', '{}'::jsonb, ?, ?, ?,
-			?, ?, now(), ?, ?, ?, NULLIF(?, ''), 0)
+			?, ?, now(), ?, ?, 0)
 	`, f.withdrawalID, f.blockchainID,
 		f.assetID, f.generation, f.fence, strings.Repeat("5", 86)+string('1'+rune(intent.seed)),
 		[]byte{intent.seed, 0x03}, digest,
 		"local-chain-signer-binding-v1:"+f.blockchainID.String(), f.owner,
-		intent.lastValid, intent.signedAtHeight, feePayer, intent.mint).Error
-}
-
-// The asset decides the shape: a native payout's intent names no mint, or it would read as a token transfer.
-func TestANativeSolanaIntentNamesNoMint(t *testing.T) {
-	t.Parallel()
-	f := seedSolanaIntentFixture(t)
-	err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 1, mint: solanaDestination})
-	testutil.RequireRefusal(t, err, "23514", "a native Solana intent names no mint", "a native intent with a mint")
-	if err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 2}); err != nil {
-		t.Fatalf("control: a native intent without one: %v", err)
-	}
-}
-
-// The treasury pays the fee of every Solana send of ours, a sweep's too.
-func TestASolanaIntentsFeePayerIsTheTreasury(t *testing.T) {
-	t.Parallel()
-	for name, payer := range map[string]any{"another account": solanaDestination, "nobody": (*string)(nil)} {
-		t.Run(name, func(t *testing.T) {
-			f := seedSolanaIntentFixture(t)
-			err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 1, feePayer: payer})
-			testutil.RequireRefusal(t, err, "23514", "solana_fee_payer_is_the_treasury", "a fee payer of "+name)
-			if err := f.sign(t, solanaIntent{signedAtHeight: 100_000, lastValid: 100_100, seed: 2}); err != nil {
-				t.Fatalf("control: the treasury as fee payer: %v", err)
-			}
-		})
-	}
+		intent.lastValid, intent.signedAtHeight).Error
 }
 
 // Solana expires a blockhash after 150 blocks; a longer stored window would call a dead tx live.

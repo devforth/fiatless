@@ -90,17 +90,15 @@ func spelled(protocol, digits string) string {
 
 // What the schema stores beside the protocol's signed intents, for a fixture that signs nothing: the columns and their
 // values, each led by a comma.
-func intentTerms(protocol, treasury string) (columns, values string) {
+func intentTerms(protocol string) (columns, values string) {
 	switch protocol {
 	case "tron":
 		return ", tron_expiration", ", now()"
 	case "xrpl":
-		return ", xrpl_account_sequence, xrpl_last_ledger_sequence, xrpl_source_address, xrpl_destination_address, " +
-				"xrpl_amount_drops, xrpl_fee_drops",
-			", 1, 1, 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh', 'rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe', 1, 1"
+		return ", xrpl_account_sequence, xrpl_last_ledger_sequence, xrpl_source_address",
+			", 1, 1, 'rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh'"
 	case "solana":
-		return ", solana_last_valid_block_height, solana_signed_at_block_height, solana_rent_lamports, " +
-			"solana_fee_payer_address", ", 2, 1, 0, '" + treasury + "'"
+		return ", solana_last_valid_block_height, solana_signed_at_block_height, solana_rent_lamports", ", 2, 1, 0"
 	}
 	return "", ""
 }
@@ -189,11 +187,7 @@ func (m *moveFixture) sign(t *testing.T, withdrawalID uuid.UUID, from string) (h
 			id, withdrawalID, fence, m.blockchainID, address)
 		allocation, identity = &id, fmt.Sprintf(`{"nonce": "0", "from_address": %q}`, address)
 	}
-	columns, values := intentTerms(m.protocol, m.network.treasury)
-	if m.protocol == "tron" {
-		columns += ", tron_contract_address"
-		values += ", (SELECT identity ->> 'contract_address' FROM chain_assets WHERE id = withdrawal.chain_asset_id)"
-	}
+	columns, values := intentTerms(m.protocol)
 	mustExec(t, m.db, `
 		INSERT INTO signed_transaction_intents (
 			id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token, protocol,

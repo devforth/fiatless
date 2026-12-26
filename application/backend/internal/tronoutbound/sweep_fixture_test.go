@@ -275,7 +275,7 @@ const sweepState = `
 
 // What the newest transaction the withdrawal signed pays, read back from its stored bytes: their hash is the row's, and
 // from signed it.
-func (f sweepFixture) signed(t *testing.T, withdrawalID uuid.UUID, from string) SignedTransaction {
+func (f adoptionFixture) signed(t *testing.T, withdrawalID uuid.UUID, from string) SignedTransaction {
 	t.Helper()
 	var row struct {
 		Wire []byte `gorm:"column:signed_transaction_bytes"`

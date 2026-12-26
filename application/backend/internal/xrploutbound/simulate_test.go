@@ -242,6 +242,42 @@ func TestADryRunRefusedForItsDestinationFailsThatPayoutAlone(t *testing.T) {
 	}
 }
 
+// The ledger takes no payment to its own sender. The payout fails before the node is asked: one without simulate would
+// let it be signed, and one with it would answer for the asset, zeroing XRP's ready to pay out.
+func TestAPayoutToTheTreasuryItselfFailsUnsigned(t *testing.T) {
+	t.Parallel()
+	for name, answer := range map[string]string{"a node without simulate": "", "a node that runs it": "temREDUNDANT"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.treasuryWallet(t)
+			mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = now() + interval '1 hour' WHERE id = ?`,
+				f.withdrawalID)
+			toItself := uuid.New()
+			mustExec(t, f.db, `
+				INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type,
+					destination_address, fee_policy, status, next_attempt_at, requested_by, external_id)
+				VALUES (?, ?, ?, 5, 'address', ?, 'normal', 'queued', now(), 'xrpl-test', 'to-the-treasury')`,
+				toItself, f.blockchainID, f.assetID, treasuryAddress)
+			fake, node := startFakeRippled(t)
+			fake.simulateResult = answer
+
+			cycleErr := f.runOnce(t, node)
+
+			if got := f.dryRunState(t, toItself); got != "failed/1/destination_is_the_treasury/0" || fake.sent() != 0 {
+				t.Fatalf("payout %s with %d submit(s) (the cycle answered %v), want failed/1/destination_is_the_treasury/0 "+
+					"unsent", got, fake.sent(), cycleErr)
+			}
+			if message := f.scalar(t, `SELECT failure_message FROM withdrawals WHERE id = ?`,
+				toItself); !strings.Contains(message, "to its own sender") || !strings.Contains(message, "paid no fee") {
+				t.Fatalf("failure message %q, want what the ledger refuses and that nothing was paid", message)
+			}
+			if payable := f.payableOf(t, f.assetID); payable == "0" {
+				t.Fatal("XRP reads unpayable after one payout to the treasury itself")
+			}
+		})
+	}
+}
+
 // A refusal leaves its asset unpayable only until a payout of it passes.
 func TestAnAssetTheNodeRefusedIsPayableAgainOnceAPayoutOfItPasses(t *testing.T) {
 	t.Parallel()

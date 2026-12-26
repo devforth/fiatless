@@ -151,7 +151,11 @@ func (s *Store) PrepareSignedTransaction(
 				"last_ledger_sequence": lastLedger,
 			},
 			Principal: principalHold, Fee: feeHold, KeyReference: outbound.KeyReference(signer, lease.BlockchainID),
-			Columns: intentColumns(execution, request.FeeDrops, sequence, lastLedger),
+			// The trigger admits a second intent only at the same sequence or once the previous is provably absent.
+			Columns: map[string]any{
+				"xrpl_account_sequence": sequence, "xrpl_last_ledger_sequence": lastLedger,
+				"xrpl_source_address": execution.SourceAddress,
+			},
 		}, nil
 	})
 	if err != nil {
@@ -397,13 +401,4 @@ func checkUsedSequences(
 		}
 	}
 	return check, uuid.Nil, nil
-}
-
-// The trigger admits a second intent only at the same sequence or once the previous is provably absent.
-func intentColumns(execution Execution, feeDrops int64, sequence, lastLedger uint32) map[string]any {
-	return map[string]any{
-		"xrpl_account_sequence": sequence, "xrpl_last_ledger_sequence": lastLedger,
-		"xrpl_source_address": execution.SourceAddress, "xrpl_destination_address": execution.DestinationAddress,
-		"xrpl_fee_drops": feeDrops, "xrpl_amount_drops": execution.AmountDrops,
-	}
 }

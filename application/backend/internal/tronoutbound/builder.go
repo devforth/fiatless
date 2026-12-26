@@ -25,7 +25,7 @@ import (
 // keccak256("transfer(address,uint256)")[:4].
 const trc20TransferSelector = "a9059cbb"
 
-// maxExpirationWindow mirrors Tron's ceiling and the day validate_new_tron_transaction_intent allows.
+// maxExpirationWindow mirrors Tron's ceiling and the day tron_intent_expires_within_a_day allows.
 const maxExpirationWindow = 24 * time.Hour
 
 // The bandwidth Tron bills a transaction: its bytes plus 64 for the result, above the largest this builder signs.

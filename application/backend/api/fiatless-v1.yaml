@@ -941,8 +941,9 @@ paths:
         account and the payout is less than the network's base reserve, which
         a payment that creates an account must carry (1 XRP on mainnet when
         this was written), `destination_account_not_found`,
-        `destination_tag_required`, or `destination_refuses_the_sender` when
-        the destination takes payments only from senders it authorized. A Bitcoin
+        `destination_tag_required`, `destination_refuses_the_sender` when
+        the destination takes payments only from senders it authorized, or
+        `destination_is_the_treasury` when it is the address payouts leave. A Bitcoin
         payout below its destination's dust limit is refused here with `422`
         and `amount_below_dust_limit`, since no node relays such an output.
         An amount above what one transfer of the asset can carry (64 bits of
@@ -3039,6 +3040,7 @@ components:
         - destination_account_not_found
         - destination_tag_required
         - destination_refuses_the_sender
+        - destination_is_the_treasury
         - payout_failed
       x-enum-descriptions:
         insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
@@ -3058,6 +3060,7 @@ components:
         destination_account_not_found: On XRPL, the destination has no account, and only an XRP payment of at least the base reserve creates one.
         destination_tag_required: On XRPL, the destination takes only payments that carry a destination tag.
         destination_refuses_the_sender: On XRPL, the destination takes payments only from senders it authorized, and the treasury is not one.
+        destination_is_the_treasury: On XRPL, the destination is the treasury the payout leaves, and the ledger takes no payment to its own sender; never signed, no fee paid.
         payout_failed: The payout failed without a recorded reason.
 
     ErrorCode:

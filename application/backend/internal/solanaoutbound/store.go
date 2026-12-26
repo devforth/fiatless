@@ -315,7 +315,7 @@ func (s *Store) PrepareSignedTransaction(
 				AssetID: execution.NativeChainAssetID, Amount: rent,
 			}}
 		}
-		signed.Columns = intentColumns(plan.Mint, window, signer.Address(), rentLamports)
+		signed.Columns = intentColumns(window, rentLamports)
 		return signed, nil
 	})
 	if err != nil {
@@ -375,17 +375,12 @@ func transferPlan(
 	return plan, nil
 }
 
-// The fee payer is the treasury for every send, a sweep's too; the mint is empty for native SOL.
-func intentColumns(mint string, window BlockhashWindow, feePayer string, rentLamports int64) map[string]any {
-	columns := map[string]any{
+func intentColumns(window BlockhashWindow, rentLamports int64) map[string]any {
+	return map[string]any{
 		"solana_last_valid_block_height": window.LastValidBlockHeight,
 		"solana_signed_at_block_height":  window.CurrentHeight,
-		"solana_rent_lamports":           rentLamports, "solana_fee_payer_address": feePayer,
+		"solana_rent_lamports":           rentLamports,
 	}
-	if mint != "" {
-		columns["solana_token_mint"] = mint
-	}
-	return columns
 }
 
 func atomicAmount(atomic string) (uint64, error) {
