@@ -506,6 +506,25 @@ func TestAnAnswerKeptEarlierHoldsThePayoutsWhileTheConfirmedBlockGoesUnread(t *t
 	}
 }
 
+// A kept answer holds the payouts, and a node hangs on the newer confirmed block. The hold stays named, its row fresh for
+// TreasuryNonceDrift, and a payout created meanwhile is named too.
+func TestANodeThatHangsAtANewerConfirmedBlockLeavesTheHoldNamedAndFresh(t *testing.T) {
+	t.Parallel()
+	g := newNonceGate(t, proofTip, 1, &fakeOutboundNode{nonce: 1, canonicalNonce: 2})
+	g.tick(1)
+	g.requireHeld(2, 1)
+	g.confirm(proofTip + 1)
+	g.rpc = &hangingStateNode{fakeOutboundNode: g.node, hang: g.hashes[proofTip+1]}
+	g.observationTimeout = 250 * time.Millisecond
+	testutil.MustExec(t, g.db, `UPDATE evm_treasury_nonce_drifts SET observed_at = observed_at - interval '20 minutes'`)
+	later := createPreparationWithdrawal(t, g.preparationFixture, g.nativeAssetID, "1.0")
+	g.tick(1)
+	g.requireHeld(2, 1)
+	if state := payoutState(t, g.preparationFixture, later); state != "queued/0/"+treasuryNonceDriftCode+"/0/0" {
+		t.Fatalf("the payout created meanwhile is %s, want it named %s", state, treasuryNonceDriftCode)
+	}
+}
+
 // Under the lock the preparation refuses a nonce an answer kept since the gate read shows taken, at a canonical block,
 // a count-only one included (the sweep's consumed legs keep those); an answer that shows only lower nonces taken, or
 // one at a block a rewind orphaned, signs.

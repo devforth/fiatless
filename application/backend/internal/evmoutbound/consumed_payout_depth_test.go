@@ -38,7 +38,7 @@ func TestAWorkerWithoutTheScannersReorgDepthIsRefused(t *testing.T) {
 }
 
 // A block the confirmation count buries but a followed reorg can still take proves nothing yet. The proof read
-// there is kept, and counts once one more block sinks it below the depth; it is not read again meanwhile.
+// there is kept, and counts once one more block sinks it below the depth; an equal answer there records nothing.
 func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
 	t.Parallel()
 	fixture := seedReconciliationFixture(t)
@@ -66,13 +66,13 @@ func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
 		t.Fatalf("the door answered %v on a proof a followed reorg can take, want %s", err, ops.ConsumedNonceNotProven)
 	}
 
-	// One more block puts it below the reorg depth: it is not read again (a read at the new confirmed block would be
-	// kept too), and the door acts on that proof.
+	// One more block puts it below the reorg depth: the equal answer there records nothing, and the door acts on that
+	// proof.
 	hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth+1)
 	node.noncesAt[hashes[testReorgDepth+1]] = signed.Nonce() + 1
 	reconcilePayouts(t, fixture.preparationFixture, node, 1)
 	if got := recorded(); got != "1/1" {
-		t.Fatalf("a proof waiting to sink was read again: proofs %s", got)
+		t.Fatalf("an equal answer a block on left proofs %s, want the first alone", got)
 	}
 	if failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 		fixture.prepared.WithdrawalID)); err != nil || failed.ProofBlockPosition != 1 {

@@ -2,6 +2,7 @@ package evmoutbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
@@ -10,9 +11,9 @@ import (
 )
 
 // A signed payout not on chain whose nonce may have gone elsewhere: in reconciliation, broadcast and already
-// flagged as consumed at the scanner's block, or reorged out after it was linked. Read at the confirmed block, where
-// a full node keeps state; the proof counts once that block sinks below the deepest reorg the scanner follows, so a
-// payout with one at a block still canonical waits, and one a rewind orphaned is read again.
+// flagged as consumed at the scanner's block or proven so, or reorged out after it was linked. Read at the confirmed
+// block, where a full node keeps state; the proof counts once that block sinks below the deepest reorg the scanner
+// follows. A payout with a live proof is read again at each newer confirmed block, since a door fails it on that proof.
 func (s *Store) consumedPayoutCandidates(
 	ctx context.Context, networkIDs []uuid.UUID, reorgDepth uint64,
 ) ([]ConsumedNonceCheck, error) {
@@ -28,7 +29,8 @@ func (s *Store) consumedPayoutCandidates(
 		       confirmed.id AS block_id,
 		       confirmed.position AS block_position,
 		       confirmed.block_hash,
-		       ?::bigint AS reorg_depth
+		       ?::bigint AS reorg_depth,
+		       proof.position IS NOT NULL AS proven
 		  FROM (
 		       SELECT live.* FROM withdrawals AS live
 		        WHERE live.blockchain_id IN ? AND live.status IN ('signing', 'broadcast')
@@ -37,9 +39,10 @@ func (s *Store) consumedPayoutCandidates(
 		       SELECT linked.* FROM `+outbound.TakenByReorg("blockchain_id IN ?", "linked")+`
 		        WHERE linked.status IN ('confirming', 'confirmed', 'failed')
 		       ) AS withdrawal
-		  JOIN evm_nonce_allocations AS allocation
-		    ON allocation.withdrawal_id = withdrawal.id
-		   AND allocation.blockchain_id = withdrawal.blockchain_id
+		 -- By key alone (OFFSET 0): without statistics it read every allocation.
+		 CROSS JOIN LATERAL (
+		       SELECT * FROM evm_nonce_allocations
+		        WHERE withdrawal_id = withdrawal.id AND blockchain_id = withdrawal.blockchain_id OFFSET 0) AS allocation
 		  JOIN signed_transaction_intents AS intent
 		    ON intent.evm_nonce_allocation_id = allocation.id
 		   AND intent.withdrawal_id = withdrawal.id
@@ -48,25 +51,26 @@ func (s *Store) consumedPayoutCandidates(
 		       SELECT block.id, block.position, block.block_hash FROM chain_blocks AS block
 		        WHERE block.blockchain_id = withdrawal.blockchain_id AND block.status = 'canonical'
 		          AND block.position = evm_confirmed_position(withdrawal.blockchain_id) OFFSET 0) AS confirmed
+		 CROSS JOIN LATERAL (
+		       SELECT min(live.block_position) AS position
+		         FROM evm_nonce_consumption_proofs AS live
+		         JOIN chain_blocks AS block
+		           ON block.id = live.block_id AND block.blockchain_id = live.blockchain_id
+		          AND block.position = live.block_position AND block.block_hash = live.block_hash
+		          AND block.status = 'canonical'
+		        WHERE live.blockchain_id = withdrawal.blockchain_id AND live.address = lower(allocation.address)
+		          AND live.nonce = allocation.nonce AND live.followed_reorg_depth > 0
+		          AND live.retired_at IS NULL) AS proof
 		 WHERE ((withdrawal.status = 'signing' AND allocation.status = 'reconciliation_required') OR
-		        (withdrawal.status = 'broadcast' AND allocation.status = 'broadcast' AND EXISTS (
+		        (withdrawal.status = 'broadcast' AND allocation.status = 'broadcast' AND
+		         (proof.position IS NOT NULL OR EXISTS (
 		            SELECT 1
 		              FROM outbound_reconciliation_cases AS flag
 		             WHERE flag.signed_transaction_intent_id = intent.id
-		               AND flag.reason_code = ?)) OR
+		               AND flag.reason_code = ?))) OR
 		        (withdrawal.status = 'confirming' AND allocation.status = 'broadcast') OR
 		        (withdrawal.status IN ('confirmed', 'failed') AND allocation.status = 'confirmed'))
-		   AND NOT EXISTS (
-		       SELECT 1
-		         FROM evm_nonce_consumption_proofs AS proof
-		         JOIN chain_blocks AS block
-		           ON block.id = proof.block_id AND block.blockchain_id = proof.blockchain_id
-		          AND block.position = proof.block_position AND block.block_hash = proof.block_hash
-		          AND block.status = 'canonical'
-		        WHERE proof.blockchain_id = withdrawal.blockchain_id AND proof.address = lower(allocation.address)
-		          AND proof.nonce = allocation.nonce AND proof.followed_reorg_depth > 0
-		          AND proof.retired_at IS NULL
-		   )
+		   AND (proof.position IS NULL OR proof.position < confirmed.position)
 		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()
 		 LIMIT ?
@@ -77,32 +81,51 @@ func (s *Store) consumedPayoutCandidates(
 	return payouts, nil
 }
 
-// Records the node's nonce at the proof block once it proves a stuck payout's nonce taken. Nothing moves:
-// failing the payout is a person's call, through ops.FailConsumedPayout.
+// Records the node's nonce at the confirmed block once it proves a stuck payout's nonce taken, and withdraws a proof a
+// newer block contradicts. Nothing moves: failing the payout is a person's call, through ops.FailConsumedPayout.
 func (w *Worker) proveConsumedPayoutNonces(ctx context.Context) error {
 	payouts, err := w.store.consumedPayoutCandidates(ctx, w.networkIDs, w.reorgDepth)
 	if err != nil {
 		return err
 	}
-	for _, payout := range payouts {
-		network, ok := w.networks[payout.BlockchainID]
-		if !ok {
-			continue
-		}
-		readContext, cancelRead := context.WithTimeout(ctx, w.observationTimeout)
-		accountNonce, consumed, err := payout.Consumed(readContext, network.Node)
-		cancelRead()
-		if err != nil {
-			// A node that cannot answer one payout cannot answer the next; the next tick tries again.
-			return &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
-		}
-		if !consumed {
-			continue
-		}
-		if err := RecordNonceConsumption(w.store.db.WithContext(ctx), payout, accountNonce,
-			network.Provider, w.owner); err != nil {
-			return err
-		}
+	var refused []error
+	// A node that cannot answer one payout cannot answer the next on its network; the next tick tries again.
+	err = outbound.EachNetwork(payouts,
+		func(payout ConsumedNonceCheck) uuid.UUID { return payout.BlockchainID },
+		func(payout ConsumedNonceCheck) error {
+			network, ok := w.networks[payout.BlockchainID]
+			if !ok {
+				return nil
+			}
+			readContext, cancelRead := context.WithTimeout(ctx, w.observationTimeout)
+			accountNonce, consumed, err := payout.Consumed(readContext, network.Node)
+			cancelRead()
+			if err != nil {
+				return &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+			}
+			switch {
+			case consumed && !payout.Proven:
+				return RecordNonceConsumption(w.store.db.WithContext(ctx), payout, accountNonce, network.Provider, w.owner)
+			case !consumed && payout.Proven:
+				// Reported, but the network's other payouts keep their turn.
+				refused = append(refused, w.withdrawConsumedPayoutProof(ctx, payout, accountNonce, network.Provider))
+			}
+			return nil
+		})
+	return errors.Join(append(refused, err)...)
+}
+
+// A 0 counts here while none of the gateway's own has landed by that block: RetireContradictedAnswers still refuses it
+// once anything the address sent has.
+func (w *Worker) withdrawConsumedPayoutProof(
+	ctx context.Context, payout ConsumedNonceCheck, accountNonce uint64, provider string,
+) error {
+	db := w.store.db.WithContext(ctx)
+	err := CheckOwnNonces(db, payout.BlockchainID, payout.Address, payout.BlockPosition, accountNonce)
+	if below, ok := errors.AsType[*BelowOwnNoncesError](err); err != nil && (!ok || below.Own > 0) {
+		return err
 	}
-	return nil
+	return RetireContradictedAnswers(db, payout.BlockchainID, payout.Address, AccountNonceAt{
+		BlockID: payout.BlockID, BlockPosition: payout.BlockPosition, BlockHash: payout.BlockHash, Nonce: accountNonce,
+	}, provider)
 }

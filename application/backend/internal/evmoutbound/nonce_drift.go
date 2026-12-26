@@ -16,7 +16,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -60,8 +59,6 @@ type treasuryNonceState struct {
 	// A sweep's deposit address, read in Treasury's place: it signs only once the confirmed block shows its next nonce
 	// free, never on the treasury's fail-open path.
 	Deposit bool `gorm:"-"`
-	// The highest answer kept for the address; a lower one read at a newer confirmed block retires it.
-	kept *AccountNonceAt
 }
 
 // Each network's treasury, the gateway's next nonce for it (0 before its first), and its confirmed and sunk blocks.
@@ -326,12 +323,17 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		return treasuryNonce{}, false, &nodeRequestError{"read the EVM treasury pending nonce", err}
 	}
 	nonce := treasuryNonce{pending: pending}
-	if state.kept, err = w.keptAnswer(readContext, network, treasury, state, max(pending, cursor)); err != nil {
+	if err := w.supersedeKeptAnswers(readContext, network, treasury, state, max(pending, cursor)); err != nil {
 		return nonce, true, err
 	}
 	if pending <= cursor {
+		db := w.store.db.WithContext(ctx)
 		// An answer kept earlier showing the cursor's nonce taken holds whatever the node answers now, unread included.
-		if kept := state.kept; kept != nil && kept.Nonce > cursor {
+		kept, err := KeptAnswerPast(db, state.BlockchainID, state.Treasury, cursor)
+		if err != nil {
+			return nonce, true, err
+		}
+		if kept != nil {
 			warnStalePendingNonce(state.BlockchainID, pending, kept.Nonce, kept.BlockPosition)
 			return treasuryNonce{pending: kept.Nonce}, true, nil
 		}
@@ -340,7 +342,7 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		if !held || state.BlockID == nil || nonce.pending <= cursor {
 			return nonce, held, nil
 		}
-		return nonce, true, RecordNonceConsumption(w.store.db.WithContext(ctx), ConsumedNonceCheck{
+		return nonce, true, RecordNonceConsumption(db, ConsumedNonceCheck{
 			BlockchainID: state.BlockchainID, Address: state.Treasury, Nonce: state.Cursor,
 			BlockID: *state.BlockID, BlockPosition: *state.BlockPosition, BlockHash: *state.BlockHash,
 			ReorgDepth: w.reorgDepth,
@@ -382,12 +384,16 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		// Read already: it waits to sink.
 		return nonce, true, nil
 	}
-	account, err := w.nonceAtConfirmedBlock(readContext, network, treasury, state)
-	if errors.Is(err, errNoConfirmedBlock) || err == nil && account < pending {
+	if state.BlockID == nil || state.BlockPosition == nil || state.BlockHash == nil ||
+		!common.IsHexHash(*state.BlockHash) {
 		return nonce, true, nil
 	}
+	account, err := NonceAtCanonicalBlock(readContext, network.Node, treasury, common.HexToHash(*state.BlockHash))
 	if err != nil {
-		return nonce, true, err
+		return nonce, true, &nodeRequestError{"read the EVM treasury nonce at the confirmed block", err}
+	}
+	if account < pending {
+		return nonce, true, nil
 	}
 	// Kept as the proof; it adopts the nonce once its block has sunk, on a later tick.
 	return nonce, true, RecordNonceConsumption(w.store.db.WithContext(ctx), ConsumedNonceCheck{
@@ -397,28 +403,26 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	}, account, network.Provider, w.owner)
 }
 
-// The highest answer kept for the address. One above both counts holds, so a newer confirmed block is read for one that
-// retires it first; unread, the kept one stands.
-func (w *Worker) keptAnswer(
+// Once the confirmed block is newer than a kept answer above both counts, a lower answer read there retires it.
+func (w *Worker) supersedeKeptAnswers(
 	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState, above uint64,
-) (*AccountNonceAt, error) {
+) error {
 	db := w.store.db.WithContext(ctx)
-	kept, err := KeptAnswerPast(db, state.BlockchainID, state.Treasury, 0)
-	if err != nil || kept == nil || kept.Nonce <= above || state.BlockPosition == nil ||
+	kept, err := KeptAnswerPast(db, state.BlockchainID, state.Treasury, above)
+	if err != nil || kept == nil || state.BlockID == nil || state.BlockPosition == nil ||
 		*state.BlockPosition <= kept.BlockPosition {
-		return kept, err
+		return err
 	}
-	state.kept = kept
-	_, err = w.nonceAtConfirmedBlock(ctx, network, treasury, state)
-	if _, ok := errors.AsType[*pgconn.PgError](err); ok {
-		return kept, err
+	account, err := w.nonceAtConfirmedBlock(ctx, network, treasury, state)
+	if err != nil || account >= kept.Nonce {
+		return nil
 	}
-	return KeptAnswerPast(db, state.BlockchainID, state.Treasury, 0)
+	return RetireContradictedAnswers(db, state.BlockchainID, state.Treasury, AccountNonceAt{
+		BlockID: *state.BlockID, BlockPosition: *state.BlockPosition, BlockHash: *state.BlockHash, Nonce: account,
+	}, network.Provider)
 }
 
 // An answer below the gateway's own transactions there is none: a node without the block may answer 0 (ethrex does).
-// One below an answer kept at an older block retires it, also where nothing waits on the kept one: a payout can be
-// failed on it.
 func (w *Worker) nonceAtConfirmedBlock(
 	ctx context.Context, network Network, treasury common.Address, state treasuryNonceState,
 ) (uint64, error) {
@@ -432,13 +436,6 @@ func (w *Worker) nonceAtConfirmedBlock(
 	if err := CheckOwnNonces(
 		w.store.db.WithContext(ctx), state.BlockchainID, state.Treasury, *state.BlockPosition, account); err != nil {
 		return 0, err
-	}
-	if state.kept != nil && account < state.kept.Nonce {
-		if err := RetireContradictedAnswers(w.store.db.WithContext(ctx), state.BlockchainID, state.Treasury, AccountNonceAt{
-			BlockID: *state.BlockID, BlockPosition: *state.BlockPosition, BlockHash: *state.BlockHash, Nonce: account,
-		}, network.Provider); err != nil {
-			return 0, err
-		}
 	}
 	return account, nil
 }

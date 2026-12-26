@@ -6,6 +6,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -213,6 +214,38 @@ func TestADepositKeyThatDerivesAnotherAddressEndsTheSweep(t *testing.T) {
 		Scan(&counted).Error; err != nil || counted != "deposit_key_mismatch/1/operator_attention" {
 		t.Fatalf("the wallet's asset is %q (%v), want set aside at once for deposit_key_mismatch", counted, err)
 	}
+}
+
+// A deposit address's kept answer holds its sweep, and a node hangs on the newer confirmed block: the sweep still waits
+// for its next attempt instead of being read again on every tick.
+func TestAHeldSweepMovesItsNextAttemptWhileTheNodeHangs(t *testing.T) {
+	t.Parallel()
+	f := seedSweepFixture(t)
+	sweepID := f.sweep(t, f.db, f.source(t, 47), f.nativeAssetID, "1", roomyFee, nil)
+	node := sweepNode(ether("2"), nil)
+	node.canonicalNonce = 1
+	due := func() (due bool) {
+		t.Helper()
+		if err := f.db.Raw(`SELECT next_attempt_at <= clock_timestamp() FROM withdrawals WHERE id = ?`, sweepID).
+			Row().Scan(&due); err != nil {
+			t.Fatal(err)
+		}
+		return due
+	}
+	tick := func(node NodeRPC) {
+		t.Helper()
+		f.asSweeper(t, node, func(worker *Worker) {
+			worker.observationTimeout, worker.retryDelay = 250*time.Millisecond, time.Hour
+			cycle(t, worker, 1)
+		})
+		if state := sweepState(t, f.db, sweepID); state != "queued/0/deposit_nonce_unproven/0/0/-" || due() {
+			t.Fatalf("the sweep is %s, due %t; want it held until its next attempt", state, due())
+		}
+	}
+	tick(node)
+	hashes := confirmPayoutChain(t, f.db, f.blockchainID, 1, proofTip+1)
+	testutil.MustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, sweepID)
+	tick(&hangingStateNode{fakeOutboundNode: node, hang: hashes[proofTip+1]})
 }
 
 // A node that cannot read one address's balance.

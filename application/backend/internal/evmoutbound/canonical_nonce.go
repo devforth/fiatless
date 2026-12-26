@@ -104,6 +104,8 @@ type ConsumedNonceCheck struct {
 	BlockHash     string    `gorm:"column:block_hash"`
 	// The deepest reorg the recording scanner follows; the schema admits the proof only below it.
 	ReorgDepth uint64 `gorm:"column:reorg_depth"`
+	// A live proof from an older block stands: only a count that contradicts it matters.
+	Proven bool `gorm:"column:proven"`
 }
 
 // Reads the account nonce at the confirmed block; true when it proves the nonce taken there.

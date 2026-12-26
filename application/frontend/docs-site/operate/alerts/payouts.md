@@ -199,7 +199,8 @@ The treasury key signed something the gateway did not send. Unless you did it, t
 seed](../incidents/compromise.md#seed). The payout can no longer land. Once the gateway has proof that the nonce is taken,
 deep enough that no reorg returns it (about 26 minutes on Ethereum), fail the payout beside its case in **Cases**. The
 money goes back to the ledger and the merchant gets `payout.failed`. Before you do, check that the transaction which took
-the nonce did not pay this payout. Read the proof:
+the nonce did not pay this payout. A pool in which one server answers low keeps withdrawing the proof (the log says "a
+lower EVM nonce answer at a newer confirmed block" and names it), so point the network at one good node. Read the proof:
 
 ```sql
 SELECT allocation.nonce, intent.tx_hash, proof.block_position,

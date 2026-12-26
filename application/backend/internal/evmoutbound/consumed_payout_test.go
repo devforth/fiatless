@@ -178,7 +178,7 @@ func TestAStuckPayoutsTakenNonceIsProvenAndNothingMoves(t *testing.T) {
 			if after != before || after.ActiveHolds != 2 || len(node.sent) != 0 {
 				t.Fatalf("a proof moved the payout from %+v to %+v (sent %d)", before, after, len(node.sent))
 			}
-			// Proven once is proven: the next tick does not ask the node again.
+			// Proven at the confirmed block: the next tick does not ask the node again there.
 			if !stuck.evicted {
 				reads := len(node.nonceReads)
 				reconcilePayouts(t, stuck.fixture, node, 1)

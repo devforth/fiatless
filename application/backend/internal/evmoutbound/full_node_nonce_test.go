@@ -334,7 +334,7 @@ func TestTheTreasuryNonceStateNamesOnlyCanonicalBlocks(t *testing.T) {
 
 // (b) The consumed-nonce door on a full node: the proof is read at the confirmed block and fails the payout only once
 // it has sunk below the followed reorg depth. Until then the door refuses, the schema neither replaces the
-// payout's nonce nor releases its holds, and the payout is not read again.
+// payout's nonce nor releases its holds, and an equal answer at the next block records nothing.
 func TestTheConsumedNonceDoorTakesItsProofOnAFullNode(t *testing.T) {
 	t.Parallel()
 	fixture := seedReconciliationFixture(t)
@@ -372,12 +372,12 @@ func TestTheConsumedNonceDoorTakesItsProofOnAFullNode(t *testing.T) {
 		t.Fatalf("a proof above the depth moved the payout from %+v to %+v", before, after)
 	}
 
-	// One block on, the proof has sunk: a read at the new confirmed block would be kept too, and none is.
+	// One block on, the proof has sunk, and the equal answer there records nothing.
 	hashes = confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 2)
 	node.grow(hashes)
 	reconcilePayouts(t, fixture.preparationFixture, node, 1)
 	if proofs := loadPayoutProofs(t, fixture.db, fixture.prepared); len(proofs) != 1 || proofs[0].Position != 1 {
-		t.Fatalf("proofs %+v, want only the one at block 1: a proof waiting to sink is not read again", proofs)
+		t.Fatalf("proofs %+v, want only the one at block 1: an equal answer a block on records nothing", proofs)
 	}
 	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
 		fixture.prepared.WithdrawalID))

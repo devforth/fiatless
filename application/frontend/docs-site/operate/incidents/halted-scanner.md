@@ -170,8 +170,10 @@ For the payouts the reorg took, see [PayoutOffChain](../alerts/payouts.md#payout
 [FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded).
 
 If someone pressed **Count** at a block the reorg replaced, the gateway books what is new in the blocks that replaced it.
-A payment that Count took in and the new blocks do not hold stays in the ledger. The ledger then counts more than the
-treasury holds, and no button corrects it: escalate it to whoever owns the deployment's funds.
+A payment that Count took in and the new blocks do not hold stays in the ledger. If it lands again above the Count's
+block, it is booked a second time. The ledger then counts more than the treasury holds, and the network's page in the
+console shows **Ledger counts more** with the amount. No button corrects it: escalate it to whoever owns the deployment's
+funds.
 
 On Tron, Solana and XRPL the depth cannot be raised. Use another node and clear. If that node agrees with the new blocks
 too, leave the halt and report it.
