@@ -76,16 +76,9 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
-    door: "withdrawals.fail_consumed_nonce",
-    label: "Fail a payout whose nonce was taken",
-    description: "Ends an EVM payout another transaction replaced on chain; its amount and fee become available again.",
-    risk: "high",
-  },
-  {
-    door: "withdrawals.fail",
-    label: "Fail a payout that can never be paid",
-    description:
-      "Ends a queued payout that was set aside or has waited over an hour, unless something it signed can still land; its amount and fee become available again.",
+    door: "withdrawals.end",
+    label: "End a stuck payout",
+    description: "Marks a payout as paid by a transaction, or as not paid.",
     risk: "high",
   },
   {
@@ -113,13 +106,6 @@ export const DOORS: readonly Door[] = [
     label: "Hold every payout send",
     description:
       "Stops every payout, sweep and gas top-up from being sent until released, for a backup or a drill. Payouts still queue.",
-    risk: "high",
-  },
-  {
-    door: "cases.resolve",
-    label: "Close a payout's case",
-    description:
-      "Closes a payout's reconciliation case that waits for a person, as on chain or never landing. It moves no money.",
     risk: "high",
   },
   {

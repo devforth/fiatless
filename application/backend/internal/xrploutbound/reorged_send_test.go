@@ -10,6 +10,7 @@ import (
 
 	xrplruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl/runtime"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 
 	"github.com/google/uuid"
 )
@@ -316,11 +317,8 @@ func TestASettledXRPLPayoutOffTheChainIsNotFailedOnItsClosedWindow(t *testing.T)
 		t.Fatalf("setup: the payout is %s, want confirmed and proven absent", got)
 	}
 
-	if _, err := ops.FailReorgedPayout(t.Context(), f.db, ops.FailReorgedPayoutRequest{
-		WithdrawalID: f.withdrawalID, Operator: "owner@example.test", Reason: "checked on an explorer",
-	}); !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
-		t.Fatalf("the door = %v, want ErrReorgedPayoutMayLand", err)
-	}
+	_, err := opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "off the chain")
 	audit := uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)

@@ -43,11 +43,9 @@ var (
 		"internal/historybackfill/enrollment.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
 		"internal/models/chain_events.go":               5,
-		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_reorged_payout.go":           1, // the reorg door takes Tron's proof alone
 		"internal/ops/reanchor.go":                      1,
 		"internal/ops/recovery.go":                      6, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), the coin check
-		"internal/ops/spent_payout.go":                  1,
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
 		"internal/sqlfrag/sqlfrag.go":                   1,
@@ -79,6 +77,7 @@ var (
 	sharedSQLFamilyLiterals = map[string]int{
 		"effect_address_spelling(text,text)":          1, // an effect's address spelling: the console views', the movements' and the treasury's
 		"name_requested_effect_at_insert()":           2,
+		"payout_can_land_no_more(uuid)":               2, // which proof each family's signed payout has: the one place it is chosen
 		"protect_withdrawal_identity_and_lifecycle()": 2,
 		"queue_late_work_of_gate()":                   1,
 		"reject_second_live_send()":                   1, // Tron's send still unanswered
@@ -89,7 +88,7 @@ var (
 		// EVM's bound-signer principal, and who paid the fee in each family: the check's one dispatch point
 		"validate_withdrawal_settlement_posting(ledger_postings)": 7,
 		"validate_withdrawal_confirmation_ledger_link()":          1,
-		"withdrawal_transfer_movement(uuid,uuid)":                 3, // XRPL's tag arm, by name: xrpl_transfer_names_payout
+		"withdrawal_transfer_count(uuid,uuid)":                    3, // XRPL's tag arm, by name: xrpl_transfer_names_payout
 		"withdrawal_transfer_shortfall(uuid,uuid)":                3,
 	}
 )

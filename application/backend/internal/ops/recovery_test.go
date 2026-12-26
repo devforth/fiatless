@@ -202,6 +202,9 @@ func (f *recoveryFixture) event(
 	index := 0
 	for effectKey, amount := range effects {
 		address := effectKey[strings.IndexByte(effectKey, ':')+1:]
+		if f.family.namespace == "eip155" {
+			address = strings.ToLower(address) // as the decoder writes it
+		}
 		testutil.MustExec(t, f.db, `
 			INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address,
 			                           amount, raw_amount, kind)
@@ -720,7 +723,7 @@ func TestARecoveryOpenedOnAnotherClusterIsNotAccepted(t *testing.T) {
 	overdue := f.overduePayout(t)
 	begin()
 	f.restore(t)
-	_, err := failPayoutAsRuntime(t, f.db, cliFailPayout(overdue))
+	_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, overdue))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "restart the api or run recovery-begin")
 	if refusal := requireRecoveryRefusal(t, accept(), RecoveryNotSettled); !strings.HasSuffix(refusal.Message,
 		"stays open:\n  - "+elsewhere) {
@@ -1431,7 +1434,7 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	}
 	check := func(want string) {
 		t.Helper()
-		var refusal *FailPayoutRefusal
+		var refusal *DoorRefusal
 		err := timed("Fail payout's recovery check", func(cut context.Context) error {
 			return f.db.WithContext(cut).Transaction(func(tx *gorm.DB) error {
 				var err error
@@ -1510,7 +1513,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 	}
 	paid, unpaid, earlier, between := overdue("1.5"), overdue("4"), overdue("5"), overdue("6")
 	fail := func(id uuid.UUID) error {
-		_, err := failPayoutAsRuntime(t, f.db, cliFailPayout(id))
+		_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, id))
 		return err
 	}
 	record := func(txHash string, attested bool) error {
@@ -1632,7 +1635,7 @@ func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testin
 
 func refusedFailPayout(t *testing.T, err error, code string, wants ...string) {
 	t.Helper()
-	var refusal *FailPayoutRefusal
+	var refusal *DoorRefusal
 	if !errors.As(err, &refusal) || refusal.Code != code {
 		t.Fatalf("Fail payout = %v, want the %s refusal", err, code)
 	}
@@ -1667,12 +1670,12 @@ func TestFailPayoutWaitsForThePayoutLanesReadingWhereSendsNeverExpire(t *testing
 		t.Fatal(err)
 	}
 	f.scanned(t)
-	_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
+	_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "may still wait in a mempool",
 		"the EVM payout lane has not yet checked the treasury nonce on recovery test")
 	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
 		begun.Hold.ID, f.network)
-	if _, err := failPayoutAsRuntime(t, f.db, cliFailPayout(payout)); err != nil {
+	if _, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout)); err != nil {
 		t.Fatalf("Fail payout once the payout lane read no send pending: %v", err)
 	}
 }
@@ -1709,14 +1712,14 @@ func TestFailPayoutWaitsForATreasuryTransactionSeenPendingAfterTheLanesReading(t
 	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers, "recovery test: pending 8, next 7") {
 		t.Fatalf("the accept does not wait on the drift: %s", blockers)
 	}
-	_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
+	_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "pending 8, next 7; TreasuryNonceDrift")
 	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("a refused Fail payout left the payout %s", got)
 	}
 	// The lane's next clean tick deletes the drift and keeps its reading.
 	testutil.MustExec(t, f.db, `DELETE FROM evm_treasury_nonce_drifts WHERE blockchain_id = ?`, f.network)
-	if _, err := failPayoutAsRuntime(t, f.db, cliFailPayout(payout)); err != nil {
+	if _, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout)); err != nil {
 		t.Fatalf("Fail payout once the payout lane reads no send pending: %v", err)
 	}
 }
@@ -1845,7 +1848,7 @@ func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *tes
 			}
 			// X may pay any payout of the network, one restored as overdue too.
 			overdue := f.overduePayout(t)
-			_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(overdue))
+			_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, overdue))
 			refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "pending 9, next 7; TreasuryNonceDrift")
 			if outcome == "it lands" {
 				f.landed(t, later, "0x00000000000000000000000000000000000beef1", "1", 21_000_000_000_000, 0)
@@ -2141,10 +2144,10 @@ func TestFailPayoutWaitsForAScannerThatDoesNotRun(t *testing.T) {
 	}
 	testutil.MustExec(t, f.db, `UPDATE chains SET is_active = FALSE
 		WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`, f.network)
-	_, err := failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
+	_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "has not yet read the blocks of the first 5 minutes")
 	testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, f.network)
-	_, err = failPayoutAsRuntime(t, f.db, cliFailPayout(payout))
+	_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
 	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "the scanner of reconciliation resolution test has not yet",
 		"or does not run here")
 	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
@@ -2166,9 +2169,9 @@ func TestFailPayoutWaitsForARecoveryBegunBesideIt(t *testing.T) {
 	testutil.MustExec(t, begin, `
 		INSERT INTO recovery_holds (id, cause, restored_through, opened_by, open_reason, open_audit_event_id)
 		VALUES (?, 'declared', now() - interval '1 minute', 'cli:bob', 'a restore', ?)`, hold, opened)
-	done := make(chan error, 1)
+	done, request := make(chan error, 1), failRequest(t, f.db, payout)
 	go func() {
-		_, err := FailPayout(context.Background(), f.db, cliFailPayout(payout))
+		_, err := FailPayout(context.Background(), f.db, request)
 		done <- err
 	}()
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(5 * time.Millisecond) {

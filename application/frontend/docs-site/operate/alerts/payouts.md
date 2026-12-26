@@ -37,23 +37,26 @@ cause ends.
 | `validated_ledger_unchanged` | The XRPL node's ledger does not move. Use another node |
 | `fee_below_node_floor` | The network's fee is above what the payout pays. On XRPL raise `XRPL_OUTBOUND_FEE_DROPS`; on Bitcoin wait, or raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` |
 | `signing_interrupted` | The database is too slow for the lane. Relieve it |
-| `needs_operator` | A transfer made outside Fiatless already paid exactly this. Check it on an explorer. If it did, **Fail payout…**; if it paid something else, **Send anyway** |
+| `needs_operator` | [End it](#stuck-payout), or remove what holds it: a set-aside payout goes on with **Return** on Home, one whose coin is off once its **Payouts** switch is on. If a transfer that looks like it paid something else, **Send anyway** |
 | Nothing | The payout lane does not run or fails: [LaneFailingEveryCycle](lanes.md#lanefailingeverycycle). On EVM a sent payout or gas top-up that does not land also holds the ones behind it: [PayoutNotOnChain](#payoutnotonchain) |
 
 After you change a setting, [recreate the `api`](../install/configuration.md#apply-a-change).
 
-### Give a payout up {#fail-payout}
+### A stuck payout {#stuck-payout}
 
-**Fail payout…** on the payout's page ends one that can never be paid, or one still queued an hour after it was requested.
-On a payout that is set aside it is also on Home. It needs `withdrawals.fail`. Nothing is sent, the money goes back to
-the ledger and the merchant gets `payout.failed`. It refuses:
+Open the payout. Both buttons are in **Details** and need `custom:withdrawals.end`. Look on an explorer that is not your
+node: did a transaction from the treasury pay it?
 
-- `payout_not_queued`, `payout_still_in_its_lane`: it was sent, or it is younger than an hour and its lane still works on
-  it;
-- `signed_send_may_land`: it signed a transaction that can still land. On Tron, Solana and XRPL wait until that expires.
-  On EVM and Bitcoin see [OutboundReconciliationNeedsAnOperator](#outboundreconciliationneedsanoperator);
-- `recovery_not_settled`, `transfer_pays_this_payout`: finish the open recovery first ([Recovering after a
-  restore](../run/backups-and-recovery.md#recovering-after-a-restore)).
+- **Yes.** Press **This transaction paid it** and paste its hash. Fiatless checks it on chain and confirms the payout.
+- **No, nothing paid it.** Press **It was not paid**. The payout fails, its amount and fee are available again, and the
+  merchant gets `payout.failed`.
+- **It was paid from a wallet that is not the treasury.** Fiatless never sees such a payment. Tell the merchant first that
+  it was paid, so nobody pays it again, then press **It was not paid**.
+- **"It may still land."** Wait. Fiatless signed a transaction that the network can still include. If it lands, the payout
+  ends by itself. If it no longer can, press the button again.
+
+Nothing is sent by either button. If a transfer already looks like this payout, **It was not paid** shows its hash: tick it
+only when you know it paid something else. [Rare cases](#rare-cases) has the other refusals.
 
 ### A payout that failed by itself {#failed-payouts}
 
@@ -114,7 +117,7 @@ spent. It goes out by itself once the fee falls. Payouts of other coins go on.
   [recreate the `api`](../install/configuration.md#apply-a-change), but only on a node you trust: this limit is
   what stops a node that inflates its estimate. On a test network set `BITCOIN_OUTBOUND_CONFIRMATION_TARGET` to `144` instead.
 
-If the payout is not worth waiting for, [give it up](#fail-payout).
+If the payout is not worth waiting for, [end it as not paid](#stuck-payout).
 
 ## PayoutNotOnChain {#payoutnotonchain}
 
@@ -171,7 +174,9 @@ again with the raw bytes from [this query](#bitcoin-raw). Every version spends t
 
 The gateway cannot tell by itself what became of a sent payout, sweep or gas top-up, so it waits for you. Or, where the
 alert names a network, a reorg took a finished one out of the chain: [PayoutOffChain](#payoutoffchain). Its money stays
-held, and nothing is sent twice.
+held, and nothing is sent twice. **Open payout** beside the case in **Cases** leads to its page: [end it
+there](#stuck-payout), and the case closes with it. A sweep or a gas top-up has no page: end it with **It was not paid**
+beside its case. A gas top-up that can land no more holds every payout of its network until you do.
 
 ```sql
 SELECT id, blockchain_id, withdrawal_id, attention_reason_code, last_safe_error_code, created_at
@@ -185,54 +190,11 @@ once the scanner reads that block.
 |---|---|
 | `reconciliation_attempts_exhausted` | The node answers and keeps refusing the bytes. `last_safe_error_code` says on what. Remove the reason; the same bytes go out again |
 | `max_fee_below_base_fee` | Wait for the fee to fall |
-| `nonce_consumed_elsewhere` | [Another transaction took its nonce](#nonce-taken) |
+| `nonce_consumed_elsewhere` | Another transaction took its nonce: [end it](#stuck-payout), and see [whose it was](#nonce-taken) |
 | `bitcoin_signed_attempts_exhausted` | Find out why the node refused it, then [send it yourself](#bitcoin-raw) |
-| `bitcoin_signed_coins_spent_elsewhere` | [Another transaction spent its coins](#coins-spent) |
+| `bitcoin_signed_coins_spent_elsewhere` | Another transaction spent its coin: [end it](#stuck-payout), and see [whose it was](#coins-spent) |
 
-**Resolve** on the case, in the console's **Cases**, records what you found and closes the case, and nothing else. It
-needs `custom:cases.resolve`. The money stays held and the payout can still land, so never have it paid again until it
-is `failed`.
-
-### Another transaction took its nonce (EVM) {#nonce-taken}
-
-The treasury key signed something the gateway did not send. Unless you did it, treat it as [a leaked
-seed](../incidents/compromise.md#seed). The payout can no longer land. Once the gateway has proof that the nonce is taken,
-deep enough that no reorg returns it (about 26 minutes on Ethereum), fail the payout beside its case in **Cases**. The
-money goes back to the ledger and the merchant gets `payout.failed`. Before you do, check that the transaction which took
-the nonce did not pay this payout. A pool in which one server answers low keeps withdrawing the proof (the log says "a
-lower EVM nonce answer at a newer confirmed block" and names it), so point the network at one good node. Read the proof:
-
-```sql
-SELECT allocation.nonce, intent.tx_hash, proof.block_position,
-       proof.block_hash, proof.account_nonce, proof.observed_at
-  FROM evm_nonce_allocations AS allocation
-  JOIN signed_transaction_intents AS intent
-    ON intent.evm_nonce_allocation_id = allocation.id
-  LEFT JOIN evm_nonce_consumption_proofs AS proof
-    ON proof.blockchain_id = allocation.blockchain_id
-   AND proof.address = lower(allocation.address)
-   AND proof.nonce = allocation.nonce
-   AND proof.retired_at IS NULL
- WHERE allocation.withdrawal_id = '<withdrawal id>';
-```
-
-### Another transaction spent its coins (Bitcoin) {#coins-spent}
-
-The other transaction's hash is the coin's `bitcoin_utxos.spent_by_txid`. If that is one of the payout's own versions, a
-reorg took it: look up on an explorer what spent the coin instead. Did it pay the payout's destination the amount?
-
-- **Yes.** It is this payout, changed on its way or made by hand with the treasury's key. Confirm it:
-
-  ```
-  fiatless settle-spent-payout -withdrawal <id> -spender-is-this-payout -operator <name> -reason "<what you checked>"
-  ```
-- **No.** Treat it as [a leaked seed](../incidents/compromise.md#seed) unless you did it, and fail the payout:
-
-  ```
-  fiatless fail-spent-payout -withdrawal <id> -spender-is-not-this-payout -operator <name> -reason "<what you checked>"
-  ```
-
-Each command checks the chain and refuses the wrong answer. Then acknowledge the `reserved_input_spent` incident.
+Never have a payout paid again until it is `failed`: until then it can still land.
 
 ### Send a Bitcoin payout yourself {#bitcoin-raw}
 
@@ -273,16 +235,10 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
 - **A confirmed payout on Tron, Solana or XRPL.** It has expired and nothing sends it again. Check your node first: this
   takes a failure of the network, or a node that lost its chain.
 
-Look a confirmed payout up on an explorer that is not your node. If a block holds it, it paid: do not fail it, replace
-your node. If none does and it can never land, fail it by hand:
-
-```
-fiatless fail-reorged-payout -withdrawal <id> -operator <name> -reason "<what you checked>"
-```
-
-The money goes back to the ledger, and the merchant gets `payout.failed` and pays with a new payout. The command accepts
-this on Tron once the transaction has expired, and on EVM once another transaction holds its nonce. It refuses the
-others: escalate those to whoever owns the deployment's funds.
+Look a confirmed payout up on an explorer that is not your node. If a block holds it, it paid: replace your node. If none
+does, press **It was not paid** in **Details** on its page. The money goes back to the ledger, and the merchant gets
+`payout.failed` and pays with a new payout. The button accepts this on Tron once the transaction has expired, and on EVM
+once another transaction holds its nonce. It refuses the others: escalate those to whoever owns the deployment's funds.
 
 On Bitcoin another transaction may have spent the coin meanwhile: [Rare cases](#reorged-coin-spent).
 
@@ -337,7 +293,7 @@ A row with `retired_at` counts no more: a lower count at a newer block showed it
 answer at a newer confirmed block" names that block, the count, the provider and the rows (`proof_ids`).
 
 "the node refused an EVM transaction as nonce too low" in the log means that a transaction from outside took a nonce the
-gateway had just signed at. Nothing was sent. The payout gets a case: [Another transaction took its nonce](#nonce-taken).
+gateway had just signed at. Nothing was sent. The payout gets a case: [OutboundReconciliationNeedsAnOperator](#outboundreconciliationneedsanoperator).
 
 ## TreasuryOutflowNotByTheGateway {#treasuryoutflownotbythegateway}
 
@@ -391,7 +347,7 @@ SELECT incident.kind, network.name, network.network, landed.tx_hash, incident.am
 | `fee_hold_overrun` | The network charged more than the fee held for it |
 | `rent_hold_overrun` | A Solana account cost more rent than was held. If another node gives a higher `getMinimumBalanceForRentExemption` for 165 bytes, replace yours |
 | `transfer_shortfall` | The coin delivered less than the treasury paid |
-| `confirmed_payout_failed` | A reorg ran a confirmed payout again and it failed, so it paid nobody. Fail it with `fiatless fail-reorged-payout` ([PayoutOffChain](#payoutoffchain)), then acknowledge |
+| `confirmed_payout_failed` | A reorg ran a confirmed payout again and it failed, so it paid nobody. Press **It was not paid** on its page, then acknowledge |
 
 ## LaneItemSetAside {#laneitemsetaside}
 
@@ -411,8 +367,9 @@ SELECT id, lane, item_id, chain_asset_id, blockchain_id, failure_code,
 or the history job (`history`). `failure_code` names the step that failed. The lane's log has the rest.
 
 Fix the cause, such as `withdrawal_not_admitted_for_signing`: the payout's coin is not enabled for withdrawals. Then press
-**Retry** beside the item on Home (`lane_items.return`). If a payout can never be paid, [give it up](#fail-payout)
-instead. A refused settlement needs [a ruling](lanes.md#settlement-refused).
+**Return** beside the item on Home (`lane_items.return`). A payout that can never be paid you [end on its
+page](#stuck-payout), and so one whose [settlement was refused](lanes.md#settlement-refused). A sweep or a gas top-up has
+no page: **It was not paid** is beside it on Home, and its address is swept again by itself.
 
 ## PayoutsNearTheDailyLimit {#payoutsnearthedailylimit}
 
@@ -474,6 +431,53 @@ the console's **Audit log** and check that a person you know made it. If nobody 
 **Users** page, reset its second factor and put the control back.
 
 ## Rare cases {#rare-cases}
+
+### When a button refuses {#button-refusals}
+
+| It says | What to do |
+|---|---|
+| Fiatless has seen no confirmed transaction with this hash | Check the hash. A new transaction counts once it confirms. A payment from a wallet that is not the treasury is never seen here: tell the merchant first that it was paid, then end the payout as not paid |
+| This transaction did not pay this payout | It must send exactly the payout's amount, from the treasury, to its address, and pay no other payout. If you paid by hand in another way, first tell the merchant that it was paid, so nobody pays it again, then end the payout as not paid |
+| This is the payout's own transaction | Wait: the payout ends on it by itself |
+| Fiatless may still pay this payout by itself | It is less than an hour old and not set aside. Wait |
+| A transaction spent this payout's coins and paid it | Press **This transaction paid it** with that hash |
+| A reorganisation took back the transaction that paid it | It may land again: [tell the merchant what the chain shows](#paid-by-reorged) |
+| Something about a restored database | [Finish the recovery](../run/backups-and-recovery.md#recovering-after-a-restore) first |
+
+### Another transaction took its nonce (EVM) {#nonce-taken}
+
+The treasury key signed something the gateway did not send. Unless you did it, treat it as [a leaked
+seed](../incidents/compromise.md#seed). Both buttons say "It may still land" until the gateway has proof that the nonce is
+taken, deep enough that no reorg returns it: about 26 minutes on Ethereum. A pool in which one server answers low keeps
+withdrawing the proof (the log says "a lower EVM nonce answer at a newer confirmed block" and names it), so point the
+network at one good node. Read the proof:
+
+```sql
+SELECT allocation.nonce, intent.tx_hash, proof.block_position,
+       proof.block_hash, proof.account_nonce, proof.observed_at
+  FROM evm_nonce_allocations AS allocation
+  JOIN signed_transaction_intents AS intent
+    ON intent.evm_nonce_allocation_id = allocation.id
+  LEFT JOIN evm_nonce_consumption_proofs AS proof
+    ON proof.blockchain_id = allocation.blockchain_id
+   AND proof.address = lower(allocation.address)
+   AND proof.nonce = allocation.nonce
+   AND proof.retired_at IS NULL
+ WHERE allocation.withdrawal_id = '<withdrawal id>';
+```
+
+### Another transaction spent its coins (Bitcoin) {#coins-spent}
+
+The other transaction's hash is the coin's `bitcoin_utxos.spent_by_txid`. If it paid the payout's address the amount, it is
+this payout, changed on its way or made by hand: **This transaction paid it**. If not, treat it as [a leaked
+seed](../incidents/compromise.md#seed) unless you did it, and press **It was not paid**. If a reorg takes that transaction
+back first, the payout goes out again by itself. Then acknowledge the `reserved_input_spent` incident.
+
+### A payout you confirmed, and a reorg took the transaction {#paid-by-reorged}
+
+You pressed **This transaction paid it**, and a deep reorg took that transaction. The ledger gives the money back, and
+charges it again when the transaction lands again. Until then the payout stays `confirmed` and no button ends it, since the
+transaction may still land. Look it up on an explorer and tell the merchant what the chain shows.
 
 ### A reorg took a confirmed Bitcoin payout, and another transaction spent its coin {#reorged-coin-spent}
 

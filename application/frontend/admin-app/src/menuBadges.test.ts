@@ -12,9 +12,9 @@ import {
   CASE_BADGE_SQL,
   FAILED_PAYOUTS_SQL,
   NETWORKS_BEHIND_SQL,
-  NONCE_CASES_SQL,
   OPEN_DEPOSIT_GAPS_SQL,
   OPEN_INCIDENTS_COUNT_SQL,
+  OUTGOING_CASES_SQL,
   casesBadge,
   networksBadge,
   payoutsBadge,
@@ -70,7 +70,7 @@ test("a viewer without a kind's door gets no Cases badge and no query: the seede
 test("the Cases badge counts only the kinds the viewer can act on", async () => {
   const roles = await seeded();
   const counts = new Map<string, Answer>([
-    [NONCE_CASES_SQL, 2],
+    [OUTGOING_CASES_SQL, 2],
     [OPEN_INCIDENTS_COUNT_SQL, 3],
     [OPEN_DEPOSIT_GAPS_SQL, 5],
   ]);
@@ -90,7 +90,7 @@ test("the Cases badge counts only the kinds the viewer can act on", async () => 
 test("a kind whose read fails drops out alone and is logged", async () => {
   const db = stub(
     new Map<string, Answer>([
-      [NONCE_CASES_SQL, new Error("permission denied for table x")],
+      [OUTGOING_CASES_SQL, new Error("permission denied for table x")],
       [OPEN_INCIDENTS_COUNT_SQL, 3],
       [OPEN_DEPOSIT_GAPS_SQL, 1],
     ]),
@@ -98,7 +98,7 @@ test("a kind whose read fails drops out alone and is logged", async () => {
   const { value, logged } = await quiet(() => casesBadge()(viewer(["*"]), db.adminforth));
   assert.equal(value, "4");
   assert.equal(logged.length, 1);
-  assert.match(logged[0], /payout_nonce badge failed/);
+  assert.match(logged[0], /outgoing badge failed/);
   const down = stub(new Map<string, Answer>([[OPEN_INCIDENTS_COUNT_SQL, new Error("down")]]));
   assert.equal(
     (await quiet(() => casesBadge()(viewer(["custom:treasury_incidents.acknowledge"]), down.adminforth))).value,
@@ -120,13 +120,7 @@ test("each counted kind's query reads its own table and its waiting statuses", (
   }
   assert.match(OPEN_INCIDENTS_COUNT_SQL, /acknowledged_at IS NULL/);
   assert.match(OPEN_DEPOSIT_GAPS_SQL, /kind = 'deposit_gap'/, "a ledger_above_chain gap has no door");
-  for (const code of [
-    "reason_code = 'nonce_consumed_elsewhere'",
-    "attention_reason_code = 'nonce_consumed_elsewhere'",
-    "last_safe_error_code = 'reconciliation_nonce_advanced'",
-  ]) {
-    assert.ok(NONCE_CASES_SQL.includes(code), code);
-  }
+  assert.doesNotMatch(OUTGOING_CASES_SQL, /kind/, "a sweep's or a gas top-up's case is ended in Cases");
 });
 
 test("the Payouts badge: failed in a day plus every queued payout the treasury cannot fund", async () => {

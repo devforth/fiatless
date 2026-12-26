@@ -193,7 +193,7 @@ func TestATronPayoutThatMissedItsCustomerAddressIsNeverAnnounced(t *testing.T) {
 				if !errors.Is(err, outbound.ErrSettlementRefused) {
 					t.Fatalf("settle the unclear transfer = %v, want it refused until an operator rules", err)
 				}
-				if _, err := ruleAsRuntime(t, f, cell.ruling); err != nil {
+				if err := ruleAsRuntime(t, f, cell.ruling); err != nil {
 					t.Fatalf("rule %s: %v", cell.ruling, err)
 				}
 				err = f.store.SettleNext(t.Context(), "tron-settler")

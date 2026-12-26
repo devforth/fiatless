@@ -143,7 +143,7 @@ func docsTriggerLifecycle(db *gorm.DB, table, trigger string) ([][2]string, []st
 
 var (
 	docsStatusGuard  = regexp.MustCompile(`NEW\.status\s+IS\s+DISTINCT\s+FROM\s+OLD\.status\s+AND\s+NOT\s*\(`)
-	docsStatusArm    = regexp.MustCompile(`OLD\.status\s*=\s*'(\w+)'\s+AND\s+NEW\.status\s*(?:IN\s*\(([^)]*)\)|=\s*'(\w+)')`)
+	docsStatusArm    = regexp.MustCompile(`OLD\.status\s*(?:=\s*|IN\s*\()('[^)=]*?')\)?\s+AND\s+NEW\.status\s*(?:=\s*|IN\s*\()('[^)=]*?')(?:\)|\s)`)
 	docsOldStatus    = regexp.MustCompile(`OLD\.status\b`)
 	docsQuotedStatus = regexp.MustCompile(`'(\w+)'`)
 	docsSQLRemark    = regexp.MustCompile(`--[^\n]*`)
@@ -181,15 +181,10 @@ func parseDocsLifecycle(definition string) ([][2]string, []string, error) {
 	}
 	seen := map[[2]string]bool{}
 	for _, arm := range arms {
-		targets := []string{arm[3]}
-		if arm[3] == "" {
-			targets = targets[:0]
-			for _, quoted := range docsQuotedStatus.FindAllStringSubmatch(arm[2], -1) {
-				targets = append(targets, quoted[1])
+		for _, from := range docsQuotedStatus.FindAllStringSubmatch(arm[1], -1) {
+			for _, to := range docsQuotedStatus.FindAllStringSubmatch(arm[2], -1) {
+				seen[[2]string{from[1], to[1]}] = true
 			}
-		}
-		for _, target := range targets {
-			seen[[2]string{arm[1], target}] = true
 		}
 	}
 	transitions := make([][2]string, 0, len(seen))

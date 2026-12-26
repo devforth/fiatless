@@ -4,9 +4,12 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 )
@@ -114,5 +117,100 @@ func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
 	}
 	if got := testutil.WithdrawalStatus(t, db, signed); got != "queued" {
 		t.Fatalf("the signed withdrawal is %s, want it left alone", got)
+	}
+}
+
+// An ended payout has nothing left to reconcile, so its open cases go, on a network this process does not run too, each
+// with an audit row and its set-aside mark. A running case and an open payout's stay, and a case a lane holds is passed
+// by, not waited for.
+func TestTheOpenCasesOfEndedPayoutsAreCancelled(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	const open, running = "attempt_count = attempt_count", `status = 'running', next_attempt_at = NULL, attempt_count = 1,
+		last_attempt_at = now(), lease_owner = 'lane', lease_acquired_at = now(),
+		lease_expires_at = now() + interval '1 hour', lease_fencing_token = 1`
+	const attention = `status = 'operator_attention', next_attempt_at = NULL, attention_reason_code = 'looked_at',
+		attention_requested_at = now()`
+	seed := func(payout, state string) uuid.UUID {
+		t.Helper()
+		id, intent, open := testutil.SeedExhaustibleWithdrawal(t, db, fixture, 1, 10), uuid.New(), uuid.New()
+		testutil.WithTriggersDisabled(t, db, "signed_transaction_intents", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `
+				INSERT INTO signed_transaction_intents (id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation,
+				       withdrawal_fencing_token, protocol, protocol_identity, tx_hash, signed_transaction_bytes,
+				       signed_transaction_sha256, signer_key_reference, signed_by, signed_at)
+				VALUES (?, ?, ?, ?, 1, 1, 'bitcoin', '{}', encode(sha256(?::text::bytea), 'hex'), ?::text::bytea,
+				        sha256(?::text::bytea), 'key', 'reaper-test', now())`, intent, id, fixture.BlockchainID,
+				fixture.NativeAssetID, id, id, id)
+		})
+		testutil.WithTriggersDisabled(t, db, "outbound_reconciliation_cases", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `INSERT INTO outbound_reconciliation_cases (id, blockchain_id, withdrawal_id,
+				signed_transaction_intent_id, reason_code, created_by) VALUES (?, ?, ?, ?, 'unanswered', 'reaper-test')`,
+				open, fixture.BlockchainID, id, intent)
+			testutil.MustExec(t, tx, `UPDATE outbound_reconciliation_cases SET `+state+` WHERE id = ?`, open)
+		})
+		if payout == "failed" {
+			testutil.MustExec(t, db, `UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
+				failure_message = 'ended', completed_at = now(), next_attempt_at = NULL WHERE id = ?`, id)
+		}
+		if err := quarantine.SetAside(db, quarantine.Item{Lane: quarantine.Reconciliation, ID: open,
+			BlockchainID: fixture.BlockchainID}, "refused"); err != nil {
+			t.Fatal(err)
+		}
+		return open
+	}
+	stand := func(id uuid.UUID) string {
+		t.Helper()
+		var state string
+		if err := db.Raw(`
+			SELECT parked.status || '/' || COALESCE(parked.resolution_code, '-') || '/' ||
+			       COALESCE((SELECT audit.actor_type || ':' || (audit.before_state ->> 'status') FROM audit_events AS audit
+			                  WHERE audit.id = parked.resolution_audit_event_id
+			                    AND audit.target_id = parked.id::text), '-') || '/' ||
+			       (SELECT count(*) FROM lane_item_quarantine WHERE item_id = parked.id)
+			  FROM outbound_reconciliation_cases AS parked WHERE parked.id = ?`, id).Row().Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	pending, asked := seed("failed", open), seed("failed", attention)
+	taken, working, live := seed("failed", attention), seed("failed", running), seed("queued", attention)
+
+	lane := db.Begin()
+	defer lane.Rollback()
+	testutil.MustExec(t, lane, `SELECT 1 FROM outbound_reconciliation_cases WHERE id = ? FOR UPDATE`, taken)
+	pass := func() {
+		t.Helper()
+		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			store, err := withdrawalreaper.NewStore(runtime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if err := store.Task(withdrawalreaper.Config{NetworkIDs: []uuid.UUID{uuid.New()}}).Do(ctx); err != nil {
+				t.Fatalf("the reaper's pass: %v", err)
+			}
+		})
+	}
+	pass()
+	for name, want := range map[uuid.UUID]string{
+		pending: "cancelled/payout_ended/system:pending/0",
+		asked:   "cancelled/payout_ended/system:operator_attention/0",
+		taken:   "operator_attention/-/-/1",
+		working: "running/-/-/1",
+		live:    "operator_attention/-/-/1",
+	} {
+		if got := stand(name); got != want {
+			t.Errorf("a case is %s, want %s", got, want)
+		}
+	}
+	if err := lane.Rollback().Error; err != nil {
+		t.Fatal(err)
+	}
+	pass()
+	if got := stand(taken); got != "cancelled/payout_ended/system:operator_attention/0" {
+		t.Fatalf("the case its lane let go is %s, want it cancelled", got)
 	}
 }

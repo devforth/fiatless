@@ -37,6 +37,7 @@
           />
         </label>
         <p :class="reasonError ? 's-bad' : 's-muted'">{{ reasonError || "Kept in the audit log with your name." }}</p>
+        <NotPaidBy v-if="!approve" v-model="otherwise" :held-by="heldBy ?? []" />
         <p v-if="failure" role="alert" class="s-bad">{{ failure }}</p>
       </div>
     </Dialog>
@@ -47,6 +48,7 @@
 import { computed, ref } from "vue";
 import adminforth from "@/adminforth";
 import { Dialog, Input } from "@/afcl";
+import NotPaidBy from "./NotPaidBy.vue";
 import { checkCountReason } from "../shared/treasuryCount";
 import { parsePayoutDecision, payoutDecisionRefusal } from "../shared/payoutApproval";
 import { consoleReply } from "../shared/api";
@@ -57,15 +59,24 @@ const props = defineProps<{
   amount?: string;
   held?: string;
   destination?: string;
+  /** The hashes of the transfers Fiatless knows that paid exactly this payout: a rejection says what else they paid. */
+  heldBy?: string[];
 }>();
 // decided: approved or rejected; changed: refused, and the payout may have moved.
 const emit = defineEmits<{ (e: "decided"): void; (e: "changed"): void }>();
 
 const reason = ref("");
+const otherwise = ref<string[]>([]);
 const sending = ref(false);
 const failure = ref("");
 
-const check = computed(() => parsePayoutDecision(props.withdrawalId, props.approve, { reason: reason.value }));
+const body = computed(() =>
+  props.approve ? { reason: reason.value } : { reason: reason.value, not_paid_by: otherwise.value },
+);
+const check = computed(() => parsePayoutDecision(props.withdrawalId, props.approve, body.value));
+const ready = computed(
+  () => check.value.ok && (props.approve || (props.heldBy ?? []).every((hash) => otherwise.value.includes(hash))),
+);
 // What the code's dialog says an approval does; a rejection asks no code.
 const approving = computed(() =>
   props.approve
@@ -80,18 +91,19 @@ const reasonError = computed(() => {
 
 function reset() {
   reason.value = "";
+  otherwise.value = [];
   failure.value = "";
 }
 
 async function submit(dialog: { hide: () => void }) {
-  if (!check.value.ok || sending.value) return;
+  if (!ready.value || sending.value) return;
   sending.value = true;
   failure.value = "";
   try {
     const reply = await consoleReply(
       "POST",
       `/withdrawals/${encodeURIComponent(props.withdrawalId)}/${props.approve ? "approve" : "reject"}`,
-      { reason: reason.value },
+      body.value,
       { what: approving.value },
     );
     if (reply.ok) {
@@ -119,7 +131,7 @@ const buttons = computed(() => [
     label: sending.value ? (props.approve ? "Approving…" : "Rejecting…") : props.approve ? "Approve" : "Reject",
     options: {
       ...(props.approve ? {} : { variant: "danger" }),
-      disabled: !check.value.ok || sending.value,
+      disabled: !ready.value || sending.value,
       loader: sending.value,
     },
     onclick: (dialog: { hide: () => void }): void => void submit(dialog),

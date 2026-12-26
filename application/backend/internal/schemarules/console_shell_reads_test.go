@@ -33,7 +33,7 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 	f := seedLiveFixture(t)
 	counts := func() map[string]string {
 		return map[string]string{
-			"nonce cases":           badgeCount(t, f, "NONCE_CASES_SQL"),
+			"outgoing cases":        badgeCount(t, f, "OUTGOING_CASES_SQL"),
 			"open incidents":        badgeCount(t, f, "OPEN_INCIDENTS_COUNT_SQL"),
 			"open deposit gaps":     badgeCount(t, f, "OPEN_DEPOSIT_GAPS_SQL"),
 			"failed payouts":        badgeCount(t, f, "FAILED_PAYOUTS_SQL"),
@@ -47,11 +47,11 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 			t.Errorf("%s: the badges read %v\nwant                %v", when, got, want)
 		}
 	}
-	none := map[string]string{"nonce cases": "0", "open incidents": "0", "open deposit gaps": "0",
+	none := map[string]string{"outgoing cases": "0", "open incidents": "0", "open deposit gaps": "0",
 		"failed payouts": "0", "testnet networks late": "0", "mainnet networks late": "0"}
 	expect("nothing waits", none)
 
-	// A payout whose nonce another transaction took, beside one waiting for a person for another reason.
+	// Two payouts that wait for a person, whatever the reason.
 	for _, reason := range []string{"nonce_consumed_elsewhere", "broadcast_outcome_unknown"} {
 		withdrawal := f.signingWithdrawal(t, "console-badge-test")
 		intent := f.signIntent(t, withdrawal, "console-badge-test", tronHash())
@@ -116,7 +116,7 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 	// This network's scanner goes stale: a testnet network is late, a mainnet console counts nothing.
 	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET scanner_stale = true WHERE blockchain_id = ?`, f.blockchainID)
 
-	expect("one of each waits", map[string]string{"nonce cases": "1", "open incidents": "1", "open deposit gaps": "1",
+	expect("one of each waits", map[string]string{"outgoing cases": "2", "open incidents": "1", "open deposit gaps": "1",
 		"failed payouts": "1", "testnet networks late": "1", "mainnet networks late": "0"})
 }
 

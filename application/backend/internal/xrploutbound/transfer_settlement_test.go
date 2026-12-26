@@ -7,11 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	"github.com/devforth/fiatless/application/backend/internal/testutil"
-
-	"gorm.io/gorm"
 )
 
 // status/failure: message holds=purpose:status... postings=role:amount... events=terminal events
@@ -66,14 +63,7 @@ func TestAnXRPPayoutTheChainLeftUnclearFailsOnlyAsRuled(t *testing.T) {
 		t.Fatalf("the refused payout is %s, want it untouched", got)
 	}
 
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if _, err := ops.RuleSettlement(context.Background(), runtime, ops.RuleSettlementRequest{
-			WithdrawalID: f.withdrawalID, Outcome: "failed", Operator: "operator@example.test",
-			Reason: "the destination's account_tx shows no payment",
-		}); err != nil {
-			t.Fatalf("rule: %v", err)
-		}
-	})
+	opstest.Rule(t, f.db, f.withdrawalID, "failed")
 	if err := f.settleAsRuntime(t); err != nil {
 		t.Fatalf("settle as ruled: %v", err)
 	}

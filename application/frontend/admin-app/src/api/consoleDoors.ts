@@ -3,15 +3,15 @@ import AdminForth from "adminforth";
 import {
   CAPABILITY_DOOR,
   CLEAR_HALT_DOOR,
+  END_PAYOUT_DOOR,
   HOLD_SENDS_DOOR,
   RELEASE_PAYOUT_DOOR,
-  RESOLVE_CASE_DOOR,
   SKIP_UNREADABLE_DOOR,
   capabilityDecision,
-  caseDecision,
   doorRequest,
   parseCapabilitySubmission,
-  parseCaseSubmission,
+  parseFailPayoutSubmission,
+  parsePaidBySubmission,
   parseReasonSubmission,
   parseSendsSubmission,
   parseSkipSubmission,
@@ -19,9 +19,10 @@ import {
 } from "../../custom/shared/consoleDoors.js";
 import {
   clearNetworkHalt,
+  confirmPaidPayout,
+  failPayout,
   payoutSends,
   releaseRepeatedPayout,
-  resolveCase,
   send,
   setAssetCapability,
   setPayoutSends,
@@ -31,7 +32,7 @@ import { route } from "./route.js";
 import { ACTOR_KEY } from "./treasuryIncidents.js";
 import { sessionCan } from "../permissions.js";
 
-// The doors that replaced CLI commands. The backend takes the person from the audit row each writes first, and changes
+// The doors that take a reason. The backend takes the person from the audit row each writes first, and changes
 // nothing that row does not record.
 export function initConsoleDoorsApi(app: express.Application, admin: AdminForth) {
   route(app, admin, {
@@ -71,21 +72,6 @@ export function initConsoleDoorsApi(app: express.Application, admin: AdminForth)
         ),
       );
     },
-  });
-
-  route(app, admin, {
-    method: "post",
-    path: "/cases/:caseId/resolve",
-    key: RESOLVE_CASE_DOOR,
-    parse: (req) => parseCaseSubmission(req.params?.caseId, req.body),
-    audit: (submission) => ({
-      action: "cases.resolve",
-      targetType: "outbound_reconciliation_case",
-      targetId: submission.case_id,
-      after: caseDecision(submission),
-    }),
-    handle: async ({ res, value, auditEventId }) =>
-      send(res, await resolveCase(value.case_id, doorRequest(caseDecision(value), auditEventId))),
   });
 
   route(app, admin, {
@@ -143,5 +129,36 @@ export function initConsoleDoorsApi(app: express.Application, admin: AdminForth)
     }),
     handle: async ({ res, value, auditEventId }) =>
       send(res, await releaseRepeatedPayout(value.id, doorRequest({ reason: value.reason }, auditEventId))),
+  });
+
+  route(app, admin, {
+    method: "post",
+    path: "/withdrawals/:withdrawalId/paid-by",
+    key: END_PAYOUT_DOOR,
+    parse: (req) => parsePaidBySubmission(req.params?.withdrawalId, req.body),
+    // "transaction", as skip-unreadable: the trail redacts any key naming a hash.
+    audit: ({ withdrawal_id, ...decision }) => ({
+      action: "withdrawals.paid_by",
+      targetType: "withdrawal",
+      targetId: withdrawal_id,
+      after: decision,
+    }),
+    handle: async ({ res, value: { withdrawal_id, transaction, reason }, auditEventId }) =>
+      send(res, await confirmPaidPayout(withdrawal_id, doorRequest({ tx_hash: transaction, reason }, auditEventId))),
+  });
+
+  route(app, admin, {
+    method: "post",
+    path: "/withdrawals/:withdrawalId/fail",
+    key: END_PAYOUT_DOOR,
+    parse: (req) => parseFailPayoutSubmission(req.params?.withdrawalId, req.body),
+    audit: ({ withdrawal_id, ...decision }) => ({
+      action: "withdrawals.fail",
+      targetType: "withdrawal",
+      targetId: withdrawal_id,
+      after: decision,
+    }),
+    handle: async ({ res, value: { withdrawal_id, ...decision }, auditEventId }) =>
+      send(res, await failPayout(withdrawal_id, doorRequest(decision, auditEventId))),
   });
 }

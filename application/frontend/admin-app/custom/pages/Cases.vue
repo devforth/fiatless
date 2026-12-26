@@ -141,6 +141,20 @@
                         class="s-btn s-btn-primary cases-above"
                         >{{ TOP_UP }}</a
                       >
+                      <a
+                        v-else-if="row.action?.door === 'payout'"
+                        :href="row.action.href"
+                        class="s-link cases-above whitespace-nowrap"
+                        >Open payout<span class="sr-only">, {{ row.title }}</span></a
+                      >
+                      <span v-else-if="row.action?.door === 'end'" class="cases-above">
+                        <FailPayout
+                          :withdrawal-id="row.action.id"
+                          :facts="[{ k: row.tag ?? '', v: row.action.id }]"
+                          @done="refresh([row.tab])"
+                          @refused="refresh([row.tab])"
+                        />
+                      </span>
                       <button
                         v-else-if="row.action"
                         type="button"
@@ -209,26 +223,12 @@
 
     <!-- One dialog for the page: it keeps its case while the lists re-read under it. -->
     <template v-if="acting?.action">
-      <FailConsumedPayout
-        v-if="acting.action.door === 'fail'"
-        v-model:open="dialogOpen"
-        :withdrawal-id="foreignKeyOf(acting.record, 'withdrawal_id') ?? ''"
-        :facts="actingFacts"
-        @done="refresh([acting.tab])"
-      />
       <AcknowledgeIncident
-        v-else-if="acting.action.door === 'ack'"
+        v-if="acting.action.door === 'ack'"
         v-model:open="dialogOpen"
         :incident-id="String(acting.record.id)"
         :facts="actingFacts"
         :kind="String(acting.record.kind ?? '')"
-        @done="refresh([acting.tab])"
-      />
-      <ResolveCase
-        v-else-if="acting.action.door === 'resolve'"
-        v-model:open="dialogOpen"
-        :case-id="String(acting.record.id)"
-        :facts="actingFacts"
         @done="refresh([acting.tab])"
       />
       <CreditDepositGap
@@ -252,9 +252,8 @@ import Icon from "../components/Icon.vue";
 import AcknowledgeIncident from "../components/AcknowledgeIncident.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CreditDepositGap from "../components/CreditDepositGap.vue";
-import FailConsumedPayout from "../components/FailConsumedPayout.vue";
+import FailPayout from "../components/FailPayout.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
-import ResolveCase from "../components/ResolveCase.vue";
 import StatusMark from "../components/StatusMark.vue";
 import { foreignKeyOf } from "../shared/addressDisplay";
 import { can } from "../shared/can";
@@ -288,10 +287,8 @@ import { ASK_TO_TOP_UP, TOP_UP } from "../shared/treasuryReceive";
 
 type Row = Record<string, unknown>;
 const LABELS = {
-  fail: "Fail payout",
   ack: "Acknowledge",
   credit: "Credit",
-  resolve: "Resolve",
 } as const;
 const SHOWS: { id: CaseShow; label: string }[] = [
   { id: "open", label: "Open" },
@@ -749,7 +746,7 @@ onBeforeUnmount(() => clearInterval(clock));
 }
 .cases-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr) 128px 16px;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr) 136px 16px;
   align-items: center;
   gap: 16px;
 }

@@ -1,23 +1,15 @@
 package evmoutbound
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
-	"github.com/devforth/fiatless/application/backend/internal/routes"
-	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -25,8 +17,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-const consumedPayoutReason = "the treasury key sent a manual transfer with this nonce"
 
 // consumedNonceNode is a node whose treasury nonce another transaction took: past the payout's, pending and mined.
 func consumedNonceNode(signed *types.Transaction) *fakeOutboundNode {
@@ -293,57 +283,17 @@ func TestAPayoutsNonceIsNotProvenWithoutItsEvidence(t *testing.T) {
 	}
 }
 
-// consumedPayoutConsoleAudit is the row the console's door writes as fiatless_admin before it calls.
-func consumedPayoutConsoleAudit(
-	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, reason string, attested bool,
-) uuid.UUID {
+// The block and the nonce of the proof the door acted on, as its audit row keeps them.
+func actedOnProof(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
 	t.Helper()
-	return consoleAuditRow(t, db, "admin_console.withdrawals.fail_consumed_nonce", withdrawalID, reason, attested, 0)
-}
-
-func consoleAuditRow(
-	t *testing.T, db *gorm.DB, action string, withdrawalID uuid.UUID, reason string, attested bool, age time.Duration,
-) uuid.UUID {
-	t.Helper()
-	id := uuid.New()
-	insert := func(writer *gorm.DB) {
-		testutil.MustExec(t, writer, `
-			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
-			VALUES (?, 'admin_user', 'owner@example.test', ?, 'withdrawal', ?,
-			        jsonb_build_object('reason', ?::text, 'consumer_is_not_this_payout', ?::boolean),
-			        clock_timestamp() - (? * INTERVAL '1 microsecond'))`,
-			id, action, withdrawalID.String(), reason, attested, age.Microseconds())
+	var proof string
+	if err := db.Raw(`
+		SELECT concat(metadata ->> 'proof_block_position', '/', metadata ->> 'account_nonce') FROM audit_events
+		 WHERE action = 'withdrawal.failed_by_operator' AND target_id = ?`, withdrawalID.String()).
+		Row().Scan(&proof); err != nil {
+		t.Fatal(err)
 	}
-	// The console's role gets the database's clock whatever it sends, so an older row is the owner's.
-	if age != 0 {
-		insert(db)
-		return id
-	}
-	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, insert)
-	return id
-}
-
-func failConsumedPayoutAsRuntime(
-	t *testing.T, db *gorm.DB, request ops.FailConsumedPayoutRequest,
-) (ops.FailedConsumedPayout, error) {
-	t.Helper()
-	var (
-		failed ops.FailedConsumedPayout
-		err    error
-	)
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		failed, err = ops.FailConsumedPayout(t.Context(), runtime, request)
-	})
-	return failed, err
-}
-
-func consumedPayoutRequest(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) ops.FailConsumedPayoutRequest {
-	t.Helper()
-	return ops.FailConsumedPayoutRequest{
-		WithdrawalID: withdrawalID, Reason: consumedPayoutReason, ConsumerIsNotThisPayout: true,
-		ConsoleAuditEventID: consumedPayoutConsoleAudit(t, db, withdrawalID, consumedPayoutReason, true),
-		Operator:            "operator:console",
-	}
+	return proof
 }
 
 type failedPayout struct {
@@ -374,15 +324,15 @@ func loadFailedPayout(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) failedP
 		       (SELECT count(*) FROM outbound_reconciliation_cases AS c
 		          JOIN audit_events AS audit ON audit.id = c.resolution_audit_event_id
 		         WHERE c.withdrawal_id = withdrawal.id AND c.status = 'cancelled' AND c.resolution_code = ?
-		           AND audit.action = 'withdrawal.failed_on_consumed_nonce') AS cancelled_cases,
+		           AND audit.action = 'withdrawal.failed_by_operator') AS cancelled_cases,
 		       (SELECT count(*) FROM outbox_events AS event
 		         WHERE event.aggregate_id = withdrawal.id::text AND event.event_type = 'payout.failed') AS failed_events,
 		       (SELECT audit.actor_id FROM audit_events AS audit
-		         WHERE audit.action = 'withdrawal.failed_on_consumed_nonce'
+		         WHERE audit.action = 'withdrawal.failed_by_operator'
 		           AND audit.target_id = withdrawal.id::text) AS audit_actor
 		  FROM withdrawals AS withdrawal
 		  JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = withdrawal.id
-		 WHERE withdrawal.id = ?`, ops.ConsumedPayoutCode, ops.ConsumedPayoutCode, withdrawalID).
+		 WHERE withdrawal.id = ?`, ops.OperatorFailedCode, ops.OperatorFailedCode, withdrawalID).
 		Scan(&state).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -419,10 +369,9 @@ func TestTheDoorReportsTheProofItActedOn(t *testing.T) {
 	}, signed.Nonce()+1, preparationProviderID, "probe"); err != nil {
 		t.Fatal(err)
 	}
-	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID))
-	if err != nil || failed.ProofBlockPosition != 1 || failed.ProofBlockHash != strings.ToLower(hashes[1].Hex()) {
-		t.Fatalf("the door answered %+v (%v), want the proof at block 1, the newest below the depth", failed, err)
+	if _, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID); err != nil ||
+		actedOnProof(t, fixture.db, fixture.prepared.WithdrawalID) != "1/"+fmt.Sprint(signed.Nonce()+1) {
+		t.Fatalf("the door = %v, want the proof at block 1, the newest below the depth", err)
 	}
 }
 
@@ -438,24 +387,21 @@ func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
 			reconcilePayouts(t, stuck.fixture, node, stuck.ticks)
 			sinkProofs(t, stuck.fixture.db, stuck.fixture.blockchainID)
 
-			request := consumedPayoutRequest(t, stuck.fixture.db, stuck.prepared.WithdrawalID)
-			var failed ops.FailedConsumedPayout
+			var failed ops.FailedPayout
 			if err := testutil.DoorBehindALockedPayoutCase(t, stuck.fixture.db, stuck.prepared.WithdrawalID,
 				func() (err error) {
-					failed, err = failConsumedPayoutAsRuntime(t, stuck.fixture.db, request)
+					failed, err = opstest.Fail(t, stuck.fixture.db, stuck.prepared.WithdrawalID)
 					return err
 				}); err != nil {
 				t.Fatalf("fail the proven payout: %v", err)
 			}
-			if failed.Status != "failed" || failed.FailureCode != ops.ConsumedPayoutCode ||
-				failed.TxHash != stuck.prepared.TxHash || failed.Nonce != fmt.Sprint(signed.Nonce()) ||
-				failed.ProofBlockPosition != 1 || failed.AccountNonce != fmt.Sprint(signed.Nonce()+1) ||
-				failed.ReleasedHolds != 2 || failed.FailedBy != "owner@example.test" ||
-				failed.ConsoleAuditEventID != request.ConsoleAuditEventID || failed.AuditEventID == uuid.Nil {
+			if failed.Status != "failed" || failed.ReleasedHolds != 2 || failed.By != "owner@example.test" ||
+				failed.AuditEventID == uuid.Nil ||
+				actedOnProof(t, stuck.fixture.db, stuck.prepared.WithdrawalID) != "1/"+fmt.Sprint(signed.Nonce()+1) {
 				t.Fatalf("the door answered %+v", failed)
 			}
 			state := loadFailedPayout(t, stuck.fixture.db, stuck.prepared.WithdrawalID)
-			if state.Withdrawal != "failed" || state.FailureCode == nil || *state.FailureCode != ops.ConsumedPayoutCode ||
+			if state.Withdrawal != "failed" || state.FailureCode == nil || *state.FailureCode != ops.OperatorFailedCode ||
 				state.Allocation != "replaced" || state.ActiveHolds != 0 ||
 				state.ReleasedHolds != 2 || state.OpenCases != 0 || state.CancelledCases == 0 ||
 				state.FailedEvents != 1 || state.AuditActor == nil || *state.AuditActor != "owner@example.test" {
@@ -480,20 +426,12 @@ func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
 
 func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 	t.Parallel()
-	requireRefusal := func(t *testing.T, err error, code string) {
-		t.Helper()
-		var refusal *ops.ConsumedPayoutRefusal
-		if !errors.As(err, &refusal) || refusal.Code != code {
-			t.Fatalf("door error = %v, want the %s refusal", err, code)
-		}
-	}
 	t.Run("nothing is proven", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
 		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 		before := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID)
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-			fixture.prepared.WithdrawalID))
-		requireRefusal(t, err, ops.ConsumedNonceNotProven)
+		_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, t.Name())
 		requirePayoutUntouched(t, fixture.db, stuckPayout{prepared: fixture.prepared}, before)
 	})
 	t.Run("the proof's block was orphaned", func(t *testing.T) {
@@ -507,9 +445,8 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 		}
 		testutil.MustExec(t, fixture.db, `
 			UPDATE chain_blocks SET status = 'orphaned' WHERE blockchain_id = ? AND position = 1`, fixture.blockchainID)
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-			fixture.prepared.WithdrawalID))
-		requireRefusal(t, err, ops.ConsumedNonceNotProven)
+		_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, t.Name())
 	})
 	t.Run("its own bytes landed", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
@@ -531,9 +468,8 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 		if err := RecordNonceConsumption(fixture.db, check, nonce+1, preparationProviderID, "probe"); err != nil {
 			t.Fatal(err)
 		}
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-			fixture.prepared.WithdrawalID))
-		requireRefusal(t, err, ops.ConsumedNonceNotProven)
+		_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, t.Name())
 	})
 	t.Run("the confirmation depth grew past its proof", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
@@ -541,9 +477,8 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 		signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 		reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
 		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 3, testReorgDepth)
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-			fixture.prepared.WithdrawalID))
-		requireRefusal(t, err, ops.ConsumedNonceNotProven)
+		_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, t.Name())
 	})
 	t.Run("its own transaction landed and is being confirmed", func(t *testing.T) {
 		fixture, prepared, _ := evictedPayoutFixture(t)
@@ -555,9 +490,8 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 			state.Allocation != "broadcast" {
 			t.Fatalf("the landed payout is %+v, want confirming on a broadcast nonce", state)
 		}
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-			prepared.WithdrawalID))
-		requireRefusal(t, err, ops.ConsumedPayoutNotStuck)
+		_, err := opstest.Fail(t, fixture.db, prepared.WithdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, t.Name())
 	})
 	t.Run("a reconciliation is running", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
@@ -567,117 +501,22 @@ func TestTheDoorRefusesAPayoutWithoutItsProof(t *testing.T) {
 		if _, err := fixture.store.claimReconciliationAllNetworks(t.Context(), "running-worker", time.Minute); err != nil {
 			t.Fatalf("claim the case: %v", err)
 		}
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-			fixture.prepared.WithdrawalID))
-		requireRefusal(t, err, ops.ConsumedPayoutInFlight)
+		_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutInFlight, t.Name())
 	})
 	t.Run("the payout is not waiting on a signed transaction", func(t *testing.T) {
 		fixture, prepared := seedPreparedReconciliationBase(t)
 		confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-			prepared.WithdrawalID))
-		requireRefusal(t, err, ops.ConsumedPayoutNotStuck)
+		_, err := opstest.Fail(t, fixture.db, prepared.WithdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutInFlight, t.Name())
 	})
 	t.Run("no such payout", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
-		_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db, uuid.New()))
-		if !errors.Is(err, ops.ErrConsumedPayoutNotFound) {
+		_, err := opstest.Fail(t, fixture.db, uuid.New())
+		if !errors.Is(err, ops.ErrConsoleDoorNotFound) {
 			t.Fatalf("door error = %v, want not found", err)
 		}
 	})
-}
-
-// The person, the decision and the attestation must all be the console's, from the last few minutes.
-func TestTheDoorNeedsThePersonsOwnAttestation(t *testing.T) {
-	t.Parallel()
-	fixture := seedReconciliationFixture(t)
-	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
-	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
-	reconcilePayouts(t, fixture.preparationFixture, consumedNonceNode(signed), 1)
-	sinkProofs(t, fixture.db, fixture.blockchainID)
-	withdrawalID := fixture.prepared.WithdrawalID
-	before := loadPayoutLane(t, fixture.db, withdrawalID)
-	const (
-		unattested = "a person must attest the consumer is not this payout"
-		another    = "records another decision"
-		stale      = "is not from the last few minutes"
-		notOurs    = "is not a console operator's decision on a consumed nonce"
-		missing    = "does not exist"
-		required   = "withdrawal, console audit event and operator are required"
-		printable  = "reason must be 1 to 200 printable characters"
-	)
-	decision := "admin_console.withdrawals.fail_consumed_nonce"
-	for name, tc := range map[string]struct {
-		edit    func(*ops.FailConsumedPayoutRequest)
-		refusal string
-	}{
-		"no attestation in the call": {refusal: unattested, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.ConsumerIsNotThisPayout = false
-		}},
-		"the console recorded no attestation": {refusal: another, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.ConsoleAuditEventID = consumedPayoutConsoleAudit(t, fixture.db, withdrawalID,
-				consumedPayoutReason, false)
-		}},
-		"another reason": {refusal: another, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.Reason = "a different story"
-		}},
-		"another payout's decision": {refusal: another, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.ConsoleAuditEventID = consumedPayoutConsoleAudit(t, fixture.db, uuid.New(),
-				consumedPayoutReason, true)
-		}},
-		"a stale decision": {refusal: stale, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.ConsoleAuditEventID = consoleAuditRow(t, fixture.db, decision, withdrawalID,
-				consumedPayoutReason, true, 10*time.Minute)
-		}},
-		"a decision stamped ahead of the database clock": {refusal: stale,
-			edit: func(request *ops.FailConsumedPayoutRequest) {
-				request.ConsoleAuditEventID = consoleAuditRow(t, fixture.db, decision, withdrawalID,
-					consumedPayoutReason, true, -10*time.Minute)
-			}},
-		"another action": {refusal: notOurs, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.ConsoleAuditEventID = consoleAuditRow(t, fixture.db, "admin_console.treasury.count",
-				withdrawalID, consumedPayoutReason, true, 0)
-		}},
-		"no console event": {refusal: missing, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.ConsoleAuditEventID = uuid.New()
-		}},
-		"no console event named": {refusal: required, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.ConsoleAuditEventID = uuid.Nil
-		}},
-		"an empty reason": {refusal: printable, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.Reason = "  "
-		}},
-		"a reason too long": {refusal: printable, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.Reason = strings.Repeat("r", 201)
-		}},
-		"a reason with a control character": {refusal: printable, edit: func(request *ops.FailConsumedPayoutRequest) {
-			request.Reason = "manual\ntransfer"
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			request := consumedPayoutRequest(t, fixture.db, withdrawalID)
-			tc.edit(&request)
-			_, err := failConsumedPayoutAsRuntime(t, fixture.db, request)
-			if !errors.Is(err, ops.ErrInvalidConsumedPayout) || !strings.Contains(err.Error(), tc.refusal) {
-				t.Fatalf("door error = %v, want an invalid request: %s", err, tc.refusal)
-			}
-		})
-	}
-	requirePayoutUntouched(t, fixture.db, stuckPayout{prepared: fixture.prepared}, before)
-	// Control: the same payout, with the person's own decision, fails; that decision then backs nothing more.
-	request := consumedPayoutRequest(t, fixture.db, withdrawalID)
-	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, request); err != nil {
-		t.Fatalf("the attested door refused: %v", err)
-	}
-	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, request); !errors.Is(err, ops.ErrInvalidConsumedPayout) ||
-		!strings.Contains(err.Error(), "was already used") {
-		t.Fatalf("the door on a spent console row = %v, want it refused as already used", err)
-	}
-	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db, withdrawalID))
-	var refusal *ops.ConsumedPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedPayoutNotStuck {
-		t.Fatalf("the door on a failed payout = %v, want the %s refusal", err, ops.ConsumedPayoutNotStuck)
-	}
 }
 
 // The schema keeps both steps to the proof, whoever writes them.
@@ -689,7 +528,7 @@ func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
 	const release = `
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		UPDATE withdrawal_reservations
-		   SET status = 'released', release_reason_code = 'nonce_consumed_elsewhere', released_by = 'probe',
+		   SET status = 'released', release_reason_code = 'failed_by_operator', released_by = 'probe',
 		       terminal_at = db_time.now, updated_at = db_time.now
 		  FROM db_time
 		 WHERE withdrawal_id = ? AND status = 'active'`
@@ -699,10 +538,10 @@ func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
 			"an EVM nonce allocation is replaced only on proof that another transaction took its nonce",
 			"replace a payout's allocation with no proof")
 	})
-	t.Run("released before the nonce is replaced", func(t *testing.T) {
+	t.Run("released without a proof", func(t *testing.T) {
 		fixture := seedReconciliationFixture(t)
 		testutil.RequireRefusal(t, fixture.db.Exec(release, fixture.prepared.WithdrawalID).Error, "55000",
-			"a payout hold is released for a consumed nonce only once its nonce is proven taken",
+			"a payout hold is released as failed by an operator only once nothing it signed can land",
 			"release a payout's holds on a live nonce")
 	})
 	t.Run("proven, then the confirmation depth grew past the proof", func(t *testing.T) {
@@ -732,100 +571,4 @@ func TestTheSchemaFailsAPayoutOnlyOnItsProof(t *testing.T) {
 			t.Fatalf("the proven steps were refused: %v", err)
 		}
 	})
-}
-
-// The route maps the door's answers and runs it as the role the API server has.
-func TestTheConsumedNonceRouteRunsTheDoor(t *testing.T) {
-	t.Parallel()
-	stuck := stuckPayouts()["in reconciliation"](t)
-	confirmPayoutChain(t, stuck.fixture.db, stuck.fixture.blockchainID, 1, testReorgDepth)
-	principal := consumedPayoutPrincipal(t)
-	send := func(runtime *gorm.DB, withdrawalID uuid.UUID, body map[string]any) (int, map[string]any) {
-		router := routes.NewRouter(func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				next.ServeHTTP(w, r.WithContext(apiauth.WithPrincipal(r.Context(), principal)))
-			})
-		})
-		publicapi.NewConsumedPayoutHandler(runtime).Register(router)
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		request := httptest.NewRequestWithContext(context.Background(), http.MethodPost,
-			"/api/v1/admin/payouts/"+withdrawalID.String()+"/fail-consumed-nonce", strings.NewReader(string(encoded)))
-		request.Header.Set("Content-Type", "application/json")
-		response := httptest.NewRecorder()
-		router.ServeHTTP(response, request)
-		var decoded map[string]any
-		if err := json.Unmarshal(response.Body.Bytes(), &decoded); err != nil {
-			t.Fatalf("decode %d %s: %v", response.Code, response.Body.String(), err)
-		}
-		return response.Code, decoded
-	}
-	withdrawalID := stuck.prepared.WithdrawalID
-	decision := func() map[string]any {
-		return map[string]any{
-			"reason": consumedPayoutReason, "consumer_is_not_this_payout": true,
-			"console_audit_event_id": consumedPayoutConsoleAudit(t, stuck.fixture.db, withdrawalID,
-				consumedPayoutReason, true).String(),
-		}
-	}
-	testutil.WithPostgresRole(t, stuck.fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if status, body := send(runtime, withdrawalID, decision()); status != http.StatusConflict ||
-			body["error"].(map[string]any)["code"] != ops.ConsumedNonceNotProven {
-			t.Fatalf("before the proof: %d %v, want 409 %s", status, body, ops.ConsumedNonceNotProven)
-		}
-		unattested := decision()
-		unattested["consumer_is_not_this_payout"] = false
-		if status, _ := send(runtime, withdrawalID, unattested); status != http.StatusBadRequest {
-			t.Fatalf("without the attestation: %d, want 400", status)
-		}
-		if status, _ := send(runtime, uuid.New(), decision()); status != http.StatusBadRequest {
-			t.Fatalf("another payout's decision: %d, want 400", status)
-		}
-	})
-	signed := reconciliationTestTransaction(t, stuck.prepared.SignedTransactionBytes())
-	reconcilePayouts(t, stuck.fixture, consumedNonceNode(signed), stuck.ticks)
-	sinkProofs(t, stuck.fixture.db, stuck.fixture.blockchainID)
-	testutil.WithPostgresRole(t, stuck.fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		status, body := send(runtime, withdrawalID, decision())
-		_, constant := body["failure_code"]
-		if status != http.StatusOK || body["payout_id"] != withdrawalID.String() || body["released_holds"] != float64(2) ||
-			body["by"] == nil || body["at"] == nil || constant {
-			t.Fatalf("with the proof: %d %v, want 200 and the failure, without its constants", status, body)
-		}
-		var failed string
-		if err := stuck.fixture.db.Raw(`SELECT status || '/' || failure_code FROM withdrawals WHERE id = ?`,
-			withdrawalID).Row().Scan(&failed); err != nil || failed != "failed/"+ops.ConsumedPayoutCode {
-			t.Fatalf("the payout is %q (%v), want failed/%s", failed, err, ops.ConsumedPayoutCode)
-		}
-		if status, body := send(runtime, withdrawalID, decision()); status != http.StatusConflict ||
-			body["error"].(map[string]any)["code"] != ops.ConsumedPayoutNotStuck {
-			t.Fatalf("a second call: %d %v, want 409 %s", status, body, ops.ConsumedPayoutNotStuck)
-		}
-		ghost := uuid.New()
-		ghostDecision := map[string]any{
-			"reason": consumedPayoutReason, "consumer_is_not_this_payout": true,
-			"console_audit_event_id": consumedPayoutConsoleAudit(t, stuck.fixture.db, ghost,
-				consumedPayoutReason, true).String(),
-		}
-		if status, _ := send(runtime, ghost, ghostDecision); status != http.StatusNotFound {
-			t.Fatalf("no such payout: %d, want 404", status)
-		}
-	})
-}
-
-func consumedPayoutPrincipal(t *testing.T) apiauth.Principal {
-	t.Helper()
-	digest := sha256.Sum256([]byte("console-service-key"))
-	verifier, err := apiauth.NewVerifier(
-		`[{"id":"console","sha256":"` + hex.EncodeToString(digest[:]) + `","scopes":["admin:chains"]}]`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	principal, ok := verifier.Authenticate("console-service-key")
-	if !ok {
-		t.Fatal("authenticate the console key")
-	}
-	return principal
 }

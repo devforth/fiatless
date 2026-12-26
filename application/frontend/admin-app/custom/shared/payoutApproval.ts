@@ -1,5 +1,6 @@
 // The install's payout approval: its mode and limits, and approving or rejecting a payout that waits. The dialogs and
 // the console's doors run the same checks as the backend.
+import { parseNotPaidBy } from "./consoleDoors.js";
 import { checkCountReason } from "./treasuryCount.js";
 import { errorMessageOf, isUuid, type Validation } from "./withdrawalForm.js";
 
@@ -113,7 +114,13 @@ export function toApprovalSettingsRequest(submission: ApprovalSettingsSubmission
   return { ...approvalSettingsDecision(submission), console_audit_event_id: consoleAuditEventId };
 }
 
-export type PayoutDecisionSubmission = { withdrawal_id: string; approve: boolean; reason: string };
+/** not_paid_by: a rejection's alone, the transfers that look like the payout and paid something else. */
+export type PayoutDecisionSubmission = {
+  withdrawal_id: string;
+  approve: boolean;
+  reason: string;
+  not_paid_by?: string[];
+};
 
 export function parsePayoutDecision(
   withdrawalId: unknown,
@@ -124,11 +131,15 @@ export function parsePayoutDecision(
   const input = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   const reason = checkCountReason(input.reason);
   if (!reason.ok) return reason;
-  return { ok: true, value: { withdrawal_id: withdrawalId.toLowerCase(), approve, reason: reason.value } };
+  const decision = { withdrawal_id: withdrawalId.toLowerCase(), approve, reason: reason.value };
+  if (approve) return { ok: true, value: decision };
+  const notPaidBy = parseNotPaidBy(input.not_paid_by);
+  return notPaidBy.ok ? { ok: true, value: { ...decision, not_paid_by: notPaidBy.value } } : notPaidBy;
 }
 
 export function payoutDecisionAudit(submission: PayoutDecisionSubmission) {
-  return { reason: submission.reason };
+  const { reason, not_paid_by } = submission;
+  return submission.approve ? { reason } : { reason, not_paid_by: not_paid_by ?? [] };
 }
 
 export function toPayoutDecisionRequest(submission: PayoutDecisionSubmission, consoleAuditEventId: string) {

@@ -15,7 +15,7 @@ CREATE OR REPLACE FUNCTION public.payout_repeats_outflow(p_withdrawal_id uuid) R
            AND incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
            AND NOT incident.paid_no_payout
          WHERE withdrawal.id = p_withdrawal_id
-           AND public.withdrawal_transfer_movement(withdrawal.id, incident.chain_transaction_id) = 'paid'
+           AND public.transaction_pays_payout(withdrawal.id, incident.chain_transaction_id)
            AND NOT EXISTS (
                SELECT 1 FROM public.repeated_payout_releases AS released
                 WHERE released.withdrawal_id = withdrawal.id

@@ -151,6 +151,7 @@ export function auditFilters(input: AuditFilters, now = new Date()): Filter[] {
 // What each recorded action did, as the list names it.
 const LABELS: Record<string, string> = {
   "admin_console.withdrawals.create": "Requested a payout",
+  "admin_console.withdrawals.paid_by": "Asked to confirm a payout",
   "admin_console.withdrawals.fail": "Asked to fail a payout",
   "admin_console.withdrawals.fail_consumed_nonce": "Asked to fail a payout",
   "admin_console.withdrawals.approve": "Asked to approve a payout",
@@ -168,6 +169,7 @@ const LABELS: Record<string, string> = {
   "withdrawal.canonical_reorg_superseded": "Superseded a reorg case",
   "withdrawal.canonical_reorg_settlement_restored": "Restored a payout's settlement",
   "withdrawal.settlement_ruled": "Ruled a payout's settlement",
+  "outbound_reconciliation_case.cancelled": "Closed a payout case",
   "withdrawal.confirmed_on_the_transaction_that_paid_it": "Confirmed a payout",
   "withdrawal.nonce_gap_fill_requested": "Requested a nonce fill",
   "withdrawal.recovery_matched": "Matched a payout in recovery",

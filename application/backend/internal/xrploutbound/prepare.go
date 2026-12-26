@@ -376,11 +376,6 @@ func checkUsedSequences(
 		          AND other.xrpl_source_address = mine.xrpl_source_address
 		          AND other.xrpl_account_sequence = mine.xrpl_account_sequence
 		          AND other.withdrawal_id <> mine.withdrawal_id)
-		   -- nor did an operator rule on it
-		   AND NOT EXISTS (
-		       SELECT 1 FROM outbound_reconciliation_cases AS ruled
-		        WHERE ruled.signed_transaction_intent_id = mine.id
-		          AND ruled.status IN ('resolved', 'cancelled'))
 		 ORDER BY mine.xrpl_account_sequence
 	`, map[string]any{
 		"withdrawal": withdrawalID, "blockchain": blockchainID,

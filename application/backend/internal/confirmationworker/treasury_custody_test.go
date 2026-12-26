@@ -19,6 +19,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
@@ -995,7 +996,7 @@ func TestNoCountBooksWhatAReorgGaveBack(t *testing.T) {
 			mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 1000 WHERE blockchain_id = ?`, f.blockchainID)
 			if test.succeeded {
 				waits("landed as a failure", test.landed, test.unconfirmedGap)
-				if _, err := failReorgedAsRuntime(t, f.db, lane.withdrawalID); err != nil {
+				if _, err := opstest.Fail(t, f.db, lane.withdrawalID); err != nil {
 					t.Fatalf("fail the payout that paid nobody: %v", err)
 				}
 			}

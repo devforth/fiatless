@@ -70,3 +70,19 @@ func SetAsideState(t *testing.T, db *gorm.DB, lane string, item uuid.UUID) strin
 	}
 	return state
 }
+
+// CloseCase closes a payout's reconciliation case with its audit row, resolved or cancelled, and leaves the payout open,
+// as the door older releases had did.
+func CloseCase(t *testing.T, db *gorm.DB, caseID uuid.UUID, outcome string) {
+	t.Helper()
+	MustExec(t, db, `
+		WITH audit AS (
+		    INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		    VALUES (gen_random_uuid(), 'admin_user', 'owner@example.test', 'outbound_reconciliation_case.' || ?::text,
+		            'outbound_reconciliation_case', ?, '{}', clock_timestamp())
+		    RETURNING id)
+		UPDATE outbound_reconciliation_cases AS closed
+		   SET status = ?, resolution_code = 'checked_by_hand', resolution_actor_id = 'owner@example.test',
+		       resolution_audit_event_id = audit.id, resolved_at = clock_timestamp(), updated_at = clock_timestamp()
+		  FROM audit WHERE closed.id = ?`, outcome, caseID.String(), outcome, caseID)
+}

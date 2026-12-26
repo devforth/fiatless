@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -61,14 +61,7 @@ func TestABitcoinPayoutSettlesOnlyOnAnOutputOfItsAmountToItsDestination(t *testi
 					t.Fatalf("pass %d = %v, want the principal refused", pass, err)
 				}
 			}
-			testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				if _, err := ops.RuleSettlement(context.Background(), runtime, ops.RuleSettlementRequest{
-					WithdrawalID: f.withdrawalID, Outcome: test.outcome, Operator: "operator@example.test",
-					Reason: "the node's decoded transaction lists its outputs",
-				}); err != nil {
-					t.Fatalf("rule: %v", err)
-				}
-			})
+			opstest.Rule(t, f.db, f.withdrawalID, test.outcome)
 			if err := f.trySettleAsRuntime(t); err != nil {
 				t.Fatalf("settle as ruled: %v", err)
 			}

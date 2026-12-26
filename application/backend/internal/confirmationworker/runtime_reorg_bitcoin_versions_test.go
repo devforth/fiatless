@@ -20,6 +20,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -141,35 +142,25 @@ func TestAPayoutWhoseCoinsAnotherTransactionTakesAfterAReorgEndsThroughItsDoor(t
 			confirm()
 
 			fail := func() error {
-				_, err := ops.FailSpentPayout(t.Context(), lane.db, ops.FailSpentPayoutRequest{WithdrawalID: lane.withdrawalID,
-					SpenderIsNotThisPayout: true, Operator: "owner@example.test", Reason: "the coins went elsewhere"})
+				_, err := opstest.Fail(t, lane.db, lane.withdrawalID, spender)
 				return err
 			}
 			settle := func() error {
-				_, err := ops.SettleSpentPayout(t.Context(), lane.db, ops.SettleSpentPayoutRequest{
-					WithdrawalID: lane.withdrawalID, SpenderIsThisPayout: true, Operator: "owner@example.test",
-					Reason: "it paid the customer"})
+				_, err := opstest.PaidBy(t, lane.db, lane.withdrawalID, spender)
 				return err
-			}
-			refuses := func(when string, door func() error, code string) {
-				t.Helper()
-				var refusal *ops.SpentPayoutRefusal
-				if err := door(); !errors.As(err, &refusal) || refusal.Code != code {
-					t.Fatalf("%s: the door = %v, want %s", when, err, code)
-				}
 			}
 			bundle = lane.haltedAndRaised(t, bundle, versionRaceBlock, 4)
 			live()
-			refuses("before the taking one confirms", fail, ops.SpentCoinsNotProven)
-			refuses("before the taking one confirms", settle, ops.SpenderNotProvenPaid)
+			opstest.RequireRefusal(t, fail(), ops.PayoutSendMayLand, "before the taking one confirms")
+			opstest.RequireRefusal(t, settle(), ops.PaidByNotConfirmed, "before the taking one confirms")
 			lane.node.head += 2
 			live()
 			confirm()
-			right, wrong, code, want := fail, settle, ops.SpenderNotProvenPaid, "failed tx="+txid
+			right, wrong, code, want := fail, settle, ops.PaidByNotThis, "failed tx="+txid
 			if paid {
-				right, wrong, code, want = settle, fail, ops.SpentPayoutPaid, "confirmed tx="+spender
+				right, wrong, code, want = settle, fail, ops.FailPayoutPaidByItsCoins, "confirmed tx="+spender
 			}
-			refuses("the door for the other outcome", wrong, code)
+			opstest.RequireRefusal(t, wrong(), code, "the button for the other outcome")
 			if err := right(); err != nil {
 				t.Fatalf("the payout's door: %v", err)
 			}

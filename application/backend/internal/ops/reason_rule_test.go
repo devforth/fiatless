@@ -46,7 +46,7 @@ func TestTheReasonRuleRefusesWhatAReaderCannotSee(t *testing.T) {
 			t.Errorf("the shared rule refused %s (%q)", name, text)
 		}
 	}
-	// Characters, not bytes; settle-payout and fill-nonce-gap keep their 500.
+	// Characters, not bytes; fill-nonce-gap keeps its 500.
 	if printableText(strings.Repeat("r", 201)) ||
 		!printableWithin(strings.Repeat("r", 500), 500) || printableWithin(strings.Repeat("r", 501), 500) {
 		t.Error("a door's own limit does not bound its reason")
@@ -72,33 +72,14 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				NothingLeftOwnAddresses: true, Operator: operator, Reason: reason, ConsoleAuditEventID: id})
 			return err
 		},
-		"resolve case": func(operator, reason string) error {
-			_, err := ResolveCase(ctx, db, ResolveCaseRequest{CaseID: id, Outcome: "resolved",
-				Code: "confirmed_on_chain", Operator: operator, Reason: reason})
-			return err
-		},
-		"fail-reorged-payout": func(operator, reason string) error {
-			_, err := FailReorgedPayout(ctx, db, FailReorgedPayoutRequest{WithdrawalID: id, Operator: operator,
-				Reason: reason})
-			return err
-		},
-		"settle-payout": func(operator, reason string) error {
-			_, err := RuleSettlement(ctx, db, RuleSettlementRequest{WithdrawalID: id, Outcome: "delivered",
-				Operator: operator, Reason: reason})
-			return err
-		},
 		"fail payout": func(operator, reason string) error {
-			_, err := FailPayout(ctx, db, FailPayoutRequest{WithdrawalID: id, Operator: operator, Reason: reason})
+			_, err := FailPayout(ctx, db, FailPayoutRequest{WithdrawalID: id, CheckedNotPaid: true,
+				ConsoleDoor: ConsoleDoor{operator, reason, id}})
 			return err
 		},
-		"fail-spent-payout": func(operator, reason string) error {
-			_, err := FailSpentPayout(ctx, db, FailSpentPayoutRequest{WithdrawalID: id, SpenderIsNotThisPayout: true,
-				Operator: operator, Reason: reason})
-			return err
-		},
-		"settle-spent-payout": func(operator, reason string) error {
-			_, err := SettleSpentPayout(ctx, db, SettleSpentPayoutRequest{WithdrawalID: id, SpenderIsThisPayout: true,
-				Operator: operator, Reason: reason})
+		"paid by": func(operator, reason string) error {
+			_, err := PayoutPaidBy(ctx, db, PaidByRequest{WithdrawalID: id, TxHash: "0x01",
+				ConsoleDoor: ConsoleDoor{operator, reason, id}})
 			return err
 		},
 		"fill-nonce-gap": func(operator, reason string) error {
@@ -159,11 +140,6 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 		"console deposit gap credit": func(operator, reason string) error {
 			_, _, err := CreditDepositGap(ctx, db, CreditDepositGapRequest{IncidentID: id, ExpectedDelta: "1",
 				Reason: reason, ConsoleAuditEventID: id, Operator: operator})
-			return err
-		},
-		"console consumed payout": func(operator, reason string) error {
-			_, err := FailConsumedPayout(ctx, db, FailConsumedPayoutRequest{WithdrawalID: id, Reason: reason,
-				ConsumerIsNotThisPayout: true, ConsoleAuditEventID: id, Operator: operator})
 			return err
 		},
 		// A point the database's clock has not reached is refused after the rule, so no recovery opens.
@@ -235,11 +211,9 @@ func TestARefusalQuotesAtMostAHundredCharactersOfTheRequest(t *testing.T) {
 	ctx := context.Background()
 	long := strings.Repeat("e", 512<<10)
 	_, coin := resolveCoin(ctx, db, long)
-	_, outcome := ResolveCase(ctx, db, ResolveCaseRequest{CaseID: uuid.New(), Outcome: long, Code: "c",
-		Operator: "operator:console", Reason: "r"})
 	_, provider := SetCoinRateSources(ctx, db, SetCoinRateSourcesRequest{CoinID: uuid.New(),
 		RateSources: map[string]string{long: "X"}, Operator: "operator:console", Reason: "r", ConsoleAuditEventID: uuid.New()})
-	for name, err := range map[string]error{"an unknown coin": coin, "a case outcome": outcome, "a rate provider": provider} {
+	for name, err := range map[string]error{"an unknown coin": coin, "a rate provider": provider} {
 		if err == nil || !strings.Contains(err.Error(), `"`+long[:100]+`"`) || len(err.Error()) > 300 {
 			t.Errorf("%s: %.300v, want the value quoted to its first 100 characters", name, err)
 		}

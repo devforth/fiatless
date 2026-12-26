@@ -207,7 +207,7 @@ func TestClearHaltTakesThePersonFromTheConsolesOwnRow(t *testing.T) {
 	}{
 		"no console row": {door(uuid.Nil), "console audit event are required"},
 		"no such row":    {door(uuid.New()), "does not exist"},
-		"another door": {door(testutil.ConsoleAuditEvent(t, db, resolveCaseConsoleAction, "blockchain",
+		"another door": {door(testutil.ConsoleAuditEvent(t, db, failPayoutConsoleAction, "blockchain",
 			blockchainID.String(), reason)), "is not this console decision"},
 		"another network": {door(testutil.ConsoleAuditEvent(t, db, clearHaltConsoleAction, "blockchain",
 			uuid.NewString(), reason)), "records another decision"},

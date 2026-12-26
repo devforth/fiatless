@@ -82,15 +82,17 @@ SELECT id, blockchain_id, kind, status, tx_hash, last_error_at FROM withdrawals
  WHERE last_error = 'settlement_refused' AND status IN ('broadcast', 'confirming');
 ```
 
-Read its transaction on an explorer, then rule on it. The lane settles it at its next cycle:
+Read its transaction on an explorer, then answer on the payout's page, in **Details**. The lane settles it at its next
+cycle.
 
-```
-fiatless settle-payout -withdrawal <id> -as delivered|failed -operator <name> -reason "<what the chain shows>"
-```
+- **It paid.** Press **This transaction paid it** with the payout's own hash: the amount and the fee are booked.
+- **It did not.** Press **It was not paid**: the amount goes back, the fee is booked and the merchant gets
+  `payout.failed`.
 
-`delivered` books the amount and the fee. `failed` gives the amount back, books the fee and sends `payout.failed`. The
-command takes only a refused payout whose own confirmed transaction is short or unclear. Any other refusal is a defect:
-report it.
+A sweep or a gas top-up has no page: press **It was not paid** beside it on Home once it is set aside. The ledger follows
+the chain either way.
+
+If the page says that the payout's own transaction ends it by itself, yet it stays refused, that is a defect: report it.
 
 ## LaneMakingNoProgress {#lanemakingnoprogress}
 

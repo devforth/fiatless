@@ -2,19 +2,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { CASE_KINDS, CASE_TABS, CLOSED_GAP_STATUSES, actionableKinds, caseTabOf } from "./caseKinds.js";
-import { offersConsumedNonceExit } from "./consumedNonce.js";
 import depositGaps from "../../src/resources/deposit_gaps.js";
 
 const viewer = (permissions: string[]) => ({ permissions });
 
 test("a viewer can act only on the kinds whose door it holds; a runbook-only kind is never actionable", () => {
   const ids = (permissions: string[]) => actionableKinds(viewer(permissions)).map((kind) => kind.id);
-  assert.deepEqual(ids(["*"]), ["payout_nonce", "treasury_incident", "deposit_gap"]);
+  assert.deepEqual(ids(["*"]), ["outgoing", "treasury_incident", "deposit_gap"]);
   assert.deepEqual(ids(["custom:treasury_incidents.acknowledge"]), ["treasury_incident"]);
-  assert.deepEqual(ids(["custom:deposit_gaps.credit", "custom:withdrawals.fail_consumed_nonce"]), [
-    "payout_nonce",
-    "deposit_gap",
-  ]);
+  assert.deepEqual(ids(["custom:deposit_gaps.credit", "custom:withdrawals.end"]), ["outgoing", "deposit_gap"]);
   // List keys alone are reading, not acting: the observer's grants open no kind.
   assert.deepEqual(ids(["outbound_reconciliation_cases:list", "deposit_gaps:list"]), []);
   assert.deepEqual(ids([]), []);
@@ -35,18 +31,6 @@ test("each kind waits in its own tab, and only the open statuses wait", () => {
     CASE_TABS.map((tab) => tab.label),
     ["Outgoing", "Treasury", "Deposit gaps"],
   );
-});
-
-test("the payout kinds split on the nonce exit exactly as the exit door offers it", () => {
-  const nonce = CASE_KINDS.find((kind) => kind.id === "payout_nonce")!;
-  for (const row of [
-    { status: "operator_attention", reason_code: "nonce_consumed_elsewhere" },
-    { status: "operator_attention", attention_reason_code: "nonce_consumed_elsewhere" },
-    { status: "operator_attention", last_safe_error_code: "reconciliation_nonce_advanced" },
-  ]) {
-    assert.ok(nonce.waiting.includes(row.status) && offersConsumedNonceExit(row), JSON.stringify(row));
-  }
-  assert.equal(offersConsumedNonceExit({ status: "operator_attention", reason_code: "something_else" }), false);
 });
 
 test("a superseded gap reads as closed, and the gap list names every status it can hold", () => {

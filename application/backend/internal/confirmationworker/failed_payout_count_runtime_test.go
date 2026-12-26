@@ -6,6 +6,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
@@ -83,13 +84,9 @@ func TestACountWaitsForAFailedPayoutsPaymentToBeAcknowledged(t *testing.T) {
 			lane := payout.lane
 			confirmationworker.SeedTreasuryWalletOf(t, lane.db, lane.transactionID, "m/44h/60h/0h/0/0")
 			landsAgain(t, payout, 1, false)
-			testutil.WithPostgresRole(t, lane.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				if _, err := ops.FailReorgedPayout(t.Context(), runtime, ops.FailReorgedPayoutRequest{
-					WithdrawalID: lane.withdrawalID, Operator: "owner@example.test", Reason: "it landed as a failure",
-				}); err != nil {
-					t.Fatalf("fail the payout: %v", err)
-				}
-			})
+			if _, err := opstest.Fail(t, lane.db, lane.withdrawalID); err != nil {
+				t.Fatalf("fail the payout: %v", err)
+			}
 			stayed(lane.db, lane.blockchainID, lane.assetID)
 			landsAgain(t, payout, 2, true)
 			return lane.db, lane.blockchainID, lane.assetID, lane.withdrawalID
@@ -98,7 +95,7 @@ func TestACountWaitsForAFailedPayoutsPaymentToBeAcknowledged(t *testing.T) {
 		) (*gorm.DB, uuid.UUID, uuid.UUID, uuid.UUID) {
 			lane := seedConsumedNonceLane(t)
 			lane.runLanes(t, 1, 2)
-			if _, err := lane.failThroughTheDoor(t); err != nil {
+			if _, err := opstest.Fail(t, lane.db, lane.withdrawalID); err != nil {
 				t.Fatalf("fail the payout: %v", err)
 			}
 			lane.nameTheTreasuryWallet(t)
@@ -162,5 +159,36 @@ func TestACountWaitsForAFailedPayoutsPaymentToBeAcknowledged(t *testing.T) {
 				t.Fatalf("a Count once the payment is acknowledged = %v, want it booked", err)
 			}
 		})
+	}
+}
+
+// The payment of a payout failed earlier can be the payment of an equal new one: a person confirms the new payout on it,
+// its money is posted then, and nothing is left for a Count to wait for.
+func TestAFailedPayoutsPaymentConfirmsAnEqualNewPayout(t *testing.T) {
+	t.Parallel()
+	lane := seedConsumedNonceLane(t)
+	lane.runLanes(t, 1, 2)
+	if _, err := opstest.Fail(t, lane.db, lane.withdrawalID); err != nil {
+		t.Fatalf("fail the payout: %v", err)
+	}
+	lane.nameTheTreasuryWallet(t)
+	lane.reorgInThePayout(t)
+	var asset uuid.UUID
+	if err := lane.db.Raw(`SELECT chain_asset_id FROM withdrawals WHERE id = ?`, lane.withdrawalID).
+		Row().Scan(&asset); err != nil {
+		t.Fatal(err)
+	}
+	var refusal *ops.CountRefusal
+	if err := countAtTheHead(t, lane.db, lane.blockchainID, asset, "10"); !errors.As(err, &refusal) ||
+		refusal.Rule != treasurycustody.ReasonPayoutLandedAfterFailure {
+		t.Fatalf("a Count over the failed payout's payment = %v, want %s", err,
+			treasurycustody.ReasonPayoutLandedAfterFailure)
+	}
+	equal := seedEVMWithdrawal(t, lane.db, lane.blockchainID, asset)
+	if paid, err := opstest.PaidBy(t, lane.db, equal, lane.payoutHash); err != nil || paid.PostedEffects == 0 {
+		t.Fatalf("the new payout on the old one's payment = %+v, %v; want it confirmed and posted", paid, err)
+	}
+	if err := countAtTheHead(t, lane.db, lane.blockchainID, asset, "10"); err != nil {
+		t.Fatalf("a Count once the payment is the new payout's = %v, want it booked", err)
 	}
 }

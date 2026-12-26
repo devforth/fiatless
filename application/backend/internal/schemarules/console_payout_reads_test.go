@@ -126,6 +126,46 @@ func TestTheConsoleReadsPayoutsAndNoInternalMove(t *testing.T) {
 	}
 }
 
+// A confirmed payout reads as undone once a reorg took its transaction, or ran it again as a failure: its page then
+// offers "It was not paid", but not where the transaction a reorg took is not one the payout signed.
+func TestTheConsoleNamesAConfirmedPayoutAReorgUndid(t *testing.T) {
+	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleUndoneReadsTreasury000001",
+		"TConsoleUndoneReadsDeposit00000001")
+	payout := f.withdrawalOf(t, "payout", "confirmed", time.Hour, "")
+	expect := func(when string, undone, paymentReorged bool) {
+		t.Helper()
+		rows := caseRead(t, f.db, consoleSQL(t, "resources/withdrawals.ts", "EVIDENCE_SQL"), "{"+payout.String()+"}")
+		if len(rows) != 1 || rows[0]["undone"] != undone || rows[0]["payment_reorged"] != paymentReorged {
+			t.Errorf("%s: the evidence reads %v, want undone %v and payment_reorged %v", when, rows, undone, paymentReorged)
+		}
+	}
+	expect("on the chain", false, false)
+	mustExec(t, f.db, `
+		INSERT INTO treasury_incidents (id, blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+		SELECT gen_random_uuid(), blockchain_id, chain_transaction_id, ?, chain_asset_id, 1, 'confirmed_payout_failed'
+		  FROM withdrawals WHERE id = ?`, f.walletID, payout)
+	expect("landed again as a failure", true, false)
+	reverted := f.effect(t, "reverted", "orphaned", "provisional", "balance_delta", "TConsoleUndoneReadsPayee00000001", "1").transactionID
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE withdrawals SET chain_transaction_id = ? WHERE id = ?`, reverted, payout)
+	})
+	expect("another's transaction off the chain", true, true)
+	testutil.WithTriggersDisabled(t, f.db, "chain_transactions", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE chain_transactions SET tx_hash = repeat('ab', 32) WHERE id = ?`, reverted)
+	})
+	testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
+		mustExec(t, tx, `
+			INSERT INTO signed_transaction_intents (id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation,
+			       withdrawal_fencing_token, protocol, protocol_identity, tron_expiration, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
+			       signer_key_reference, signed_by, signed_at, created_at)
+			SELECT gen_random_uuid(), payout.id, payout.blockchain_id, payout.chain_asset_id, 1, 1, 'tron', '{}', now(),
+			       landed.tx_hash, '\x01', sha256('\x01'), 'key', 'worker', now(), now()
+			  FROM withdrawals AS payout JOIN chain_transactions AS landed ON landed.id = payout.chain_transaction_id
+			 WHERE payout.id = ?`, payout)
+	})
+	expect("its own transaction off the chain", true, false)
+}
+
 // Sweeps finish beside payouts and are never pruned: Home's newest payouts and a network's money out stay one read of
 // the payouts' own rows by index, however many internal moves finished since.
 func TestTheConsolesPayoutReadsWalkNoInternalMove(t *testing.T) {

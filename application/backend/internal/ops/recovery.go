@@ -344,8 +344,8 @@ type recoveryOutflow struct {
 func findUnknownOutflow(tx *gorm.DB, hold RecoveryHold, blockchainID uuid.UUID, txHash string) (recoveryOutflow, error) {
 	var found []recoveryOutflow
 	if err := tx.Raw(`SELECT * FROM (`+unknownOutflowsSQL+`) AS outflow
-		 WHERE outflow.blockchain_id = ? AND outflow.tx_hash IN (?, lower(?))`,
-		hold.ID, blockchainID, txHash, txHash).Scan(&found).Error; err != nil {
+		 WHERE outflow.blockchain_id = ? AND outflow.`+hashAsGiven,
+		hold.ID, blockchainID, txHash, txHash, txHash).Scan(&found).Error; err != nil {
 		return recoveryOutflow{}, fmt.Errorf("find the transfer: %w", err)
 	}
 	if len(found) == 1 && found[0].Decision == "" {
@@ -361,8 +361,8 @@ func findUnknownOutflow(tx *gorm.DB, hold RecoveryHold, blockchainID uuid.UUID, 
 			"transaction %s was already decided as %s by %s", found[0].TxHash, found[0].Decision, found[0].DecidedBy)}
 	}
 	var read int64
-	if err := tx.Raw(`SELECT count(*) FROM chain_transactions WHERE blockchain_id = ? AND tx_hash IN (?, lower(?))`,
-		blockchainID, txHash, txHash).Scan(&read).Error; err != nil {
+	if err := tx.Raw(`SELECT count(*) FROM chain_transactions WHERE blockchain_id = ? AND `+hashAsGiven,
+		blockchainID, txHash, txHash, txHash).Scan(&read).Error; err != nil {
 		return recoveryOutflow{}, fmt.Errorf("find the transaction: %w", err)
 	}
 	if read == 0 {
@@ -779,6 +779,9 @@ func MatchRecoveredPayout(
 		if err != nil {
 			return err
 		}
+		if _, err := lockPayingTransaction(tx, request.WithdrawalID, txHash); err != nil {
+			return err
+		}
 		var payout struct {
 			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
 			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
@@ -801,9 +804,9 @@ func MatchRecoveredPayout(
 		case payout.Status == "queued" && payout.Holding:
 			// A Bitcoin payout queued between sends: its versions spend coins it holds and may still land.
 			return &RecoveryRefusal{Code: RecoveryPayoutHolds, Message: "the payout still holds money for a " +
-				"transaction it signed, which may land: its lane settles it on its own transaction, and a Bitcoin " +
-				"payout whose coins another transaction spent and paid settles with settle-spent-payout; match only " +
-				"a payout that holds nothing"}
+				"transaction it signed, which may land: its lane settles it on its own transaction, and one that " +
+				"another transaction paid ends on its console page, with \"This transaction paid it\"; match only a " +
+				"payout that holds nothing"}
 		case payout.Status != "queued":
 			return &RecoveryRefusal{Code: RecoveryPayoutNotQueued, Message: fmt.Sprintf(
 				"the payout is %s; only a queued one is matched: a signing one returns to queued once its lease "+
@@ -815,9 +818,10 @@ func MatchRecoveredPayout(
 			return err
 		}
 		var movement string
-		var posted bool
+		var pays, posted bool
 		if err := tx.Raw(`
 			SELECT COALESCE(public.withdrawal_transfer_movement(?, ?), 'no verdict'),
+			       public.transaction_pays_payout(?, ?),
 			       -- The treasury's side only: a customer address of ours that it paid had its credit posted.
 			       EXISTS (SELECT 1 FROM chain_events AS event
 			                 JOIN chain_effects AS effect
@@ -827,11 +831,11 @@ func MatchRecoveredPayout(
 			                   ON runtime.blockchain_id = event.blockchain_id
 			                 JOIN ledger_postings AS posting ON posting.chain_effect_id = effect.id
 			                WHERE event.chain_transaction_id = ? AND `+effectAtTreasury+`)`,
-			request.WithdrawalID, transfer.TransactionID, transfer.TransactionID).
-			Row().Scan(&movement, &posted); err != nil {
+			request.WithdrawalID, transfer.TransactionID, request.WithdrawalID, transfer.TransactionID,
+			transfer.TransactionID).Row().Scan(&movement, &pays, &posted); err != nil {
 			return fmt.Errorf("read what the transfer moved: %w", err)
 		}
-		if movement != "paid" {
+		if !pays {
 			return &RecoveryRefusal{Code: RecoveryPayoutNotPaid, Message: fmt.Sprintf(
 				"transaction %s does not pay this payout's asset, amount and destination from the treasury "+
 					"(the chain shows %s)", transfer.TxHash, movement)}
@@ -852,7 +856,7 @@ func MatchRecoveredPayout(
 			return &RecoveryRefusal{Code: RecoveryTransferNotExact, Message: fmt.Sprintf(
 				"transaction %s also spent coins of %s, not the treasury's: a lane of ours spends the treasury's "+
 					"alone, so it was paid by hand. Record it with recovery-record-outflow -pays-no-restored-payout, "+
-					"then fail this payout with Fail payout on its console page and tell the merchant it was paid by hand",
+					"tell the merchant it was paid by hand, then press \"It was not paid\" on the payout's console page",
 				transfer.TxHash, strings.Join(others, ", "))}
 		}
 		if exact, err := transferMovesExactly(tx, request.WithdrawalID, transfer.TransactionID); err != nil || !exact {
@@ -867,8 +871,8 @@ func MatchRecoveredPayout(
 				"transaction %s moved %s from the treasury, which is not exactly this payout's amount, its fee and "+
 					"any rent it charged, as a lane of ours sends it: it paid something else too (a payment by "+
 					"hand), so settling the payout on it would leave the books off custody. "+
-					"Record it with recovery-record-outflow -pays-no-restored-payout, then fail this payout with "+
-					"Fail payout on its console page and tell the merchant it was paid by hand", transfer.TxHash,
+					"Record it with recovery-record-outflow -pays-no-restored-payout, tell the merchant it was paid by "+
+					"hand, then press \"It was not paid\" on the payout's console page", transfer.TxHash,
 				strings.Join(moved, ", "))}
 		}
 		auditID, err := recordAuditTx(tx, auditEntry{

@@ -57,7 +57,7 @@ const note = computed(() => {
   if (answer.value === "no") {
     return "A payout this transfer pays exactly is sent. Answer no only once you checked on chain that it paid something else.";
   }
-  return `A payout this transfer pays exactly keeps waiting, so it is not paid twice: fail it, or send it from its page once checked.${
+  return `A payout this transfer pays exactly keeps waiting, so it is not paid twice. Check what it paid, then end or send the payout on its page.${
     mayAnswerNo.value ? "" : " Only a role that may send such a payout can answer no."
   }`;
 });

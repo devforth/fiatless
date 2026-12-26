@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -174,12 +175,8 @@ func laneCycle(t *testing.T, fixture preparationFixture, node NodeRPC, reorgDept
 
 func requireConsumedDoorRefuses(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
 	t.Helper()
-	failed, err := failConsumedPayoutAsRuntime(t, db, consumedPayoutRequest(t, db, withdrawalID))
-	var refusal *ops.ConsumedPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-		t.Fatalf("the door answered %+v (%v) for a payout whose bytes can still land, want %s", failed, err,
-			ops.ConsumedNonceNotProven)
-	}
+	_, err := opstest.Fail(t, db, withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "its bytes can still land")
 }
 
 // A faulty node showed a signed payout's nonce taken and was replaced. With no other payout queued, the first newer
@@ -190,31 +187,25 @@ func TestAWrongNonceProofIsWithdrawnAtTheNextConfirmedBlockWithNoPayoutQueued(t 
 		fixture  preparationFixture
 		prepared PreparedSignedAttempt
 	}
-	reorgedDoorRefuses := func(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
-		if failed, err := failReorgedPayoutAsRuntime(t, db, withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
-			t.Fatalf("the door answered %+v (%v), want it refused: the bytes can still land", failed, err)
-		}
-	}
 	for name, tc := range map[string]struct {
-		seed        func(*testing.T) signedPayout
-		doorRefuses func(*testing.T, *gorm.DB, uuid.UUID)
+		seed func(*testing.T) signedPayout
 	}{
-		"in reconciliation": {doorRefuses: requireConsumedDoorRefuses, seed: func(t *testing.T) signedPayout {
+		"in reconciliation": {seed: func(t *testing.T) signedPayout {
 			fixture := seedReconciliationFixture(t)
 			return signedPayout{fixture.preparationFixture, fixture.prepared}
 		}},
-		"broadcast": {doorRefuses: requireConsumedDoorRefuses, seed: func(t *testing.T) signedPayout {
+		"broadcast": {seed: func(t *testing.T) signedPayout {
 			fixture, prepared, _ := evictedPayoutFixture(t)
 			return signedPayout{fixture, prepared}
 		}},
-		"linked, then taken by a reorg": {doorRefuses: requireConsumedDoorRefuses, seed: func(t *testing.T) signedPayout {
+		"linked, then taken by a reorg": {seed: func(t *testing.T) signedPayout {
 			fixture, prepared, _ := evictedPayoutFixture(t)
 			landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, prepared.TxHash, "detected")
 			linkPayout(t, fixture)
 			reorgOutPayout(t, fixture.db, fixture.blockchainID, prepared.TxHash)
 			return signedPayout{fixture, prepared}
 		}},
-		"settled, then taken by a reorg": {doorRefuses: reorgedDoorRefuses, seed: func(t *testing.T) signedPayout {
+		"settled, then taken by a reorg": {seed: func(t *testing.T) signedPayout {
 			fixture, prepared, _, _ := settledPayoutReorgedOut(t, true)
 			return signedPayout{fixture, prepared}
 		}},
@@ -238,7 +229,7 @@ func TestAWrongNonceProofIsWithdrawnAtTheNextConfirmedBlockWithNoPayoutQueued(t 
 			if retired := loadRetirements(t, fixture.db, fixture.blockchainID); retired != "1/8" {
 				t.Fatalf("withdrew %q, want the faulty node's 1/8", retired)
 			}
-			tc.doorRefuses(t, fixture.db, payout.prepared.WithdrawalID)
+			requireConsumedDoorRefuses(t, fixture.db, payout.prepared.WithdrawalID)
 			if after := loadPayoutLane(t, fixture.db, payout.prepared.WithdrawalID); after.Withdrawal == "failed" ||
 				after.ActiveHolds != holds {
 				t.Fatalf("the payout is %+v, want it live with its %d holds", after, holds)
@@ -392,9 +383,8 @@ func TestARightNonceProofIsNotWithdrawn(t *testing.T) {
 				retired, len(node.nonceReads))
 		}
 	}
-	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db, payout))
-	if err != nil || failed.ProofBlockPosition != 1 || failed.AccountNonce != "9" {
-		t.Fatalf("the door answered %+v (%v), want the payout failed on its proof", failed, err)
+	if _, err := opstest.Fail(t, fixture.db, payout); err != nil || actedOnProof(t, fixture.db, payout) != "1/9" {
+		t.Fatalf("the door = %v, want the payout failed on its proof", err)
 	}
 }
 
@@ -614,10 +604,9 @@ func TestARetiredAnswerIsEvidenceOfNothing(t *testing.T) {
 
 	// A true answer at block 1 shows nonce 7 taken: the door acts on it, never on the retired one at block 2.
 	keepAnswer(t, fixture, hashes, "7", 1, 8)
-	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		reconciled.prepared.WithdrawalID))
-	if err != nil || failed.ProofBlockPosition != 1 || failed.AccountNonce != "8" {
-		t.Fatalf("the door answered %+v (%v), want it to act on the answer 8 at block 1", failed, err)
+	if _, err := opstest.Fail(t, fixture.db, reconciled.prepared.WithdrawalID); err != nil ||
+		actedOnProof(t, fixture.db, reconciled.prepared.WithdrawalID) != "1/8" {
+		t.Fatalf("the door = %v, want it to act on the answer 8 at block 1", err)
 	}
 }
 

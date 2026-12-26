@@ -242,7 +242,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 }
 
 // A payout queued between sends still holds money for versions of its own that may land: the match door leaves it to
-// its lane and settle-spent-payout, and changes nothing.
+// its lane and the payout's own page, and changes nothing.
 func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -270,8 +270,8 @@ func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
 	})
 	var refusal *ops.RecoveryRefusal
 	if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryPayoutHolds ||
-		!strings.Contains(refusal.Message, "settle-spent-payout") {
-		t.Fatalf("match of a payout queued between sends = %v, want %s naming settle-spent-payout", err,
+		!strings.Contains(refusal.Message, "This transaction paid it") {
+		t.Fatalf("match of a payout queued between sends = %v, want %s naming the button", err,
 			ops.RecoveryPayoutHolds)
 	}
 	if after := f.scalar(t, state, f.withdrawalID); after != before {

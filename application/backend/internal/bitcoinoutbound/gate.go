@@ -66,7 +66,7 @@ func (s *Store) claimFundable(
 	if gate.rate <= 0 || gate.inputVBytes <= 0 {
 		return nil, ErrInvalidStore
 	}
-	return s.claim(ctx, owner, networkIDs, leaseDuration, parkedCandidateFilter+`
+	return s.claim(ctx, owner, networkIDs, leaseDuration, unspentCandidateFilter+`
 			          AND NOT `+gate.heldBack())
 }
 

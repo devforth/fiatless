@@ -3,9 +3,8 @@ import { foreignKeyOf, shortAddress } from "../shared/addressDisplay.js";
 import { can, canAny } from "../shared/can.js";
 import { CASE_TABS, CLOSED_GAP_STATUSES, type CaseTab } from "../shared/caseKinds.js";
 import { networkTitle } from "../shared/chainHue.js";
+import { END_PAYOUT_DOOR } from "../shared/consoleDoors.js";
 import { CONSOLE_BASE_URL } from "../shared/consoleUrl.js";
-import { RESOLVE_CASE_DOOR } from "../shared/consoleDoors.js";
-import { CONSUMED_NONCE_DOOR, offersConsumedNonceExit } from "../shared/consumedNonce.js";
 import { offersDepositGapCredit } from "../shared/depositGapCredit.js";
 import { formatAssetAmount } from "../shared/exactDecimal.js";
 import { agoText } from "../shared/homeBalances.js";
@@ -49,7 +48,7 @@ export const CASE_HEADS: Record<CaseTab, readonly [string, string, string, strin
 
 export type CaseNetwork = { name: string; chain: string };
 export type CaseShow = "open" | "closed" | "all";
-export type CaseDoor = "fail" | "ack" | "credit" | "resolve";
+export type CaseDoor = "ack" | "credit";
 export type CaseFact = { k: string; v: string; copy?: string; wide?: boolean; muted?: boolean };
 export type CaseRow = {
   key: string;
@@ -64,7 +63,7 @@ export type CaseRow = {
   amount: string;
   at: string | null;
   closed: boolean;
-  action: { door: CaseDoor } | { door: "topup"; href: string } | null;
+  action: { door: CaseDoor } | { door: "topup" | "payout"; href: string } | { door: "end"; id: string } | null;
   facts: CaseFact[];
   link: { text: string; href: string } | null;
   ask: boolean;
@@ -99,7 +98,12 @@ const REASONS: Record<string, string> = {
   reconciliation_attempts_exhausted: "Reconciliation ran out of attempts",
   observed_exact_transaction: "Confirmed on chain",
   transaction_observed: "Confirmed on chain",
-  // What a person found, as the Resolve dialog records it.
+  bitcoin_signed_coins_spent_elsewhere: "Another transaction spent its coins",
+  // How a case closed: its payout ended, by a person or by itself.
+  paid_by_another_transaction: "Another transaction paid it",
+  failed_by_operator: "Not paid",
+  payout_ended: "The payout ended by itself",
+  // What a person found, as an older release's Resolve recorded it.
   confirmed_on_chain: "Confirmed on chain",
   not_on_chain: "Will not land",
 };
@@ -187,7 +191,7 @@ export function payoutCaseRows(input: {
     };
     const status = String(record.status);
     if (status === "resolved" || status === "cancelled") {
-      const failed = status === "cancelled" && record.resolution_code === "nonce_consumed_elsewhere";
+      const failed = status === "cancelled" && record.resolution_code === "failed_by_operator";
       rows.push(
         row(
           {
@@ -205,12 +209,9 @@ export function payoutCaseRows(input: {
       continue;
     }
     const needs = status === "operator_attention";
-    // A nonce another transaction took has one exit, the payout door for its key holder: closing that case would strand
-    // the send it holds, a sweep's too. Any other case that needs a person is resolved by its key holder once the chain
-    // is checked, and the runbook says how.
-    const consumed = needs && offersConsumedNonceExit(record);
-    const fails = consumed && !tag && payoutId !== "" && can(input.viewer, CONSUMED_NONCE_DOOR);
-    const resolves = needs && !consumed && can(input.viewer, RESOLVE_CASE_DOOR);
+    // The payout's page ends it, and its case with it. A sweep or a gas top-up has no page: it is ended here.
+    const opens = needs && !tag && payoutId !== "" && can(input.viewer, "withdrawals:show");
+    const ends = needs && tag && payoutId !== "" && can(input.viewer, END_PAYOUT_DOOR);
     rows.push(
       row(
         {
@@ -221,8 +222,15 @@ export function payoutCaseRows(input: {
             { k: "Last check", v: ago(record.updated_at, input.now) },
             id,
           ],
-          action: fails ? { door: "fail" } : resolves ? { door: "resolve" } : null,
-          link: needs && !fails ? whatToDo("outbound_reconciliation", input.docs) : null,
+          action: opens
+            ? {
+                door: "payout",
+                href: `${CONSOLE_BASE_URL}/resource/withdrawals/show/${encodeURIComponent(payoutId)}`,
+              }
+            : ends
+              ? { door: "end", id: payoutId }
+              : null,
+          link: needs ? whatToDo("outbound_reconciliation", input.docs) : null,
         },
         needs ? "needs" : "checking",
       ),

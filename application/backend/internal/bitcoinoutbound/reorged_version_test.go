@@ -311,7 +311,7 @@ func TestAPayoutsOwnVersionIsCountedAfterAReorgTookTheOneThatPaidIt(t *testing.T
 	own := f.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`, f.withdrawalID)
 	spend := f.paidBy(t, paidElsewhere,
 		[]consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury, sats: 900_000}}, 398_000)
-	if _, err := f.settleSpent(t, true); err != nil {
+	if _, err := f.settleSpent(t); err != nil {
 		t.Fatalf("settle the payout on the spend that paid it: %v", err)
 	}
 	balances := []string{f.ledgerBalance(t)}
@@ -410,9 +410,9 @@ func TestEachSpentCoinsDoorEndsTheSetAsideItemsOfAReorgedPayout(t *testing.T) {
 			if err := f.rewind(t, f.detectedIn(t, 20, version)); err != nil {
 				t.Fatalf("revert the payout's transaction: %v", err)
 			}
-			spender, door := foreignSpend, func() error { _, err := f.failSpent(t, true); return err }
+			spender, door := foreignSpend, func() error { _, err := f.failSpent(t); return err }
 			if name == "confirmed" {
-				spender, door = paidElsewhere, func() error { _, err := f.settleSpent(t, true); return err }
+				spender, door = paidElsewhere, func() error { _, err := f.settleSpent(t); return err }
 				f.paidBy(t, spender, []consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury,
 					sats: 900_000}}, 398_000)
 			} else {

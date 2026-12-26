@@ -8,7 +8,7 @@ export const CONSOLE_API = `${CONSOLE_BASE_URL}/api`;
 // A little past the console's own deadline on the backend (src/api/fiatless.ts BACKEND_TIMEOUT_MS), so its 504 arrives
 // first.
 export const TIMEOUT_MS = 40_000;
-// Fail payout and Start over: the backend may take two minutes for them.
+// "It was not paid" and Start over: the backend may take two minutes for them.
 export const SLOW_TIMEOUT_MS = 130_000;
 
 /** A route's refusal in words: its own sentence, or the backend's code and words (src/api/publicApi.ts refusalOf). */

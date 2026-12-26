@@ -10,6 +10,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/withdrawal"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	keywallet "github.com/devforth/fiatless/application/backend/internal/wallet"
 
@@ -118,12 +119,12 @@ func TestASweepWhoseNonceAnotherTransactionTookFailsThroughTheDoor(t *testing.T)
 		WHERE blockchain_id = ?`, f.blockchainID).Scan(&proven).Error; err != nil || proven != source.lower()+"/0/1" {
 		t.Fatalf("the sweep's nonce was proven as %q (%v), want nonce 0 taken at its deposit address", proven, err)
 	}
-	failed, err := failConsumedPayoutAsRuntime(t, f.db, consumedPayoutRequest(t, f.db, sweepID))
+	failed, err := opstest.Fail(t, f.db, sweepID)
 	if err != nil || failed.Status != "failed" || failed.ReleasedHolds != 1 {
 		t.Fatalf("the door answered %+v, %v; want the sweep failed with its one hold released", failed, err)
 	}
 	if state := sweepState(t, f.db, sweepID); !strings.HasPrefix(state, "failed/1/") ||
-		!strings.HasSuffix(state, "/1/0/"+ops.ConsumedPayoutCode) {
+		!strings.HasSuffix(state, "/1/0/"+ops.OperatorFailedCode) {
 		t.Fatalf("the failed sweep is %s, want no active hold", state)
 	}
 }

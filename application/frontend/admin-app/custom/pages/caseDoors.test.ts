@@ -27,36 +27,49 @@ const outside = {
 };
 const incidents = { "GET /treasury-incidents?state=open": { body: { incidents: [outside] } } };
 
-test("Resolve is offered on a case that waits for a person, and only with the resolve key", async () => {
+test("a payout's case that waits for a person draws no button, only a link to the payout for whoever may open it", async () => {
   const page = await mountPage("pages/Cases.vue", {
-    keys: [RECONCILIATION, "custom:cases.resolve"],
+    keys: [RECONCILIATION, "withdrawals:show", "custom:withdrawals.end"],
     adminForth: reconciliation([waitingCase]),
   });
-  assert.ok(drawn(page, /^Resolve,/));
+  const link = page.findAll("a").find((found) => found.text().startsWith("Open payout"));
+  assert.match(link?.attributes("href") ?? "", new RegExp(`/resource/withdrawals/show/${waitingCase.withdrawal_id}$`));
+  assert.equal(drawn(page, /^(Fail payout|Resolve|It was not paid|This transaction paid it)/), false);
   const without = await mountPage("pages/Cases.vue", {
     keys: [RECONCILIATION],
     adminForth: reconciliation([waitingCase]),
   });
   assert.ok(without.text().includes("Payout b5b50000"), "the case is listed");
-  assert.equal(drawn(without, /^Resolve,/), false);
+  assert.equal(without.text().includes("Open payout"), false);
 });
 
-test("Resolve posts what the chain shows and the reason to the case's resolve route, and shows a refusal in words", async () => {
-  const page = await mountPage("pages/Cases.vue", {
-    keys: [RECONCILIATION, "custom:cases.resolve"],
-    adminForth: reconciliation([waitingCase]),
-    routes: {
-      [`POST /cases/${CASE}/resolve`]: {
-        status: 409,
-        body: { error: { code: "case_not_awaiting_operator", message: "x" } },
+test("a sweep's or a gas top-up's case that waits for a person is ended where it is listed, only with the key", async () => {
+  const id = waitingCase.withdrawal_id;
+  for (const _move_kind of ["sweep", "gas_top_up"]) {
+    const listed = (keys: string[]) =>
+      mountPage("pages/Cases.vue", {
+        keys: [RECONCILIATION, "withdrawals:show", ...keys],
+        adminForth: reconciliation([{ ...waitingCase, _move_kind }]),
+        routes: { [`POST /withdrawals/${id}/fail`]: { body: { status: "failed" } } },
+      });
+    const without = await listed([]);
+    assert.equal(drawn(without, "It was not paid"), false);
+    const page = await listed(["custom:withdrawals.end"]);
+    assert.equal(page.text().includes("Open payout"), false, "links to a page it has not");
+    await button(page, "It was not paid")!.trigger("click");
+    await settle();
+    await openDialog().find('input[type="checkbox"]').setValue(true);
+    await openDialog().find('input[type="text"]').setValue("another transaction took its nonce");
+    await openDialog().find("form").trigger("submit");
+    await settle();
+    assert.deepEqual(posted(), [
+      {
+        route: `POST /withdrawals/${id}/fail`,
+        body: { checked_not_paid: true, not_paid_by: [], reason: "another transaction took its nonce" },
       },
-    },
-  });
-  await decide(page, /^Resolve,/, "the payout is in block 812", { choose: "It is on chain", confirm: "Resolve" });
-  assert.deepEqual(posted(), [
-    { route: `POST /cases/${CASE}/resolve`, body: { outcome: "resolved", reason: "the payout is in block 812" } },
-  ]);
-  assert.equal(refusalShown(), "Nothing changed: automation still owns this case. Reload the page.");
+    ]);
+    page.unmount();
+  }
 });
 
 test("Was this a payout? answers No only with the send key, and No ends the hold on the payouts the transfer pays", async () => {
@@ -116,41 +129,6 @@ test("Acknowledge is offered only with its key, and an answer of Not sure keeps 
   assert.deepEqual(posted(), [
     { route: `POST /treasury-incidents/${INCIDENT}/acknowledge`, body: { reason: "a top-up from finance" } },
   ]);
-});
-
-test("Fail payout ends a payout whose nonce another transaction took: only with its key, once the person says that transaction did not pay it", async () => {
-  const consumed = { ...waitingCase, attention_reason_code: "nonce_consumed_elsewhere" };
-  const without = await mountPage("pages/Cases.vue", {
-    keys: [RECONCILIATION, "custom:cases.resolve"],
-    adminForth: reconciliation([consumed]),
-  });
-  assert.ok(without.text().includes("Payout b5b50000"), "the case is listed");
-  assert.equal(drawn(without, /^Fail payout,/), false);
-
-  const route = `POST /withdrawals/${waitingCase.withdrawal_id}/fail-consumed-nonce`;
-  const page = await mountPage("pages/Cases.vue", {
-    keys: [RECONCILIATION, "custom:withdrawals.fail_consumed_nonce"],
-    adminForth: reconciliation([consumed]),
-    routes: { [route]: { status: 409, body: { error: { code: "nonce_not_proven_consumed", message: "x" } } } },
-  });
-  await button(page, /^Fail payout,/)!.trigger("click");
-  await settle();
-  await openDialog().find('input[type="text"]').setValue("its nonce paid our own sweep");
-  assert.equal(
-    button(openDialog(), "Fail payout")!.attributes("disabled"),
-    "",
-    "offered before the person said the other transaction did not pay it",
-  );
-  await openDialog().find('[role="checkbox"]').trigger("click");
-  await openDialog().find("form").trigger("submit");
-  await settle();
-  assert.deepEqual(posted(), [
-    { route, body: { reason: "its nonce paid our own sweep", consumer_is_not_this_payout: true } },
-  ]);
-  assert.equal(
-    refusalShown(),
-    "Nothing changed: no confirmed block proves yet that another transaction took this payout's nonce. Try again once it confirms.",
-  );
 });
 
 test("Credit on a deposit gap's page: only with its key, once the amount is typed back, and it posts the reading it showed", async () => {

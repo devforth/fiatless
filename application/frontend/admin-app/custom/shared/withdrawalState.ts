@@ -74,17 +74,11 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "No payout sender runs for this network. Nothing was signed or sent.",
     broadcast: false,
   },
-  nonce_consumed_elsewhere: {
-    reason: "Nonce taken elsewhere · funds released",
-    why: "Another treasury transaction took this payout's nonce, so it can never be paid. An operator failed it on the chain's proof; its amount and fee are available again.",
-    broadcast: true,
-    chainProof: "Its nonce went to another transaction",
-  },
   failed_by_operator: {
-    reason: "Failed by an operator · funds released",
-    why: "It could never be paid, so an operator failed it from the queue. Nothing it signed can land; its amount and fee are available again.",
-    broadcast: false,
+    reason: "Not paid · ended by an operator",
+    why: "An operator ended this payout because nothing paid it. Nothing it signed can land; its amount and fee are available again.",
     // An earlier send may have gone out before the chain proved it absent.
+    broadcast: true,
     chainProof: "No chain payment recorded",
   },
   // A dry run before signing refused these (treasurycustody/custody.go).
@@ -128,12 +122,6 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     reason: "Pays the treasury itself · funds untouched",
     why: "The destination is the treasury the payout leaves, and the XRP Ledger takes no payment to its own sender, so it was never signed and paid no fee. Check the address with whoever requested it.",
     broadcast: false,
-  },
-  coins_spent_elsewhere: {
-    reason: "Coins spent elsewhere · funds released",
-    why: "Another transaction spent a coin this payout's transaction spends, so it can never be mined. An operator failed it; its amount and fee are available again.",
-    broadcast: true,
-    chainProof: "Its coins went to another transaction",
   },
   amount_below_dust_limit: {
     reason: "Below the dust limit · funds untouched",
@@ -237,7 +225,7 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   // Set aside with its holds and an operator case (xrploutbound/worker.go holdForOperator).
   xrpl_sequence_used_unseen: {
     reason: "Set aside for an operator",
-    why: `The treasury used this payout's XRPL sequence for a transaction the scanner never saw, so an earlier send of it may have landed. It keeps its holds and is not sent again until an operator finds the treasury's transaction at that sequence on an explorer and, if it is not this payout's, closes the payout's case with Resolve in Cases (${RUNBOOK_BASE}/payouts#outboundreconciliationneedsanoperator).`,
+    why: `The treasury used this payout's XRPL sequence for a transaction the scanner never saw, so an earlier send of it may have landed. It keeps its holds and is not sent again until an operator finds the treasury's transaction at that sequence on an explorer and says in Details whether it paid this payout (${RUNBOOK_BASE}/payouts#stuck-payout).`,
   },
   // Requeued after the node refused its send, the attempt spent; Bitcoin keeps the coins those bytes spend.
   node_rejected: {
@@ -273,7 +261,7 @@ const WAITING_REASONS: Record<string, { reason: string; why: string }> = {
   },
   needs_operator: {
     reason: "Waiting for an operator",
-    why: "A transaction sent outside Fiatless already paid this amount to this address, the payout failed the same way several times, its last send waits for a ruling, or its asset's payouts are turned off. An operator fails it, so it is not paid twice, or sends it on once that is checked.",
+    why: "A transaction sent outside Fiatless already paid this amount to this address, the payout failed the same way several times, its last send waits for a person, or its asset's payouts are turned off. An operator checks the chain, then says in Details whether a transaction paid it.",
   },
   retry_scheduled: {
     reason: "Trying again shortly",

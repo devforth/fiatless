@@ -57,24 +57,83 @@ func LandAgain(t *testing.T, db *gorm.DB, txHash string) {
 // account its intent opened. Bitcoin's debit is the caller's spent coins.
 func RecordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID) {
 	t.Helper()
-	recordPayoutTransfer(t, db, txID, "", true)
+	recordPayoutTransfer(t, db, txID, uuid.Nil, "", true)
 }
 
 // RecordShortPayoutTransfer is a token that skims in transit: the treasury pays the whole amount and the destination is
 // credited only credited, nothing at all when it is "0".
 func RecordShortPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited string) {
 	t.Helper()
-	recordPayoutTransfer(t, db, txID, credited, true)
+	recordPayoutTransfer(t, db, txID, uuid.Nil, credited, true)
 }
 
 // RecordPayoutTransferToAnOpenAccount is a Solana token payout whose CreateIdempotent found the account already open:
 // the treasury paid no rent.
 func RecordPayoutTransferToAnOpenAccount(t *testing.T, db *gorm.DB, txID uuid.UUID) {
 	t.Helper()
-	recordPayoutTransfer(t, db, txID, "", false)
+	recordPayoutTransfer(t, db, txID, uuid.Nil, "", false)
 }
 
-func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited string, rentPaid bool) {
+// RecordPaymentByHand lands a transaction no payout signed: a person pays the payout from the treasury, as the family's
+// decoder records it, in the block at position. On Solana it opened the destination's account when rentLamports is set.
+func RecordPaymentByHand(
+	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, txHash string, position, feeAtomic, rentLamports int64,
+) uuid.UUID {
+	t.Helper()
+	txID, blockID := uuid.New(), uuid.New()
+	blockHash := "block-" + strconv.FormatInt(position, 10) + "-of-" + txHash
+	MustExec(t, db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		SELECT ?, blockchain_id, ?, ?, 'its-parent', now(), 'canonical' FROM withdrawals WHERE id = ?`,
+		blockID, position, blockHash, withdrawalID)
+	MustExec(t, db, `
+		INSERT INTO chain_transactions (
+			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash, state, succeeded,
+			sender_address, recipient_address, metadata, fee, raw_fee, effective_policy_id, effective_policy_version,
+			required_confirmation_count, current_confirmation_count, remaining_confirmation_count, progress_percent,
+			confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
+		) SELECT ?, payout.blockchain_id, ?, ?, ?, ?, 'confirmed', true, signer.main_address, payout.destination_address,
+		         jsonb_build_object('destination_tag', payout.destination_tag),
+		         ?::numeric / power(10::numeric, native.decimals), ?, policy.id, policy.version,
+		         policy.required_confirmation_count, policy.required_confirmation_count, 0, 100, now(), now(), false, now(), now()
+		    FROM withdrawals AS payout
+		    JOIN chain_signer_bindings AS signer ON signer.blockchain_id = payout.blockchain_id
+		    JOIN chain_assets AS native ON native.blockchain_id = payout.blockchain_id AND native.standard = 'native'
+		    JOIN confirmation_policy_heads AS head ON head.blockchain_id = payout.blockchain_id
+		    JOIN confirmation_policies AS policy ON policy.id = head.policy_id
+		   WHERE payout.id = ?`,
+		txID, txHash, blockID, position, blockHash, feeAtomic, strconv.FormatInt(feeAtomic, 10), withdrawalID)
+	recordPayoutTransfer(t, db, txID, withdrawalID, "", true)
+	treasuryPays := `
+		WITH fee AS (
+			INSERT INTO chain_events (
+				id, blockchain_id, block_id, block_position, block_hash, chain_transaction_id, event_key, tx_id, event_kind,
+				source, status, finality, allowlist_revision, event_time, created_at, updated_at)
+			SELECT gen_random_uuid(), landed.blockchain_id, landed.inclusion_block_id, landed.inclusion_position,
+			       landed.inclusion_block_hash, landed.id, ? || landed.tx_hash, landed.tx_hash, ?, 'node', 'canonical',
+			       'finalized', (SELECT max(revision) FROM asset_allowlist_revisions
+			                      WHERE blockchain_id = landed.blockchain_id), now(), now(), now()
+			  FROM chain_transactions AS landed WHERE landed.id = ?
+			RETURNING id, blockchain_id)
+		INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount,
+		                           raw_amount, kind)
+		SELECT gen_random_uuid(), fee.blockchain_id, fee.id, 'payer', 0, native.id,
+		       public.effect_address_spelling(runtime.namespace, signer.main_address),
+		       -?::numeric / power(10::numeric, native.decimals), '-' || ?, ?
+		  FROM fee
+		  JOIN chain_assets AS native ON native.blockchain_id = fee.blockchain_id AND native.standard = 'native'
+		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = fee.blockchain_id
+		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = fee.blockchain_id`
+	MustExec(t, db, treasuryPays, "fee:", "transaction_fee", txID, feeAtomic, strconv.FormatInt(feeAtomic, 10), "fee")
+	if rentLamports > 0 {
+		MustExec(t, db, treasuryPays, "rent:", "solana_native_transfer", txID, rentLamports, strconv.FormatInt(rentLamports, 10),
+			"balance_delta")
+	}
+	return txID
+}
+
+// byHand is the payout a transaction it did not sign pays; else the one that signed it.
+func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID, byHand uuid.UUID, credited string, rentPaid bool) {
 	t.Helper()
 	var payout payoutTransfer
 	result := db.Raw(`
@@ -96,11 +155,12 @@ func recordPayoutTransfer(t *testing.T, db *gorm.DB, txID uuid.UUID, credited st
 		  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = withdrawal.blockchain_id
 		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = withdrawal.blockchain_id
 		 WHERE landed.id = ?
-		   AND (EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
+		   AND (withdrawal.id = ?
+		        OR EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
 		                 WHERE intent.withdrawal_id = withdrawal.id AND intent.tx_hash = landed.tx_hash)
 		        OR EXISTS (SELECT 1 FROM bitcoin_transaction_intents AS intent
 		                    WHERE intent.withdrawal_id = withdrawal.id AND intent.txid = landed.tx_hash))`,
-		txID).Scan(&payout)
+		txID, byHand).Scan(&payout)
 	if result.Error != nil || result.RowsAffected != 1 {
 		t.Fatalf("find the payout landed as %s: %d rows (%v)", txID, result.RowsAffected, result.Error)
 	}

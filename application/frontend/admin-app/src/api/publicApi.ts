@@ -39,10 +39,10 @@ export const OPERATIONS = {
   getTreasury: { method: "GET", path: "/admin/treasury" },
   countTreasury: { method: "POST", path: "/admin/treasury/counts", rule: true },
   failPayout: { method: "POST", path: "/admin/payouts/{id}/fail", slow: true },
+  confirmPaidPayout: { method: "POST", path: "/admin/payouts/{id}/paid-by" },
   releaseRepeatedPayout: { method: "POST", path: "/admin/payouts/{id}/release" },
   getPayoutSends: { method: "GET", path: "/admin/payout-sends" },
   setPayoutSends: { method: "POST", path: "/admin/payout-sends" },
-  resolveCase: { method: "POST", path: "/admin/cases/{id}/resolve" },
   clearNetworkHalt: { method: "POST", path: "/admin/networks/{network_id}/clear-halt" },
   skipUnreadable: { method: "POST", path: "/admin/networks/{network_id}/skip-unreadable" },
   setAssetCapability: { method: "POST", path: "/admin/assets/{asset_id}/capability" },
@@ -50,7 +50,6 @@ export const OPERATIONS = {
   setPayoutApproval: { method: "POST", path: "/admin/payout-approval" },
   approvePayout: { method: "POST", path: "/admin/payouts/{id}/approve" },
   rejectPayout: { method: "POST", path: "/admin/payouts/{id}/reject" },
-  failConsumedNoncePayout: { method: "POST", path: "/admin/payouts/{id}/fail-consumed-nonce" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
   startNetworkOver: { method: "POST", path: "/admin/treasury-bindings/{id}/start-over", slow: true },
@@ -387,10 +386,10 @@ export const READERS = {
   getTreasury: treasuryOf,
   countTreasury: countOf,
   failPayout: doneOf,
+  confirmPaidPayout: doneOf,
   releaseRepeatedPayout: doneOf,
   getPayoutSends: payoutSendsOf,
   setPayoutSends: payoutSendsOf,
-  resolveCase: doneOf,
   clearNetworkHalt: doneOf,
   skipUnreadable: doneOf,
   setAssetCapability: doneOf,
@@ -398,7 +397,6 @@ export const READERS = {
   setPayoutApproval: payoutApprovalOf,
   approvePayout: doneOf,
   rejectPayout: doneOf,
-  failConsumedNoncePayout: doneOf,
   creditDepositGap: doneOf,
   listTreasuryBindings: treasuryBindingsOf,
   startNetworkOver: reboundOf,
@@ -576,14 +574,15 @@ export const countTreasury = (submission: CountSubmission, consoleAuditEventId: 
 
 export const failPayout = (withdrawalId: string, body: Body) => call("failPayout", { id: withdrawalId, body });
 
+export const confirmPaidPayout = (withdrawalId: string, body: Body) =>
+  call("confirmPaidPayout", { id: withdrawalId, body });
+
 export const releaseRepeatedPayout = (withdrawalId: string, body: Body) =>
   call("releaseRepeatedPayout", { id: withdrawalId, body });
 
 export const payoutSends = () => call("getPayoutSends");
 
 export const setPayoutSends = (body: Body) => call("setPayoutSends", { body });
-
-export const resolveCase = (caseId: string, body: Body) => call("resolveCase", { id: caseId, body });
 
 export const clearNetworkHalt = (networkId: string, body: Body) => call("clearNetworkHalt", { id: networkId, body });
 export const skipUnreadable = (networkId: string, body: Body) => call("skipUnreadable", { id: networkId, body });
@@ -596,9 +595,6 @@ export const setPayoutApproval = (body: Body) => call("setPayoutApproval", { bod
 
 export const decidePayout = (withdrawalId: string, approve: boolean, body: Body) =>
   call(approve ? "approvePayout" : "rejectPayout", { id: withdrawalId, body });
-
-export const failConsumedNoncePayout = (withdrawalId: string, body: Body) =>
-  call("failConsumedNoncePayout", { id: withdrawalId, body });
 
 export const creditDepositGap = (incidentId: string, body: Body) => call("creditDepositGap", { id: incidentId, body });
 

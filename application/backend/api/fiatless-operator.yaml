@@ -602,41 +602,141 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/payouts/{id}/paid-by:
+    post:
+      operationId: confirmPaidPayout
+      tags: [Payouts]
+      summary: Confirm a paid payout
+      description: |
+        For the operator console: the button "This transaction paid it".
+        Confirms a stuck payout on the transaction that paid it: a payment made
+        by hand from the treasury, or a Bitcoin transaction altered on its way.
+        `payout.confirmed` is sent with that hash, the ledger counts the
+        transaction once, and what the payout held is given back.
+
+        Refused with `409`:
+
+        - `signed_send_may_land`: a transaction the payout signed can still
+          land, so the payout could be paid twice.
+        - `transaction_not_confirmed`: no confirmed transaction with this hash
+          on the payout's network.
+        - `transaction_does_not_pay_this_payout`: it must send exactly the
+          payout's amount, from the treasury, to its destination (and tag), in
+          a transfer no other payout stands on.
+        - `transaction_is_the_payouts_own`: the payout ends on it by itself.
+        - `payout_in_flight`: Fiatless works on it now; try again in a minute.
+        - `payout_ended`: it is confirmed or failed already.
+
+        Where the payout's own transaction landed and Fiatless cannot read from
+        it that it paid, this records that it did: `status` is not `confirmed`
+        yet, and the payout confirms in a minute.
+
+        Send the `tx_hash`, a `reason`, and the id of the audit event the
+        console recorded for the person, a few minutes ago at most, with these
+        very values.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPaidPayoutRequest'
+      responses:
+        '200':
+          description: The confirmation; getPayout reads the payout itself.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaidPayout'
+              example:
+                payout_id: 76995b39-c913-5b8e-846f-f41f298ff767
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                tx_hash: b1cf5bd9a7a7b3a1c0cf5a36cb4a5a5d1dfb0c8ef9a3e4d1f5a3cbf1d0a2b3c4
+                status: confirmed
+                posted_effects: 2
+                released_holds: 0
+                audit_event_id: aeb18262-47b9-5b11-a268-255e602e0d2b
+                console_audit_event_id: eb475d85-4ee9-5c82-a012-40793389782a
+                by: owner@example.test
+                at: '2026-12-09T07:41:53.060263Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is one of those above.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/payouts/{id}/fail:
     post:
       operationId: failPayout
       tags: [Payouts]
-      summary: Fail an unpayable payout
+      summary: Fail an unpaid payout
       description: |
-        For the operator console. Ends a queued payout that can never be paid:
-        one its lane set aside after the same failure five times in a row, such
-        as one of a token no longer enabled for payouts, or one queued for
-        more than an hour.
-        The payout fails with `failed_by_operator`, its amount and fee are
-        available again, and `payout.failed` is sent. Nothing is sent to
-        the chain.
+        For the operator console: the button "It was not paid". Ends a stuck
+        payout that nothing paid and gives back what it held. The payout fails
+        with `failed_by_operator` and `payout.failed` is sent. Nothing is sent
+        to the chain.
 
-        The call is refused with `409` unless the payout is queued
-        (`payout_not_queued`), its lane set it aside or it was queued more than
-        an hour ago (`payout_still_in_its_lane`), and nothing it signed can
-        still land (`signed_send_may_land`): a Tron, Solana or XRPL transaction
-        it signed must be proven absent on the chain, past its expiry, and one
-        that signed a Bitcoin or EVM transaction is never failed here. While a
-        point-in-time recovery is open it is also refused until the recovery
-        shows the old database did not pay the payout: `recovery_not_settled`
-        while the payout's network has not been read past the recovery's first
-        minutes (and on Solana 183 blocks, on XRPL 21 ledgers, made after
-        them) or holds an
-        undecided transfer, on an EVM or Bitcoin network until its payout lane
-        has read that no send of the old database is still pending, on EVM also
-        while that lane sees a treasury transaction pending since the recovery
-        opened that has not landed, or while the database
-        changed and no recovery is open yet, and `transfer_pays_this_payout`
-        when such a transfer pays it exactly, which `recovery-match-payout`
-        settles instead.
+        Refused with `409`:
 
-        Send a `reason` and the id of the audit event the console recorded for
-        the person, a few minutes ago at most, for this payout and reason.
+        - `signed_send_may_land`: a transaction the payout signed can still
+          land. On Tron, Solana and XRPL it ends once its expiry has passed on
+          the chain; on EVM once another transaction took its nonce; on Bitcoin
+          once another transaction spent one of its coins.
+        - `transfer_pays_this_payout`: the chain shows a transfer of exactly
+          this payout. End the payout as paid (`confirmPaidPayout`), or list
+          every such hash in `not_paid_by` once a person has checked that it
+          paid something else.
+        - `its_coins_paid_this_payout`: the transaction that spent this Bitcoin
+          payout's coins paid it. No list overrides this one.
+        - `payout_still_in_its_lane`: Fiatless may still pay it. It must be
+          queued, and set aside, with an open case, held by such a transfer or
+          requested more than an hour ago.
+        - `payout_awaits_approval`: reject it instead (`rejectPayout`).
+        - `payout_in_flight`: Fiatless works on it now; try again in a minute.
+        - `payout_ended`: it has failed already.
+        - `payout_was_paid`: it is confirmed, and its transaction stands.
+        - `paying_transaction_reorged`: it was confirmed on a transaction it did
+          not sign, and a chain reorganisation took that one back. It may land
+          again, so the payout stays confirmed.
+        - `recovery_not_settled`: a point-in-time recovery is open and does not
+          show yet that the old database did not pay the payout.
+
+        A confirmed payout is ended here only where a chain reorganisation
+        undid it: its transaction landed again and failed, or it is proven dead
+        (Tron and EVM). Where the payout's own transaction landed and Fiatless
+        cannot read from it that it paid, this records that it did not, and the
+        payout ends on it in a minute.
+
+        Send `checked_not_paid: true` once a person has checked on chain that
+        nothing paid the payout, a `reason`, and the id of the audit event the
+        console recorded for the person, a few minutes ago at most, with these
+        very values.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -664,7 +764,7 @@ paths:
               example:
                 payout_id: 76995b39-c913-5b8e-846f-f41f298ff767
                 network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
-                set_aside: true
+                status: failed
                 released_holds: 0
                 audit_event_id: aeb18262-47b9-5b11-a268-255e602e0d2b
                 console_audit_event_id: eb475d85-4ee9-5c82-a012-40793389782a
@@ -679,7 +779,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The call was refused; `error.code` is `payout_not_queued`, `payout_still_in_its_lane`, `signed_send_may_land`, `recovery_not_settled` or `transfer_pays_this_payout`.
+          description: The call was refused; `error.code` is one of those above.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -860,81 +960,6 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           description: The call was refused; `error.code` is `payout_sends_already_held` or `payout_sends_not_held`.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Refusal'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /admin/cases/{id}/resolve:
-    post:
-      operationId: resolveCase
-      tags: [Payouts]
-      summary: Close a payout's case
-      description: |
-        For the operator console. Closes a payout's, a sweep's or a gas
-        top-up's reconciliation case that automation handed to a person, once
-        they have checked the chain: `resolved` when its transaction is on
-        chain, `cancelled` when it will not land, with a `code` naming what
-        they found. It moves no money: the lane still settles the payout from
-        what the chain shows. Resolving it again the same way answers the
-        first resolution.
-
-        Refused with `409` while automation still owns the case
-        (`case_not_awaiting_operator`) or once it was closed another way
-        (`case_resolved_differently`). Send a `reason` and the id of the audit
-        event the console recorded for the person, a few minutes ago at most,
-        with this outcome, code and reason.
-      x-required-scopes: [admin:chains]
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/ResourceID'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ResolveCaseRequest'
-      responses:
-        '200':
-          description: The case, closed.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-            Cache-Control:
-              schema:
-                type: string
-                const: no-store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ResolvedCase'
-              example:
-                case_id: 8372277e-29fb-5942-8f05-a3494a1b8d2d
-                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
-                payout_id: a386b2a5-eaa1-563b-9988-ba8c4ea9350a
-                status: resolved
-                code: seen_on_explorer
-                audit_event_id: 86bd5949-358c-56e1-aa6f-1e78cf797bda
-                console_audit_event_id: 5f2c142d-b9aa-5a3d-a6a1-bc8633e3cf36
-                by: owner@example.test
-                at: '2026-12-09T07:41:53.543659Z'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: The call was refused; `error.code` is `case_not_awaiting_operator` or `case_resolved_differently`.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1378,9 +1403,12 @@ paths:
         `payout.failed`. It never signed, so nothing is sent and nothing it
         held stays held.
 
-        Refused as approvePayout is. Send a `reason` and the id of the audit
+        Refused as approvePayout is, and with `transfer_pays_this_payout` while
+        the chain shows a transfer of exactly this payout: end it as paid
+        (`confirmPaidPayout`), or list every such hash in `not_paid_by` once a
+        person has checked that it paid something else. Send a `reason` and the id of the audit
         event the console recorded for the person, a few minutes ago at most,
-        for this payout and reason.
+        with these very values.
       x-required-scopes: [admin:chains]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -1390,7 +1418,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/DecidePayoutRequest'
+              $ref: '#/components/schemas/RejectPayoutRequest'
       responses:
         '200':
           description: The decision; getPayout reads the payout itself.
@@ -1421,89 +1449,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The call was refused; `error.code` is `payout_not_awaiting_approval` or `recovery_open`.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Refusal'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
-  /admin/payouts/{id}/fail-consumed-nonce:
-    post:
-      operationId: failConsumedNoncePayout
-      tags: [Payouts]
-      summary: Fail consumed-nonce payout
-      description: |
-        For the operator console. Ends an EVM payout that can never be paid
-        because another transaction from the treasury took its nonce. The payout
-        fails with `nonce_consumed_elsewhere`, its amount and fee are available
-        again, and its reconciliation cases are closed. Nothing is sent.
-
-        The call is refused with `409` unless the payout still waits on its
-        signed transaction (`payout_not_awaiting_its_nonce`), no reconciliation
-        of it is running (`reconciliation_in_flight`), and the reconciliation
-        task has proven, at a block the chain has confirmed, that the treasury's
-        nonce is past the payout's while the payout's own transaction is not on
-        chain (`nonce_not_proven_consumed`).
-
-        Send `consumer_is_not_this_payout: true` only once a person has checked
-        that the transaction that took the nonce did not pay this payout in its
-        place, with a `reason` and the id of the audit event the console
-        recorded for that person, a few minutes ago at most, for this payout,
-        reason and attestation.
-      x-required-scopes: [admin:chains]
-      parameters:
-        - $ref: '#/components/parameters/XRequestID'
-        - $ref: '#/components/parameters/ResourceID'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/FailConsumedNoncePayoutRequest'
-      responses:
-        '200':
-          description: The failure and the proof it was failed on; getPayout reads the payout itself.
-          headers:
-            X-Request-ID:
-              $ref: '#/components/headers/XRequestID'
-            Cache-Control:
-              schema:
-                type: string
-                const: no-store
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/FailedConsumedNoncePayout'
-              example:
-                payout_id: 93510f37-e17c-5176-93f2-6c616d3402a7
-                network_id: 6e0b6d56-aada-4742-9834-e30fa25e13ce
-                tx_hash: '0x41b89e5512122b0a9580e298fdbeb3fa5167dadf024c2d8b7b6a7216a79f5031'
-                nonce: '7'
-                proof_block_position: 50
-                proof_block_hash: '0x5939df2b911ce0d9d1be10e40901954ba8981e4f6b32af8e9f0959206c7223c3'
-                account_nonce: '9'
-                released_holds: 2
-                audit_event_id: 15086f0e-4499-5c2c-b053-c5a71cbea193
-                console_audit_event_id: c2535e5c-7750-5a0b-9fcd-d3d668f7bdad
-                by: owner@example.test
-                at: '2026-12-09T07:41:53.379867Z'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          description: The call was refused; `error.code` is `payout_not_awaiting_its_nonce`, `reconciliation_in_flight` or `nonce_not_proven_consumed`.
+          description: The call was refused; `error.code` is `payout_not_awaiting_approval`, `recovery_open` or `transfer_pays_this_payout`.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -3640,79 +3586,6 @@ components:
           maxLength: 128
           pattern: '^[A-Za-z0-9._-]+$'
 
-    FailConsumedNoncePayoutRequest:
-      type: object
-      additionalProperties: false
-      required: [reason, consumer_is_not_this_payout, console_audit_event_id]
-      properties:
-        reason:
-          type: string
-          minLength: 1
-          maxLength: 200
-        consumer_is_not_this_payout:
-          type: boolean
-          const: true
-          description: A person checked that the transaction that took the nonce is not this payout.
-        console_audit_event_id:
-          type: string
-          format: uuid
-          description: The audit event the console recorded for the person, before the call.
-
-    FailedConsumedNoncePayout:
-      type: object
-      additionalProperties: false
-      required:
-        - payout_id
-        - network_id
-        - tx_hash
-        - nonce
-        - proof_block_position
-        - proof_block_hash
-        - account_nonce
-        - released_holds
-        - audit_event_id
-        - console_audit_event_id
-        - by
-        - at
-      description: The payout is `failed` with `nonce_consumed_elsewhere`.
-      properties:
-        payout_id:
-          type: string
-          format: uuid
-        network_id:
-          type: string
-          format: uuid
-        tx_hash:
-          type: string
-          description: The payout's own transaction, which never reached the chain.
-        nonce:
-          type: string
-          description: The payout's nonce.
-        proof_block_position:
-          type: integer
-          minimum: 0
-          description: The confirmed block the treasury's nonce was read at.
-        proof_block_hash:
-          type: string
-        account_nonce:
-          type: string
-          description: The treasury's nonce at that block, past the payout's.
-        released_holds:
-          type: integer
-          description: The holds given back, the amount's and the fee's.
-        audit_event_id:
-          type: string
-          format: uuid
-        console_audit_event_id:
-          type: string
-          format: uuid
-        by:
-          type: string
-          description: The person the console's audit event names.
-        at:
-          type: string
-          format: date-time
-
     TreasuryBindings:
       type: object
       additionalProperties: false
@@ -3924,11 +3797,89 @@ components:
           format: date-time
           description: When the network started over, its audit event's time.
 
+    ConfirmPaidPayoutRequest:
+      type: object
+      additionalProperties: false
+      required: [tx_hash, reason, console_audit_event_id]
+      properties:
+        tx_hash:
+          type: string
+          minLength: 1
+          description: The hash of the transaction that paid the payout.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    PaidPayout:
+      type: object
+      additionalProperties: false
+      required:
+        - payout_id
+        - network_id
+        - tx_hash
+        - status
+        - posted_effects
+        - released_holds
+        - audit_event_id
+        - console_audit_event_id
+        - by
+        - at
+      properties:
+        payout_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        tx_hash:
+          type: string
+          minLength: 1
+        status:
+          type: string
+          enum: [confirmed, broadcast, confirming]
+          description: '`confirmed`; otherwise the payout confirms on its own transaction in a minute.'
+        posted_effects:
+          type: integer
+          minimum: 0
+          description: The treasury movements of the transaction added to the ledger; 0 when it had counted them.
+        released_holds:
+          type: integer
+          minimum: 0
+          description: The holds given back. A payout that never signed holds none.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
     FailPayoutRequest:
       type: object
       additionalProperties: false
-      required: [reason, console_audit_event_id]
+      required: [checked_not_paid, reason, console_audit_event_id]
       properties:
+        checked_not_paid:
+          type: boolean
+          const: true
+          description: A person checked on chain that nothing paid the payout.
+        not_paid_by:
+          type: array
+          default: []
+          items:
+            type: string
+            minLength: 1
+          description: The hashes of the transfers of exactly this payout that a person says paid something else.
         reason:
           type: string
           minLength: 1
@@ -3944,13 +3895,12 @@ components:
       required:
         - payout_id
         - network_id
-        - set_aside
+        - status
         - released_holds
         - audit_event_id
         - console_audit_event_id
         - by
         - at
-      description: The payout is `failed` with `failed_by_operator`.
       properties:
         payout_id:
           type: string
@@ -3958,9 +3908,10 @@ components:
         network_id:
           type: string
           format: uuid
-        set_aside:
-          type: boolean
-          description: Its lane had set it aside; otherwise it was requested more than an hour ago.
+        status:
+          type: string
+          enum: [failed, broadcast, confirming]
+          description: '`failed`; otherwise the payout ends on its own transaction in a minute.'
         released_holds:
           type: integer
           minimum: 0
@@ -4065,63 +4016,6 @@ components:
           type: integer
           minimum: 0
           description: Those being signed now; each finishes its send under a hold.
-
-    ResolveCaseRequest:
-      type: object
-      additionalProperties: false
-      required: [outcome, code, reason, console_audit_event_id]
-      properties:
-        outcome:
-          type: string
-          enum: [resolved, cancelled]
-          description: '`resolved` when the transaction is on chain, `cancelled` when it will not land.'
-        code:
-          type: string
-          minLength: 1
-          maxLength: 200
-          description: What the person found, as a short code, for example `confirmed_on_chain`.
-        reason:
-          type: string
-          minLength: 1
-          maxLength: 200
-        console_audit_event_id:
-          type: string
-          format: uuid
-          description: The audit event the console recorded for the person, before the call.
-
-    ResolvedCase:
-      type: object
-      additionalProperties: false
-      required: [case_id, network_id, payout_id, status, code, audit_event_id, console_audit_event_id, by, at]
-      properties:
-        case_id:
-          type: string
-          format: uuid
-        network_id:
-          type: string
-          format: uuid
-        payout_id:
-          type: string
-          format: uuid
-          description: The payout, sweep or gas top-up the case was about.
-        status:
-          type: string
-          enum: [resolved, cancelled]
-        code:
-          type: string
-          minLength: 1
-        audit_event_id:
-          type: string
-          format: uuid
-        console_audit_event_id:
-          type: string
-          format: uuid
-        by:
-          type: string
-          description: The person the console's audit event names.
-        at:
-          type: string
-          format: date-time
 
     ClearedHalt:
       type: object
@@ -4377,6 +4271,27 @@ components:
           type: string
           format: uuid
           description: The audit event the console recorded for the person, with these values, before the call.
+
+    RejectPayoutRequest:
+      type: object
+      additionalProperties: false
+      required: [reason, console_audit_event_id]
+      properties:
+        not_paid_by:
+          type: array
+          default: []
+          items:
+            type: string
+            minLength: 1
+          description: The hashes of the transfers of exactly this payout that a person says paid something else.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
 
     DecidePayoutRequest:
       type: object

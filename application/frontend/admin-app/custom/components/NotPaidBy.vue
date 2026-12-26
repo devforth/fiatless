@@ -1,0 +1,30 @@
+<template>
+  <!-- The transfers that look like this payout: each is ticked before the payout ends as not paid. -->
+  <div v-if="heldBy.length">
+    <p class="s-warn m-0 max-w-prose">
+      The chain shows a transfer of exactly this payout. If it was for this payout,
+      {{
+        can(core.adminUser, END_PAYOUT_DOOR)
+          ? "press “This transaction paid it” instead."
+          : "do not go on: ask someone who may end a stuck payout (custom:withdrawals.end) to confirm it with this transaction."
+      }}
+    </p>
+    <label v-for="hash in heldBy" :key="hash" class="flex min-h-[44px] items-center gap-2.5">
+      <input v-model="otherwise" type="checkbox" :value="hash" class="h-5 w-5 flex-none" />
+      <span
+        >Transaction <span :title="hash">{{ shortAddress(hash) }}</span> paid something else</span
+      >
+    </label>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { useCoreStore } from "@/stores/core";
+import { shortAddress } from "../shared/addressDisplay";
+import { can } from "../shared/can";
+import { END_PAYOUT_DOOR } from "../shared/consoleDoors";
+
+const core = useCoreStore();
+defineProps<{ heldBy: string[] }>();
+const otherwise = defineModel<string[]>({ required: true });
+</script>

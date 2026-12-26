@@ -2,24 +2,22 @@ package ops
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	"github.com/devforth/fiatless/application/backend/internal/quarantine"
-	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 const (
-	// The failure code the merchant sees, and the reason every hold the door releases carries.
+	// What the merchant sees, and what the holds are released as: their guard checks that nothing can land.
 	OperatorFailedCode    = "failed_by_operator"
-	operatorFailedMessage = "An operator failed this payout because it could not be paid; nothing was sent, and its " +
-		"amount and fee are available again."
+	operatorFailedMessage = "An operator ended this payout because nothing paid it; its amount and fee are available again."
+
 	failPayoutConsoleAction = "admin_console.withdrawals.fail"
 	failPayoutAuditAction   = "withdrawal.failed_by_operator"
 )
@@ -29,175 +27,213 @@ const PayoutOverdueAfter = time.Hour
 
 // Why the door refused.
 const (
-	FailPayoutNotQueued         = "payout_not_queued"
 	FailPayoutInItsLane         = "payout_still_in_its_lane"
-	FailPayoutSendMayLand       = "signed_send_may_land"
+	FailPayoutAwaitsApproval    = "payout_awaits_approval"
 	FailPayoutPaidAfterThePoint = "transfer_pays_this_payout"
+	FailPayoutPaidByItsCoins    = "its_coins_paid_this_payout"
 	FailPayoutRecoveryUnsettled = "recovery_not_settled"
 )
 
-type FailPayoutRefusal struct {
-	Code    string
-	Message string
-}
-
-func (r *FailPayoutRefusal) Error() string { return r.Code + ": " + r.Message }
-
-var (
-	ErrInvalidFailPayout  = errors.New("invalid fail payout request")
-	ErrFailPayoutNotFound = errors.New("no such withdrawal")
-)
+type FailPayoutRefusal = DoorRefusal
 
 type FailPayoutRequest struct {
 	WithdrawalID uuid.UUID
-	Reason       string
-	// Who is accountable. From the console, the API key that called; the audit row then names the person.
-	Operator string
-	// The console's: the audit row it wrote before calling. The CLI has none.
-	ConsoleAuditEventID uuid.UUID
+	// The person's word that they checked on chain that nothing paid the payout.
+	CheckedNotPaid bool
+	// The transfers that look like this payout and that the person says paid something else.
+	NotPaidBy []string
+	ConsoleDoor
 }
 
-// The CLI prints every field; the door sends what is not the payout's own (getPayout reads its status and time).
 type FailedPayout struct {
-	WithdrawalID        uuid.UUID `json:"payout_id"`
-	NetworkID           uuid.UUID `json:"network_id"`
-	Status              string    `json:"-"`
-	FailureCode         string    `json:"-"`
-	SetAside            bool      `json:"set_aside"`
-	QueuedSince         time.Time `json:"-"`
-	ReleasedHolds       int64     `json:"released_holds"`
-	AuditEventID        uuid.UUID `json:"audit_event_id"`
-	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
-	FailedBy            string    `json:"by"`
-	FailedAt            time.Time `json:"at"`
+	WithdrawalID uuid.UUID `json:"payout_id"`
+	NetworkID    uuid.UUID `json:"network_id"`
+	// failed; or, for a transaction of its own that landed, the status its lane ends it from in a minute.
+	Status        string `json:"status"`
+	ReleasedHolds int64  `json:"released_holds"`
+	DoorAnswer
 }
 
-// Whether a payout signed anything that can still land. A Bitcoin or EVM send always can: it stays with the payout's
-// own case.
-const signedSendMayLand = `EXISTS (
-	SELECT 1 FROM signed_transaction_intents AS intent
-	 WHERE intent.withdrawal_id = withdrawal.id AND signed_intent_may_land(intent))`
-
-// Fails a queued payout that can never be paid: one its lane set aside, or one requested over PayoutOverdueAfter ago.
-// Its holds go back to the ledger and payout.failed is sent. Refused while anything it signed can still land, and
-// during a recovery until it shows the old database did not pay it.
+// Fails a payout that nothing paid, once nothing it signed can land, and gives back what it held. A confirmed one only
+// where a reorg undid it; one whose own transaction landed short or unclear is ruled failed, and its lane ends it.
 func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (FailedPayout, error) {
-	reason, operator := strings.TrimSpace(request.Reason), strings.TrimSpace(request.Operator)
-	if db == nil || request.WithdrawalID == uuid.Nil || operator == "" {
-		return FailedPayout{}, fmt.Errorf("%w: a withdrawal and an operator are required", ErrInvalidFailPayout)
+	door, err := request.ConsoleDoor.checked()
+	if err != nil {
+		return FailedPayout{}, err
 	}
-	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
-		return FailedPayout{}, fmt.Errorf("%w: %s", ErrInvalidFailPayout, refusal)
+	request.ConsoleDoor = door
+	if db == nil || request.WithdrawalID == uuid.Nil {
+		return FailedPayout{}, fmt.Errorf("%w: a payout is required", ErrInvalidConsoleDoor)
 	}
+	if !request.CheckedNotPaid {
+		return FailedPayout{}, fmt.Errorf("%w: check on chain that nothing paid the payout, and send checked_not_paid",
+			ErrInvalidConsoleDoor)
+	}
+	request.NotPaidBy = append([]string{}, request.NotPaidBy...) // never null in the audit rows
 	var failed FailedPayout
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Before the payout's row, as the match door: a recovery begun or accepted beside this one waits, or it waits.
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(` + recoveryLock + `)`).Error; err != nil {
 			return fmt.Errorf("serialize with the recovery: %w", err)
 		}
-		person := operator
-		if request.ConsoleAuditEventID != uuid.Nil {
-			var err error
-			if person, err = consoleDoorActor(tx, ErrInvalidFailPayout, "a console operator's decision to fail a payout",
-				request.ConsoleAuditEventID, failPayoutConsoleAction, request.WithdrawalID.String(),
-				map[string]any{"reason": reason}, failPayoutAuditAction); err != nil {
-				return err
-			}
-		}
-		var payout struct {
-			BlockchainID uuid.UUID `gorm:"column:blockchain_id"`
-			Status       string    `gorm:"column:status"`
-			CreatedAt    time.Time `gorm:"column:created_at"`
-			SetAside     bool      `gorm:"column:set_aside"`
-			Overdue      bool      `gorm:"column:overdue"`
-			MayLand      bool      `gorm:"column:may_land"`
-		}
-		// Locked first: a claim takes the row with SKIP LOCKED, so it passes it by, or this waits for its commit.
-		found := tx.Raw(`
-			SELECT withdrawal.blockchain_id, withdrawal.status, withdrawal.created_at,
-			       (EXISTS (SELECT 1 FROM lane_item_quarantine AS waiting
-			                 WHERE waiting.lane = ? AND waiting.item_id = withdrawal.id
-			                   AND waiting.quarantined_at IS NOT NULL)
-			        -- an outflow already paid it: no lane claims it again
-			        OR NOT `+sqlfrag.NoRepeatHold("withdrawal")+`) AS set_aside,
-			       withdrawal.created_at <= clock_timestamp() - make_interval(secs => ?) AS overdue,
-			       `+signedSendMayLand+` AS may_land
-			  FROM withdrawals AS withdrawal
-			 WHERE withdrawal.id = ?
-			   FOR UPDATE OF withdrawal`, quarantine.Payout, PayoutOverdueAfter.Seconds(), request.WithdrawalID).
-			Scan(&payout)
-		if found.Error != nil {
-			return fmt.Errorf("lock the payout: %w", found.Error)
-		}
-		if found.RowsAffected != 1 {
-			return ErrFailPayoutNotFound
-		}
-		switch {
-		case payout.Status != "queued":
-			return &FailPayoutRefusal{Code: FailPayoutNotQueued, Message: fmt.Sprintf(
-				"the payout is %s; this door fails only a payout waiting in the queue", payout.Status)}
-		case !payout.SetAside && !payout.Overdue:
-			return &FailPayoutRefusal{Code: FailPayoutInItsLane, Message: fmt.Sprintf(
-				"its lane has not set the payout aside and it was requested less than %s ago; it may still be paid",
-				PayoutOverdueAfter)}
-		case payout.MayLand:
-			return &FailPayoutRefusal{Code: FailPayoutSendMayLand, Message: "a transaction this payout signed may " +
-				"still land; a Tron, Solana or XRPL send is proven absent once its expiry passes on the chain, and " +
-				"a Bitcoin or EVM send stays with its own case"}
-		}
-		if refusal, err := failPayoutDuringRecovery(tx, request.WithdrawalID, payout.BlockchainID); err != nil {
-			return err
-		} else if refusal != nil {
-			return refusal
-		}
-		metadata := map[string]any{
-			"reason": reason, "blockchain_id": payout.BlockchainID.String(), "queued_since": payout.CreatedAt.UTC(),
-		}
-		if request.ConsoleAuditEventID != uuid.Nil {
-			metadata["console_audit_event_id"], metadata["api_key"] = request.ConsoleAuditEventID.String(), operator
-		}
-		auditID, err := recordAuditTx(tx, auditEntry{
-			Operator:   person,
-			Action:     failPayoutAuditAction,
-			TargetType: "withdrawal",
-			TargetID:   request.WithdrawalID.String(),
-			Before:     map[string]any{"status": payout.Status, "set_aside": payout.SetAside},
-			After:      map[string]any{"status": "failed", "failure_code": OperatorFailedCode},
-			Metadata:   metadata,
-		})
+		person, err := ConsoleDoorActor(tx, failPayoutConsoleAction, request.WithdrawalID.String(), door,
+			map[string]any{"reason": door.Reason, "checked_not_paid": true, "not_paid_by": request.NotPaidBy},
+			failPayoutAuditAction)
 		if err != nil {
 			return err
 		}
-		released, err := outbound.ReleaseHolds(tx, request.WithdrawalID, person, OperatorFailedCode)
-		if err != nil {
-			return fmt.Errorf("release the payout's holds: %w", err)
-		}
-		var failedAt time.Time
-		closed := tx.Raw(`
-			UPDATE withdrawals
-			   SET status = 'failed', failure_code = ?, failure_message = ?,
-			       next_attempt_at = NULL, completed_at = clock_timestamp(), updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'queued'
-			RETURNING completed_at`, OperatorFailedCode, operatorFailedMessage, request.WithdrawalID).Scan(&failedAt)
-		if closed.Error != nil {
-			return fmt.Errorf("fail the payout: %w", closed.Error)
-		}
-		if closed.RowsAffected != 1 {
-			return fmt.Errorf("the payout changed while it was failed: %d rows", closed.RowsAffected)
-		}
-		if err := quarantine.End(tx, quarantine.Payout, request.WithdrawalID); err != nil {
-			return err
-		}
-		failed = FailedPayout{
-			WithdrawalID: request.WithdrawalID, NetworkID: payout.BlockchainID, Status: "failed",
-			FailureCode: OperatorFailedCode, SetAside: payout.SetAside, QueuedSince: payout.CreatedAt.UTC(),
-			ReleasedHolds: released, AuditEventID: auditID,
-			ConsoleAuditEventID: request.ConsoleAuditEventID, FailedBy: person, FailedAt: failedAt,
-		}
-		return nil
+		failed, err = failUnpaidPayout(tx, request, person)
+		return err
 	})
 	if err != nil {
 		return FailedPayout{}, err
 	}
 	return failed, nil
+}
+
+func failUnpaidPayout(tx *gorm.DB, request FailPayoutRequest, person string) (FailedPayout, error) {
+	payout, err := lockStuckPayout(tx, request.WithdrawalID)
+	if err != nil {
+		return FailedPayout{}, err
+	}
+	switch payout.Status {
+	case "failed":
+		return FailedPayout{}, &DoorRefusal{Code: PayoutEnded, Message: "This payout is already failed."}
+	case "needs_approval":
+		return FailedPayout{}, &DoorRefusal{Code: FailPayoutAwaitsApproval, Message: "This payout waits for approval. " +
+			"To end it, use Reject."}
+	}
+	if err := payout.refuseInFlight(); err != nil {
+		return FailedPayout{}, err
+	}
+	answer := FailedPayout{WithdrawalID: payout.ID, NetworkID: payout.BlockchainID, Status: "failed"}
+	if payout.Kind == "payout" {
+		if err := refusePaid(tx, payout.ID, request.NotPaidBy); err != nil {
+			return FailedPayout{}, err
+		}
+	}
+	if payout.Unclear != nil {
+		answer.Status = payout.Status
+		answer.DoorAnswer, err = ruleSettlement(tx, request.ConsoleDoor, person, payout, "failed")
+		return answer, err
+	}
+	if payout.Status == "confirmed" {
+		answer.DoorAnswer, err = failReorgedPayout(tx, request.ConsoleDoor, person, payout, request.NotPaidBy)
+		return answer, err
+	}
+	if !payout.Dead {
+		return FailedPayout{}, refuseMayLand()
+	}
+	proof, err := payout.proofOfDeath(tx)
+	if err != nil {
+		return FailedPayout{}, err
+	}
+	if len(proof) == 0 && (payout.Status != "queued" || !payout.SetAside && !payout.Overdue) {
+		return FailedPayout{}, &DoorRefusal{Code: FailPayoutInItsLane, Message: fmt.Sprintf("Fiatless may still pay this "+
+			"payout by itself. Wait until it sets the payout aside, or until the payout waits in the queue and is %d "+
+			"minutes old.", int(PayoutOverdueAfter.Minutes()))}
+	}
+	if refusal, err := failPayoutDuringRecovery(tx, payout.ID, payout.BlockchainID); err != nil {
+		return FailedPayout{}, err
+	} else if refusal != nil {
+		return FailedPayout{}, refusal
+	}
+	proof["blockchain_id"] = payout.BlockchainID.String()
+	proof["not_paid_by"], proof["queued_since"] = request.NotPaidBy, payout.CreatedAt.UTC()
+	if answer.DoorAnswer, err = recordDoorAudit(tx, request.ConsoleDoor, person, auditEntry{
+		Action: failPayoutAuditAction, TargetType: "withdrawal", TargetID: payout.ID.String(),
+		Before:   map[string]any{"status": payout.Status, "set_aside": payout.SetAside},
+		After:    map[string]any{"status": "failed", "failure_code": OperatorFailedCode},
+		Metadata: proof,
+	}); err != nil {
+		return FailedPayout{}, err
+	}
+	now, err := dbclock.Wall(tx)
+	if err != nil {
+		return FailedPayout{}, err
+	}
+	if err := payout.giveUpNonce(tx, now); err != nil {
+		return FailedPayout{}, err
+	}
+	if err := payout.fail(tx, operatorFailedMessage, now); err != nil {
+		return FailedPayout{}, err
+	}
+	answer.ReleasedHolds, err = payout.letGo(tx, OperatorFailedCode, person, answer.AuditEventID, now)
+	return answer, err
+}
+
+// What proves that another transaction took the payout's nonce or its coins, for the audit row; empty for any other.
+func (payout stuckPayout) proofOfDeath(tx *gorm.DB) (map[string]any, error) {
+	switch {
+	case payout.Nonce != nil:
+		var proof struct {
+			TxHash       string
+			Position     int64
+			Hash         string
+			AccountNonce string
+		}
+		if err := tx.Raw(`
+			SELECT intent.tx_hash, proof.block_position, proof.block_hash, proof.account_nonce::text
+			  FROM evm_nonce_allocations AS allocation
+			  JOIN signed_transaction_intents AS intent ON intent.evm_nonce_allocation_id = allocation.id
+			  JOIN evm_nonce_consumption_proofs AS proof
+			    ON proof.blockchain_id = allocation.blockchain_id AND proof.address = lower(allocation.address)
+			   AND proof.nonce = allocation.nonce AND proof.retired_at IS NULL AND proof.followed_reorg_depth > 0
+			   AND proof.block_position <= evm_nonce_proof_position(proof.blockchain_id, proof.followed_reorg_depth)
+			  JOIN chain_blocks AS block
+			    ON block.id = proof.block_id AND block.block_hash = proof.block_hash AND block.status = 'canonical'
+			 WHERE allocation.id = ?
+			 ORDER BY proof.block_position DESC LIMIT 1`, payout.Nonce.ID).
+			Row().Scan(&proof.TxHash, &proof.Position, &proof.Hash, &proof.AccountNonce); err != nil {
+			return nil, fmt.Errorf("read the proof that the payout's nonce was taken: %w", err)
+		}
+		return map[string]any{
+			"tx_hash": proof.TxHash, "nonce": payout.Nonce.Nonce, "proof_block_position": proof.Position,
+			"proof_block_hash": proof.Hash, "account_nonce": proof.AccountNonce,
+		}, nil
+	case payout.Reservation != nil:
+		var spentBy, paidBy *string
+		if err := tx.Raw(`SELECT public.bitcoin_payout_coin_spender(?, ?, FALSE), public.bitcoin_payout_coin_spender(?, ?, TRUE)`,
+			payout.ID, payout.BlockchainID, payout.ID, payout.BlockchainID).Row().Scan(&spentBy, &paidBy); err != nil {
+			return nil, fmt.Errorf("read what spent the payout's coins: %w", err)
+		}
+		// The holds' guard says the same; no list of the person's overrides it.
+		if paidBy != nil {
+			return nil, &DoorRefusal{Code: FailPayoutPaidByItsCoins, Message: "Transaction " + *paidBy + " spent this " +
+				"payout's coins and paid it. Use \"This transaction paid it\" with that hash."}
+		}
+		return map[string]any{"spent_by": *spentBy, "reservation_id": payout.Reservation.String()}, nil
+	default:
+		return map[string]any{}, nil
+	}
+}
+
+// Refuses while a transfer Fiatless knows paid exactly this payout, unless the person says of each that it paid
+// something else.
+func refusePaid(tx *gorm.DB, withdrawalID uuid.UUID, notPaidBy []string) error {
+	var hashes []string
+	if err := tx.Raw(`SELECT DISTINCT tx_hash FROM public.payout_held_by(?) ORDER BY tx_hash`, withdrawalID).
+		Scan(&hashes).Error; err != nil {
+		return fmt.Errorf("read the transfers that paid the payout: %w", err)
+	}
+	hashes = slices.DeleteFunc(hashes, func(hash string) bool { return slices.Contains(notPaidBy, hash) })
+	if len(hashes) == 0 {
+		return nil
+	}
+	return &DoorRefusal{Code: FailPayoutPaidAfterThePoint, Message: "The chain shows a transfer of exactly this payout: " +
+		strings.Join(hashes, ", ") + ". If it was for this payout, use \"This transaction paid it\". If it paid something " +
+		"else, tick that and try again."}
+}
+
+// The caller locked the payout, so only a trigger refuses this.
+func (payout stuckPayout) fail(tx *gorm.DB, message string, now time.Time) error {
+	if err := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'failed', failure_code = ?, failure_message = ?,
+		       completed_at = ?, next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = ?
+		 WHERE id = ?`, OperatorFailedCode, message, now, now, payout.ID).Error; err != nil {
+		return fmt.Errorf("fail the payout: %w", err)
+	}
+	return nil
 }

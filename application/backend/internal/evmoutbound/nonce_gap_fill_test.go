@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/core/types"
@@ -182,8 +183,7 @@ func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
 	signedA := reconciliationTestTransaction(t, stuck.prepared.SignedTransactionBytes())
 	reconcilePayouts(t, fixture, consumedNonceNode(signedA), stuck.ticks)
 	sinkProofs(t, fixture.db, fixture.blockchainID)
-	if _, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		stuck.prepared.WithdrawalID)); err != nil {
+	if _, err := opstest.Fail(t, fixture.db, stuck.prepared.WithdrawalID); err != nil {
 		t.Fatalf("fail payout A: %v", err)
 	}
 	withdrawalB := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "0.1")

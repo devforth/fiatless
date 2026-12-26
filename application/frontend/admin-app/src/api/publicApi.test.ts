@@ -22,9 +22,8 @@ import {
   registerEndpointRequest,
   updateEventsRequest,
 } from "../../custom/shared/webhooks.js";
-import { toConsumedNonceRequest } from "../../custom/shared/consumedNonce.js";
+import { doorRequest } from "../../custom/shared/consoleDoors.js";
 import { toDepositGapCreditRequest } from "../../custom/shared/depositGapCredit.js";
-import { toFailPayoutRequest } from "../../custom/shared/failPayout.js";
 import { toApprovalSettingsRequest, toPayoutDecisionRequest } from "../../custom/shared/payoutApproval.js";
 import { toStartOverRequest } from "../../custom/shared/treasuryBinding.js";
 
@@ -236,7 +235,8 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
     { network_id: ID, chain_asset_id: ID, position: 5, expected_gap: "1", reason: "top up" },
     AUDIT,
   ),
-  failPayout: toFailPayoutRequest({ withdrawal_id: ID, reason: "never payable" }, AUDIT),
+  failPayout: doorRequest({ checked_not_paid: true, not_paid_by: [], reason: "nothing paid it" }, AUDIT),
+  confirmPaidPayout: doorRequest({ tx_hash: "ab".repeat(32), reason: "sent by hand" }, AUDIT),
   setPayoutApproval: toApprovalSettingsRequest(
     {
       mode: "auto",
@@ -252,8 +252,10 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
     AUDIT,
   ),
   approvePayout: toPayoutDecisionRequest({ withdrawal_id: ID, approve: true, reason: "finance checked" }, AUDIT),
-  rejectPayout: toPayoutDecisionRequest({ withdrawal_id: ID, approve: false, reason: "not ours" }, AUDIT),
-  failConsumedNoncePayout: toConsumedNonceRequest({ withdrawal_id: ID, reason: "another transaction took it" }, AUDIT),
+  rejectPayout: toPayoutDecisionRequest(
+    { withdrawal_id: ID, approve: false, reason: "not ours", not_paid_by: ["ab".repeat(32)] },
+    AUDIT,
+  ),
   creditDepositGap: toDepositGapCreditRequest(
     { incident_id: ID, expected_delta: "2", reason: "decoder gap", tx_hash: "0x" + "ab".repeat(32) },
     AUDIT,

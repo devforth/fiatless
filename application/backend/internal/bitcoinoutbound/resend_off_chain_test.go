@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -182,7 +183,7 @@ func TestAReorgedBitcoinPayoutIsNotSent(t *testing.T) {
 		"while a recovery is open":             func(t *testing.T, f *outboundFixture) { f.openRecoveryHold(t) },
 		"once it is reported failed": func(t *testing.T, f *outboundFixture) {
 			f.observeSpend(t, foreignSpend, []string{nonPalindromicTxID + ":0"})
-			if _, err := f.failSpent(t, true); err != nil {
+			if _, err := f.failSpent(t); err != nil {
 				t.Fatal(err)
 			}
 		},
@@ -340,15 +341,8 @@ func TestTheReorgDoorRefusesABitcoinPayoutOffChain(t *testing.T) {
 	f, _, _ := reorgedBitcoinPayout(t, true)
 	f.observeSpend(t, foreignSpend, []string{nonPalindromicTxID + ":0"})
 	before := f.writtenRows(t)
-	var err error
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		_, err = ops.FailReorgedPayout(t.Context(), runtime, ops.FailReorgedPayoutRequest{
-			WithdrawalID: f.withdrawalID, Operator: "owner@example.test", Reason: "checked on an explorer",
-		})
-	})
-	if !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
-		t.Fatalf("the door on a Bitcoin payout off chain = %v, want ErrReorgedPayoutMayLand", err)
-	}
+	_, err := opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "a Bitcoin payout off chain")
 	if after := f.writtenRows(t); after != before {
 		t.Fatalf("the refused door wrote:\n%s\nwas\n%s", after, before)
 	}

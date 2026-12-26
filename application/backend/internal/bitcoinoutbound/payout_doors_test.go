@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -56,14 +57,7 @@ func TestARulingOnASetAsidePayoutSettlesItOnTheNextPass(t *testing.T) {
 		fmt.Sprintf("operator_attention/%d/%s SQLSTATE 23514", quarantine.Threshold, outbound.SettlementRefusedCode) {
 		t.Fatalf("the refused payout is %s", got)
 	}
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if _, err := ops.RuleSettlement(context.Background(), runtime, ops.RuleSettlementRequest{
-			WithdrawalID: f.withdrawalID, Outcome: "delivered", Operator: "operator@example.test",
-			Reason: "the node's decoded transaction lists its outputs",
-		}); err != nil {
-			t.Fatalf("rule: %v", err)
-		}
-	})
+	opstest.Rule(t, f.db, f.withdrawalID, "delivered")
 	if got := testutil.SetAsideState(t, f.db, quarantine.Payout, f.withdrawalID); got != "none" {
 		t.Fatalf("the ruled payout is still set aside: %s", got)
 	}
@@ -93,15 +87,8 @@ func TestThePayoutDoorNeverFailsABitcoinPayoutThatSigned(t *testing.T) {
 		t.Fatalf("broadcast: %v", err)
 	}
 	f.setAside(t, f.withdrawalID)
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		_, err := ops.FailPayout(context.Background(), runtime, ops.FailPayoutRequest{
-			WithdrawalID: f.withdrawalID, Operator: "operator@example.test", Reason: "the node keeps refusing it",
-		})
-		var refusal *ops.FailPayoutRefusal
-		if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutSendMayLand {
-			t.Fatalf("door = %v, want %s", err, ops.FailPayoutSendMayLand)
-		}
-	})
+	_, err = opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "a signed Bitcoin payout")
 	if got := f.scalar(t, `
 		SELECT w.status || ' holds=' || (SELECT count(*) FROM withdrawal_reservations
 		                                  WHERE withdrawal_id = w.id AND status = 'active') ||

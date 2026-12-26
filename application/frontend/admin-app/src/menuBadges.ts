@@ -10,11 +10,8 @@ type Client = { query(sql: string, params?: unknown[]): Promise<{ rows: Record<s
 type Badged = { resource(id: string): { dataConnector: { client: Client } } };
 
 // One count per kind, so a kind whose read fails drops out alone.
-export const NONCE_CASES_SQL = `
-  SELECT count(*)::int AS n FROM public.outbound_reconciliation_cases
-   WHERE status IN ('operator_attention')
-     AND (reason_code = 'nonce_consumed_elsewhere' OR attention_reason_code = 'nonce_consumed_elsewhere'
-          OR last_safe_error_code = 'reconciliation_nonce_advanced')
+export const OUTGOING_CASES_SQL = `
+  SELECT count(*)::int AS n FROM public.outbound_reconciliation_cases WHERE status IN ('operator_attention')
 `;
 
 export const OPEN_INCIDENTS_COUNT_SQL = `
@@ -26,7 +23,7 @@ export const OPEN_DEPOSIT_GAPS_SQL = `
 `;
 
 export const CASE_BADGE_SQL: Readonly<Partial<Record<CaseKind["id"], string>>> = {
-  payout_nonce: NONCE_CASES_SQL,
+  outgoing: OUTGOING_CASES_SQL,
   treasury_incident: OPEN_INCIDENTS_COUNT_SQL,
   deposit_gap: OPEN_DEPOSIT_GAPS_SQL,
 };

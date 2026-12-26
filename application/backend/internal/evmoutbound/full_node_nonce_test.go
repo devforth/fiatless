@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -347,13 +348,8 @@ func TestTheConsumedNonceDoorTakesItsProofOnAFullNode(t *testing.T) {
 		t.Fatalf("proofs %+v, want one at the confirmed block 1", proofs)
 	}
 	before := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID)
-	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID))
-	var refusal *ops.ConsumedPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-		t.Fatalf("R8: the door answered %v on a proof a followed reorg can still take, want %s", err,
-			ops.ConsumedNonceNotProven)
-	}
+	_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "on a proof a followed reorg can still take")
 	testutil.RequireRefusal(t, fixture.db.Exec(`
 		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 		 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",
@@ -362,11 +358,11 @@ func TestTheConsumedNonceDoorTakesItsProofOnAFullNode(t *testing.T) {
 	testutil.RequireRefusal(t, fixture.db.Exec(`
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		UPDATE withdrawal_reservations
-		   SET status = 'released', release_reason_code = 'nonce_consumed_elsewhere', released_by = 'probe',
+		   SET status = 'released', release_reason_code = 'failed_by_operator', released_by = 'probe',
 		       terminal_at = db_time.now, updated_at = db_time.now
 		  FROM db_time
 		 WHERE withdrawal_id = ? AND status = 'active'`, fixture.prepared.WithdrawalID).Error, "55000",
-		"a payout hold is released for a consumed nonce only once its nonce is proven taken",
+		"a payout hold is released as failed by an operator only once nothing it signed can land",
 		"R8: release a payout's holds on a proof above the depth")
 	if after := loadPayoutLane(t, fixture.db, fixture.prepared.WithdrawalID); after != before || after.ActiveHolds != 2 {
 		t.Fatalf("a proof above the depth moved the payout from %+v to %+v", before, after)
@@ -379,9 +375,8 @@ func TestTheConsumedNonceDoorTakesItsProofOnAFullNode(t *testing.T) {
 	if proofs := loadPayoutProofs(t, fixture.db, fixture.prepared); len(proofs) != 1 || proofs[0].Position != 1 {
 		t.Fatalf("proofs %+v, want only the one at block 1: an equal answer a block on records nothing", proofs)
 	}
-	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID))
-	if err != nil || failed.ProofBlockPosition != 1 || failed.ReleasedHolds != 2 {
+	failed, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+	if err != nil || actedOnProof(t, fixture.db, fixture.prepared.WithdrawalID) != "1/8" || failed.ReleasedHolds != 2 {
 		t.Fatalf("the door answered %+v (%v) once the proof sank, want the payout failed on block 1", failed, err)
 	}
 	if node.missing != 0 {
@@ -512,17 +507,13 @@ func TestARewindThatOrphansAProofsBlockLetsOnlyAFreshProofCount(t *testing.T) {
 		hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, 1)
 		node := onFullNode(consumedNonceNode(signed), hashes)
 		reconcilePayouts(t, fixture.preparationFixture, node, 1)
-		door := func() (ops.FailedConsumedPayout, error) {
-			return failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-				fixture.prepared.WithdrawalID))
+		door := func() (ops.FailedPayout, error) {
+			return opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
 		}
 		requireNotProven := func(stage string) {
 			t.Helper()
 			_, err := door()
-			var refusal *ops.ConsumedPayoutRefusal
-			if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-				t.Fatalf("%s: the door answered %v, want %s", stage, err, ops.ConsumedNonceNotProven)
-			}
+			opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, stage)
 		}
 		// Block 1 is orphaned and the branch runs through 2, where another transaction still took the nonce.
 		hashes = rewindPayoutChain(t, fixture.db, fixture.blockchainID, 1, 2)
@@ -542,8 +533,8 @@ func TestARewindThatOrphansAProofsBlockLetsOnlyAFreshProofCount(t *testing.T) {
 		requireNotProven("the fresh proof not sunk")
 		hashes = rewindPayoutChain(t, fixture.db, fixture.blockchainID, 3, 3)
 		node.grow(hashes)
-		if failed, err := door(); err != nil || failed.ProofBlockPosition != 2 {
-			t.Fatalf("the door answered %+v (%v), want the payout failed on the fresh proof at 2", failed, err)
+		if _, err := door(); err != nil || actedOnProof(t, fixture.db, fixture.prepared.WithdrawalID) != "2/8" {
+			t.Fatalf("the door = %v, want the payout failed on the fresh proof at 2", err)
 		}
 		if node.missing != 0 {
 			t.Fatalf("the node was asked %d times below the state it keeps", node.missing)

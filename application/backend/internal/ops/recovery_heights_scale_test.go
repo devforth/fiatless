@@ -110,7 +110,7 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 		}
 		started := time.Now()
 		var blockers []string
-		var refusal *FailPayoutRefusal
+		var refusal *DoorRefusal
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			if blockers, err = recoveryBlockers(tx, begun.Hold); err != nil {
 				return err

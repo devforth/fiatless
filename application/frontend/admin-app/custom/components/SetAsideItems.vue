@@ -3,17 +3,19 @@
   <AttentionLine
     v-for="item in items"
     :key="item.id"
-    :what="`${LANES[item.lane] ?? item.lane} set aside`"
+    :what="`${LANES[isMove(item) ? item.move_kind! : item.lane] ?? item.lane} set aside`"
     :detail="
       [`${item.consecutive_failures} × ${failureWords(item.failure_code)}`, context(item)].filter(Boolean).join(' · ')
     "
     :href="itemHref(item) ?? ''"
   >
+    <!-- A sweep or a gas top-up has no page of its own to end it on. -->
     <FailPayout
-      v-if="mayFail(item)"
+      v-if="isMove(item) && can(core.adminUser, END_PAYOUT_DOOR)"
       :withdrawal-id="item.item_id"
-      @failed="emit('changed')"
-      @changed="emit('changed')"
+      :facts="[{ k: LANES[item.move_kind ?? ''], v: item.item_id }]"
+      @done="emit('changed')"
+      @refused="emit('changed')"
     />
     <button v-if="mayReturn" type="button" class="s-btn" :disabled="busy !== null" @click="retry(item)">
       {{ busy === item.id ? "Returning…" : "Return" }}
@@ -30,7 +32,7 @@ import { CONSOLE_BASE_URL } from "../shared/consoleUrl";
 import { consolePost } from "../shared/api";
 import AttentionLine from "./AttentionLine.vue";
 import FailPayout from "./FailPayout.vue";
-import { FAIL_PAYOUT_DOOR } from "../shared/failPayout";
+import { END_PAYOUT_DOOR } from "../shared/consoleDoors";
 import { waited } from "../shared/homeBalances";
 
 // Rows of GET /admin/api/set-aside-items: an item its lane stopped retrying after the same failure five times.
@@ -43,10 +45,14 @@ type SetAside = {
   failure_code: string;
   consecutive_failures: number;
   quarantined_at: string;
+  /** payout, sweep or gas_top_up for the payout lane's items. */
+  move_kind?: string | null;
 };
 
 const LANES: Record<string, string> = {
   payout: "Payout",
+  sweep: "Sweep",
+  gas_top_up: "Gas top-up",
   reconciliation: "Payout reconciliation case",
   sweep_planning: "Sweep planning of a customer address",
   sweep_item: "Sweep of a customer address",
@@ -71,13 +77,13 @@ const RESOURCES: Record<string, string> = {
 };
 
 defineProps<{ items: SetAside[] }>();
-// changed: a payout was failed here, or its door refused because the payout moved.
+// changed: a sweep or a top-up was ended here, or its door refused because it moved.
 const emit = defineEmits<{ (e: "returned"): void; (e: "changed"): void }>();
 
 const core = useCoreStore();
 // The routes enforce the same keys; this only decides rendering.
 const mayReturn = computed(() => can(core.adminUser, "custom:lane_items.return"));
-const mayFail = (item: SetAside) => item.lane === "payout" && can(core.adminUser, FAIL_PAYOUT_DOOR);
+const isMove = (item: SetAside) => item.move_kind === "sweep" || item.move_kind === "gas_top_up";
 
 const busy = ref<string | null>(null);
 const failed = ref<string | null>(null);
@@ -86,7 +92,7 @@ const now = ref(Date.now());
 let timer: ReturnType<typeof setInterval> | undefined;
 
 function itemHref(item: SetAside): string | undefined {
-  const resource = RESOURCES[item.lane];
+  const resource = isMove(item) ? undefined : RESOURCES[item.lane];
   return resource && can(core.adminUser, `${resource}:show`)
     ? `${CONSOLE_BASE_URL}/resource/${resource}/show/${encodeURIComponent(item.item_id)}`
     : undefined;

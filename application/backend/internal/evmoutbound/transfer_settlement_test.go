@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -115,15 +115,7 @@ func TestAnERC20PayoutTheChainLeftUnclearSettlesOnlyAsRuled(t *testing.T) {
 			}
 			assertCanonicalSettlementState(t, fixture, models.WithdrawalStatusBroadcast, 0, 0, 0, 0)
 
-			testutil.WithPostgresRole(t, fixture.broadcast.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				ruled, err := ops.RuleSettlement(t.Context(), runtime, ops.RuleSettlementRequest{
-					WithdrawalID: fixture.broadcast.prepared.WithdrawalID, Outcome: test.outcome,
-					Operator: "operator@example.test", Reason: "the explorer shows the token's own ledger",
-				})
-				if err != nil || ruled.Movement != "unclear" || ruled.ChainTransactionID != fixture.transaction.ID {
-					t.Fatalf("rule = %+v, %v; want the unclear transfer ruled", ruled, err)
-				}
-			})
+			opstest.Rule(t, fixture.broadcast.db, fixture.broadcast.prepared.WithdrawalID, test.outcome)
 			result, err := settleAsRuntime(t, fixture)
 			if err != nil || !result.Settled || result.Status != test.status {
 				t.Fatalf("settle = %+v, %v; want %s", result, err, test.status)

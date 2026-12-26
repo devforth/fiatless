@@ -21,11 +21,18 @@ export const payoutsOnly: BeforeDataSourceRequestFunction = async ({ query }) =>
   return { ok: true };
 };
 
-// The block and the fee of each payout's transaction.
+// The block and the fee of each payout's transaction, whether a reorg took it or ran it again as a failure, and whether
+// the one a reorg took is not the payout's own: that one may land again.
 export const EVIDENCE_SQL = `
   SELECT w.id::text AS withdrawal_id,
          tx.inclusion_position::text AS block,
-         tx.fee::text AS fee
+         tx.fee::text AS fee,
+         tx.state = 'reverted' OR EXISTS (
+             SELECT 1 FROM public.treasury_incidents AS incident
+              WHERE incident.chain_transaction_id = tx.id AND incident.kind = 'confirmed_payout_failed') AS undone,
+         tx.state = 'reverted' AND NOT EXISTS (
+             SELECT 1 FROM public.signed_transaction_intents AS signed
+              WHERE signed.withdrawal_id = w.id AND signed.tx_hash = tx.tx_hash) AS payment_reorged
     FROM public.withdrawals AS w
     LEFT JOIN public.chain_transactions AS tx ON tx.id = w.chain_transaction_id
    WHERE w.id = ANY($1::uuid[]) AND w.kind = 'payout'`;
@@ -95,6 +102,8 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     const found = evidence.get(String(row.id));
     row._block = found?.block ?? null;
     row._fee = found?.fee ?? null;
+    row._undone = found?.undone === true;
+    row._payment_reorged = found?.payment_reorged === true;
   }
   try {
     const short = await client.query(TREASURY_SHORT_SQL, [rows.map((row) => String(row.id))]);

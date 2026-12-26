@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 
 	"github.com/google/uuid"
 )
@@ -103,8 +104,9 @@ func TestAPayoutWhoseSequenceTheTreasuryUsedUnseenIsHeldForAnOperator(t *testing
 	}
 }
 
-// The operator's ruling that the sequence was not this payout's ends the hold: the payout is signed at the next one.
-func TestAnOperatorsRulingReleasesTheSequenceHold(t *testing.T) {
+// Nothing but a person ends the hold: no pass, claim or wait touches the held payout, and once they say it was not paid
+// its money and its case go.
+func TestAHeldSequenceHoldsThePayoutUntilAPersonEndsIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.park(t)
@@ -127,28 +129,12 @@ func TestAnOperatorsRulingReleasesTheSequenceHold(t *testing.T) {
 	if got := f.scalar(t, `SELECT last_error FROM withdrawals WHERE id = ?`, f.withdrawalID); got != sequenceUsedUnseenCode {
 		t.Fatalf("the held payout names %q", got)
 	}
-	caseID := f.scalar(t, `SELECT id::text FROM outbound_reconciliation_cases WHERE withdrawal_id = ?`, f.withdrawalID)
-	if _, err := ops.ResolveCase(context.Background(), f.db, ops.ResolveCaseRequest{
-		CaseID: uuid.MustParse(caseID), Outcome: ops.CaseResolved, Code: "sequence_used_elsewhere",
-		Operator: "operator@example.test", Reason: "the explorer shows another transaction at sequence 7",
-	}); err != nil {
-		t.Fatalf("resolve the case: %v", err)
+	if failed, err := opstest.Fail(t, f.db, f.withdrawalID); err != nil || failed.ReleasedHolds != 2 {
+		t.Fatalf("It was not paid = %+v, %v; want the held payout failed", failed, err)
 	}
-	signer := &sequencingSigner{fakeSigner: *f.signer, signed: map[string]signedFields{}}
-	node := &simulatedNode{t: t, f: f, signer: signer, sequence: 8, validated: closedAfter(1020) + 1, fee: 12}
-	worker, err := NewWorker(f.store, node, signer, WorkerConfig{
-		Owner: "xrpl-worker", ProviderID: "rippled", NetworkIDs: []uuid.UUID{f.blockchainID},
-		LeaseDuration: 5 * time.Minute, LedgerWindow: 20, FeeDrops: 12,
-	})
-	if err != nil {
-		t.Fatalf("build the worker: %v", err)
-	}
-	if err := worker.ProcessNext(context.Background()); err != nil {
-		t.Fatalf("process after the ruling: %v", err)
-	}
-	if got := fmt.Sprint(f.sequences(t, f.withdrawalID)); got != "[7 8]" || f.statusOf(t, f.withdrawalID) != "broadcast" {
-		t.Fatalf("after the ruling the payout is %s having signed %s, want broadcast at [7 8]",
-			f.statusOf(t, f.withdrawalID), got)
+	if got := f.heldState(t, f.withdrawalID); got != "failed "+ops.OperatorFailedCode+" holds=0 cases=cancelled:"+
+		sequenceUsedUnseenCode {
+		t.Fatalf("the ended payout is %s", got)
 	}
 }
 

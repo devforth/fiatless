@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -178,10 +177,11 @@ func TestFencingIgnoresAWithdrawalThatNeverSigned(t *testing.T) {
 	}
 }
 
-// Closing a case moves no money, so its payout still matches: it is not parked again, and the next payout is.
+// An older release's operator could close a case and leave its payout open, so it still matches: it is not parked
+// again, and the next payout is.
 func TestAClosedCaseDoesNotKeepTheNextPayoutFromItsOwn(t *testing.T) {
 	t.Parallel()
-	for _, outcome := range []string{ops.CaseResolved, ops.CaseCancelled} {
+	for _, outcome := range []string{"resolved", "cancelled"} {
 		t.Run(outcome, func(t *testing.T) {
 			t.Parallel()
 			f := newOutboundFixture(t)
@@ -200,12 +200,7 @@ func TestAClosedCaseDoesNotKeepTheNextPayoutFromItsOwn(t *testing.T) {
 			if err != nil {
 				t.Fatalf("park the first payout: %v", err)
 			}
-			if _, err := ops.ResolveCase(context.Background(), f.db, ops.ResolveCaseRequest{
-				CaseID: first, Outcome: outcome, Code: "will_not_land", Operator: "operator@example.test",
-				Reason: "looked at by hand",
-			}); err != nil {
-				t.Fatalf("close the first case: %v", err)
-			}
+			testutil.CloseCase(t, f.db, first, outcome)
 
 			f.withdrawalID = f.seedWithdrawal(t, "0.004")
 			exhaust(strings.Repeat("7c", 32))

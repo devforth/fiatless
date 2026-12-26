@@ -14,6 +14,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/apiauth"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/routes"
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
@@ -33,7 +34,8 @@ func failPayoutConsoleRow(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) str
 		mustExec(t, admin, `
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
 			VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.withdrawals.fail', 'withdrawal', ?,
-			        jsonb_build_object('reason', ?::text), clock_timestamp())`, id, withdrawalID.String(), unpayableReason)
+			        jsonb_build_object('reason', ?::text, 'checked_not_paid', true, 'not_paid_by', '[]'::jsonb),
+			        clock_timestamp())`, id, withdrawalID.String(), unpayableReason)
 	})
 	return id.String()
 }
@@ -61,7 +63,7 @@ func failPayoutRoute(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, body map
 				next.ServeHTTP(w, r.WithContext(apiauth.WithPrincipal(r.Context(), principal)))
 			})
 		})
-		publicapi.NewFailPayoutHandler(runtime).Register(router)
+		publicapi.NewConsoleDoorsHandler(runtime).Register(router)
 		encoded, err := json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
@@ -109,21 +111,25 @@ func TestAnXRPLPayoutTheTreasuryNeverFundsIsFailedFromTheConsoleOnceOverdue(t *t
 	}
 
 	decision := func(id uuid.UUID) map[string]any {
-		return map[string]any{"reason": unpayableReason, "console_audit_event_id": failPayoutConsoleRow(t, f.db, id)}
+		return map[string]any{"reason": unpayableReason, "checked_not_paid": true,
+			"console_audit_event_id": failPayoutConsoleRow(t, f.db, id)}
 	}
 	if status, body := failPayoutRoute(t, f.db, f.withdrawalID, decision(f.withdrawalID)); status != http.StatusConflict ||
 		refusalCode(body) != ops.FailPayoutInItsLane {
 		t.Fatalf("inside the bound: %d %v, want 409 %s", status, body, ops.FailPayoutInItsLane)
 	}
 	requestedAt("created_at - interval '2 hours'")
-	if status, _ := failPayoutRoute(t, f.db, f.withdrawalID, map[string]any{"reason": unpayableReason}); status !=
-		http.StatusBadRequest {
-		t.Fatalf("without the console's audit row: %d, want 400", status)
+	for _, field := range []string{"console_audit_event_id", "checked_not_paid"} {
+		body := decision(f.withdrawalID)
+		delete(body, field)
+		if status, _ := failPayoutRoute(t, f.db, f.withdrawalID, body); status != http.StatusBadRequest {
+			t.Fatalf("without %s: %d, want 400", field, status)
+		}
 	}
 	status, body := failPayoutRoute(t, f.db, f.withdrawalID, decision(f.withdrawalID))
 	_, constant := body["failure_code"]
 	if status != http.StatusOK || body["payout_id"] != f.withdrawalID.String() || constant ||
-		body["set_aside"] != false || body["released_holds"] != float64(0) || body["by"] != "owner@example.test" ||
+		body["status"] != "failed" || body["released_holds"] != float64(0) || body["by"] != "owner@example.test" ||
 		body["at"] == nil {
 		t.Fatalf("past the bound: %d %v, want 200 and the failure, without its constants", status, body)
 	}
@@ -134,8 +140,8 @@ func TestAnXRPLPayoutTheTreasuryNeverFundsIsFailedFromTheConsoleOnceOverdue(t *t
 		t.Fatalf("the payout is %s", got)
 	}
 	if status, body := failPayoutRoute(t, f.db, f.withdrawalID, decision(f.withdrawalID)); status !=
-		http.StatusConflict || refusalCode(body) != ops.FailPayoutNotQueued {
-		t.Fatalf("a second call: %d %v, want 409 %s", status, body, ops.FailPayoutNotQueued)
+		http.StatusConflict || refusalCode(body) != ops.PayoutEnded {
+		t.Fatalf("a second call: %d %v, want 409 %s", status, body, ops.PayoutEnded)
 	}
 	ghost := uuid.New()
 	if status, _ := failPayoutRoute(t, f.db, ghost, decision(ghost)); status != http.StatusNotFound {
@@ -167,26 +173,12 @@ func TestThePayoutDoorWaitsUntilARejectedXRPLSendIsProvenAbsent(t *testing.T) {
 			}
 		}
 	})
-	door := func() (ops.FailedPayout, error) {
-		var (
-			failed ops.FailedPayout
-			err    error
-		)
-		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			failed, err = ops.FailPayout(context.Background(), runtime, ops.FailPayoutRequest{
-				WithdrawalID: f.withdrawalID, Operator: "operator@example.test", Reason: unpayableReason,
-			})
-		})
-		return failed, err
-	}
 	holds := func() string {
 		return f.scalar(t, `SELECT string_agg(status || ':' || COALESCE(release_reason_code, '-'), ',' ORDER BY purpose)
 			FROM withdrawal_reservations WHERE withdrawal_id = ?`, f.withdrawalID)
 	}
-	var refusal *ops.FailPayoutRefusal
-	if _, err := door(); !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutSendMayLand {
-		t.Fatalf("inside the ledger window: %v, want %s", err, ops.FailPayoutSendMayLand)
-	}
+	_, err = opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "inside the ledger window")
 	if got := holds(); got != "active:-,active:-" {
 		t.Fatalf("holds after the refused door = %s, want both active", got)
 	}
@@ -202,7 +194,7 @@ func TestThePayoutDoorWaitsUntilARejectedXRPLSendIsProvenAbsent(t *testing.T) {
 		       updated_at = clock_timestamp()
 		 WHERE blockchain_id = ? AND stream = 'live:xrpl:canonical:v1'`,
 		prepared.LastLedgerSequence+2, blockID, strings.Repeat("2", 64), f.blockchainID)
-	failed, err := door()
+	failed, err := opstest.Fail(t, f.db, f.withdrawalID)
 	if err != nil || failed.ReleasedHolds != 2 {
 		t.Fatalf("once the send is proven absent: %+v, %v; want failed with both holds released", failed, err)
 	}

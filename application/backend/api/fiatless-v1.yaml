@@ -971,12 +971,11 @@ paths:
         fails it with `rejected_by_operator` (`payout.failed`).
         `payout.needs_approval` tells you it waits.
 
-        A queued payout that can never be paid, one its lane set aside or one
-        requested more than an hour ago, may be failed by an operator with
-        `failed_by_operator`. Nothing was sent, and the amount and fee are
-        available again. So may a Bitcoin payout one of whose coins another
-        transaction spent, which none of its signed versions can then pay,
-        with `coins_spent_elsewhere`.
+        The operator may end a stuck payout, once nothing it signed can land.
+        If another transaction of the treasury paid it, the payout is
+        `confirmed` with that transaction's `tx_hash`. If nothing paid it, it
+        fails with `failed_by_operator`, and its amount and fee are available
+        again.
 
         `external_id`, your own reference for the payout, makes a retry safe
         at any age: every payout keeps it for good, so a repeat with the same
@@ -2934,7 +2933,7 @@ components:
             - type: 'null'
           examples:
             - code: failed_by_operator
-              message: An operator failed this payout because it could not be paid; nothing was sent, and its amount and fee are available again.
+              message: An operator ended this payout because nothing paid it; its amount and fee are available again.
         created_at:
           type: string
           format: date-time
@@ -3030,8 +3029,6 @@ components:
         - protocol_execution_failed
         - signing_failed
         - network_not_wired
-        - nonce_consumed_elsewhere
-        - coins_spent_elsewhere
         - amount_below_dust_limit
         - token_refuses_the_transfer
         - token_refuses_the_treasury
@@ -3045,13 +3042,11 @@ components:
       x-enum-descriptions:
         insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
         attempts_exhausted: Every attempt was spent and no transaction of the payout reached the chain.
-        failed_by_operator: The operator failed a payout that could never be paid; nothing it signed can land, and its amount and fee are available again.
+        failed_by_operator: The operator ended a payout that was not paid. Nothing it signed can land, and its amount and fee are available again.
         rejected_by_operator: The operator rejected a payout that waited for approval; nothing was sent.
         protocol_execution_failed: The transaction is on chain but moved nothing to the destination, such as an EVM revert; its fee was spent.
         signing_failed: The install could not sign the transaction; nothing was sent.
         network_not_wired: No payout sender runs for the network; nothing was signed or sent.
-        nonce_consumed_elsewhere: On EVM, another treasury transaction took the payout's nonce, so it can never land; the operator failed it on the chain's proof.
-        coins_spent_elsewhere: On Bitcoin, another transaction spent a coin the payout's transaction spends, so it can never land; the operator failed it.
         amount_below_dust_limit: On Bitcoin, the amount is below the destination's dust limit, which no node relays.
         token_refuses_the_transfer: On TRON or EVM, the token refuses this destination or amount, as under its issuer's blacklist; never signed, no fee paid.
         token_refuses_the_treasury: On TRON or EVM, the token refuses every transfer from the treasury, as under its issuer's freeze or a pause; never signed, no fee paid.

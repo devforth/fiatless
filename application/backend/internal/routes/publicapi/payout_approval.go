@@ -60,9 +60,9 @@ type setPayoutApprovalRequest struct {
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
 
-type decidePayoutRequest struct {
-	Reason              string    `json:"reason"`
-	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+type rejectPayoutRequest struct {
+	consoleDoorRequest
+	NotPaidBy []string `json:"not_paid_by"`
 }
 
 func (h *PayoutApprovalHandler) answer(w http.ResponseWriter, settings models.PayoutApprovalSettings) error {
@@ -138,8 +138,12 @@ func (h *PayoutApprovalHandler) decide(approve bool) apiHandler {
 		if err != nil {
 			return err
 		}
-		var payload decidePayoutRequest
-		if err := decodeStrictJSON(w, r, &payload); err != nil {
+		var payload rejectPayoutRequest
+		body := any(&payload)
+		if approve {
+			body = &payload.consoleDoorRequest
+		}
+		if err := decodeStrictJSON(w, r, body); err != nil {
 			return err
 		}
 		// The console's door: the person is read from its audit row, never taken from the key.
@@ -150,10 +154,10 @@ func (h *PayoutApprovalHandler) decide(approve bool) apiHandler {
 			return apiError(http.StatusInternalServerError, errorCodeInternal, "internal error", nil)
 		}
 		decided, err := ops.DecidePayout(r.Context(), h.db, ops.PayoutDecisionRequest{
-			WithdrawalID: id, Approve: approve, Reason: payload.Reason,
+			WithdrawalID: id, Approve: approve, NotPaidBy: payload.NotPaidBy, Reason: payload.Reason,
 			Operator: "operator:" + principal.KeyID(), ConsoleAuditEventID: payload.ConsoleAuditEventID,
 		})
-		var refusal *ops.PayoutApprovalRefusal
+		var refusal *ops.DoorRefusal
 		switch {
 		case errors.As(err, &refusal):
 			return refuse(w, r, refusalDetail{Code: refusal.Code, Message: refusal.Message})

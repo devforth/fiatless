@@ -11,9 +11,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// The console's doors that replaced CLI commands: clearing a halt, skipping an unreadable transaction, resolving a
-// case, an asset's deposits and payouts, holding payout sends, and sending a payout an outside transaction seemed to
-// pay. Each takes the person from the audit row the console wrote first, never from the key.
+// The console's doors that replaced CLI commands: clearing a halt, skipping an unreadable transaction, an asset's
+// deposits and payouts, holding payout sends, sending a payout an outside transaction seemed to pay, and ending a stuck
+// payout as paid or as not paid. Each takes the person from the audit row the console wrote first, never from the key.
 type ConsoleDoorsHandler struct {
 	db *gorm.DB
 }
@@ -25,11 +25,12 @@ func NewConsoleDoorsHandler(db *gorm.DB) *ConsoleDoorsHandler {
 func (h *ConsoleDoorsHandler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/admin/networks/{network_id}/clear-halt", adaptError(h.ClearHalt))
 	router.Handle("POST /api/v1/admin/networks/{network_id}/skip-unreadable", adaptError(h.SkipUnreadable))
-	router.Handle("POST /api/v1/admin/cases/{id}/resolve", adaptError(h.ResolveCase))
 	router.Handle("POST /api/v1/admin/assets/{asset_id}/capability", adaptError(h.SetCapability))
 	router.Handle("GET /api/v1/admin/payout-sends", adaptError(h.PayoutSends))
 	router.Handle("POST /api/v1/admin/payout-sends", adaptError(h.SetPayoutSends))
 	router.Handle("POST /api/v1/admin/payouts/{id}/release", adaptError(h.ReleasePayout))
+	router.Handle("POST /api/v1/admin/payouts/{id}/paid-by", adaptError(h.PayoutPaidBy))
+	router.Handle("POST /api/v1/admin/payouts/{id}/fail", adaptError(h.FailPayout))
 }
 
 type consoleDoorRequest struct {
@@ -45,13 +46,6 @@ type skipUnreadableRequest struct {
 	ConsoleAuditEventID     uuid.UUID `json:"console_audit_event_id"`
 }
 
-type resolveCaseRequest struct {
-	Outcome             string    `json:"outcome"`
-	Code                string    `json:"code"`
-	Reason              string    `json:"reason"`
-	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
-}
-
 type assetCapabilityRequest struct {
 	Capability          string    `json:"capability"`
 	Enabled             *bool     `json:"enabled"`
@@ -61,6 +55,19 @@ type assetCapabilityRequest struct {
 
 type payoutSendsRequest struct {
 	Held                *bool     `json:"held"`
+	Reason              string    `json:"reason"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+}
+
+type payoutPaidByRequest struct {
+	TxHash              string    `json:"tx_hash"`
+	Reason              string    `json:"reason"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+}
+
+type failPayoutRequest struct {
+	CheckedNotPaid      bool      `json:"checked_not_paid"`
+	NotPaidBy           []string  `json:"not_paid_by"`
 	Reason              string    `json:"reason"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
@@ -139,29 +146,6 @@ func (h *ConsoleDoorsHandler) SkipUnreadable(w http.ResponseWriter, r *http.Requ
 	return h.answer(w, r, skipped, err)
 }
 
-func (h *ConsoleDoorsHandler) ResolveCase(w http.ResponseWriter, r *http.Request) error {
-	id, err := pathID(r)
-	if err != nil {
-		return err
-	}
-	var payload resolveCaseRequest
-	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
-	if err != nil {
-		return err
-	}
-	resolved, err := ops.ResolveCase(r.Context(), h.db, ops.ResolveCaseRequest{CaseID: id, Outcome: payload.Outcome,
-		Code: payload.Code, Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
-	switch {
-	case errors.Is(err, ops.ErrCaseNotAwaitingOperator):
-		err = &ops.DoorRefusal{Code: ops.CaseNotAwaitingOperator, Message: "automation still owns the case, or it " +
-			"changed while it was resolved"}
-	case errors.Is(err, ops.ErrCaseResolvedDifferently):
-		err = &ops.DoorRefusal{Code: ops.CaseResolvedDifferently, Message: "the case was already closed another way; " +
-			"the audit log names who closed it"}
-	}
-	return h.answer(w, r, resolved, err)
-}
-
 func (h *ConsoleDoorsHandler) SetCapability(w http.ResponseWriter, r *http.Request) error {
 	asset, err := pathUUID(r, "asset_id")
 	if err != nil {
@@ -222,4 +206,37 @@ func (h *ConsoleDoorsHandler) ReleasePayout(w http.ResponseWriter, r *http.Reque
 		Operator: key, Reason: payload.Reason,
 		ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, released, err)
+}
+
+func (h *ConsoleDoorsHandler) PayoutPaidBy(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var payload payoutPaidByRequest
+	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
+	if err != nil {
+		return err
+	}
+	paid, err := ops.PayoutPaidBy(r.Context(), h.db, ops.PaidByRequest{WithdrawalID: id, TxHash: payload.TxHash,
+		Operator: key, Reason: payload.Reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID})
+	return h.answer(w, r, paid, err)
+}
+
+func (h *ConsoleDoorsHandler) FailPayout(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var payload failPayoutRequest
+	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
+	if err != nil {
+		return err
+	}
+	failed, err := ops.FailPayout(r.Context(), h.db, ops.FailPayoutRequest{WithdrawalID: id,
+		CheckedNotPaid: payload.CheckedNotPaid, NotPaidBy: payload.NotPaidBy,
+		Operator: key, Reason: payload.Reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID})
+	return h.answer(w, r, failed, err)
 }

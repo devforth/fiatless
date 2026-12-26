@@ -177,7 +177,7 @@ func unsettled(
 
 	// A payout confirms in the transaction that posts it, so an open one that landed waits. A failed one, however old and
 	// whatever it posted, waits while its landing paid: until its failed_payout_landed incident, which reads the same
-	// outcome, is acknowledged; a Count then takes the payment in.
+	// outcome, is acknowledged; a Count then takes the payment in. One a person confirmed another payout on is posted.
 	var payouts struct {
 		Failed    bool `gorm:"column:failed"`
 		Unsettled bool `gorm:"column:unsettled"`
@@ -188,6 +188,10 @@ func unsettled(
 		 WHERE payout.kind = 'payout' AND (payout.chain_asset_id = @asset OR @native)
 		   -- Cheapest first: the outcome is asked only of a landing that succeeded and nobody acknowledged.
 		   AND (payout.status <> 'failed' OR payout.succeeded IS NOT FALSE
+		        AND NOT EXISTS (
+		            SELECT 1 FROM (SELECT kind, status FROM withdrawals
+		                            WHERE chain_transaction_id = payout.transaction_id OFFSET 0) AS paid
+		             WHERE paid.kind = 'payout' AND paid.status = 'confirmed')
 		        AND NOT EXISTS (
 		            SELECT 1 FROM treasury_incidents AS incident
 		             WHERE incident.chain_transaction_id = payout.transaction_id

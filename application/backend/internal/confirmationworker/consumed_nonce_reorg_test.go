@@ -11,8 +11,10 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/wallet"
 	evmruntime "github.com/devforth/fiatless/application/backend/internal/chainsync/evm/runtime"
+	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum"
@@ -336,30 +338,6 @@ func (lane consumedNonceLane) runLanes(t *testing.T, reorgDepth uint64, ticks in
 	})
 }
 
-func (lane consumedNonceLane) failThroughTheDoor(t *testing.T) (ops.FailedConsumedPayout, error) {
-	t.Helper()
-	auditID := uuid.New()
-	const reason = "the treasury key sent a manual cancel at this nonce"
-	testutil.WithPostgresRole(t, lane.db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
-		testutil.MustExec(t, admin, `
-			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
-			VALUES (?, 'admin_user', 'owner@example.test', 'admin_console.withdrawals.fail_consumed_nonce',
-			        'withdrawal', ?, jsonb_build_object('reason', ?::text, 'consumer_is_not_this_payout', true),
-			        clock_timestamp())`, auditID, lane.withdrawalID.String(), reason)
-	})
-	var (
-		failed ops.FailedConsumedPayout
-		err    error
-	)
-	testutil.WithPostgresRole(t, lane.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		failed, err = ops.FailConsumedPayout(t.Context(), runtime, ops.FailConsumedPayoutRequest{
-			WithdrawalID: lane.withdrawalID, Reason: reason, ConsumerIsNotThisPayout: true,
-			ConsoleAuditEventID: auditID, Operator: "operator:console",
-		})
-	})
-	return failed, err
-}
-
 // The treasury's wallet row, which a landing incident names.
 func (lane consumedNonceLane) nameTheTreasuryWallet(t *testing.T) {
 	t.Helper()
@@ -399,10 +377,8 @@ func TestADeepReorgCannotLandAPayoutTheConsumedNonceDoorFailed(t *testing.T) {
 		t.Fatalf("proofs %+v (%v), want one read at the confirmed block naming depth %d, not counted yet", proofs, err,
 			runtimeDepth)
 	}
-	if _, err := lane.failThroughTheDoor(t); err == nil || !strings.Contains(err.Error(), ops.ConsumedNonceNotProven) {
-		t.Fatalf("the door answered %v, want %s while a followed reorg can take the cancel", err,
-			ops.ConsumedNonceNotProven)
-	}
+	_, err := opstest.Fail(t, lane.db, lane.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "while a followed reorg can take the cancel")
 
 	lane.reorgInThePayout(t)
 	if got := landedTx(t, lane.db, lane.blockchainID, lane.payoutHash); got.State != "confirmed" ||
@@ -440,25 +416,57 @@ func TestAPayoutTheChainFailedRaisesNoLandingIncident(t *testing.T) {
 }
 
 // The defence behind it: a payout failed on a proof whose depth turned out short (the scanner now follows deeper)
-// lands anyway. The confirmation lane names it instead of skipping our own signed hash.
+// lands anyway. The confirmation lane names it instead of skipping our own signed hash, and one an earlier landing had
+// linked is charged the fee its landing burned.
 func TestAFailedPayoutWhoseOwnBytesLandRaisesAnIncident(t *testing.T) {
 	t.Parallel()
-	lane := seedConsumedNonceLane(t)
-	const shortDepth = 1
-	lane.runLanes(t, shortDepth, 2)
-	if failed, err := lane.failThroughTheDoor(t); err != nil || failed.ReleasedHolds != 2 {
-		t.Fatalf("the door answered %+v, %v; want the payout failed on its shallow proof", failed, err)
-	}
-	lane.nameTheTreasuryWallet(t)
-	lane.reorgInThePayout(t)
-	if got := landedTx(t, lane.db, lane.blockchainID, lane.payoutHash); got.State != "confirmed" {
-		t.Fatalf("the failed payout's bytes are %+v on chain, want confirmed", got)
-	}
-	lane.runLanes(t, shortDepth, 2)
-	drainLiveAndConfirm(t, lane.bundle.Tasks(), "evm", 2)
-	final := loadReorgedPayout(t, lane.db, lane.withdrawalID, lane.payoutHash)
-	if final.Status != "failed" || final.FailureCode != ops.ConsumedPayoutCode || final.Incidents != 1 ||
-		final.Incident != "-2.5/true" {
-		t.Fatalf("the landed failed payout is %+v, want one failed_payout_landed incident of -2.5 in its asset", final)
+	for name, charged := range map[string]string{"never landed before": "0", "linked to a landing a reorg took": "0.000021"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			lane := seedConsumedNonceLane(t)
+			const shortDepth = 1
+			lane.runLanes(t, shortDepth, 2)
+			if charged != "0" {
+				testutil.WithTriggersDisabled(t, lane.db, "withdrawals", func(tx *gorm.DB) {
+					testutil.MustExec(t, tx, `
+						WITH landed AS (
+						    INSERT INTO chain_transactions (id, blockchain_id, tx_hash, sender_address, recipient_address,
+						           state, effective_policy_id,
+						           effective_policy_version, required_confirmation_count, current_confirmation_count,
+						           remaining_confirmation_count, progress_percent, confirmation_calculated_at, reverted_at)
+						    SELECT gen_random_uuid(), blockchain_id, ?, ?, ?, 'reverted', policy_id, policy_version, 2, 0, 2, 0, now(), now()
+						      FROM confirmation_policy_heads WHERE blockchain_id = ?
+						    RETURNING id)
+						UPDATE withdrawals SET status = 'confirming', tx_hash = ?, broadcast_at = now(), lease_owner = NULL,
+						       lease_acquired_at = NULL, lease_expires_at = NULL, chain_transaction_id = landed.id
+						  FROM landed WHERE withdrawals.id = ?`, lane.payoutHash, strings.ToLower(lane.payoutNode.treasury.Hex()),
+						evmLaneDestination, lane.blockchainID, lane.payoutHash, lane.withdrawalID)
+				})
+			}
+			if failed, err := opstest.Fail(t, lane.db, lane.withdrawalID); err != nil || failed.ReleasedHolds != 2 {
+				t.Fatalf("the door answered %+v, %v; want the payout failed on its shallow proof", failed, err)
+			}
+			lane.nameTheTreasuryWallet(t)
+			lane.reorgInThePayout(t)
+			landed := landedTx(t, lane.db, lane.blockchainID, lane.payoutHash)
+			if landed.State != "confirmed" {
+				t.Fatalf("the failed payout's bytes are %+v on chain, want confirmed", landed)
+			}
+			lane.runLanes(t, shortDepth, 2)
+			drainLiveAndConfirm(t, lane.bundle.Tasks(), "evm", 2)
+			final := loadReorgedPayout(t, lane.db, lane.withdrawalID, lane.payoutHash)
+			if final.Status != "failed" || final.FailureCode != ops.OperatorFailedCode || final.Incidents != 1 ||
+				final.Incident != "-2.5/true" {
+				t.Fatalf("the landed failed payout is %+v, want one failed_payout_landed incident of -2.5 in its asset", final)
+			}
+			var transactionID uuid.UUID
+			if err := lane.db.Raw(`SELECT id FROM chain_transactions WHERE tx_hash = ?`, lane.payoutHash).
+				Row().Scan(&transactionID); err != nil {
+				t.Fatal(err)
+			}
+			if got := confirmationworker.PayoutCharged(t, lane.db, lane.withdrawalID, transactionID); got != charged {
+				t.Fatalf("the landed failed payout charges %s, want %s", got, charged)
+			}
+		})
 	}
 }

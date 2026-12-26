@@ -11,7 +11,7 @@ export const CASE_TABS: readonly { id: CaseTab; label: string }[] = [
 ];
 
 export type CaseKind = {
-  id: "payout_nonce" | "payout_review" | "treasury_incident" | "deposit_gap" | "ledger_above_chain";
+  id: "outgoing" | "treasury_incident" | "deposit_gap" | "ledger_above_chain";
   tab: CaseTab;
   /** The table it lives in, and the statuses that wait for a person (an incident waits until acknowledged). */
   table: string;
@@ -21,20 +21,13 @@ export type CaseKind = {
 };
 
 export const CASE_KINDS: readonly CaseKind[] = [
-  // A payout whose nonce another transaction took: the exit door (consumedNonce.ts offersConsumedNonceExit).
+  // A payout's page ends it: This transaction paid it, or It was not paid; a sweep's or a gas top-up's ends in Cases.
   {
-    id: "payout_nonce",
+    id: "outgoing",
     tab: "outgoing",
     table: "outbound_reconciliation_cases",
     waiting: ["operator_attention"],
-    door: "custom:withdrawals.fail_consumed_nonce",
-  },
-  {
-    id: "payout_review",
-    tab: "outgoing",
-    table: "outbound_reconciliation_cases",
-    waiting: ["operator_attention"],
-    door: null,
+    door: "custom:withdrawals.end",
   },
   {
     id: "treasury_incident",

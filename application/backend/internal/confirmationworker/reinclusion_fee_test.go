@@ -685,6 +685,7 @@ func (f tronReorgFixture) confirmAt(t *testing.T, position int64) {
 // settles with no fee posting at all.
 func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 	t.Parallel()
+	const matched = "settled by recovery-match-payout on a transaction the restored database never signed, then dearer"
 	for _, test := range []struct {
 		name         string
 		first, again int64
@@ -695,6 +696,7 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 		{"free, then burned where its bandwidth ran out", 0, 345_000, false, "2.5", "2.845"},
 		{"paid, then free", 420_000, 0, false, "2.92", "2.5"},
 		{"paid, then dearer", 420_000, 765_000, false, "2.92", "3.265"},
+		{matched, 420_000, 765_000, false, "2.92", "3.265"},
 		// A failed payout moved no principal: it charges only the fee, the re-inclusion's.
 		{"failed, then failed dearer", 420_000, 765_000, true, "0.42", "0.765"},
 	} {
@@ -718,6 +720,12 @@ func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 			}
 			if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != test.settled {
 				t.Fatalf("premise: the settled payout charged %s, want %s", charged, test.settled)
+			}
+			if test.name == matched {
+				testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
+					mustExec(t, tx, `UPDATE signed_transaction_intents SET tx_hash = repeat('ab', 32) WHERE withdrawal_id = ?`,
+						f.withdrawalID)
+				})
 			}
 
 			f.rewind(t, first.Block)

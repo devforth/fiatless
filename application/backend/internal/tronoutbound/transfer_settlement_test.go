@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -48,21 +49,6 @@ func (f adoptionFixture) trySettle(t *testing.T) error {
 	return err
 }
 
-func (f adoptionFixture) rule(t *testing.T, withdrawalID uuid.UUID, outcome string) (ops.RuledSettlement, error) {
-	t.Helper()
-	var (
-		ruled ops.RuledSettlement
-		err   error
-	)
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		ruled, err = ops.RuleSettlement(context.Background(), runtime, ops.RuleSettlementRequest{
-			WithdrawalID: withdrawalID, Outcome: outcome, Operator: "operator@example.test",
-			Reason: "the token's Transfer logs, read on Tronscan",
-		})
-	})
-	return ruled, err
-}
-
 // A fee-on-transfer TRC-20: the treasury paid the 7.5 and the destination got 7.4. The payout is delivered at what the
 // treasury paid, and an incident at the treasury names the 0.1 the destination lacks.
 func TestATRC20ThatSkimsInTransitPaysThePayoutBesideAnIncident(t *testing.T) {
@@ -94,6 +80,8 @@ func TestAShortfallNoWalletOfOursCanNameSettlesOnlyAsRuled(t *testing.T) {
 	f.park(t, f.withdrawalID)
 	f.recordCustody(t, token)
 	f.landTokenPayoutCrediting(t, token, "7.4")
+	_, err := opstest.Fail(t, f.db, token.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "before settlement read the landing")
 	for pass := range 2 {
 		if err := f.trySettle(t); !errors.Is(err, outbound.ErrSettlementRefused) ||
 			!errors.Is(err, outbound.ErrShortfallUnnamed) {
@@ -104,10 +92,7 @@ func TestAShortfallNoWalletOfOursCanNameSettlesOnlyAsRuled(t *testing.T) {
 		"broadcast/- holds=network_fee:active,principal:active postings=- events=-" {
 		t.Fatalf("the refused payout is %s, want it untouched", got)
 	}
-	ruled, err := f.rule(t, token.withdrawalID, "delivered")
-	if err != nil || ruled.Movement != "short" {
-		t.Fatalf("rule = %+v, %v; want the short transfer ruled", ruled, err)
-	}
+	opstest.Rule(t, f.db, token.withdrawalID, "delivered")
 	if err := f.trySettle(t); err != nil {
 		t.Fatalf("settle as ruled: %v", err)
 	}
@@ -125,40 +110,42 @@ func requireRefusal(t *testing.T, err error, message string) {
 	}
 }
 
-// A ruling decides only what the chain left undecided, on a payout whose settlement was refused, and leaves no audit
-// event when it is refused. As the role the CLI runs as.
-func TestTheSettlementDoorRulesOnlyARefusedPayoutTheChainLeftUndecided(t *testing.T) {
+// The schema takes a ruling only on what the chain left undecided, on a payout whose settlement was refused, and the
+// buttons rule on nothing else.
+func TestARulingIsTakenOnlyOnARefusedPayoutTheChainLeftUndecided(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)
-	f.landTokenPayoutCrediting(t, token, "7.5")
-
-	_, err := f.rule(t, token.withdrawalID, "failed")
-	requireRefusal(t, err, "a settlement ruling needs a refused payout's own landed transaction and its audit event")
+	txID := f.landTokenPayoutCrediting(t, token, "7.5")
+	rule := func() (err error) {
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			err = runtime.Transaction(func(tx *gorm.DB) error {
+				audit := uuid.New()
+				mustExec(t, tx, `INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+					VALUES (?, 'admin_user', 'owner@example.test', 'withdrawal.settlement_ruled', 'withdrawal', ?, clock_timestamp())`,
+					audit, token.withdrawalID.String())
+				return tx.Exec(`INSERT INTO withdrawal_settlement_rulings (
+						withdrawal_id, blockchain_id, chain_transaction_id, outcome, audit_event_id)
+					VALUES (?, ?, ?, 'failed', ?)`, token.withdrawalID, f.blockchainID, txID, audit).Error
+			})
+		})
+		return err
+	}
+	refused := func(when string) {
+		t.Helper()
+		_, err := opstest.Fail(t, f.db, token.withdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, when)
+		_, err = opstest.PaidBy(t, f.db, token.withdrawalID, f.text(t, `SELECT tx_hash FROM chain_transactions WHERE id = ?`, txID))
+		opstest.RequireRefusal(t, err, ops.PaidByOwnSend, when)
+	}
+	requireRefusal(t, rule(), "a settlement ruling needs a refused payout's own landed transaction and its audit event")
+	refused("before settlement refused it")
 
 	// As a refusal leaves it, though this transfer is whole.
 	mustExec(t, f.db, `UPDATE withdrawals SET last_error = ?, last_error_at = now() WHERE id = ?`,
 		outbound.SettlementRefusedCode, token.withdrawalID)
-	_, err = f.rule(t, token.withdrawalID, "failed")
-	requireRefusal(t, err, "the chain settles this payout by itself; a ruling decides only a short or unclear transfer")
-
-	if _, err := f.rule(t, f.withdrawalID, "delivered"); !errors.Is(err, ops.ErrNoLandedPayout) {
-		t.Fatalf("a payout with no transaction ruled = %v, want ErrNoLandedPayout", err)
-	}
-	for _, request := range []ops.RuleSettlementRequest{
-		{WithdrawalID: token.withdrawalID, Outcome: "paid", Operator: "operator", Reason: "why"},
-		{WithdrawalID: token.withdrawalID, Outcome: "delivered", Operator: " ", Reason: "why"},
-		{WithdrawalID: token.withdrawalID, Outcome: "delivered", Operator: "operator", Reason: "line\nbreak"},
-	} {
-		if _, err := ops.RuleSettlement(context.Background(), f.db, request); !errors.Is(err, ops.ErrInvalidSettlementRuling) {
-			t.Fatalf("%+v = %v, want ErrInvalidSettlementRuling", request, err)
-		}
-	}
-	if got := f.text(t, `
-		SELECT (SELECT count(*) FROM audit_events WHERE action = 'withdrawal.settlement_ruled') || '/' ||
-		       (SELECT count(*) FROM withdrawal_settlement_rulings)`); got != "0/0" {
-		t.Fatalf("audit events/rulings = %s after refusals, want none", got)
-	}
+	requireRefusal(t, rule(), "the chain settles this payout by itself; a ruling decides only a short or unclear transfer")
+	refused("over a whole transfer")
 	if err := f.trySettle(t); err != nil {
 		t.Fatalf("the whole transfer settles by itself: %v", err)
 	}

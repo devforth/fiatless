@@ -8,26 +8,13 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-func (f adoptionFixture) failPayout(t *testing.T, withdrawalID uuid.UUID) (ops.FailedPayout, error) {
-	t.Helper()
-	var (
-		failed ops.FailedPayout
-		err    error
-	)
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		failed, err = ops.FailPayout(context.Background(), runtime, ops.FailPayoutRequest{
-			WithdrawalID: withdrawalID, Operator: "operator@example.test", Reason: "the token was delisted",
-		})
-	})
-	return failed, err
-}
 
 // Before, a payout of a token no longer enabled for withdrawals waited set aside for good; Retry only sent it back
 // into the same refusal. The door fails it, and the lane pays the others as before.
@@ -49,8 +36,8 @@ func TestAPayoutOfADelistedTokenIsFailedByTheDoorOnceSetAside(t *testing.T) {
 		fmt.Sprintf("operator_attention/%d/%s", quarantine.Threshold, notAdmittedCode) {
 		t.Fatalf("the delisted payout is %s, want set aside", got)
 	}
-	failed, err := f.failPayout(t, poison.withdrawalID)
-	if err != nil || !failed.SetAside || failed.ReleasedHolds != 0 {
+	failed, err := opstest.Fail(t, f.db, poison.withdrawalID)
+	if err != nil || failed.ReleasedHolds != 0 {
 		t.Fatalf("door = %+v, %v; want the set-aside payout failed", failed, err)
 	}
 	if got := f.text(t, `SELECT status || '/' || failure_code FROM withdrawals WHERE id = ?`, poison.withdrawalID); got !=
@@ -81,17 +68,14 @@ func TestThePayoutDoorWaitsUntilATronSendIsProvenAbsent(t *testing.T) {
 			}
 		}
 	})
-	_, err := f.failPayout(t, f.withdrawalID)
-	var refusal *ops.FailPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutSendMayLand {
-		t.Fatalf("before the expiration: %v, want %s", err, ops.FailPayoutSendMayLand)
-	}
+	_, err := opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "before the expiration")
 	if got := f.activeHolds(t); got != 2 {
 		t.Fatalf("active holds = %d after the refused door, want both", got)
 	}
 
 	f.waitForExpiry(t, prepared.Expiration)
-	failed, err := f.failPayout(t, f.withdrawalID)
+	failed, err := opstest.Fail(t, f.db, f.withdrawalID)
 	if err != nil || failed.ReleasedHolds != 2 {
 		t.Fatalf("past the expiration: %+v, %v; want failed with both holds released", failed, err)
 	}

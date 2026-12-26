@@ -36,18 +36,12 @@ var (
 	ErrPayoutApprovalNotFound = errors.New("no such payout")
 )
 
-// A refusal the console shows as it is: the payout or the install is not in a state the door may change.
-type PayoutApprovalRefusal struct {
-	Code    string
-	Message string
-}
-
-func (r *PayoutApprovalRefusal) Error() string { return r.Code + ": " + r.Message }
-
 type PayoutDecisionRequest struct {
 	WithdrawalID uuid.UUID
 	Approve      bool
-	Reason       string
+	// Rejecting: the transfers that look like this payout and that the person says paid something else.
+	NotPaidBy []string
+	Reason    string
 	// The API key that called; the console's audit row names the person.
 	Operator            string
 	ConsoleAuditEventID uuid.UUID
@@ -88,8 +82,12 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 			return fmt.Errorf("serialize with the recovery: %w", err)
 		}
 		// A payout decided once waits for no approval, which refuses a repeat by its own code.
+		decided := map[string]any{"reason": reason}
+		if !request.Approve {
+			decided["not_paid_by"] = append([]string{}, request.NotPaidBy...)
+		}
 		person, err := consoleDoorActor(tx, ErrInvalidPayoutApproval, "this console decision", request.ConsoleAuditEventID,
-			consoleAction, request.WithdrawalID.String(), map[string]any{"reason": reason}, "")
+			consoleAction, request.WithdrawalID.String(), decided, "")
 		if err != nil {
 			return err
 		}
@@ -111,24 +109,31 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 		}
 		switch {
 		case payout.Status != string(models.WithdrawalStatusNeedsApproval):
-			return &PayoutApprovalRefusal{Code: PayoutNotAwaitingApproval, Message: fmt.Sprintf(
+			return &DoorRefusal{Code: PayoutNotAwaitingApproval, Message: fmt.Sprintf(
 				"the payout is %s; only a payout waiting for approval is approved or rejected", payout.Status)}
 		case payout.Recovering:
-			return &PayoutApprovalRefusal{Code: PayoutApprovalWhileRecover, Message: "a restored database's recovery " +
+			return &DoorRefusal{Code: PayoutApprovalWhileRecover, Message: "a restored database's recovery " +
 				"is open; approve or reject the payout once an operator accepts it"}
+		}
+		metadata := map[string]any{
+			"reason": reason, "console_audit_event_id": request.ConsoleAuditEventID.String(), "api_key": operator,
+		}
+		if !request.Approve {
+			if err := refusePaid(tx, request.WithdrawalID, request.NotPaidBy); err != nil {
+				return err
+			}
+			metadata["not_paid_by"] = decided["not_paid_by"]
 		}
 		if decision.AuditEventID, err = recordAuditTx(tx, auditEntry{
 			Operator: person, Action: auditAction, TargetType: "withdrawal", TargetID: request.WithdrawalID.String(),
-			Before: map[string]any{"status": payout.Status, "approval_reason": payout.Reason},
-			After:  map[string]any{"status": status},
-			Metadata: map[string]any{
-				"reason": reason, "console_audit_event_id": request.ConsoleAuditEventID.String(), "api_key": operator,
-			},
+			Before:   map[string]any{"status": payout.Status, "approval_reason": payout.Reason},
+			After:    map[string]any{"status": status},
+			Metadata: metadata,
 		}); err != nil {
 			return err
 		}
 		// One database time for the whole row: an approval is never stamped before the queue it opens.
-		decided := tx.Raw(`
+		updated := tx.Raw(`
 			WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 			UPDATE withdrawals AS payout
 			   SET status = 'queued', approved_by = ?, approved_at = db_time.now, next_attempt_at = db_time.now,
@@ -137,7 +142,7 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 			 WHERE payout.id = ? AND payout.status = 'needs_approval'
 			RETURNING payout.updated_at`, person, request.WithdrawalID)
 		if !request.Approve {
-			decided = tx.Raw(`
+			updated = tx.Raw(`
 				WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 				UPDATE withdrawals AS payout
 				   SET status = 'failed', failure_code = ?, failure_message = ?,
@@ -146,11 +151,11 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 				 WHERE payout.id = ? AND payout.status = 'needs_approval'
 				RETURNING payout.updated_at`, RejectedByOperatorCode, rejectedByOperatorMessage, request.WithdrawalID)
 		}
-		if err := decided.Scan(&decision.At).Error; err != nil {
+		if err := updated.Scan(&decision.At).Error; err != nil {
 			return fmt.Errorf("decide the payout: %w", err)
 		}
-		if decided.RowsAffected != 1 {
-			return fmt.Errorf("the payout changed while it was decided: %d rows", decided.RowsAffected)
+		if updated.RowsAffected != 1 {
+			return fmt.Errorf("the payout changed while it was decided: %d rows", updated.RowsAffected)
 		}
 		decision.By, decision.At = person, decision.At.UTC()
 		return nil

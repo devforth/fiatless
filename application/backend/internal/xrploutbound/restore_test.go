@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -93,12 +94,9 @@ func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *te
 	mustExec(t, restored.db, `UPDATE withdrawals SET created_at = created_at - interval '2 hours' WHERE id = ?`,
 		f.withdrawalID)
 	mustExec(t, restored.db, `ALTER TABLE withdrawals ENABLE TRIGGER withdrawals_identity_lifecycle_guard`)
-	err = restored.asDoor(t, func(db *gorm.DB) error {
-		_, err := ops.FailPayout(ctx, db, ops.FailPayoutRequest{
-			WithdrawalID: f.withdrawalID, Operator: "alice", Reason: "the merchant asked to cancel it"})
-		return err
-	})
-	var refusal *ops.FailPayoutRefusal
+	// Even when the person says the transfer paid something else: during the recovery only its decision counts.
+	_, err = opstest.Fail(t, restored.db, f.withdrawalID, prepared.TxHash)
+	var refusal *ops.DoorRefusal
 	if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutPaidAfterThePoint || !strings.Contains(
 		refusal.Message, "recovery-match-payout -withdrawal "+f.withdrawalID.String()+" -tx "+prepared.TxHash) {
 		t.Fatalf("Fail payout of a payout the old database paid = %v, want %s naming its match", err,

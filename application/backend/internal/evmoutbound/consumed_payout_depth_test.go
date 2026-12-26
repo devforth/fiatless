@@ -1,13 +1,13 @@
 package evmoutbound
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -59,12 +59,8 @@ func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
 	if got := recorded(); got != "1/1" {
 		t.Fatalf("proofs %v, want the confirmed block 1 naming depth 1", got)
 	}
-	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID))
-	var refusal *ops.ConsumedPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-		t.Fatalf("the door answered %v on a proof a followed reorg can take, want %s", err, ops.ConsumedNonceNotProven)
-	}
+	_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "on a proof a followed reorg can take")
 
 	// One more block puts it below the reorg depth: the equal answer there records nothing, and the door acts on that
 	// proof.
@@ -74,9 +70,9 @@ func TestAProofCountsOnlyOnceItsBlockSinksBelowTheDepth(t *testing.T) {
 	if got := recorded(); got != "1/1" {
 		t.Fatalf("an equal answer a block on left proofs %s, want the first alone", got)
 	}
-	if failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID)); err != nil || failed.ProofBlockPosition != 1 {
-		t.Fatalf("the door answered %+v (%v) once the proof sank, want the payout failed on block 1", failed, err)
+	if _, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID); err != nil ||
+		actedOnProof(t, fixture.db, fixture.prepared.WithdrawalID) != "1/8" {
+		t.Fatalf("the door = %v once the proof sank, want the payout failed on block 1", err)
 	}
 }
 
@@ -116,12 +112,8 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 	if err := record(proof(tip, testReorgDepth)); err != nil {
 		t.Fatalf("record a proof at the confirmed block: %v", err)
 	}
-	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID))
-	var refusal *ops.ConsumedPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-		t.Fatalf("the door answered %v on a proof above its depth, want %s", err, ops.ConsumedNonceNotProven)
-	}
+	_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "on a proof above its depth")
 	testutil.RequireRefusal(t, fixture.db.Exec(`
 		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 		 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",
@@ -138,11 +130,8 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 	if err := record(proof(1, 0)); err != nil {
 		t.Fatalf("record a count-only proof: %v", err)
 	}
-	_, err = failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID))
-	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-		t.Fatalf("the door answered %v on a count-only proof, want %s", err, ops.ConsumedNonceNotProven)
-	}
+	_, err = opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "on a count-only proof")
 	testutil.RequireRefusal(t, fixture.db.Exec(`
 		UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 		 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",
@@ -154,10 +143,9 @@ func TestTheSchemaTakesAPayoutsNonceOnlyOnAProofBelowItsDepth(t *testing.T) {
 	if err := record(proof(0, testReorgDepth)); err != nil {
 		t.Fatalf("record a proof below its depth: %v", err)
 	}
-	failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-		fixture.prepared.WithdrawalID))
-	if err != nil || failed.ProofBlockPosition != 0 {
-		t.Fatalf("the door answered %+v (%v), want the payout failed on the proof at block 0", failed, err)
+	if _, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID); err != nil ||
+		actedOnProof(t, fixture.db, fixture.prepared.WithdrawalID) != "0/8" {
+		t.Fatalf("the door = %v, want the payout failed on the proof at block 0", err)
 	}
 }
 
@@ -203,18 +191,14 @@ func TestAProofARewindLeftAboveTheDepthNoLongerFailsAPayout(t *testing.T) {
 				WHERE blockchain_id = ? AND stream = 'live:evm:canonical:v1'`,
 				tip, blocks[tip-1], strings.ToLower(hashes[tip-1].Hex()), fixture.blockchainID)
 
-			failed, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db,
-				fixture.prepared.WithdrawalID))
+			_, err := opstest.Fail(t, fixture.db, fixture.prepared.WithdrawalID)
 			if older {
-				if err != nil || failed.ProofBlockPosition != tip-2 {
-					t.Fatalf("the door answered %+v (%v), want it failed on the older proof at %d", failed, err, tip-2)
+				if err != nil || actedOnProof(t, fixture.db, fixture.prepared.WithdrawalID) != fmt.Sprintf("%d/8", tip-2) {
+					t.Fatalf("the door = %v, want it failed on the older proof at %d", err, tip-2)
 				}
 				return
 			}
-			var refusal *ops.ConsumedPayoutRefusal
-			if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedNonceNotProven {
-				t.Fatalf("the door answered %+v, %v; want %s", failed, err, ops.ConsumedNonceNotProven)
-			}
+			opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "on a proof a rewind left above its depth")
 			testutil.RequireRefusal(t, fixture.db.Exec(`
 				UPDATE evm_nonce_allocations SET status = 'replaced', updated_at = clock_timestamp()
 				 WHERE withdrawal_id = ?`, fixture.prepared.WithdrawalID).Error, "55000",

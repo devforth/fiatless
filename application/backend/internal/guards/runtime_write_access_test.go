@@ -58,7 +58,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"treasury_counts": "a count is evidence; the Count inserts it and nothing edits it",
 		"evm_nonce_consumption_proofs": "a nonce consumption proof is evidence; the EVM payout lane marks it retired, " +
 			"by column grant",
-		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
+		"withdrawal_settlement_rulings": "an operator's ruling is evidence; a stuck payout's two buttons insert it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
 		// The recovery doors append; by column grant only a hold's closing, a floor and a reading's tip and hashes.

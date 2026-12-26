@@ -32,11 +32,25 @@ func TestEachDoorTakesItsOwnConsoleRowOnce(t *testing.T) {
 			network, asset := seedTronNetwork(t, db)
 			payout := seedQueuedPayout(t, db, network, asset, 2*PayoutOverdueAfter)
 			return auditedDoor{db, failPayoutConsoleAction, "withdrawal", payout,
-				map[string]any{"reason": failPayoutReason}, ErrInvalidFailPayout,
+				map[string]any{"reason": failPayoutReason, "checked_not_paid": true, "not_paid_by": []string{}},
+				ErrInvalidConsoleDoor,
 				func(event uuid.UUID) (DoorAnswer, error) {
-					failed, err := failPayoutAsRuntime(t, db, FailPayoutRequest{WithdrawalID: payout,
-						Reason: failPayoutReason, Operator: "operator:console", ConsoleAuditEventID: event})
-					return DoorAnswer{failed.AuditEventID, failed.ConsoleAuditEventID, failed.FailedBy, failed.FailedAt}, err
+					failed, err := failPayoutAsRuntime(t, db, FailPayoutRequest{WithdrawalID: payout, CheckedNotPaid: true,
+						ConsoleDoor: ConsoleDoor{"operator:console", failPayoutReason, event}})
+					return failed.DoorAnswer, err
+				}}
+		},
+		"paid by": func(t *testing.T) auditedDoor {
+			f := newRecoveryFixture(t)
+			f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+			return auditedDoor{f.db, paidByConsoleAction, "withdrawal", f.payout,
+				map[string]any{"reason": "sent by hand", "transaction": paidHash}, ErrInvalidConsoleDoor,
+				func(event uuid.UUID) (DoorAnswer, error) {
+					paid, err := asRuntime(t, f.db, func(runtime *gorm.DB) (PaidPayout, error) {
+						return PayoutPaidBy(context.Background(), runtime, PaidByRequest{WithdrawalID: f.payout,
+							TxHash: paidHash, ConsoleDoor: ConsoleDoor{"operator:console", "sent by hand", event}})
+					})
+					return paid.DoorAnswer, err
 				}}
 		},
 		"skip unreadable": func(t *testing.T) auditedDoor {
@@ -55,19 +69,6 @@ func TestEachDoorTakesItsOwnConsoleRowOnce(t *testing.T) {
 				func(event uuid.UUID) (DoorAnswer, error) {
 					rebound, err := f.rebind(t, startOverName, event, f.halt())
 					return DoorAnswer{rebound.AuditEventID, rebound.ConsoleAuditEventID, rebound.By, rebound.At}, err
-				}}
-		},
-		"resolve case": func(t *testing.T) auditedDoor {
-			db := testutilDB(t)
-			fixture := seedAttentionCase(t, db)
-			return auditedDoor{db, resolveCaseConsoleAction, "outbound_reconciliation_case", fixture.CaseID,
-				map[string]any{"outcome": CaseResolved, "code": "confirmed_on_chain", "reason": "the explorer shows it mined"},
-				ErrInvalidConsoleDoor,
-				func(event uuid.UUID) (DoorAnswer, error) {
-					resolved, err := ResolveCase(context.Background(), db, ResolveCaseRequest{CaseID: fixture.CaseID,
-						Outcome: CaseResolved, Code: "confirmed_on_chain", Reason: "the explorer shows it mined",
-						Operator: "operator:console", ConsoleAuditEventID: event})
-					return DoorAnswer{resolved.AuditEventID, resolved.ConsoleAuditEventID, resolved.By, resolved.At}, err
 				}}
 		},
 	} {
@@ -106,8 +107,12 @@ func TestEachDoorTakesItsOwnConsoleRowOnce(t *testing.T) {
 	}
 }
 
-func TestThePayoutDoorNamesAnUnknownPayout(t *testing.T) {
-	if _, err := failPayoutAsRuntime(t, testutilDB(t), cliFailPayout(uuid.New())); !errors.Is(err, ErrFailPayoutNotFound) {
-		t.Fatalf("door on an unknown payout = %v, want %v", err, ErrFailPayoutNotFound)
+func TestTheButtonsNameAnUnknownPayout(t *testing.T) {
+	db := testutilDB(t)
+	if _, err := failPayoutAsRuntime(t, db, failRequest(t, db, uuid.New())); !errors.Is(err, ErrConsoleDoorNotFound) {
+		t.Fatalf("It was not paid, on an unknown payout = %v, want %v", err, ErrConsoleDoorNotFound)
+	}
+	if _, err := paidByAsRuntime(t, db, uuid.New(), paidHash); !errors.Is(err, ErrConsoleDoorNotFound) {
+		t.Fatalf("This transaction paid it, on an unknown payout = %v, want %v", err, ErrConsoleDoorNotFound)
 	}
 }

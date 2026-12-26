@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"gorm.io/gorm"
@@ -70,12 +71,8 @@ func TestTheAcceptAndFailPayoutWaitForTheLedgersAnXRPLSendLivesNotItsMinutes(t *
 	if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryNotSettled || !strings.Contains(refusal.Message, window) {
 		t.Fatalf("the accept with the old send still able to land in the 20th ledger: %v", err)
 	}
-	err = restored.asDoor(t, func(db *gorm.DB) error {
-		_, err := ops.FailPayout(ctx, db, ops.FailPayoutRequest{
-			WithdrawalID: f.withdrawalID, Operator: "alice", Reason: "the merchant asked to cancel it"})
-		return err
-	})
-	var failRefusal *ops.FailPayoutRefusal
+	_, err = opstest.Fail(t, restored.db, f.withdrawalID)
+	var failRefusal *ops.DoorRefusal
 	if !errors.As(err, &failRefusal) || failRefusal.Code != ops.FailPayoutRecoveryUnsettled ||
 		!strings.Contains(failRefusal.Message, window) {
 		t.Fatalf("Fail payout with the old send still able to land: %v, want %s", err, ops.FailPayoutRecoveryUnsettled)

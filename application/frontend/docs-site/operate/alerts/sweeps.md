@@ -134,7 +134,7 @@ SELECT quarantine.blockchain_id, deposit.address, wallet.derivation_path, quaran
 ```
 
 Restore the seed and passphrase that issued the address, [recreate the `api`](../install/configuration.md#apply-a-change),
-then press **Retry** beside the item on Home. If your install never issued the address, someone wrote it into the
+then press **Return** beside the item on Home. If your install never issued the address, someone wrote it into the
 database: [the database is compromised](../incidents/compromise.md#database).
 
 ## BitcoinConsolidationStalled {#bitcoinconsolidationstalled}

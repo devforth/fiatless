@@ -82,11 +82,7 @@ func newRouter(a *app.App, publicAPI routeRegistrar) *routes.Router {
 	}, func() map[uuid.UUID]outbound.FeeEstimator {
 		return chains.CollectPayoutFeeEstimators(a.Chains)
 	}).Register(router)
-	// So is ending a payout whose nonce another transaction took.
-	publicapi.NewConsumedPayoutHandler(appDatabase(a)).Register(router)
-	// And one that can never be paid.
-	publicapi.NewFailPayoutHandler(appDatabase(a)).Register(router)
-	// And the doors that replaced CLI commands: a halt, a case, an asset's capabilities, payout sends, a release.
+	// And the console's own doors: a halt, an asset's capabilities, payout sends, a release, a stuck payout's end.
 	publicapi.NewConsoleDoorsHandler(appDatabase(a)).Register(router)
 	// And the install's payout approval: its mode and limits, and approving or rejecting a payout that waits.
 	publicapi.NewPayoutApprovalHandler(appDatabase(a), a.Config.Rates.Enabled).Register(router)

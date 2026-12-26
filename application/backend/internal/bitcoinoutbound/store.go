@@ -87,9 +87,16 @@ type SigningRequest struct {
 	ProviderID         string
 }
 
-// An open operator case owns the withdrawal.
-var parkedCandidateFilter = `
-			          AND ` + outbound.NoOpenCase("candidate")
+// No other transaction spent a coin the payout signed: until a reorg takes that spender nothing it sends can land. By
+// key alone (OFFSET 0): an anti-join would ask the spender of every version ever signed. Its versions spend the same
+// coins, so one of them answers for all.
+const unspentCandidateFilter = `
+			          AND NOT EXISTS (
+			              SELECT 1 FROM (SELECT withdrawal_id, blockchain_id FROM bitcoin_transaction_intents
+			                              WHERE withdrawal_id = candidate.id LIMIT 1) AS version
+			               WHERE (public.bitcoin_payout_coin_spender(version.withdrawal_id, version.blockchain_id, FALSE) IS NOT NULL
+			                      OR public.bitcoin_payout_coin_spender(version.withdrawal_id, version.blockchain_id, TRUE) IS NOT NULL)
+			              OFFSET 0)`
 
 // Ungated: the worker claims through claimFundable.
 func (s *Store) Claim(
@@ -98,7 +105,7 @@ func (s *Store) Claim(
 	networkIDs []uuid.UUID,
 	leaseDuration time.Duration,
 ) (*Execution, error) {
-	return s.claim(ctx, owner, networkIDs, leaseDuration, parkedCandidateFilter)
+	return s.claim(ctx, owner, networkIDs, leaseDuration, unspentCandidateFilter)
 }
 
 func (s *Store) claim(

@@ -699,16 +699,19 @@ func ownedEffectsQuery(events string) string {
 		     CROSS JOIN LATERAL (%[2]s) AS leg
 		), paid AS MATERIALIZED (
 		    -- Transactions that pay a payout with no settlement posting of theirs: one it was settled on and did not sign
-		    -- (settle-spent-payout), or another version it signed, at the treasury, its settled one taken by a reorg.
-		    SELECT moved.chain_transaction_id, payout.treasury
+		    -- ("This transaction paid it"), or another version it signed, its settled one taken by a reorg.
+		    SELECT moved.chain_transaction_id, payout.treasury,
+		           (SELECT created_at FROM chain_transactions WHERE id = moved.chain_transaction_id) AS stored_at
 		      FROM (SELECT DISTINCT event.chain_transaction_id FROM event) AS moved
 		     CROSS JOIN LATERAL (
-		            SELECT NULL AS treasury FROM withdrawals AS payout
-		             WHERE payout.chain_transaction_id = moved.chain_transaction_id AND %[3]s
-		            UNION ALL
-		            SELECT signer.main_address FROM %[4]s
+		            SELECT public.effect_address_spelling(runtime.namespace, signer.main_address) AS treasury
+		              FROM (SELECT payout.blockchain_id FROM withdrawals AS payout
+		                     WHERE payout.chain_transaction_id = moved.chain_transaction_id AND %[3]s
+		                    UNION ALL
+		                    SELECT payout.blockchain_id FROM %[4]s
+		                    LIMIT 1) AS payout
 		              JOIN chain_signer_bindings AS signer ON signer.blockchain_id = payout.blockchain_id
-		            LIMIT 1) AS payout
+		              LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = payout.blockchain_id) AS payout
 		)
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
@@ -766,8 +769,8 @@ func ownedEffectsQuery(events string) string {
 		WHERE effect.wallet_id IS NULL
 		  AND btrim(effect.address) IN (leg.source, leg.destination)
 		UNION ALL
-		-- What another version moved at the treasury, and what settle-spent-payout or the treasury branch posted of a
-		-- paying one: a reorg reverses it, and the branch passes over a transaction linked to a payout when it lands again.
+		-- What such a transaction moved at the treasury above a Count, as the treasury branch posts it, and what the ledger
+		-- has of it already: a reorg reverses it, and it may land again with another fee or log index.
 		SELECT effect.id AS effect_id,
 		       effect.blockchain_id, effect.chain_asset_id,
 		       effect.amount::text AS amount,
@@ -776,17 +779,20 @@ func ownedEffectsQuery(events string) string {
 		FROM effect
 		JOIN paid ON paid.chain_transaction_id = effect.chain_transaction_id
 		WHERE effect.wallet_id IS NULL
-		  AND (effect.address = paid.treasury
-		       OR EXISTS (SELECT 1 FROM ledger_postings AS posted WHERE posted.chain_effect_id = effect.id))
+		  AND (EXISTS (SELECT 1 FROM ledger_postings AS posted WHERE posted.chain_effect_id = effect.id)
+		       OR effect.address = paid.treasury AND effect.block_position > %[5]s)
 	`, events, sqlfrag.InternalMoveLeg("moved.chain_transaction_id"), paidByAnother,
-		outbound.AnotherVersionLanded("moved.chain_transaction_id"))
+		outbound.AnotherVersionLanded("moved.chain_transaction_id"),
+		sqlfrag.CountedThrough("effect.blockchain_id", "effect.chain_asset_id", "effect.block_position", "paid.stored_at"))
 }
 
 // Alias payout was settled on a transaction it did not sign: the ledger has that transaction's treasury movements and
-// no settlement posting. Its door releases its holds under this code, which never changes after.
-const paidByAnother = `EXISTS (
-	SELECT 1 FROM withdrawal_reservations AS hold
-	 WHERE hold.withdrawal_id = payout.id AND hold.release_reason_code = 'paid_by_another_transaction')`
+// no settlement posting (recovery-match-payout posts one).
+const paidByAnother = `(payout.kind = 'payout'
+	AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS own
+	                 WHERE own.withdrawal_id = payout.id AND own.tx_hash = payout.tx_hash)
+	AND NOT EXISTS (SELECT 1 FROM ledger_postings AS settled
+	                 WHERE settled.withdrawal_id = payout.id AND settled.source_type = 'withdrawal_settlement'))`
 
 func (p *Processor) materializeConfirmedEffects(ctx context.Context, tx *gorm.DB, transaction *models.ChainTransaction, now time.Time) error {
 	var effects []confirmedEffectRow
@@ -984,7 +990,7 @@ func (p *Processor) ReverseReorgTx(ctx context.Context, tx *gorm.DB, transaction
 		return fmt.Errorf("load the reverted transaction: %w", err)
 	}
 	// First: a payout is locked before its ledger account, as its doors lock them. Across the transactions of one
-	// rewind it is not: fail-reorged-payout can deadlock with it, and the side rolled back whole is run again.
+	// rewind it is not: failing a reorged payout can deadlock with it, and the side rolled back whole is run again.
 	turned, err := turnedSettlement(tx, transactionID)
 	if err != nil {
 		return err

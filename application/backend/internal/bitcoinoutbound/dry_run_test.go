@@ -249,7 +249,7 @@ func TestBytesTheNodeWasShownLandAsTheirPayoutsOnlyPayment(t *testing.T) {
 }
 
 // E1, the operator's exit from a payout the node refuses for good: a self-spend of one of its coins confirms, so its
-// bytes can never land, and fail-spent-payout ends it and gives back its other coin.
+// bytes can never land, and the operator ends it as not paid, which gives back its other coin.
 func TestAPayoutTheNodeRefusesEndsOnceASelfSpendOfOneOfItsCoinsConfirms(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -268,14 +268,14 @@ func TestAPayoutTheNodeRefusesEndsOnceASelfSpendOfOneOfItsCoinsConfirms(t *testi
 		f.withdrawalID); got != codeSignedCoinsSpentElsewhere {
 		t.Fatalf("parked as %s, want %s", got, codeSignedCoinsSpentElsewhere)
 	}
-	failed, err := f.failSpent(t, true)
-	if err != nil || failed.ReleasedCoins != 1 || failed.ReleasedHolds != 2 {
-		t.Fatalf("fail-spent-payout = %+v, %v; want the other coin and both holds back", failed, err)
+	failed, err := f.failSpent(t)
+	if err != nil || failed.ReleasedHolds != 2 {
+		t.Fatalf("the door = %+v, %v; want both holds back", failed, err)
 	}
 	if got := f.scalar(t, `
 		SELECT w.status || '/' || w.failure_code || '/' ||
 		       (SELECT string_agg(status, ',' ORDER BY status) FROM bitcoin_utxos WHERE blockchain_id = w.blockchain_id)
-		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID); got != "failed/coins_spent_elsewhere/available,spent" {
+		  FROM withdrawals AS w WHERE w.id = ?`, f.withdrawalID); got != "failed/failed_by_operator/available,spent" {
 		t.Fatalf("after the exit the payout and coins are %s, want failed with the other coin available", got)
 	}
 }

@@ -123,7 +123,7 @@ func TestARefusedParameterIsNamedAsTheField(t *testing.T) {
 			id := uuid.New()
 			request := jsonRequest(http.MethodPost, "/api/v1/admin/payouts/"+id.String()+"/fail", `{"reason":"never payable"}`)
 			request.SetPathValue("id", id.String())
-			return execute(t, NewFailPayoutHandler(nil).Fail, withPublicAPIPrincipal(t, request))
+			return execute(t, NewConsoleDoorsHandler(nil).FailPayout, withPublicAPIPrincipal(t, request))
 		}},
 	} {
 		assertFieldError(t, test.operation, test.call(), http.StatusBadRequest, "invalid_request", test.field)

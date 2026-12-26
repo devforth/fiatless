@@ -33,6 +33,7 @@
       :send="send"
       @done="emit('done')"
     >
+      <template v-if="$slots.choice" #choice><slot name="choice" /></template>
       <slot />
     </CaseDialog>
   </span>
@@ -42,11 +43,11 @@
 import { computed, ref, watch } from "vue";
 import CaseDialog from "./CaseDialog.vue";
 import { doorRefusal } from "../shared/consoleDoors";
-import { consoleReply } from "../shared/api";
+import { SLOW_TIMEOUT_MS, consoleReply } from "../shared/api";
 
-// path: the console route the door posts to; body: what it sends beside the reason; unready: what the slot asks for is not
-// given yet. as="switch" draws a switch in the switchOn state (Vue reads an absent boolean prop as false, so the shape
-// needs its own prop).
+// path: the console route the door posts to; body: what it sends beside the reason; unready: what the slots ask for is
+// not given yet; slow: the backend may take two minutes. as="switch" draws a switch in the switchOn state (Vue reads an
+// absent boolean prop as false, so the shape needs its own prop).
 const props = defineProps<{
   label: string;
   title: string;
@@ -58,10 +59,11 @@ const props = defineProps<{
   facts?: { k: string; v: string; href?: string }[];
   note?: string;
   unready?: boolean;
+  slow?: boolean;
   switchOn?: boolean;
   compact?: boolean;
 }>();
-const emit = defineEmits<{ (e: "done"): void; (e: "toggle", open: boolean): void }>();
+const emit = defineEmits<{ (e: "done"): void; (e: "refused"): void; (e: "toggle", open: boolean): void }>();
 const open = ref(false);
 watch(open, (value) => emit("toggle", value));
 
@@ -74,8 +76,15 @@ const face = computed(() => [
 
 async function send(reason: string): Promise<string | null> {
   try {
-    const reply = await consoleReply("POST", props.path, { ...props.body, reason });
-    return reply.ok ? null : doorRefusal(reply.status, reply.body);
+    const reply = await consoleReply(
+      "POST",
+      props.path,
+      { ...props.body, reason },
+      props.slow ? { timeoutMs: SLOW_TIMEOUT_MS } : {},
+    );
+    if (reply.ok) return null;
+    emit("refused");
+    return doorRefusal(reply.status, reply.body);
   } catch {
     return "The request did not complete. Reload the page to see whether it went through.";
   }

@@ -27,6 +27,8 @@ func TestTheOperatorSpecSpeaksOneVocabulary(t *testing.T) {
 		"LeftAtTheOldTreasury.read_at", "Sweep.created_at", "Sweep.completed_at", "SweepAssets.last_sweep_at",
 		"SweepAsset.updated_at", "BitcoinFlow.observed_at", "ClearedHalt.halted_at",
 	}
+	// The transactions that did not pay a payout, not who acted.
+	facts = append(facts, "FailPayoutRequest.not_paid_by", "RejectPayoutRequest.not_paid_by")
 	var leaks []string
 	for path := range spec["paths"].(map[string]any) {
 		for _, old := range []string{"/blockchains", "/tokens/", "{blockchain_id}", "{chain_asset_id}"} {
@@ -39,9 +41,9 @@ func TestTheOperatorSpecSpeaksOneVocabulary(t *testing.T) {
 	for _, named := range names {
 		_, name, _ := strings.Cut(named, ".")
 		switch {
-		case name == "chain_asset_id" || name == "blockchain_id" || strings.HasSuffix(name, "_by"):
+		case name == "chain_asset_id" || name == "blockchain_id":
 			leaks = append(leaks, named)
-		case strings.HasSuffix(name, "_at") && !slices.Contains(facts, named):
+		case (strings.HasSuffix(name, "_at") || strings.HasSuffix(name, "_by")) && !slices.Contains(facts, named):
 			leaks = append(leaks, named)
 		}
 	}

@@ -5,9 +5,8 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/canonical"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-
-	"gorm.io/gorm"
 )
 
 // A failed payout whose bytes landed again as a success its token skimmed, or whose transfer is neither paid nor short:
@@ -52,26 +51,18 @@ func TestAFailedPayoutThatLandsShortIsNamedAndTakesNoRuling(t *testing.T) {
 				"confirmed=0 failed=1 incidents=failed_payout_landed:-2.5"; got != want {
 				t.Fatalf("the payout is %q, want %q", got, want)
 			}
-			_, err := ruleAsRuntime(t, f, "delivered")
-			testutil.RequireRefusal(t, err, "23514", rulingRefused, "rule a settled payout that landed again")
+			opstest.RequireRefusal(t, ruleAsRuntime(t, f, "delivered"), ops.PayoutEnded, "rule a settled payout that landed again")
 		})
 	}
 }
 
-const rulingRefused = "a settlement ruling needs a refused payout's own landed transaction and its audit event"
-
-// The settlement door, as the role the CLI runs as.
-func ruleAsRuntime(t *testing.T, f tronReorgFixture, outcome string) (ops.RuledSettlement, error) {
+// Rules what the refused payout's own transaction did, by the button that says it.
+func ruleAsRuntime(t *testing.T, f tronReorgFixture, outcome string) error {
 	t.Helper()
-	var (
-		ruled ops.RuledSettlement
-		err   error
-	)
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		ruled, err = ops.RuleSettlement(t.Context(), runtime, ops.RuleSettlementRequest{
-			WithdrawalID: f.withdrawalID, Outcome: outcome, Operator: "operator@example.test",
-			Reason: "Tronscan shows the re-included transfer",
-		})
-	})
-	return ruled, err
+	if outcome == "failed" {
+		_, err := opstest.Fail(t, f.db, f.withdrawalID)
+		return err
+	}
+	_, err := opstest.PaidBy(t, f.db, f.withdrawalID, f.txHash)
+	return err
 }

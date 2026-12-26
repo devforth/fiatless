@@ -130,26 +130,45 @@ func TestAPayoutAnOutflowAlreadyPaidWaitsUntilAnOperatorReleasesIt(t *testing.T)
 	}
 }
 
-// The fail door ends a repeated payout at once, though it is fresh: the outflow already paid it. The release door then
-// has nothing to release.
-func TestFailPayoutEndsAPayoutAnOutflowAlreadyPaid(t *testing.T) {
-	f := newRecoveryFixture(t)
-	f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
-	failed, err := asRuntime(t, f.db, func(runtime *gorm.DB) (FailedPayout, error) {
-		return FailPayout(context.Background(), runtime, FailPayoutRequest{
-			WithdrawalID: f.payout, Operator: "alice", Reason: "the outflow paid it"})
-	})
-	if err != nil || !failed.SetAside || failed.Status != "failed" {
-		t.Fatalf("Fail payout = %+v, %v; want the repeated payout failed as set aside", failed, err)
-	}
-	if got := f.scalar(t, `SELECT string_agg(action, ',') FROM audit_events WHERE target_id = ?`,
-		f.payout.String()); got != failPayoutAuditAction {
-		t.Fatalf("the payout's audit rows are %s, want one %s", got, failPayoutAuditAction)
-	}
-	_, err = f.releaseRepeat(t, f.payout)
-	requireDoorRefusal(t, err, RepeatedPayoutNotHeld)
-	if got := f.scalar(t, `SELECT count(*) FROM repeated_payout_releases`); got != "0" {
-		t.Fatalf("%s release rows after Fail payout", got)
+// While a transfer Fiatless knows paid a waiting payout, neither "It was not paid" nor Reject ends it, until the person
+// says of each such transfer that it paid something else. The payout is fresh: the transfers alone keep its lane away.
+func TestAPayoutATransferPaidIsNotFailedUntilThePersonSaysItPaidSomethingElse(t *testing.T) {
+	for _, status := range []string{"queued", "needs_approval"} {
+		t.Run(status, func(t *testing.T) {
+			f := newRecoveryFixture(t)
+			payout := f.payout
+			if status == "needs_approval" {
+				payout = f.awaitingApproval(t, "2.5")
+			}
+			f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
+			f.incident(t, f.landed(t, otherHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
+			end := func(notPaidBy ...string) error {
+				if status == "needs_approval" {
+					_, err := f.reject(t, payout, notPaidBy...)
+					return err
+				}
+				_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout, notPaidBy...))
+				return err
+			}
+			for _, notPaidBy := range [][]string{{}, {paidHash}, {earlierHash}} {
+				err := end(notPaidBy...)
+				requireDoorRefusal(t, err, FailPayoutPaidAfterThePoint)
+				if !strings.Contains(err.Error(), otherHash) {
+					t.Fatalf("the refusal beside %v names no other transfer: %v", notPaidBy, err)
+				}
+			}
+			if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, payout); got != status {
+				t.Fatalf("the refused doors left the payout %s", got)
+			}
+			if err := end(paidHash, otherHash); err != nil {
+				t.Fatalf("with both transfers answered: %v", err)
+			}
+			if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, payout); got != "failed" {
+				t.Fatalf("the payout is %s, want failed", got)
+			}
+			_, err := f.releaseRepeat(t, payout)
+			requireDoorRefusal(t, err, RepeatedPayoutNotHeld)
+		})
 	}
 }
 

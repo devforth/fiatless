@@ -51,86 +51,47 @@ const nonceCase = {
 };
 const payouts = new Map([[PAYOUT, { id: PAYOUT, external_id: "affiliate-204", amount: "0.12", _asset_symbol: "BNB" }]]);
 
-test("a payout whose nonce another transaction took: Fail payout for its key holder, What to do for anyone else", () => {
-  const [held] = payoutCaseRows({
-    reconciliation: [nonceCase],
-    payouts,
-    networks: NETWORKS,
-    viewer: ADMIN,
-    now: NOW,
-  });
+test("a payout's case that needs a person links to the payout, whose page ends it; a sweep's is ended here", () => {
+  const rowOf = (record: Record<string, unknown>, who: unknown = ADMIN) =>
+    payoutCaseRows({ reconciliation: [record], payouts, networks: NETWORKS, viewer: who, now: NOW })[0];
+  const runbook = { text: "What to do", href: `${RUNBOOK_BASE}/payouts#outboundreconciliationneedsanoperator` };
+  const exhausted = {
+    ...nonceCase,
+    reason_code: "reconciliation_attempts_exhausted",
+    attention_reason_code: "reconciliation_attempts_exhausted",
+  };
+  const held = rowOf(nonceCase);
   assert.equal(held.title, "affiliate-204");
   assert.equal(held.network, "BNB Smart Chain Testnet");
   assert.deepEqual([held.word, held.tone, held.amount, held.closed], ["Needs you", "warn", "−0.12 BNB", false]);
-  assert.deepEqual(held.action, { door: "fail" });
-  assert.equal(held.link, null);
   assert.deepEqual(facts(held), {
     Reason: "Another transaction took its nonce",
     "Last check": "2 min ago",
     "Payout ID": "8d2f41…f214",
   });
   assert.equal(held.facts.find((fact) => fact.k === "Payout ID")?.copy, PAYOUT);
+  for (const record of [nonceCase, exhausted]) {
+    const row = rowOf(record);
+    assert.equal(row.action?.door, "payout");
+    assert.match((row.action as { href: string }).href, new RegExp(`/resource/withdrawals/show/${PAYOUT}$`));
+    assert.deepEqual(row.link, runbook);
+  }
 
-  for (const who of [
-    OBSERVER,
-    viewer("outbound_reconciliation_cases:list", "custom:withdrawals.fail"),
-    viewer("outbound_reconciliation_cases:list", "custom:cases.resolve"),
-  ]) {
-    const [row] = payoutCaseRows({
-      reconciliation: [nonceCase],
-      payouts,
-      networks: NETWORKS,
-      viewer: who,
-      now: NOW,
-    });
-    assert.equal(row.action, null, "Resolve would close the nonce exit's case and strand its payout");
-    assert.deepEqual(row.link, {
-      text: "What to do",
-      href: `${RUNBOOK_BASE}/payouts#outboundreconciliationneedsanoperator`,
-    });
+  // A sweep or a gas top-up has no page of its own.
+  for (const _move_kind of ["sweep", "gas_top_up"]) {
+    const row = rowOf({ ...nonceCase, _move_kind });
+    assert.deepEqual(row.action, { door: "end", id: PAYOUT });
+    assert.deepEqual(row.link, runbook);
   }
-  // Needs a person, but not the nonce exit: Resolve for its key holder once the chain is checked, the runbook for all.
-  const exhausted = {
-    ...nonceCase,
-    reason_code: "reconciliation_attempts_exhausted",
-    attention_reason_code: "reconciliation_attempts_exhausted",
-  };
-  const [other] = payoutCaseRows({
-    reconciliation: [exhausted],
-    payouts,
-    networks: NETWORKS,
-    viewer: ADMIN,
-    now: NOW,
-  });
-  assert.deepEqual(other.action, { door: "resolve" });
-  assert.equal(other.link?.text, "What to do");
-  for (const who of [OBSERVER, viewer("outbound_reconciliation_cases:list", "custom:withdrawals.fail")]) {
-    const [row] = payoutCaseRows({
-      reconciliation: [exhausted],
-      payouts,
-      networks: NETWORKS,
-      viewer: who,
-      now: NOW,
-    });
+  // Who may not open the payout, or end one, reads the runbook.
+  for (const row of [rowOf(nonceCase, OBSERVER), rowOf({ ...exhausted, _move_kind: "sweep" }, OBSERVER)]) {
     assert.equal(row.action, null);
+    assert.deepEqual(row.link, runbook);
   }
-  const [resolver] = payoutCaseRows({
-    reconciliation: [exhausted],
-    payouts,
-    networks: NETWORKS,
-    now: NOW,
-    viewer: viewer("outbound_reconciliation_cases:list", "custom:cases.resolve"),
-  });
-  assert.deepEqual(resolver.action, { door: "resolve" });
-  // A case still checking is automation's: nobody resolves it.
-  const [running] = payoutCaseRows({
-    reconciliation: [{ ...exhausted, status: "running" }],
-    payouts,
-    networks: NETWORKS,
-    viewer: ADMIN,
-    now: NOW,
-  });
-  assert.equal(running.action, null);
+  // A case still checking is automation's.
+  for (const _move_kind of [undefined, "sweep"]) {
+    assert.equal(rowOf({ ...exhausted, status: "running", _move_kind }).action, null);
+  }
 });
 
 test("a payout case still checking needs nobody; a closed one says how it ended", () => {
@@ -154,7 +115,7 @@ test("a payout case still checking needs nobody; a closed one says how it ended"
         ...nonceCase,
         id: "c4",
         status: "cancelled",
-        resolution_code: "nonce_consumed_elsewhere",
+        resolution_code: "failed_by_operator",
         resolved_at: "2026-11-21T11:04:00Z",
       },
     ],
@@ -171,6 +132,22 @@ test("a payout case still checking needs nobody; a closed one says how it ended"
   assert.deepEqual([resolved.word, resolved.closed, resolved.action], ["Resolved", true, null]);
   assert.deepEqual(facts(resolved), { Outcome: "Confirmed on chain", Closed: "5 d ago", "Payout ID": "8d2f41…f214" });
   assert.deepEqual([failed.word, failed.icon, failed.closed, failed.action], ["Failed", "failed", true, null]);
+  // How each way a payout ends closes its case.
+  for (const [resolution_code, word, outcome] of [
+    ["failed_by_operator", "Failed", "Not paid"],
+    ["paid_by_another_transaction", "Cancelled", "Another transaction paid it"],
+    ["payout_ended", "Cancelled", "The payout ended by itself"],
+    ["not_on_chain", "Cancelled", "Will not land"],
+  ]) {
+    const [row] = payoutCaseRows({
+      reconciliation: [{ ...nonceCase, status: "cancelled", resolution_code }],
+      payouts,
+      networks: NETWORKS,
+      viewer: ADMIN,
+      now: NOW,
+    });
+    assert.deepEqual([row.word, facts(row).Outcome], [word, outcome], resolution_code);
+  }
 });
 
 const shortfall = {
@@ -404,8 +381,8 @@ test("a closed gap: credited, resolved, or superseded (closed, never open)", () 
 });
 
 // A sweep's or a gas top-up's case is a withdrawal's: in Payouts, its kind as a tag, its short id as its title, no amount
-// (the payouts read leaves internal moves out) and no payout door.
-test("a sweep's case waits among the payouts' with its kind as a tag and the runbook, never the payout door", () => {
+// (the payouts read leaves internal moves out) and no link to a payout's page.
+test("a sweep's case waits among the payouts' with its kind as a tag, its end and the runbook", () => {
   const SWEEP = "5e0c7a1b-2d3f-4a5b-8c9d-0e1f2a3b4c5d";
   const sweepCase = { ...nonceCase, id: "c9", withdrawal_id: { label: SWEEP, pk: SWEEP }, _move_kind: "sweep" };
   const [held] = payoutCaseRows({
@@ -415,25 +392,10 @@ test("a sweep's case waits among the payouts' with its kind as a tag and the run
     viewer: ADMIN,
     now: NOW,
   });
-  // Its nonce taken elsewhere: neither the payout door nor Resolve, which would close the case and strand the sweep.
   assert.deepEqual(
     [held.tab, held.title, held.tag, held.amount, held.word, held.action],
-    ["outgoing", "5e0c7a1b", "Sweep", "—", "Needs you", null],
+    ["outgoing", "5e0c7a1b", "Sweep", "—", "Needs you", { door: "end", id: SWEEP }],
   );
-  const [resolvable] = payoutCaseRows({
-    networks: NETWORKS,
-    viewer: ADMIN,
-    now: NOW,
-    payouts,
-    reconciliation: [
-      {
-        ...sweepCase,
-        reason_code: "reconciliation_attempts_exhausted",
-        attention_reason_code: "reconciliation_attempts_exhausted",
-      },
-    ],
-  });
-  assert.deepEqual(resolvable.action, { door: "resolve" }, "another sweep case that waits for a person is resolved");
   assert.deepEqual(held.link, {
     text: "What to do",
     href: `${RUNBOOK_BASE}/payouts#outboundreconciliationneedsanoperator`,

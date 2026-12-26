@@ -335,7 +335,7 @@ func listsInsideTheirWaits(
 		args                 []any
 		rows                 int
 	}{
-		{"the Cases badge's nonce cases", "menuBadges.ts", "NONCE_CASES_SQL", nil, 1},
+		{"the Cases badge's outgoing cases", "menuBadges.ts", "OUTGOING_CASES_SQL", nil, 1},
 		{"the Cases badge's open incidents", "menuBadges.ts", "OPEN_INCIDENTS_COUNT_SQL", nil, 1},
 		{"the Cases badge's open deposit gaps", "menuBadges.ts", "OPEN_DEPOSIT_GAPS_SQL", nil, 1},
 		{"the Payouts badge's failed payouts", "menuBadges.ts", "FAILED_PAYOUTS_SQL", nil, 1},

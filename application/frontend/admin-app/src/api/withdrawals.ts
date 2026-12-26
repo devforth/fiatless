@@ -26,6 +26,8 @@ import {
   send,
   type RunningAsset,
 } from "./publicApi.js";
+import { END_PAYOUT_DOOR, RELEASE_PAYOUT_DOOR } from "../../custom/shared/consoleDoors.js";
+import { APPROVE_PAYOUT_DOOR } from "../../custom/shared/payoutApproval.js";
 import { RECEIVE_KEY } from "../../custom/shared/treasuryReceive.js";
 import { sessionCan } from "../permissions.js";
 import { readShortfalls } from "./overview.js";
@@ -98,7 +100,7 @@ const OWN_ADDRESS_SQL = `
 
 export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1 AND kind = 'payout'`;
 
-// The transfers made outside Fiatless that hold a queued payout: the Send anyway door's own list.
+// The transfers Fiatless knows that paid exactly this payout, as Send anyway, Reject and "It was not paid" read them.
 export const HELD_BY_SQL = `SELECT held.incident_id, held.tx_hash FROM public.payout_held_by($1) AS held`;
 
 export function initWithdrawalsApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
@@ -106,8 +108,8 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
 
   // A queued payout's own page says why it waits, as the merchant API reads it, and, as Home does, what its asset's
-  // queue is short and which outside transfers hold it (treasury incidents); both are unknown (null) without the
-  // balances key, and so is a reason the backend did not answer.
+  // queue is short: unknown (null) without the balances key, and so is a reason the backend did not answer. Any payout's
+  // page names the transfers that seem to have paid it, to whoever reads balances or decides on them.
   route(app, admin, {
     method: "get",
     path: "/withdrawals/:id/shortfall",
@@ -128,13 +130,14 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
                 console.error(`payout waiting reason failed: ${reasonOf(error)}`);
                 return null;
               });
-        if (!sessionCan(req.adminUser, "custom:balances.read")) {
-          res.json({ shortfalls: null, can_top_up: canTopUp, waiting_reason: waiting, held_by: null });
-          return;
-        }
-        const heldBy = payout.status !== "queued" ? [] : await query(HELD_BY_SQL, [id]);
-        const shortfalls =
-          payout.status !== "queued"
+        const readsBalances = sessionCan(req.adminUser, "custom:balances.read");
+        const decides = [END_PAYOUT_DOOR, APPROVE_PAYOUT_DOOR, RELEASE_PAYOUT_DOOR].some((key) =>
+          sessionCan(req.adminUser, key),
+        );
+        const heldBy = readsBalances || decides ? await query(HELD_BY_SQL, [id]) : null;
+        const shortfalls = !readsBalances
+          ? null
+          : payout.status !== "queued"
             ? []
             : (await readShortfalls(query)).filter(
                 (item) => item.network_id === payout.blockchain_id && item.asset_id === payout.chain_asset_id,

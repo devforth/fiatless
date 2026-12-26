@@ -458,10 +458,9 @@ test("a queued payout's own read names what its asset's queue is short, and who 
   );
 });
 
-// The transfers that hold a queued payout, from the release door's own list, for a reader of
-// treasury incidents (the balances key); without it they are unknown and not read, and a payout past the queue is held
-// by none.
-test("a queued payout's own read names the outside transfers that hold it, as the release door lists them", async () => {
+// The transfers that seem to have paid a payout, from the doors' own list, in every state: for a reader of treasury
+// incidents (the balances key) and for whoever approves, sends or ends the payout; for anyone else unknown and not read.
+test("a payout's own read names the transfers that paid exactly it, as the doors list them", async () => {
   const INCIDENT_ID = "0b6f2a1e-7c3d-4e5f-8a9b-0c1d2e3f4a5b";
   const holder = { incident_id: INCIDENT_ID, tx_hash: "ab".repeat(32) };
   const heldOf = (status: string) => (sql: string) => (sql === HELD_BY_SQL ? [holder] : shortOf(status)(sql));
@@ -471,10 +470,14 @@ test("a queued payout's own read names the outside transfers that hold it, as th
   assert.deepEqual(held.queries.find((query) => query.sql === HELD_BY_SQL)?.params, [PAYOUT_ID]);
   const blind = withdrawals({ query: heldOf("queued"), backend: treasuryOverview("125.5") });
   assert.equal((await shortfallOf(blind, session(["withdrawals:show"]))).body.held_by, null);
-  const sent = withdrawals({ query: heldOf("broadcast"), backend: treasuryOverview("125.5") });
-  assert.deepEqual((await shortfallOf(sent, reader)).body.held_by, []);
-  for (const c of [blind, sent])
-    assert.ok(!c.queries.some((query) => query.sql === HELD_BY_SQL), "holders read for nobody");
+  assert.ok(!blind.queries.some((query) => query.sql === HELD_BY_SQL), "holders read for nobody");
+  for (const status of ["needs_approval", "broadcast"]) {
+    for (const key of ["custom:withdrawals.end", "custom:withdrawals.approve", "custom:payouts.release_repeated"]) {
+      const c = withdrawals({ query: heldOf(status), backend: treasuryOverview("125.5") });
+      const { body } = await shortfallOf(c, session(["withdrawals:show", key]));
+      assert.deepEqual([body.held_by, body.shortfalls], [[holder], null], `${status} ${key}`);
+    }
+  }
 });
 
 // The page names a hold no lane wrote down, read from the merchant API's waiting_reason.

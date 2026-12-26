@@ -54,8 +54,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		t.Fatalf("public route count = %d, want 3", len(publicRoutePatterns))
 	}
 
-	if len(apiRoutePolicies) != 60 {
-		t.Fatalf("policy count = %d, want 60", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 59 {
+		t.Fatalf("policy count = %d, want 59", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -134,7 +134,7 @@ func TestTheRouterServesThePublicSetAndRefusesTheRest(t *testing.T) {
 		{"POST", "/api/v1/coins", parityMerchantSecret, http.StatusUnsupportedMediaType, `"code":"unsupported_media_type"`},
 		{"POST", "/api/v1/networks/x/fee-policy", parityMerchantSecret, http.StatusBadRequest, "network id must be a uuid"},
 		{"POST", "/api/v1/sweeps/networks/x", paritySweepOnlySecret, http.StatusBadRequest, "invalid network id"},
-		{"POST", "/api/v1/admin/cases/x/resolve", parityMerchantSecret, http.StatusBadRequest, `"field":"id"`},
+		{"POST", "/api/v1/admin/payouts/x/paid-by", parityMerchantSecret, http.StatusBadRequest, `"field":"id"`},
 		{"POST", "/api/v1/admin/payouts/x/release", parityMerchantSecret, http.StatusBadRequest, `"field":"id"`},
 		{"POST", "/api/v1/admin/treasury-bindings/x/start-over", parityMerchantSecret, http.StatusBadRequest, `"field":"id"`},
 	} {
@@ -159,10 +159,10 @@ func TestEachMoneyDoorKeepsItsExactScope(t *testing.T) {
 		apiauth.ScopeWalletsWrite: {"/api/v1/wallets"},
 		apiauth.ScopeAdminChains: {
 			"/api/v1/admin/payouts/{id}/approve", "/api/v1/admin/payouts/{id}/reject", "/api/v1/admin/payouts/{id}/release",
-			"/api/v1/admin/payouts/{id}/fail", "/api/v1/admin/payouts/{id}/fail-consumed-nonce",
+			"/api/v1/admin/payouts/{id}/fail", "/api/v1/admin/payouts/{id}/paid-by",
 			"/api/v1/admin/payout-approval", "/api/v1/admin/payout-sends", "/api/v1/admin/treasury/counts",
 			"/api/v1/admin/treasury-bindings/{id}/start-over", "/api/v1/admin/deposit-gaps/{id}/credit",
-			"/api/v1/admin/cases/{id}/resolve", "/api/v1/admin/networks/{network_id}/clear-halt",
+			"/api/v1/admin/networks/{network_id}/clear-halt",
 			"/api/v1/admin/networks/{network_id}/skip-unreadable",
 			"/api/v1/admin/assets/{asset_id}/capability", "/api/v1/admin/rates/sources",
 			"/api/v1/admin/webhooks/private-addresses", "/api/v1/networks/{network_id}/fee-policy",

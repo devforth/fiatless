@@ -217,7 +217,7 @@ webhooks:
   payout.broadcast:
     post:
       summary: Payout broadcast
-      description: A node accepted the signed transaction, which tx_hash names.
+      description: A node accepted the signed transaction, which tx_hash names. Where the operator ends a payout that was not sent yet as paid by another transaction, tx_hash names that one, and payout.confirmed follows at once.
       requestBody:
         required: true
         content:
@@ -297,7 +297,7 @@ webhooks:
   payout.failed:
     post:
       summary: Payout failed
-      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator failed a payout that could never be paid, or a confirmed one that a reorganisation undid for good, and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again. A failed payout stays failed; in the rare case that a reorganisation then pays it, the operator settles it with you.
+      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator ended a payout that was not paid, or a confirmed one that a reorganisation undid for good, and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again. A failed payout stays failed; in the rare case that a reorganisation then pays it, the operator settles it with you.
       requestBody:
         required: true
         content:
@@ -358,7 +358,7 @@ webhooks:
                     status: failed
                     failure:
                       code: failed_by_operator
-                      message: An operator failed this payout because it could not be paid; nothing was sent, and its amount and fee are available again.
+                      message: An operator ended this payout because nothing paid it; its amount and fee are available again.
               exhausted:
                 summary: Every attempt was spent
                 value:

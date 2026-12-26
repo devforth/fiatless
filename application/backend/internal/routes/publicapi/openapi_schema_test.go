@@ -105,8 +105,8 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"countTreasury": {request: countTreasuryRequest{}, responses: map[string]any{
 		"201": ops.TreasuryCount{}, "409": refusalBody{},
 	}},
-	"failConsumedNoncePayout": {request: failConsumedPayoutRequest{}, responses: map[string]any{
-		"200": ops.FailedConsumedPayout{}, "409": refusalBody{},
+	"confirmPaidPayout": {request: payoutPaidByRequest{}, responses: map[string]any{
+		"200": ops.PaidPayout{}, "409": refusalBody{},
 	}},
 	"failPayout": {request: failPayoutRequest{}, responses: map[string]any{
 		"200": ops.FailedPayout{}, "409": refusalBody{},
@@ -117,9 +117,6 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"getPayoutSends": {responses: map[string]any{"200": ops.PayoutSends{}}},
 	"setPayoutSends": {request: payoutSendsRequest{}, responses: map[string]any{
 		"200": ops.PayoutSends{}, "409": refusalBody{},
-	}},
-	"resolveCase": {request: resolveCaseRequest{}, responses: map[string]any{
-		"200": ops.ResolveCaseResult{}, "409": refusalBody{},
 	}},
 	"clearNetworkHalt": {request: consoleDoorRequest{}, responses: map[string]any{
 		"200": ops.ClearHaltResult{}, "409": refusalBody{},
@@ -132,10 +129,10 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	}},
 	"getPayoutApproval": {responses: map[string]any{"200": payoutApprovalSettings{}}},
 	"setPayoutApproval": {request: setPayoutApprovalRequest{}, responses: map[string]any{"200": payoutApprovalSettings{}}},
-	"approvePayout": {request: decidePayoutRequest{}, responses: map[string]any{
+	"approvePayout": {request: consoleDoorRequest{}, responses: map[string]any{
 		"200": ops.PayoutDecision{}, "409": refusalBody{},
 	}},
-	"rejectPayout": {request: decidePayoutRequest{}, responses: map[string]any{
+	"rejectPayout": {request: rejectPayoutRequest{}, responses: map[string]any{
 		"200": ops.PayoutDecision{}, "409": refusalBody{},
 	}},
 	"creditDepositGap": {request: creditDepositGapRequest{}, responses: map[string]any{
@@ -287,12 +284,12 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 	for operationID, call := range map[string]apiHandler{
 		"getWallet": handler.GetWallet, "getTransaction": handler.GetTransaction, "getPayout": handler.GetWithdrawal,
 		"disableWebhookEndpoint": handler.DisableWebhookEndpoint, "rotateWebhookEndpointSecret": handler.RotateWebhookEndpointSecret,
-		"replayWebhookDelivery":   handler.ReplayWebhookDelivery,
-		"failConsumedNoncePayout": NewConsumedPayoutHandler(nil).Fail,
-		"failPayout":              NewFailPayoutHandler(nil).Fail,
-		"approvePayout":           NewPayoutApprovalHandler(nil, false).decide(true),
-		"rejectPayout":            NewPayoutApprovalHandler(nil, false).decide(false),
-		"creditDepositGap":        NewDepositGapHandler(nil).Credit,
+		"replayWebhookDelivery": handler.ReplayWebhookDelivery,
+		"confirmPaidPayout":     NewConsoleDoorsHandler(nil).PayoutPaidBy,
+		"failPayout":            NewConsoleDoorsHandler(nil).FailPayout,
+		"approvePayout":         NewPayoutApprovalHandler(nil, false).decide(true),
+		"rejectPayout":          NewPayoutApprovalHandler(nil, false).decide(false),
+		"creditDepositGap":      NewDepositGapHandler(nil).Credit,
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/", nil)
 		request.SetPathValue("id", "not-a-uuid")

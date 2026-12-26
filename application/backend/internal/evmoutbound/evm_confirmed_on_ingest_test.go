@@ -14,7 +14,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/confirmationworker"
 	"github.com/devforth/fiatless/application/backend/internal/models"
-	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -376,18 +377,11 @@ func TestAnUndecidedPayoutReadsItsOutcomeOnceDecided(t *testing.T) {
 			}
 			f.assertNotAnnounced(t, id)
 			if variant.ruling != "" {
-				if err := payouts.SettleNext(ctx); err == nil {
-					t.Fatalf("premise: the unclear payout settled unruled: %s", f.payoutReport(t, payout.ID))
+				if err := payouts.SettleNext(ctx); !errors.Is(err, outbound.ErrSettlementRefused) {
+					t.Fatalf("premise: the unclear payout unruled: %v, %s", err, f.payoutReport(t, payout.ID))
 				}
 				f.confirmAll(t)
-				testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(db *gorm.DB) {
-					if _, err := ops.RuleSettlement(ctx, db, ops.RuleSettlementRequest{
-						WithdrawalID: payout.ID, Outcome: variant.ruling, Operator: "drain-test@example.test",
-						Reason: "the token's own ledger shows where it went",
-					}); err != nil {
-						t.Fatalf("rule the payout: %v", err)
-					}
-				})
+				opstest.Rule(t, f.db, payout.ID, variant.ruling)
 			}
 			f.settleAll(t, payouts)
 			if got := sweepScalarText(t, f.db, `SELECT status FROM withdrawals WHERE id = ?`, payout.ID); got != variant.settled {

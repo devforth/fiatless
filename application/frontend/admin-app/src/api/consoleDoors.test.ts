@@ -7,9 +7,9 @@ import {
   CAPABILITY_DOOR,
   CLEAR_HALT_DOOR,
   DOOR_REFUSAL_CODES,
+  END_PAYOUT_DOOR,
   HOLD_SENDS_DOOR,
   RELEASE_PAYOUT_DOOR,
-  RESOLVE_CASE_DOOR,
   SKIP_UNREADABLE_DOOR,
   doorRefusal,
 } from "../../custom/shared/consoleDoors.js";
@@ -42,16 +42,6 @@ const DOORS: Door[] = [
     targetType: "blockchain",
     after: { reason: REASON },
     backendPath: `/api/v1/admin/networks/${ID}/clear-halt`,
-  },
-  {
-    route: "POST /cases/:caseId/resolve",
-    key: RESOLVE_CASE_DOOR,
-    params: { caseId: ID },
-    body: { outcome: "cancelled", reason: REASON },
-    action: "admin_console.cases.resolve",
-    targetType: "outbound_reconciliation_case",
-    after: { outcome: "cancelled", code: "not_on_chain", reason: REASON },
-    backendPath: `/api/v1/admin/cases/${ID}/resolve`,
   },
   {
     route: "POST /assets/:assetId/capability",
@@ -95,6 +85,27 @@ const DOORS: Door[] = [
     after: { reason: REASON },
     backendPath: `/api/v1/admin/payouts/${ID}/release`,
   },
+  {
+    route: "POST /withdrawals/:withdrawalId/paid-by",
+    key: END_PAYOUT_DOOR,
+    params: { withdrawalId: ID },
+    body: { transaction: ` ${TRANSACTION}\n`, reason: REASON },
+    action: "admin_console.withdrawals.paid_by",
+    targetType: "withdrawal",
+    after: { transaction: TRANSACTION, reason: REASON },
+    backendPath: `/api/v1/admin/payouts/${ID}/paid-by`,
+    sent: { tx_hash: TRANSACTION, reason: REASON },
+  },
+  {
+    route: "POST /withdrawals/:withdrawalId/fail",
+    key: END_PAYOUT_DOOR,
+    params: { withdrawalId: ID },
+    body: { checked_not_paid: true, not_paid_by: [TRANSACTION], reason: REASON },
+    action: "admin_console.withdrawals.fail",
+    targetType: "withdrawal",
+    after: { checked_not_paid: true, not_paid_by: [TRANSACTION], reason: REASON },
+    backendPath: `/api/v1/admin/payouts/${ID}/fail`,
+  },
 ];
 
 // Every door's answer reads as done but the hold's, which the page shows: one body serves them all.
@@ -117,7 +128,7 @@ test("the audit row comes first and names the person; the backend gets exactly w
       reason: `  ${REASON}  `,
       console_audit_event_id: "forged",
       by: "someone@else",
-      code: "confirmed_on_chain",
+      status: "confirmed",
     };
     const reply = await h.call(door.route, pressing(door, [door.key], forged));
     assert.equal(reply.status, 200, door.route);
@@ -137,6 +148,15 @@ test("the audit row comes first and names the person; the backend gets exactly w
   }
 });
 
+test("the keys of the older release's doors end no payout", async () => {
+  const old = ["custom:withdrawals.fail", "custom:withdrawals.fail_consumed_nonce", "custom:cases.resolve"];
+  for (const door of DOORS.filter((each) => each.key === END_PAYOUT_DOOR)) {
+    const h = doors();
+    assert.equal((await h.call(door.route, pressing(door, old))).status, 403, door.route);
+    assert.deepEqual(h.order, []);
+  }
+});
+
 test("a malformed request reaches neither the audit trail nor the backend", async () => {
   const malformed: [Door, Row, unknown][] = [];
   for (const door of DOORS) {
@@ -149,9 +169,7 @@ test("a malformed request reaches neither the audit trail nor the backend", asyn
         malformed.push([door, { [name]: id }, door.body]);
     }
   }
-  const [, resolve, capability, sends] = DOORS;
-  for (const outcome of [undefined, "confirmed", "__proto__", "resolved_differently"])
-    malformed.push([resolve, resolve.params, { ...resolve.body, outcome }]);
+  const [, capability, sends] = DOORS;
   for (const capabilityName of [undefined, "withdraw", "Deposit"]) {
     malformed.push([capability, capability.params, { ...capability.body, capability: capabilityName }]);
   }
@@ -166,6 +184,13 @@ test("a malformed request reaches neither the audit trail nor the backend", asyn
   }
   for (const value of [undefined, false, "true", 1])
     malformed.push([skip, skip.params, { ...skip.body, nothing_left_own_addresses: value }]);
+  const [paid, unpaid] = DOORS.slice(-2);
+  for (const transaction of [undefined, "", "0xabc", `${TRANSACTION} ${TRANSACTION}`, 42])
+    malformed.push([paid, paid.params, { ...paid.body, transaction }]);
+  for (const checked_not_paid of [undefined, false, "true", 1])
+    malformed.push([unpaid, unpaid.params, { ...unpaid.body, checked_not_paid }]);
+  for (const not_paid_by of [TRANSACTION, [42], [TRANSACTION, "0xabc"], null])
+    malformed.push([unpaid, unpaid.params, { ...unpaid.body, not_paid_by }]);
 
   for (const [door, params, body] of malformed) {
     const h = doors();
@@ -206,7 +231,7 @@ test("who held sends is an email: payout readers see the hold, audit readers alo
 });
 
 test("every refusal the backend names reads as what to do next; anything else as the backend said it", async () => {
-  assert.equal(DOOR_REFUSAL_CODES.length, 14);
+  assert.equal(DOOR_REFUSAL_CODES.length, 12);
   for (const code of DOOR_REFUSAL_CODES) {
     assert.match(doorRefusal(409, { error: { code, message: "raw" } }), /^Nothing changed: /, code);
   }

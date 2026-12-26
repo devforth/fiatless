@@ -73,7 +73,7 @@ func decideAsRuntime(t *testing.T, db *gorm.DB, request PayoutDecisionRequest) (
 
 func requireApprovalRefusal(t *testing.T, err error, code string) {
 	t.Helper()
-	var refusal *PayoutApprovalRefusal
+	var refusal *DoorRefusal
 	if !errors.As(err, &refusal) || refusal.Code != code {
 		t.Fatalf("door = %v, want the %s refusal", err, code)
 	}
@@ -159,7 +159,7 @@ func TestRejectingFailsAHeldPayout(t *testing.T) {
 	network, asset := seedTronNetwork(t, db)
 	payout := seedHeldPayout(t, db, network, asset)
 	queued := seedQueuedPayout(t, db, network, asset, 0)
-	reason := map[string]any{"reason": approvalDecisionReason}
+	reason := map[string]any{"reason": approvalDecisionReason, "not_paid_by": []string{}}
 	reject := func(id uuid.UUID) (PayoutDecision, error) {
 		event := approvalConsoleRow(t, db, rejectPayoutConsoleAction, id.String(), reason, 0)
 		return decideAsRuntime(t, db, PayoutDecisionRequest{WithdrawalID: id, Reason: approvalDecisionReason,
@@ -196,11 +196,11 @@ func TestNoPayoutIsDecidedWhileARecoveryIsOpen(t *testing.T) {
 		INSERT INTO recovery_holds (id, cause, restored_through, opened_by, open_reason, open_audit_event_id)
 		VALUES (?, 'declared', now() - interval '1 minute', 'cli:bob', 'a restore', ?)`, hold, opened)
 	for _, approve := range []bool{true, false} {
-		action := rejectPayoutConsoleAction
+		action, after := rejectPayoutConsoleAction, map[string]any{"reason": approvalDecisionReason, "not_paid_by": []string{}}
 		if approve {
-			action = approvePayoutConsoleAction
+			action, after = approvePayoutConsoleAction, map[string]any{"reason": approvalDecisionReason}
 		}
-		event := approvalConsoleRow(t, db, action, payout.String(), map[string]any{"reason": approvalDecisionReason}, 0)
+		event := approvalConsoleRow(t, db, action, payout.String(), after, 0)
 		_, err := decideAsRuntime(t, db, PayoutDecisionRequest{WithdrawalID: payout, Approve: approve,
 			Reason: approvalDecisionReason, Operator: "operator:console", ConsoleAuditEventID: event})
 		requireApprovalRefusal(t, err, PayoutApprovalWhileRecover)

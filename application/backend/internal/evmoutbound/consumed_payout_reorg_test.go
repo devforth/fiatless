@@ -2,12 +2,12 @@ package evmoutbound
 
 import (
 	"bytes"
-	"errors"
 	"math/big"
 	"strings"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -30,11 +30,8 @@ func TestTheConsumedNonceDoorLeavesALinkedPayoutNoReorgTook(t *testing.T) {
 	fixture, prepared, _ := evictedPayoutFixture(t)
 	landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, prepared.TxHash, "detected")
 	linkPayout(t, fixture)
-	_, err := failConsumedPayoutAsRuntime(t, fixture.db, consumedPayoutRequest(t, fixture.db, prepared.WithdrawalID))
-	var refusal *ops.ConsumedPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.ConsumedPayoutNotStuck {
-		t.Fatalf("door on a linked payout = %v, want the %s refusal", err, ops.ConsumedPayoutNotStuck)
-	}
+	_, err := opstest.Fail(t, fixture.db, prepared.WithdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "a linked payout")
 }
 
 // A reorg took the payout's block and another transaction took its nonce: the door fails the payout on that proof, and
@@ -53,8 +50,7 @@ func TestTheConsumedNonceDoorFailsAPayoutAReorgTook(t *testing.T) {
 			reconcilePayouts(t, fixture, consumedNonceNode(signed), 2)
 			sinkProofs(t, fixture.db, fixture.blockchainID)
 
-			if _, err := failConsumedPayoutAsRuntime(t, fixture.db,
-				consumedPayoutRequest(t, fixture.db, prepared.WithdrawalID)); err != nil {
+			if _, err := opstest.Fail(t, fixture.db, prepared.WithdrawalID); err != nil {
 				t.Fatalf("fail the payout whose nonce was taken: %v", err)
 			}
 			if state := loadFailedPayout(t, fixture.db, prepared.WithdrawalID); state.Withdrawal != "failed" ||
@@ -95,20 +91,6 @@ func settledPayoutReorgedOut(
 	return fixture, prepared, signed, landing
 }
 
-func failReorgedPayoutAsRuntime(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) (ops.FailedReorgedPayout, error) {
-	t.Helper()
-	var (
-		failed ops.FailedReorgedPayout
-		err    error
-	)
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		failed, err = ops.FailReorgedPayout(t.Context(), runtime, ops.FailReorgedPayoutRequest{
-			WithdrawalID: withdrawalID, Operator: "owner@example.test", Reason: consumedPayoutReason,
-		})
-	})
-	return failed, err
-}
-
 // A confirmed payout a reorg took is failed by the door once another transaction is proven to hold its nonce, and
 // not one block earlier; its bytes are never sent again after it.
 func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
@@ -117,9 +99,8 @@ func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
 	db, withdrawalID := fixture.db, prepared.WithdrawalID
 	refused := func(when string) {
 		t.Helper()
-		if _, err := failReorgedPayoutAsRuntime(t, db, withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
-			t.Fatalf("the door %s = %v, want it refused: the bytes can still land", when, err)
-		}
+		_, err := opstest.Fail(t, db, withdrawalID)
+		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, when)
 		if got, want := reorgedBooks(t, db, withdrawalID),
 			"confirmed/reverted settled=2 reversals=0 off_chain=true"; got != want {
 			t.Fatalf("the refused door %s left the payout %s, want %s", when, got, want)
@@ -137,17 +118,16 @@ func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
 	refused("on a proof a followed reorg can still take")
 	sinkProofs(t, db, fixture.blockchainID)
 
-	failed, err := failReorgedPayoutAsRuntime(t, db, withdrawalID)
-	if err != nil || failed.Landed || failed.TxHash != prepared.TxHash {
+	failed, err := opstest.Fail(t, db, withdrawalID)
+	if err != nil || failed.Status != "failed" {
 		t.Fatalf("the door answered %+v, %v; want the payout failed as dead", failed, err)
 	}
 	if got, want := reorgedBooks(t, db, withdrawalID),
 		"failed/reverted settled=2 reversals=2 off_chain=true"; got != want {
 		t.Fatalf("the door left the payout %s, want %s", got, want)
 	}
-	if _, err := failReorgedPayoutAsRuntime(t, db, withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
-		t.Fatalf("a second run = %v, want it refused", err)
-	}
+	_, err = opstest.Fail(t, db, withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutEnded, "a second run")
 	node := evictionNode(signed)
 	node.header = underCap(signed)
 	reconcilePayouts(t, fixture, node, 2)

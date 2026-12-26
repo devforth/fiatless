@@ -1,5 +1,5 @@
 -- Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, and is released
---   for a consumed nonce, for coins spent elsewhere or as paid by another transaction only once that is proven.
+--   as failed by an operator or as paid by another transaction only once nothing the payout signed can land.
 -- Mechanism: re-check only, before the update or delete.
 -- Without it: a hold could be released while its payout can still spend it, so the money is spent twice.
 CREATE OR REPLACE FUNCTION public.protect_withdrawal_reservation() RETURNS trigger
@@ -34,33 +34,21 @@ BEGIN
     -- A release that says the money can no longer leave by this payout's own transaction proves it.
     IF OLD.status = 'active' AND NEW.status = 'released' THEN
         CASE NEW.release_reason_code
-        WHEN 'nonce_consumed_elsewhere' THEN
-            IF NOT EXISTS (
-                SELECT 1
-                  FROM public.evm_nonce_allocations AS allocation
-                 WHERE allocation.withdrawal_id = NEW.withdrawal_id
-                   AND allocation.blockchain_id = NEW.blockchain_id
-                   AND allocation.status = 'replaced') THEN
-                RAISE EXCEPTION 'a payout hold is released for a consumed nonce only once its nonce is proven taken'
-                    USING ERRCODE = '55000';
-            END IF;
-        WHEN 'coins_spent_elsewhere' THEN
-            IF public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id, FALSE) IS NULL
+        WHEN 'failed_by_operator' THEN
+            IF NOT public.payout_can_land_no_more(NEW.withdrawal_id)
                OR public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id, TRUE) IS NOT NULL THEN
-                RAISE EXCEPTION 'a payout hold is released for coins spent elsewhere only once a confirmed transaction that is none of its versions spent one of its coins, and none paid its destination the amount'
+                RAISE EXCEPTION 'a payout hold is released as failed by an operator only once nothing it signed can land and no transaction that spent its coins paid it'
                     USING ERRCODE = '55000';
             END IF;
         WHEN 'paid_by_another_transaction' THEN
             IF NOT EXISTS (
                 SELECT 1
                   FROM public.withdrawals AS withdrawal
-                  JOIN public.chain_transactions AS spender
-                    ON spender.id = withdrawal.chain_transaction_id
-                   AND spender.blockchain_id = withdrawal.blockchain_id
                  WHERE withdrawal.id = NEW.withdrawal_id
                    AND withdrawal.status = 'confirmed'
-                   AND spender.tx_hash = public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id, TRUE)) THEN
-                RAISE EXCEPTION 'a payout hold is released as paid by another transaction only once the payout is confirmed on the confirmed transaction that spent its coins and paid its destination the amount'
+                   AND public.payout_can_land_no_more(withdrawal.id)
+                   AND public.payout_is_paid_by(withdrawal.id, withdrawal.chain_transaction_id)) THEN
+                RAISE EXCEPTION 'a payout hold is released as paid by another transaction only once the payout is confirmed on a transaction that paid it and nothing it signed can land'
                     USING ERRCODE = '55000';
             END IF;
         ELSE NULL;

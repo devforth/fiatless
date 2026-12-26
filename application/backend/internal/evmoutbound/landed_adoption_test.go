@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -186,27 +185,14 @@ func TestAnEscalatedEVMWithdrawalCaseAdoptsItsLandedTransaction(t *testing.T) {
 	}
 }
 
-// closeCaseByHand is the runbook's ResolveCase, run as the role the console's door runs as.
-func closeCaseByHand(t *testing.T, fixture reconciliationFixture, outcome string) {
-	t.Helper()
-	testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if _, err := ops.ResolveCase(t.Context(), runtime, ops.ResolveCaseRequest{
-			CaseID: fixture.caseID, Outcome: outcome, Code: "operator_checked_on_chain",
-			Operator: "owner@example.test", Reason: "checked the treasury on a second source",
-		}); err != nil {
-			t.Fatalf("ResolveCase %s: %v", outcome, err)
-		}
-	})
-}
-
-// ResolveCase closes the case, not the payout: its exact bytes landing later still settle it.
+// An older release's operator could close the case and leave the payout open: its exact bytes landing later still settle it.
 func TestAPayoutWhoseCaseWasClosedByHandSettlesWhenItsBytesLand(t *testing.T) {
 	t.Parallel()
-	for _, outcome := range []string{ops.CaseResolved, ops.CaseCancelled} {
+	for _, outcome := range []string{"resolved", "cancelled"} {
 		t.Run(outcome, func(t *testing.T) {
 			fixture := seedReconciliationFixture(t)
 			escalateByRefusedResends(t, fixture)
-			closeCaseByHand(t, fixture, outcome)
+			testutil.CloseCase(t, fixture.db, fixture.caseID, outcome)
 			landWithdrawalTransaction(t, fixture.db, fixture.blockchainID, fixture.prepared.TxHash, "detected")
 			node := &fakeOutboundNode{nonce: 8, gasPrice: big.NewInt(1_000_000_000)}
 			asRuntime(t, fixture.preparationFixture, map[uuid.UUID]NodeRPC{fixture.blockchainID: node},
@@ -239,7 +225,7 @@ func TestAPayoutWhoseCaseWasClosedByHandIsSentAgainUntilItLands(t *testing.T) {
 	t.Parallel()
 	fixture := seedReconciliationFixture(t)
 	escalateByRefusedResends(t, fixture)
-	closeCaseByHand(t, fixture, ops.CaseResolved)
+	testutil.CloseCase(t, fixture.db, fixture.caseID, "resolved")
 	signed := reconciliationTestTransaction(t, fixture.prepared.SignedTransactionBytes())
 	node := evictionNode(signed)
 	node.header = underCap(signed)

@@ -1,4 +1,4 @@
-import { button, decide, drawn, mountPage, posted, refusalShown } from "../standin/mount.js";
+import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, settle } from "../standin/mount.js";
 import { badges } from "../standin/adminforth.js";
 
 import assert from "node:assert/strict";
@@ -57,7 +57,7 @@ test("Approve posts the reason to the payout's approve route, Reject to its reje
   });
   await decide(reject, "Reject", "the customer asked to cancel");
   assert.deepEqual(posted(), [
-    { route: `POST /withdrawals/${ID}/reject`, body: { reason: "the customer asked to cancel" } },
+    { route: `POST /withdrawals/${ID}/reject`, body: { reason: "the customer asked to cancel", not_paid_by: [] } },
   ]);
   assert.equal(refusalShown(), "Nothing changed: this payout no longer waits for approval. Reload the page.");
 });
@@ -147,29 +147,180 @@ test("Send anyway posts the reason to the payout's release route and shows a ref
   );
 });
 
-test("Fail payout is drawn for an overdue payout only with its key, and posts the reason to the fail route", async () => {
-  const overdue = payout({ status: "queued", created_at: HOUR_AGO });
-  const routes = { ...shortfall({}), [`POST /withdrawals/${ID}/fail`]: refusal("payout_still_in_its_lane") };
-  const without = await mountPage("pages/WithdrawalDetail.vue", {
-    keys: [SHOW],
-    params: { id: ID },
-    adminForth: overdue,
-    routes,
-  });
-  await button(without, "Details")!.trigger("click");
-  assert.equal(drawn(without, "Fail payout"), false);
+const PAID = "This transaction paid it";
+const UNPAID = "It was not paid";
+const END = "custom:withdrawals.end";
 
+test("the two ends of a stuck payout are drawn for its state, and only with their key", async () => {
+  const drawnFor = async (keys: string[], fields: Record<string, unknown>) => {
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys: [SHOW, ...keys],
+      params: { id: ID },
+      adminForth: payout({ created_at: new Date().toISOString(), ...fields }),
+      routes: shortfall({}),
+    });
+    if (button(page, "Details")!.attributes("aria-expanded") === "false")
+      await button(page, "Details")!.trigger("click");
+    return [drawn(page, PAID), drawn(page, UNPAID)];
+  };
+  for (const [fields, offered] of [
+    [{ status: "needs_approval" }, [true, false]], // ends as not paid by Reject
+    [{ status: "queued" }, [true, true]],
+    [{ status: "signing" }, [true, true]],
+    [{ status: "broadcast" }, [true, true]],
+    [{ status: "confirming" }, [true, true]],
+    [{ status: "confirmed" }, [false, false]],
+    [{ status: "confirmed", _undone: true }, [false, true]],
+    [{ status: "confirmed", _undone: true, _payment_reorged: true }, [false, false]], // it may land again
+    [{ status: "failed" }, [false, false]],
+  ] as const) {
+    assert.deepEqual(await drawnFor([END], fields), offered, JSON.stringify(fields));
+    assert.deepEqual(await drawnFor([], fields), [false, false], `without the key ${JSON.stringify(fields)}`);
+  }
+});
+
+test("a stuck payout's page opens with its doors in sight; a new one's Details stay closed", async () => {
+  const fresh = new Date().toISOString();
+  for (const [fields, read, open] of [
+    [{ status: "queued", created_at: fresh }, {}, "false"],
+    [{ status: "confirmed", created_at: HOUR_AGO }, {}, "false"],
+    [{ status: "queued", created_at: HOUR_AGO }, {}, "true"],
+    [{ status: "queued", created_at: fresh }, { waiting_reason: "needs_operator" }, "true"],
+    [{ status: "needs_approval", created_at: fresh }, HELD, "true"],
+    [{ status: "confirmed", created_at: fresh, _undone: true }, {}, "true"],
+  ] as const) {
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys: [SHOW, END],
+      params: { id: ID },
+      adminForth: payout(fields),
+      routes: shortfall(read),
+    });
+    assert.equal(button(page, "Details")!.attributes("aria-expanded"), open, JSON.stringify([fields, read]));
+  }
+});
+
+test("This transaction paid it starts from the transfer that seems to have paid, and posts the hash and the reason", async () => {
   const page = await mountPage("pages/WithdrawalDetail.vue", {
-    keys: [SHOW, "custom:withdrawals.fail"],
+    keys: [SHOW, END],
     params: { id: ID },
-    adminForth: overdue,
-    routes,
+    adminForth: payout({ status: "queued", created_at: HOUR_AGO }),
+    routes: {
+      ...shortfall(HELD),
+      [`POST /withdrawals/${ID}/paid-by`]: {
+        status: 409,
+        body: { error: { code: "signed_send_may_land", message: "It may still land. Wait." } },
+      },
+    },
   });
-  await button(page, "Details")!.trigger("click");
-  await decide(page, "Fail payout", "the token was delisted");
-  assert.deepEqual(posted(), [{ route: `POST /withdrawals/${ID}/fail`, body: { reason: "the token was delisted" } }]);
-  assert.equal(
-    refusalShown(),
-    "Nothing changed: its lane may still pay it. This opens once the lane sets it aside or an hour after it was requested.",
-  );
+  await decide(page, PAID, "sent by hand", { confirm: "It paid this payout" });
+  assert.deepEqual(posted(), [
+    { route: `POST /withdrawals/${ID}/paid-by`, body: { transaction: "ab".repeat(32), reason: "sent by hand" } },
+  ]);
+  assert.match(refusalShown(), /^It may still land\. Wait\./);
+
+  page.unmount();
+  const none = await mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, END],
+    params: { id: ID },
+    adminForth: payout({ status: "queued", created_at: HOUR_AGO }),
+    routes: shortfall({}),
+  });
+  await decide(none, PAID, "sent by hand", { confirm: "It paid this payout" });
+  assert.deepEqual(posted(), [], "sent without a hash");
+});
+
+test("It was not paid waits for the person's word on the chain and on each transfer that looks like the payout", async () => {
+  const page = await mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, END],
+    params: { id: ID },
+    adminForth: payout({ status: "queued", created_at: HOUR_AGO }),
+    routes: { ...shortfall(HELD), [`POST /withdrawals/${ID}/fail`]: { body: { status: "failed" } } },
+  });
+  await decide(page, UNPAID, "the token was delisted", { confirm: "End as not paid" });
+  assert.deepEqual(posted(), [], "sent before a tick");
+  const [otherwise, checked] = openDialog().findAll('input[type="checkbox"]');
+  await checked.setValue(true);
+  assert.equal(button(openDialog(), "End as not paid")!.attributes("disabled"), "", "the transfer is not ticked");
+  await otherwise.setValue(true);
+  await openDialog().find("form").trigger("submit");
+  await settle();
+  assert.deepEqual(posted(), [
+    {
+      route: `POST /withdrawals/${ID}/fail`,
+      body: { checked_not_paid: true, not_paid_by: ["ab".repeat(32)], reason: "the token was delisted" },
+    },
+  ]);
+});
+
+test("Reject waits for the person's word on each transfer that looks like the payout, and sends it", async () => {
+  const page = await mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, "custom:withdrawals.approve"],
+    params: { id: ID },
+    adminForth: payout({ status: "needs_approval" }),
+    routes: { ...shortfall(HELD), [`POST /withdrawals/${ID}/reject`]: { body: {} } },
+  });
+  await decide(page, "Reject", "a duplicate");
+  assert.deepEqual(posted(), [], "sent before a tick");
+  await openDialog().find('input[type="checkbox"]').setValue(true);
+  await button(openDialog(), "Reject")!.trigger("click");
+  await settle();
+  assert.deepEqual(posted(), [
+    { route: `POST /withdrawals/${ID}/reject`, body: { reason: "a duplicate", not_paid_by: ["ab".repeat(32)] } },
+  ]);
+});
+
+test("beside a transfer that looks like the payout, Reject names the button that ends it, or whom to ask without its key", async () => {
+  for (const [more, said, unsaid] of [
+    [[END], /press “This transaction paid it” instead/, /custom:withdrawals\.end/],
+    [[], /ask someone who may end a stuck payout \(custom:withdrawals\.end\)/, /This transaction paid it/],
+  ] as const) {
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys: [SHOW, "custom:withdrawals.approve", ...more],
+      params: { id: ID },
+      adminForth: payout({ status: "needs_approval" }),
+      routes: shortfall(HELD),
+    });
+    await button(page, "Reject")!.trigger("click");
+    await settle();
+    assert.match(openDialog().text(), said);
+    assert.doesNotMatch(openDialog().text(), unsaid);
+    page.unmount();
+  }
+});
+
+test("a set-aside payout links to its page, which ends it; a sweep has none and ends where it is listed", async () => {
+  const item = {
+    id: "b5b50000-0000-4000-8000-0000000000e1",
+    lane: "payout",
+    item_id: ID,
+    chain_name: "Tron",
+    network: "NILE",
+    failure_code: "settlement_refused",
+    consecutive_failures: 5,
+    quarantined_at: HOUR_AGO,
+  };
+  const listed = (move_kind: string, keys: string[]) =>
+    mountPage("components/SetAsideItems.vue", {
+      keys: [SHOW, ...keys],
+      props: { items: [{ ...item, move_kind }] },
+      routes: { [`POST /withdrawals/${ID}/fail`]: { body: { status: "failed" } } },
+    });
+  const own = await listed("payout", [END]);
+  assert.equal(drawn(own, UNPAID), false);
+  assert.ok(own.html().includes(`/resource/withdrawals/show/${ID}`));
+  assert.equal(drawn(await listed("sweep", []), UNPAID), false);
+  const sweep = await listed("sweep", [END]);
+  assert.equal(sweep.html().includes("/resource/withdrawals/show/"), false, "a sweep links to a page it has not");
+  await button(sweep, UNPAID)!.trigger("click");
+  await settle();
+  await openDialog().find('input[type="checkbox"]').setValue(true);
+  await openDialog().find('input[type="text"]').setValue("the address keeps its coins");
+  await openDialog().find("form").trigger("submit");
+  await settle();
+  assert.deepEqual(posted(), [
+    {
+      route: `POST /withdrawals/${ID}/fail`,
+      body: { checked_not_paid: true, not_paid_by: [], reason: "the address keeps its coins" },
+    },
+  ]);
 });

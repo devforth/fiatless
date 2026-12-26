@@ -2,8 +2,6 @@ package ops
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -57,16 +55,12 @@ func failPayoutAsRuntime(t *testing.T, db *gorm.DB, request FailPayoutRequest) (
 	return failed, err
 }
 
-func cliFailPayout(withdrawalID uuid.UUID) FailPayoutRequest {
-	return FailPayoutRequest{WithdrawalID: withdrawalID, Operator: "alice@example.com", Reason: failPayoutReason}
-}
-
-func requireFailPayoutRefusal(t *testing.T, err error, code string) {
+// The console's button "It was not paid", and its row.
+func failRequest(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, notPaidBy ...string) FailPayoutRequest {
 	t.Helper()
-	var refusal *FailPayoutRefusal
-	if !errors.As(err, &refusal) || refusal.Code != code {
-		t.Fatalf("door = %v, want the %s refusal", err, code)
-	}
+	return FailPayoutRequest{WithdrawalID: withdrawalID, CheckedNotPaid: true, NotPaidBy: notPaidBy,
+		ConsoleDoor: consoleDoor(t, db, failPayoutConsoleAction, "withdrawal", withdrawalID.String(), map[string]any{
+			"reason": failPayoutReason, "checked_not_paid": true, "not_paid_by": append([]string{}, notPaidBy...)})}
 }
 
 // status/failure/retryable/completed, the failed events, the door's audit rows and the payout's set-aside case.
@@ -97,20 +91,19 @@ func TestThePayoutDoorFailsAPayoutItsLaneSetAside(t *testing.T) {
 	payout := seedQueuedPayout(t, db, network, asset, 0)
 
 	failPayoutClaims(t, db, network, payout, quarantine.Threshold-1)
-	_, err := failPayoutAsRuntime(t, db, cliFailPayout(payout))
-	requireFailPayoutRefusal(t, err, FailPayoutInItsLane)
+	_, err := failPayoutAsRuntime(t, db, failRequest(t, db, payout))
+	requireDoorRefusal(t, err, FailPayoutInItsLane)
 	if got := payoutAfterDoor(t, db, payout); got != "queued/-/false events=0 audits=0 case=counting" {
 		t.Fatalf("a payout still counting is %s after the refused door", got)
 	}
 
 	failPayoutClaims(t, db, network, payout, 1)
-	failed, err := failPayoutAsRuntime(t, db, cliFailPayout(payout))
+	failed, err := failPayoutAsRuntime(t, db, failRequest(t, db, payout))
 	if err != nil {
 		t.Fatalf("fail the set-aside payout: %v", err)
 	}
-	if failed.Status != "failed" || failed.FailureCode != OperatorFailedCode || !failed.SetAside ||
-		failed.ReleasedHolds != 0 || failed.FailedBy != "alice@example.com" || failed.NetworkID != network ||
-		failed.AuditEventID == uuid.Nil {
+	if failed.Status != "failed" || failed.ReleasedHolds != 0 || failed.By != "owner@example.test" ||
+		failed.NetworkID != network || failed.AuditEventID == uuid.Nil {
 		t.Fatalf("the door answered %+v", failed)
 	}
 	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
@@ -118,12 +111,12 @@ func TestThePayoutDoorFailsAPayoutItsLaneSetAside(t *testing.T) {
 	}
 	var actor string
 	if err := db.Raw(`SELECT actor_id FROM audit_events WHERE id = ?`, failed.AuditEventID).Scan(&actor).Error; err != nil ||
-		actor != "alice@example.com" {
-		t.Fatalf("the audit names %q (%v), want the operator", actor, err)
+		actor != "owner@example.test" {
+		t.Fatalf("the audit names %q (%v), want the person", actor, err)
 	}
 
-	_, err = failPayoutAsRuntime(t, db, cliFailPayout(payout))
-	requireFailPayoutRefusal(t, err, FailPayoutNotQueued)
+	_, err = failPayoutAsRuntime(t, db, failRequest(t, db, payout))
+	requireDoorRefusal(t, err, PayoutEnded)
 	if got := payoutAfterDoor(t, db, payout); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("a second use changed the payout to %s", got)
 	}
@@ -137,14 +130,13 @@ func TestThePayoutDoorFailsAPayoutQueuedPastTheBound(t *testing.T) {
 	overdue := seedQueuedPayout(t, db, network, asset, 61*time.Minute)
 	waiting := seedQueuedPayout(t, db, network, asset, 59*time.Minute)
 
-	_, err := failPayoutAsRuntime(t, db, cliFailPayout(waiting))
-	requireFailPayoutRefusal(t, err, FailPayoutInItsLane)
+	_, err := failPayoutAsRuntime(t, db, failRequest(t, db, waiting))
+	requireDoorRefusal(t, err, FailPayoutInItsLane)
 	if got := payoutAfterDoor(t, db, waiting); got != "queued/-/false events=0 audits=0 case=none" {
 		t.Fatalf("a payout inside the bound is %s after the refused door", got)
 	}
-	failed, err := failPayoutAsRuntime(t, db, cliFailPayout(overdue))
-	if err != nil || failed.SetAside {
-		t.Fatalf("fail the overdue payout = %+v, %v", failed, err)
+	if _, err := failPayoutAsRuntime(t, db, failRequest(t, db, overdue)); err != nil {
+		t.Fatalf("fail the overdue payout: %v", err)
 	}
 	if got := payoutAfterDoor(t, db, overdue); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("the overdue payout is %s", got)
@@ -182,8 +174,8 @@ func TestTheFailPayoutHourCountsFromTheRequestNotTheLastRequeue(t *testing.T) {
 	network, asset := seedTronNetwork(t, db)
 	young := seedQueuedPayout(t, db, network, asset, 30*time.Minute)
 	requeueAfterADeadClaim(t, db, network, young)
-	_, err := failPayoutAsRuntime(t, db, cliFailPayout(young))
-	requireFailPayoutRefusal(t, err, FailPayoutInItsLane)
+	_, err := failPayoutAsRuntime(t, db, failRequest(t, db, young))
+	requireDoorRefusal(t, err, FailPayoutInItsLane)
 
 	old := seedQueuedPayout(t, db, network, asset, 2*time.Hour)
 	requeueAfterADeadClaim(t, db, network, old)
@@ -192,53 +184,16 @@ func TestTheFailPayoutHourCountsFromTheRequestNotTheLastRequeue(t *testing.T) {
 		FROM withdrawals WHERE id = ?`, old).Scan(&requeued).Error; err != nil || !requeued {
 		t.Fatalf("premise: the old payout was not just requeued (%v)", err)
 	}
-	failed, err := failPayoutAsRuntime(t, db, cliFailPayout(old))
-	if err != nil {
+	if _, err := failPayoutAsRuntime(t, db, failRequest(t, db, old)); err != nil {
 		t.Fatalf("door: %v", err)
 	}
 	if got := payoutAfterDoor(t, db, old); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
 		t.Fatalf("after the door: %s", got)
 	}
-	var created time.Time
-	if err := db.Raw(`SELECT created_at FROM withdrawals WHERE id = ?`, old).Scan(&created).Error; err != nil ||
-		!failed.QueuedSince.Equal(created.UTC()) {
-		t.Fatalf("the answer's queued_since = %s, want the request time %s (%v)", failed.QueuedSince, created, err)
-	}
-}
-
-// A payout its lane holds is not the door's: the lane, its case or its proof decides what it signed.
-func TestThePayoutDoorRefusesAPayoutThatIsNotQueued(t *testing.T) {
-	db := testutilDB(t)
-	signing := seedPendingCase(t, db)
-	failPayoutClaims(t, db, signing.BlockchainID, signing.WithdrawalID, quarantine.Threshold)
-	_, err := failPayoutAsRuntime(t, db, cliFailPayout(signing.WithdrawalID))
-	requireFailPayoutRefusal(t, err, FailPayoutNotQueued)
-	var state string
-	if err := db.Raw(`SELECT status FROM withdrawals WHERE id = ?`, signing.WithdrawalID).Scan(&state).Error; err != nil ||
-		state != "signing" {
-		t.Fatalf("the signing payout is %s (%v)", state, err)
-	}
-}
-
-// The spent-coins doors are Bitcoin's: on another family's payout they said to wait for a claim, which never comes.
-func TestTheSpentCoinsDoorsRefuseAPayoutOfAnotherFamilyByName(t *testing.T) {
-	db := testutilDB(t)
-	network, asset := seedTronNetwork(t, db)
-	payout := seedQueuedPayout(t, db, network, asset, 0)
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		_, failErr := FailSpentPayout(context.Background(), runtime, FailSpentPayoutRequest{
-			WithdrawalID: payout, SpenderIsNotThisPayout: true, Operator: "alice@example.com", Reason: failPayoutReason})
-		_, settleErr := SettleSpentPayout(context.Background(), runtime, SettleSpentPayoutRequest{
-			WithdrawalID: payout, SpenderIsThisPayout: true, Operator: "alice@example.com", Reason: failPayoutReason})
-		for door, err := range map[string]error{"fail-spent-payout": failErr, "settle-spent-payout": settleErr} {
-			var refusal *SpentPayoutRefusal
-			if !errors.As(err, &refusal) || refusal.Code != SpentPayoutNotBitcoin ||
-				!strings.Contains(refusal.Message, "end Bitcoin payouts, and this one is on reconciliation resolution test") {
-				t.Errorf("%s on a Tron payout = %v, want %s naming its network", door, err, SpentPayoutNotBitcoin)
-			}
-		}
-	})
-	if got := payoutAfterDoor(t, db, payout); got != "queued/-/false events=0 audits=0 case=none" {
-		t.Fatalf("the refused doors left the payout %s", got)
+	var since bool
+	if err := db.Raw(`SELECT (audit.metadata ->> 'queued_since')::timestamptz = payout.created_at
+		FROM audit_events AS audit JOIN withdrawals AS payout ON payout.id::text = audit.target_id
+		WHERE audit.action = ? AND payout.id = ?`, failPayoutAuditAction, old).Scan(&since).Error; err != nil || !since {
+		t.Fatalf("the audit row's queued_since is not the request's time (%v)", err)
 	}
 }

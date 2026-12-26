@@ -1,15 +1,15 @@
-// The doors that replaced CLI commands: clearing a network's halt, skipping what it cannot read, resolving a payout's
-// case, a token's deposits and payouts, holding payout sends, and releasing a payout an outside transfer seemed to pay.
+// The doors that take a reason: clearing a network's halt, skipping what it cannot read, a token's deposits and payouts,
+// holding payout sends, releasing a payout an outside transfer seemed to pay, and the two ends of a stuck payout.
 // The dialogs and the console's routes run the same checks as the backend; the backend decides.
 import { checkCountReason } from "./treasuryCount.js";
 import { errorMessageOf, isUuid, type Validation } from "./withdrawalForm.js";
 
 export const CLEAR_HALT_DOOR = "custom:scanners.clear_halt";
 export const SKIP_UNREADABLE_DOOR = "custom:scanners.skip_unreadable";
-export const RESOLVE_CASE_DOOR = "custom:cases.resolve";
 export const CAPABILITY_DOOR = "custom:blockchains.configure";
 export const HOLD_SENDS_DOOR = "custom:payouts.hold";
 export const RELEASE_PAYOUT_DOOR = "custom:payouts.release_repeated";
+export const END_PAYOUT_DOOR = "custom:withdrawals.end";
 
 type Body = Record<string, unknown>;
 const inputOf = (body: unknown) => (body && typeof body === "object" ? body : {}) as Body;
@@ -30,7 +30,7 @@ export type UnreadableTransaction = { position: string; block: string; transacti
 export const SKIP_NOTE =
   "Try another node first. Then open the transaction in an explorer and copy its id. If it paid one of your customers, the balance check usually finds the payment within a day (later on a small Tron plan): paste the id when you credit it from Deposit gaps. The check does not cover addresses used before Fiatless, closed addresses or coins you have not enabled: look for those in the explorer now.";
 
-// Tron spells a hash in hex, Solana in base58.
+// Most networks spell a hash in hex, Solana in base58.
 const CHAIN_HASH = /^[0-9A-Za-z]{32,88}$/;
 const chainHash = (value: unknown) => (typeof value === "string" && CHAIN_HASH.test(value) ? value : null);
 
@@ -63,43 +63,49 @@ export function parseSkipSubmission(networkId: unknown, body: unknown): Validati
   };
 }
 
-// What a case's resolution says, in the operator's words, and the code the backend keeps.
-export const CASE_OUTCOMES = [
-  {
-    outcome: "resolved",
-    code: "confirmed_on_chain",
-    label: "It is on chain",
-    hint: "The payout's transaction is in a block: its lane settles it from the chain.",
-  },
-  {
-    outcome: "cancelled",
-    code: "not_on_chain",
-    label: "It will not land",
-    hint: "No transaction of it can land any more. The case closes; it moves no money and releases no hold.",
-  },
-] as const;
-export type CaseOutcome = (typeof CASE_OUTCOMES)[number]["outcome"];
+export type PaidBySubmission = { withdrawal_id: string; transaction: string; reason: string };
 
-export type CaseSubmission = { case_id: string; outcome: CaseOutcome; code: string; reason: string };
-
-export function parseCaseSubmission(caseId: unknown, body: unknown): Validation<CaseSubmission> {
-  if (!isUuid(caseId)) return { ok: false, error: "A case id is required" };
+/** "This transaction paid it": the hash of the transaction that paid the payout. */
+export function parsePaidBySubmission(withdrawalId: unknown, body: unknown): Validation<PaidBySubmission> {
+  if (!isUuid(withdrawalId)) return { ok: false, error: "A payout id is required" };
   const input = inputOf(body);
-  const chosen = CASE_OUTCOMES.find((entry) => entry.outcome === input.outcome);
-  if (!chosen) return { ok: false, error: "Choose what the chain shows" };
+  const transaction = chainHash(typeof input.transaction === "string" ? input.transaction.trim() : null);
+  if (!transaction) return { ok: false, error: "Paste the whole transaction hash" };
   const reason = checkCountReason(input.reason);
   if (!reason.ok) return reason;
-  return {
-    ok: true,
-    value: { case_id: caseId.toLowerCase(), outcome: chosen.outcome, code: chosen.code, reason: reason.value },
-  };
+  return { ok: true, value: { withdrawal_id: withdrawalId.toLowerCase(), transaction, reason: reason.value } };
 }
 
-export const caseDecision = (submission: CaseSubmission) => ({
-  outcome: submission.outcome,
-  code: submission.code,
-  reason: submission.reason,
-});
+/** The transfers a person says paid something else; none unless each is a hash. */
+export function parseNotPaidBy(value: unknown): Validation<string[]> {
+  const hashes = value === undefined ? [] : Array.isArray(value) ? value.map(chainHash) : [null];
+  return hashes.some((hash) => hash === null)
+    ? { ok: false, error: "Name each transaction that paid something else by its hash" }
+    : { ok: true, value: hashes as string[] };
+}
+
+export type FailPayoutSubmission = {
+  withdrawal_id: string;
+  checked_not_paid: true;
+  not_paid_by: string[];
+  reason: string;
+};
+
+/** "It was not paid": the person's word that they looked, and the transfers that paid something else. */
+export function parseFailPayoutSubmission(withdrawalId: unknown, body: unknown): Validation<FailPayoutSubmission> {
+  if (!isUuid(withdrawalId)) return { ok: false, error: "A payout id is required" };
+  const input = inputOf(body);
+  if (input.checked_not_paid !== true) return { ok: false, error: "Check on chain that nothing paid this payout" };
+  const notPaidBy = parseNotPaidBy(input.not_paid_by);
+  if (!notPaidBy.ok) return notPaidBy;
+  const reason = checkCountReason(input.reason);
+  if (!reason.ok) return reason;
+  const withdrawal_id = withdrawalId.toLowerCase();
+  return {
+    ok: true,
+    value: { withdrawal_id, checked_not_paid: true, not_paid_by: notPaidBy.value, reason: reason.value },
+  };
+}
 
 export type CapabilitySubmission = {
   asset_id: string;
@@ -167,9 +173,6 @@ const REFUSALS: Record<string, string> = {
   not_waiting: "Nothing changed: the scanner no longer waits on this transaction. Reload the page.",
   transaction_is_ours:
     "Nothing changed: one of your own addresses made this transaction, so skipping it could pay twice. Use another node, or wait for a release that reads it.",
-  case_not_awaiting_operator: "Nothing changed: automation still owns this case. Reload the page.",
-  case_resolved_differently:
-    "Nothing changed: the case was already closed another way. The audit log names who closed it.",
   asset_not_active: "Nothing changed: the asset is not enabled yet. Enable it first.",
   native_asset:
     "Nothing changed: the network's own coin pays every fee there, so it always takes deposits and pays out. Hold sends stops every payout.",

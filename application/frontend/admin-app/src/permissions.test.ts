@@ -528,11 +528,10 @@ const ROUTE_KEYS = [
   ["POST /admin/api/treasury-incidents/:id/acknowledge", "custom:treasury_incidents.acknowledge"],
   ["GET /admin/api/treasury", "custom:balances.read"],
   ["POST /admin/api/treasury/counts", "custom:treasury.count"],
-  ["POST /admin/api/withdrawals/:withdrawalId/fail-consumed-nonce", "custom:withdrawals.fail_consumed_nonce"],
-  ["POST /admin/api/withdrawals/:withdrawalId/fail", "custom:withdrawals.fail"],
+  ["POST /admin/api/withdrawals/:withdrawalId/paid-by", "custom:withdrawals.end"],
+  ["POST /admin/api/withdrawals/:withdrawalId/fail", "custom:withdrawals.end"],
   ["POST /admin/api/networks/:networkId/clear-halt", "custom:scanners.clear_halt"],
   ["POST /admin/api/networks/:networkId/skip-unreadable", "custom:scanners.skip_unreadable"],
-  ["POST /admin/api/cases/:caseId/resolve", "custom:cases.resolve"],
   ["POST /admin/api/assets/:assetId/capability", "custom:blockchains.configure"],
   ["GET /admin/api/payout-sends", "withdrawals:list"],
   ["POST /admin/api/payout-sends", "custom:payouts.hold"],
@@ -788,7 +787,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
 
   assert.equal(
     catalogKeys(catalogInputFromConfig(await liveConfig())).size,
-    106,
+    104,
     "the permission vocabulary changed size without a decision",
   );
 });
@@ -815,15 +814,8 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
   assert.equal(risk("treasury.count"), "high");
   assert.equal(risk("treasury.receive"), "high");
   assert.equal(risk("lane_items.return"), "high");
-  assert.equal(risk("withdrawals.fail_consumed_nonce"), "high");
-  assert.equal(risk("withdrawals.fail"), "high");
-  for (const door of [
-    "payouts.release_repeated",
-    "payouts.hold",
-    "cases.resolve",
-    "scanners.clear_halt",
-    "scanners.skip_unreadable",
-  ]) {
+  assert.equal(risk("withdrawals.end"), "high");
+  for (const door of ["payouts.release_repeated", "payouts.hold", "scanners.clear_halt", "scanners.skip_unreadable"]) {
     assert.equal(risk(door), "high", door);
   }
   assert.equal(risk("reference.read"), "normal");

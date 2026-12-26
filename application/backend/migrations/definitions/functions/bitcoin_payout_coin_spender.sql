@@ -40,9 +40,8 @@ CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal
              FROM public.bitcoin_transaction_intents AS own
             WHERE own.withdrawal_id = checked_withdrawal_id
               AND own.txid = spender.tx_hash)
-       -- A version altered in flight keeps its outputs: one that pays the destination its amount is this payout. One
-       -- with no movement to read did not pay.
-       AND COALESCE(public.withdrawal_transfer_movement(checked_withdrawal_id, spender.id) = 'paid', FALSE) = paid;
+       -- A version altered in flight keeps its outputs: one with an output for this payout is this payout.
+       AND public.transaction_pays_payout(checked_withdrawal_id, spender.id) = paid;
 $$;
 
 REVOKE ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) FROM PUBLIC;

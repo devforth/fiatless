@@ -123,8 +123,8 @@ for each step. Run it and the commands below with the newest image, and give eac
      `recovery-record-outflow -network <uuid> -tx <hash>` records it as a treasury incident. Add
      `-pays-no-restored-payout` only when you checked that it did not pay the payout status names.
 2. **Check the payouts not yet sent here.** They go out once the recovery is accepted. Compare each with the old instance
-   or the merchant, Bitcoin ones above all: a node can miss a transaction that another one still holds. Fail one that must
-   not go out with **Fail payout** on its page, an hour after its request at the earliest. The page refuses while the old
+   or the merchant, Bitcoin ones above all: a node can miss a transaction that another one still holds. End one that must
+   not go out with **It was not paid** on its page, an hour after its request at the earliest. The page refuses while the old
    database may have paid it, so leave no api of an older release running: it may not know that check.
 3. **Set a floor for customer addresses on every network:** `recovery-index-floor -network <uuid> -index <n>`, where `n`
    is the highest index handed out before the failure. Read it in the old instance's `wallet_meta.last_index`, in the
@@ -342,17 +342,17 @@ opens a new one. Run twice by mistake, `recovery-begin` does the same.
 
 Does `recovery-status` show a recovery that was open since before this restore? Then this restore has none yet: run
 `recovery-begin`. The same holds after a failover while the api kept running. `recovery-accept`
-(`this recovery was opened on another cluster`) and **Fail payout** refuse until then, unless the database hides which
+(`this recovery was opened on another cluster`) and **It was not paid** refuse until then, unless the database hides which
 cluster it is.
 
 ### When a transfer does not match its payout {#match-refusals}
 
 - **It moved more than the payout,** or on Bitcoin spent coins that are not the treasury's: someone paid it by hand.
-  Record it with `recovery-record-outflow -pays-no-restored-payout`, then fail the payout and tell the merchant it was
-  paid.
+  Record it with `recovery-record-outflow -pays-no-restored-payout`, tell the merchant it was paid, then press **It was
+  not paid** on the payout's page.
 - **A Bitcoin payout still holds its own send.** Its lane settles it when that lands. When another confirmed transaction
-  spent its coin and paid it, use `settle-spent-payout`
-  ([Another transaction spent its coins](../alerts/payouts.md#coins-spent)).
+  spent its coin and paid it, press **This transaction paid it** on its page
+  ([A stuck payout](../alerts/payouts.md#stuck-payout)).
 - **`transfer_already_posted`:** the recovery was declared too late. Keep it open, do not fail the payout, and call an
   engineer.
 - **It pays a payout that has failed.** If the payout failed after the point you restored to, it was paid twice: keep the

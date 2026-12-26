@@ -204,7 +204,6 @@ test("every described failure has a one-line reason that fits under the pill", (
     "unsigned_claim_lease_expired",
     "reconciliation_lease_expired",
     "network_not_wired",
-    "nonce_consumed_elsewhere",
     "failed_by_operator",
     "token_refuses_the_treasury",
     "token_refuses_the_transfer",
@@ -214,7 +213,6 @@ test("every described failure has a one-line reason that fits under the pill", (
     "destination_tag_required",
     "destination_refuses_the_sender",
     "destination_is_the_treasury",
-    "coins_spent_elsewhere",
     "amount_below_dust_limit",
     "rejected_by_operator",
     "payout_failed",
@@ -285,7 +283,7 @@ test("XRPL's set-aside sequence case and Bitcoin's refused send each say what ho
   const sequence = withdrawalView({ status: "queued", last_error: "xrpl_sequence_used_unseen" });
   assert.equal(sequence.reason, "Set aside for an operator");
   assert.match(sequence.why, /keeps its holds and is not sent again/);
-  assert.match(sequence.why, /closes the payout's case with Resolve in Cases/);
+  assert.match(sequence.why, /says in Details whether it paid this payout/);
   assert.ok(!sequence.why.includes("xrpl_sequence_used_unseen"), "the code itself is shown");
   const refused = withdrawalView({ status: "queued", last_error: "node_rejected" });
   assert.equal(refused.reason, "Node refused its send · sending again");

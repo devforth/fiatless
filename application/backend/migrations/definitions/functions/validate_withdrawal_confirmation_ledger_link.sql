@@ -1,6 +1,6 @@
 -- Rule: a payout's hash is its linked transaction's, a confirmed payout's transaction is confirmed (successful on
---   EVM), the transaction carries the role of the payout's kind, a confirmed payout's principal is debited, or freed
---   as paid by another transaction, and a payout fails on chain only where its transaction did.
+--   EVM), the transaction carries the role of the payout's kind, a confirmed payout's principal is debited, or another
+--   transaction paid it while it holds nothing, and a payout fails on chain only where its transaction did.
 -- Mechanism: re-check only, deferred to commit, so the debit and the end of its payout are read together.
 -- Without it: a payout could read confirmed on a transaction that failed or is someone else's, or that the ledger was
 --   never charged for, and one the chain paid could read failed, for the merchant to pay again.
@@ -60,7 +60,13 @@ BEGIN
           FROM public.withdrawal_reservations AS hold
          WHERE hold.withdrawal_id = NEW.id
            AND hold.purpose = 'principal'
-           AND (hold.status = 'consumed' OR hold.release_reason_code = 'paid_by_another_transaction')
+           AND hold.status = 'consumed'
+    ) AND NOT (
+        NOT EXISTS (
+            SELECT 1 FROM public.withdrawal_reservations AS hold
+             WHERE hold.withdrawal_id = NEW.id AND hold.status = 'active')
+        AND public.payout_can_land_no_more(NEW.id)
+        AND public.payout_is_paid_by(NEW.id, NEW.chain_transaction_id)
     ) THEN
         RAISE EXCEPTION 'withdrawal % is confirmed, but the ledger was never charged its principal', NEW.id
             USING ERRCODE = '23514', CONSTRAINT = 'payout_confirmed_is_debited';

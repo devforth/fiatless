@@ -1,4 +1,5 @@
-// Package withdrawalreaper fails queued withdrawals with exhausted attempts, which Claim would never pick up again.
+// Package withdrawalreaper closes what no lane would touch again: queued withdrawals with exhausted attempts, and the
+// open cases of ended ones.
 package withdrawalreaper
 
 import (
@@ -10,6 +11,9 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
 )
@@ -73,6 +77,64 @@ func (s *Store) FailExhausted(
 	return int(result.RowsAffected), nil
 }
 
+// The reason on the cases CancelEndedCases closes.
+const EndedCaseCode = "payout_ended"
+
+// Cancels the open cases of ended withdrawals, on every network: nobody has work left on one. A running case is its
+// worker's, and is cancelled once that worker lets go.
+func (s *Store) CancelEndedCases(ctx context.Context, limit int) (int, error) {
+	if s == nil || s.db == nil || ctx == nil {
+		return 0, ErrInvalidStore
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	var cancelled []uuid.UUID
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var ended []struct {
+			ID           uuid.UUID
+			BlockchainID uuid.UUID
+			WithdrawalID uuid.UUID
+			Status       string
+			EndedAs      string
+		}
+		if err := tx.Raw(`
+			SELECT open_case.id, open_case.blockchain_id, open_case.withdrawal_id, open_case.status, ended.status AS ended_as
+			  FROM outbound_reconciliation_cases AS open_case
+			  JOIN withdrawals AS ended ON ended.id = open_case.withdrawal_id
+			 WHERE open_case.status IN ('pending', 'retry', 'operator_attention')
+			   AND ended.status IN ('confirmed', 'failed')
+			 LIMIT ?
+			   FOR UPDATE OF open_case SKIP LOCKED`, limit).Scan(&ended).Error; err != nil {
+			return fmt.Errorf("find the open cases of ended withdrawals: %w", err)
+		}
+		for _, open := range ended {
+			audit, _, err := repositories.RecordAudit(tx, models.AuditActorTypeSystem, TaskName,
+				"outbound_reconciliation_case.cancelled", "outbound_reconciliation_case", open.ID.String(),
+				map[string]any{"status": open.Status},
+				map[string]any{"status": "cancelled", "resolution_code": EndedCaseCode},
+				map[string]any{"blockchain_id": open.BlockchainID.String(), "withdrawal_id": open.WithdrawalID.String(),
+					"withdrawal_status": open.EndedAs})
+			if err != nil {
+				return err
+			}
+			if err := tx.Exec(`
+				UPDATE outbound_reconciliation_cases
+				   SET status = 'cancelled', next_attempt_at = NULL, resolution_code = ?, resolution_actor_id = ?,
+				       resolution_audit_event_id = ?, resolved_at = clock_timestamp(), updated_at = clock_timestamp()
+				 WHERE id = ?`, EndedCaseCode, TaskName, audit, open.ID).Error; err != nil {
+				return fmt.Errorf("cancel the case of an ended withdrawal: %w", err)
+			}
+			cancelled = append(cancelled, open.ID)
+		}
+		return quarantine.End(tx, quarantine.Reconciliation, cancelled...)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(cancelled), nil
+}
+
 type Config struct {
 	NetworkIDs   []uuid.UUID
 	PollInterval time.Duration
@@ -89,8 +151,9 @@ func (s *Store) Task(config Config) tasks.Task {
 		Timeout:    interval,
 		CycleDelay: &interval,
 		Do: func(ctx context.Context) error {
-			_, err := s.FailExhausted(ctx, config.NetworkIDs, config.BatchSize)
-			return err
+			_, failed := s.FailExhausted(ctx, config.NetworkIDs, config.BatchSize)
+			_, cancelled := s.CancelEndedCases(ctx, config.BatchSize)
+			return errors.Join(failed, cancelled)
 		},
 	}
 }

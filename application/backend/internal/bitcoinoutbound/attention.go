@@ -89,7 +89,7 @@ func (s *Store) ParkUnresolvableSigning(
 			        WHERE parked.withdrawal_id = withdrawal.id
 			          AND parked.status NOT IN ('resolved', 'cancelled')
 			   )
-			   -- Closed cases moved no money, so their payout still matches: it would head every pass.
+			   -- An older release closed cases by hand and left the payout open: it would head every pass.
 			   AND NOT EXISTS (
 			       SELECT 1 FROM outbound_reconciliation_cases AS ruled
 			        WHERE ruled.signed_transaction_intent_id = intent.id

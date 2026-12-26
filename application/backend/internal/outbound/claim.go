@@ -171,8 +171,8 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 }
 
 // What a lane logs while a due payout repeats an outflow a treasury incident names (sqlfrag.NoRepeatHold).
-const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction already paid it exactly; Fail payout on " +
-	"its console page ends it, or Send anyway there if that transaction paid something else " +
+const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction already paid it exactly; on its console " +
+	"page press This transaction paid it, or, if that transaction paid something else, It was not paid or Send anyway " +
 	"(https://fiatless.devforth.io/operate/alerts/payouts#withdrawalsnotleavingthequeue)"
 
 type ClaimOptions struct {

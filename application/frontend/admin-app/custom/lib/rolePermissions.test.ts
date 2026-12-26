@@ -148,7 +148,7 @@ test("rows read in plain words, a resource's actions as its sub-rows", async () 
       "Payment addresses",
       "Payouts",
       "Send a payout",
-      "Fail a payout",
+      "End a stuck payout",
       "Approve a payout",
       "Send a held payout",
       "Hold payout sends",
@@ -289,7 +289,7 @@ test("a save applies this page's changes to the role's latest stored grants", ()
 
 test("each changed role is saved on its own, in order; one that fails is named and the others stay saved", async () => {
   const calls: string[] = [];
-  const refusal = "A role cannot be given permissions your own role does not hold: custom:withdrawals.fail.";
+  const refusal = "A role cannot be given permissions your own role does not hold: custom:withdrawals.end.";
   const outcome = await saveEach(["operator", "merchant", "observer"], async (name) => {
     calls.push(name);
     if (name === "merchant") return refusal;

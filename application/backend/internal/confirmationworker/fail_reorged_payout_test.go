@@ -3,11 +3,11 @@ package confirmationworker
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
@@ -15,21 +15,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-// The door, as the role the CLI runs as.
-func failReorgedAsRuntime(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) (ops.FailedReorgedPayout, error) {
-	t.Helper()
-	var (
-		failed ops.FailedReorgedPayout
-		err    error
-	)
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		failed, err = ops.FailReorgedPayout(t.Context(), runtime, ops.FailReorgedPayoutRequest{
-			WithdrawalID: withdrawalID, Operator: "owner@example.test", Reason: "checked on an explorer",
-		})
-	})
-	return failed, err
-}
 
 // The door's audit rows, and the failure its merchant is told last.
 func reorgedFailureTold(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) string {
@@ -74,15 +59,13 @@ func TestTheDoorFailsAReorgedTronPayoutOnlyOnceItsBytesAreDead(t *testing.T) {
 	if err := f.store.SettleNext(ctx, "tron-settler"); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
-	if _, err := failReorgedAsRuntime(t, f.db, f.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
-		t.Fatalf("the door on a payout that stands = %v, want ErrReorgedPayoutStands", err)
-	}
+	_, err = opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.FailPayoutStands, "the door on a payout that stands")
 	f.rewind(t, landed.Block)
 
 	// The bytes may still land: the door and the schema refuse, and nothing moves.
-	if _, err := failReorgedAsRuntime(t, f.db, f.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
-		t.Fatalf("the door before the proof = %v, want ErrReorgedPayoutMayLand", err)
-	}
+	_, err = opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "the door before the proof")
 	testutil.RequireRefusal(t, f.db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'by hand',
@@ -103,8 +86,8 @@ func TestTheDoorFailsAReorgedTronPayoutOnlyOnceItsBytesAreDead(t *testing.T) {
 	}
 
 	defer waitForTronExpiration(t, f.db, f.blockchainID, prepared.Expiration)()
-	failed, err := failReorgedAsRuntime(t, f.db, f.withdrawalID)
-	if err != nil || failed.Landed || failed.WithdrawalID != f.withdrawalID || failed.TxHash != prepared.TxHash {
+	failed, err := opstest.Fail(t, f.db, f.withdrawalID)
+	if err != nil || failed.Status != "failed" || failed.WithdrawalID != f.withdrawalID || failed.ReleasedHolds != 0 {
 		t.Fatalf("the door = %+v, %v; want the payout failed as one that can land no more", failed, err)
 	}
 	if got := payoutState(t, f.db, f.withdrawalID); got !=
@@ -120,9 +103,8 @@ func TestTheDoorFailsAReorgedTronPayoutOnlyOnceItsBytesAreDead(t *testing.T) {
 	if got := reorgedFailureTold(t, f.db, f.withdrawalID); got != "1 failed/failed_by_operator" {
 		t.Fatalf("the door told %q, want one audit row and payout.failed", got)
 	}
-	if _, err := failReorgedAsRuntime(t, f.db, f.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
-		t.Fatalf("the door a second time = %v, want ErrReorgedPayoutStands", err)
-	}
+	_, err = opstest.Fail(t, f.db, f.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutEnded, "the door a second time")
 }
 
 // A confirmed payout whose bytes landed again as a failure: the door gives its amount back and leaves the fee the chain
@@ -141,9 +123,8 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 			}
 			second := f.payoutAt(t, 70, feeSun, false)
 			writeAsScanner(t, f.db, f.blockchainID, second)
-			if _, err := failReorgedAsRuntime(t, f.db, f.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
-				t.Fatalf("the door before the landing confirms = %v, want ErrReorgedPayoutStands", err)
-			}
+			_, err := opstest.Fail(t, f.db, f.withdrawalID)
+			opstest.RequireRefusal(t, err, ops.FailPayoutStands, "the door before the landing confirms")
 			f.confirmAt(t, 70)
 			testutil.RequireRefusal(t, f.db.Exec(`
 				UPDATE withdrawals
@@ -152,8 +133,8 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 				 WHERE id = ?`, f.withdrawalID).Error, "55000", "terminal withdrawal is immutable",
 				"fail the payout and keep its amount charged")
 
-			failed, err := failReorgedAsRuntime(t, f.db, f.withdrawalID)
-			if err != nil || !failed.Landed {
+			failed, err := opstest.Fail(t, f.db, f.withdrawalID)
+			if err != nil || failed.Status != "failed" {
 				t.Fatalf("the door = %+v, %v; want the payout failed as one that landed", failed, err)
 			}
 			if got := payoutState(t, f.db, f.withdrawalID); got != "failed/failed_by_operator off_chain=false "+
@@ -166,9 +147,8 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 			if got := reorgedFailureTold(t, f.db, f.withdrawalID); got != "1 failed/failed_by_operator" {
 				t.Fatalf("the door told %q, want one audit row and payout.failed", got)
 			}
-			if _, err := failReorgedAsRuntime(t, f.db, f.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
-				t.Fatalf("the door a second time = %v, want ErrReorgedPayoutStands", err)
-			}
+			_, err = opstest.Fail(t, f.db, f.withdrawalID)
+			opstest.RequireRefusal(t, err, ops.PayoutEnded, "the door a second time")
 			// A reorg takes the failed landing too: the settled fee stands, the amount given back does not return.
 			f.rewind(t, second.Block)
 			if got := settledByRole(t, f.db, f.withdrawalID); got != "network_fee=0.42 principal=0" {
@@ -183,20 +163,13 @@ func TestTheDoorRefusesAPayoutItHasNoGroundToFail(t *testing.T) {
 	t.Parallel()
 	xrpl := settleXRPLLane(t, false, true)
 	projectCanonicalOrphan(t, xrpl.db, xrpl.transactionID, "reorg-projector")
-	if _, err := failReorgedAsRuntime(t, xrpl.db, xrpl.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutMayLand) {
-		t.Fatalf("the door on an XRPL payout off chain = %v, want ErrReorgedPayoutMayLand", err)
-	}
-	if _, err := failReorgedAsRuntime(t, xrpl.db, uuid.New()); !errors.Is(err, ops.ErrReorgedPayoutNotFound) {
-		t.Fatalf("the door on no payout = %v, want ErrReorgedPayoutNotFound", err)
+	_, err := opstest.Fail(t, xrpl.db, xrpl.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "the door on an XRPL payout off chain")
+	if _, err := opstest.Fail(t, xrpl.db, uuid.New()); !errors.Is(err, ops.ErrConsoleDoorNotFound) {
+		t.Fatalf("the door on no payout = %v, want ErrConsoleDoorNotFound", err)
 	}
 	failed := settleXRPLLane(t, false, false)
 	projectCanonicalOrphan(t, failed.db, failed.transactionID, "reorg-projector")
-	if _, err := failReorgedAsRuntime(t, failed.db, failed.withdrawalID); !errors.Is(err, ops.ErrReorgedPayoutStands) {
-		t.Fatalf("the door on a failed payout = %v, want ErrReorgedPayoutStands", err)
-	}
-	if _, err := ops.FailReorgedPayout(t.Context(), failed.db, ops.FailReorgedPayoutRequest{
-		WithdrawalID: failed.withdrawalID, Operator: "owner@example.test", Reason: strings.Repeat("x", 201),
-	}); !errors.Is(err, ops.ErrInvalidReorgedPayout) {
-		t.Fatalf("the door with an overlong reason = %v, want ErrInvalidReorgedPayout", err)
-	}
+	_, err = opstest.Fail(t, failed.db, failed.withdrawalID)
+	opstest.RequireRefusal(t, err, ops.PayoutEnded, "the door on a failed payout")
 }

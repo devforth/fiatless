@@ -25,7 +25,7 @@ BEGIN
     END IF;
 
     -- A person fails a confirmed payout that did not pay: its transaction landed again as a failure, or a reorg took it
-    -- and its bytes are dead for good.
+    -- and its bytes are dead for good, as those of a transaction it did not sign never are.
     IF OLD.status = 'confirmed' AND OLD.kind = 'payout' AND
        NEW.status = 'failed' AND NEW.failure_code = 'failed_by_operator' THEN
         unchanged := NEW;
@@ -47,6 +47,7 @@ BEGIN
                            SELECT 1
                              FROM public.signed_transaction_intents AS signed
                             WHERE signed.withdrawal_id = OLD.id
+                              AND signed.tx_hash = OLD.tx_hash
                               AND signed.protocol = 'tron')) OR EXISTS (
                            SELECT 1
                              FROM public.evm_nonce_allocations AS allocation
@@ -133,10 +134,14 @@ BEGIN
                 AND signed.blockchain_id = OLD.blockchain_id
                 AND signed.txid = NEW.tx_hash
                 AND landed.state <> 'reverted')) OR
-        -- And over the confirmed transaction that spent its coins and paid its destination, which the spent-coins door
-        -- confirms it on. With none the comparison is NULL, which would leave this whole test NULL and admit anything.
-        (OLD.status = 'queued' AND NEW.status = 'broadcast' AND
-         COALESCE(NEW.tx_hash = public.bitcoin_payout_coin_spender(OLD.id, OLD.blockchain_id, TRUE), FALSE)) OR
+        -- And one nothing signed can pay any more, over the transaction that paid it, on which a person confirms it.
+        (OLD.status IN ('needs_approval', 'queued') AND NEW.status = 'broadcast' AND
+         public.payout_can_land_no_more(OLD.id) AND EXISTS (
+             SELECT 1
+               FROM public.chain_transactions AS paying
+              WHERE paying.blockchain_id = OLD.blockchain_id
+                AND paying.tx_hash = NEW.tx_hash
+                AND public.payout_is_paid_by(OLD.id, paying.id))) OR
         outcome_changed
     ) THEN
         RAISE EXCEPTION 'invalid withdrawal status transition % -> %', OLD.status, NEW.status
