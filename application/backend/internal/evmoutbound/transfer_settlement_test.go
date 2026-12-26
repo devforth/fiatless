@@ -109,7 +109,7 @@ func TestAnERC20PayoutTheChainLeftUnclearSettlesOnlyAsRuled(t *testing.T) {
 			for pass := range 2 {
 				_, err := settleAsRuntime(t, fixture)
 				if !errors.Is(err, outbound.ErrSettlementRefused) ||
-					!strings.Contains(err.Error(), "EVM principal settlement requires exact canonical paired transfer effects") {
+					!strings.Contains(err.Error(), "principal settlement requires exact canonical paired transfer effects") {
 					t.Fatalf("pass %d = %v, want the principal refused", pass, err)
 				}
 			}

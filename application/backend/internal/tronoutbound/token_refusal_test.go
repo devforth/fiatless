@@ -504,7 +504,7 @@ func TestTheLedgerRefusesATronPrincipalWithoutItsTransfer(t *testing.T) {
 				return
 			}
 			testutil.RequireRefusal(t, err, "23514",
-				"Tron principal settlement requires exact canonical paired transfer effects",
+				"principal settlement requires exact canonical paired transfer effects",
 				"confirm a Tron payout whose transaction moved nothing")
 		})
 	}

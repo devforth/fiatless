@@ -51,7 +51,7 @@ A function's name starts with what it does:
 
 A helper is named for the answer it returns (`withdrawal_transfer_movement`, `payout_held_by`, `posting_root`), and
 one family's rule lives in a function named after the family (`bitcoin_payout_paid_by`,
-`evm_withdrawal_fee_sender_proved`), which shared code calls by name from one dispatch point (CONTRIBUTING.md,
+`bitcoin_withdrawal_fee_sender_proved`), which shared code calls by name from one dispatch point (CONTRIBUTING.md,
 "Family rules in shared money code").
 
 A trigger is named `<table>_<verb>_<what>`, or `<table>_<rule>` where its function's name already says the verb

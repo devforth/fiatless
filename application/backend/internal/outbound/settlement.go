@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// validate_withdrawal_fee_posting admits a fee posting on a failed withdrawal only with this exact code.
+// validate_withdrawal_settlement_posting admits a fee posting on a failed withdrawal only with this exact code.
 const ProtocolExecutionFailed = "protocol_execution_failed"
 
 // A zero fee (ordinary on Tron) releases the fee hold: the ledger refuses a zero posting.
@@ -307,7 +307,8 @@ var (
 	ErrRentOverrunUnnamed = errors.New("rent past its hold was paid by no wallet of ours")
 )
 
-// A charge past its hold stands as the chain took it; the schema admits it only beside this incident at the payer.
+// A charge past its hold stands as the chain took it. The schema posts it either way: only this incident at the payer
+// tells an operator, so a charge it cannot name stops the settlement.
 func RaiseFeeHoldOverrun(tx *gorm.DB, transactionID, assetID uuid.UUID, held, charged string) error {
 	return raiseHoldOverrun(tx, "fee_hold_overrun", ErrFeeOverrunUnnamed, transactionID, assetID, held, charged)
 }

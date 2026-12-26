@@ -22,7 +22,7 @@ func TestAShortPrincipalIsPostedOnlyBesideItsIncident(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, false, true,
+		"0.000021", "21000000000000", "0.001", true, false,
 	)
 	now := time.Now().UTC()
 	event := models.ChainEvent{
@@ -76,7 +76,7 @@ func TestAShortPrincipalIsPostedOnlyBesideItsIncident(t *testing.T) {
 		})
 	}
 
-	const refused = "EVM principal settlement requires exact canonical paired transfer effects"
+	const refused = "principal settlement requires exact canonical paired transfer effects"
 	testutil.RequireRefusal(t, settled(""), "23514", refused, "post a short principal no incident names")
 	testutil.RequireRefusal(t, settled("-0.2"), "23514", refused,
 		"post a short principal beside an incident naming another shortfall")

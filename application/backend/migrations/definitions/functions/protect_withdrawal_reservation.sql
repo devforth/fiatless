@@ -1,21 +1,11 @@
--- Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, is consumed
---   only by its matching settlement debit within the held amount, and is released for a consumed nonce only once
---   the nonce is proven taken.
+-- Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, and is released
+--   for a consumed nonce only once the nonce is proven taken.
 -- Mechanism: re-check only, before the update or delete.
 -- Without it: a hold could be released while its payout can still spend it, so the money is spent twice.
 CREATE OR REPLACE FUNCTION public.protect_withdrawal_reservation() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
     AS $$
-DECLARE
-    posting_account UUID;
-    posting_withdrawal UUID;
-    posting_blockchain UUID;
-    posting_asset UUID;
-    posting_amount NUMERIC;
-    posting_direction text;
-    posting_role text;
-    posting_source text;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         RAISE EXCEPTION 'withdrawal reservations cannot be deleted'
@@ -46,41 +36,6 @@ BEGIN
         RAISE EXCEPTION 'invalid withdrawal reservation status transition % -> %', OLD.status, NEW.status
             USING ERRCODE = '23514';
     END IF;
-    IF NEW.status = 'consumed' THEN
-        SELECT ledger_account_id, withdrawal_id, blockchain_id, chain_asset_id, amount, direction, role, source_type
-          INTO posting_account, posting_withdrawal, posting_blockchain, posting_asset, posting_amount, posting_direction, posting_role, posting_source
-          FROM public.ledger_postings
-         WHERE id = NEW.settlement_posting_id;
-        IF NOT FOUND OR
-           posting_account IS DISTINCT FROM NEW.ledger_account_id OR
-           posting_withdrawal IS DISTINCT FROM NEW.withdrawal_id OR
-           posting_blockchain IS DISTINCT FROM NEW.blockchain_id OR
-           posting_asset IS DISTINCT FROM NEW.chain_asset_id OR
-           posting_direction <> 'debit' OR
-           (posting_amount > NEW.amount AND NOT (
-               -- An OP-stack L1 fee, or a Solana account's rent, can outgrow its hold after signing: the overrun is
-               -- named, never refused.
-               NEW.purpose IN ('network_fee', 'account_rent') AND EXISTS (
-                   SELECT 1
-                     FROM public.withdrawals AS withdrawal
-                     JOIN public.treasury_incidents AS incident
-                       ON incident.chain_transaction_id = withdrawal.chain_transaction_id
-                      AND incident.blockchain_id = withdrawal.blockchain_id
-                    WHERE withdrawal.id = NEW.withdrawal_id
-                      AND incident.chain_asset_id = NEW.chain_asset_id
-                      AND incident.kind = CASE NEW.purpose WHEN 'network_fee' THEN 'fee_hold_overrun'
-                                                           ELSE 'rent_hold_overrun' END
-                      AND incident.amount = NEW.amount - posting_amount))) OR
-           posting_source <> 'withdrawal_settlement' OR
-           (NEW.purpose = 'principal' AND (
-               posting_role <> 'principal' OR
-               posting_amount IS DISTINCT FROM NEW.amount
-           )) OR
-           (NEW.purpose = 'network_fee' AND posting_role <> 'network_fee') THEN
-            RAISE EXCEPTION 'reservation consumption must reference its matching settlement debit within the held amount'
-                USING ERRCODE = '23514';
-        END IF;
-    END IF;
     -- Released for a consumed nonce only once its payout's allocation is proven replaced.
     IF NEW.status = 'released' AND OLD.status = 'active' AND
        NEW.release_reason_code = 'nonce_consumed_elsewhere' AND NOT EXISTS (
@@ -98,23 +53,21 @@ END;
 $$;
 
 COMMENT ON FUNCTION public.protect_withdrawal_reservation() IS
-    'Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, is '
-    'consumed only by its matching settlement debit within the held amount, and is released for a consumed nonce '
-    'only once the nonce is proven taken. Mechanism: re-check only, before the update or delete. Without it: a hold'
-    ' could be released while its payout can still spend it, so the money is spent twice.';
+    'Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, and is '
+    'released for a consumed nonce only once the nonce is proven taken. Mechanism: re-check only, before the update '
+    'or delete. Without it: a hold could be released while its payout can still spend it, so the money is spent '
+    'twice.';
 
 REVOKE ALL ON FUNCTION public.protect_withdrawal_reservation() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.protect_withdrawal_reservation() TO fiatless_runtime;
 
--- Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, is consumed
---   only by its matching settlement debit within the held amount, and is released for a consumed nonce only once
---   the nonce is proven taken.
+-- Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, and is released
+--   for a consumed nonce only once the nonce is proven taken.
 -- Mechanism: re-check only: BEFORE DELETE or UPDATE row trigger running protect_withdrawal_reservation.
 -- Without it: a hold could be released while its payout can still spend it, so the money is spent twice.
 CREATE OR REPLACE TRIGGER withdrawal_reservations_identity_guard BEFORE DELETE OR UPDATE ON public.withdrawal_reservations FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_reservation();
 COMMENT ON TRIGGER withdrawal_reservations_identity_guard ON public.withdrawal_reservations IS
-    'Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, is '
-    'consumed only by its matching settlement debit within the held amount, and is released for a consumed nonce '
-    'only once the nonce is proven taken. Mechanism: re-check only: BEFORE DELETE or UPDATE row trigger running '
-    'protect_withdrawal_reservation. Without it: a hold could be released while its payout can still spend it, so '
-    'the money is spent twice.';
+    'Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, and is '
+    'released for a consumed nonce only once the nonce is proven taken. Mechanism: re-check only: BEFORE DELETE or '
+    'UPDATE row trigger running protect_withdrawal_reservation. Without it: a hold could be released while its '
+    'payout can still spend it, so the money is spent twice.';

@@ -92,13 +92,11 @@ var (
 		"treasury_takes_root(text,uuid)":                     1, // treasurycustody's treasury spelling, kept in the total
 		"validate_new_outbound_broadcast_attempt()":          1,
 		"validate_signed_transaction_intent()":               1,
-		// each family's sender proof and fee effect, by namespace: the fee posting's one dispatch point
-		"validate_withdrawal_fee_posting(ledger_postings,text,text,uuid,numeric,text,text,text,text)": 5,
-		// EVM's bound-signer arm, and each family's name in the paired-transfer refusal
-		"validate_withdrawal_principal_posting(ledger_postings,text,uuid,numeric,uuid,boolean,text,text,text,text)": 7,
-		"validate_withdrawal_confirmation_ledger_link()":                                                            1,
-		"withdrawal_transfer_movement(uuid,uuid)":                                                                   3, // XRPL's tag arm, by name: xrpl_transfer_names_payout
-		"withdrawal_transfer_shortfall(uuid,uuid)":                                                                  3,
+		// EVM's bound-signer principal, and who paid the fee in each family: the check's one dispatch point
+		"validate_withdrawal_settlement_posting(ledger_postings)": 7,
+		"validate_withdrawal_confirmation_ledger_link()":          1,
+		"withdrawal_transfer_movement(uuid,uuid)":                 3, // XRPL's tag arm, by name: xrpl_transfer_names_payout
+		"withdrawal_transfer_shortfall(uuid,uuid)":                3,
 	}
 )
 

@@ -27,7 +27,7 @@ type outboundSettlementScenario struct {
 	block                models.ChainBlock
 	principalRawAtomic   string
 	fee                  ledger.ExactAmount
-	feeRawAtomic         string
+	succeeded            bool
 }
 
 func TestOneChainTransactionCarriesBothLedgerRoles(t *testing.T) {
@@ -121,7 +121,7 @@ func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *test
 			fixture := testutil.SeedOutboundAssetFixture(t, db)
 			scenario := seedOutboundSettlementScenario(
 				t, db, fixture, test.principalAsset(fixture), test.amount, test.principalRawAtomic,
-				"0.000021", "21000000000000", "0.001", true, true, true,
+				"0.000021", "21000000000000", "0.001", true, true,
 			)
 			if err := settleOutboundScenario(db, scenario, true, true,
 				scenario.nativeAccount, scenario.fixture.NativeAssetID, scenario.fee,
@@ -160,33 +160,38 @@ func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *test
 		})
 	}
 
-	tests := []struct {
-		name             string
-		fee              string
-		feeRaw           string
-		feeHold          string
-		transferEvidence bool
-		feeEvidence      bool
-		postingFee       string
-		wantError        string
+	for _, test := range []struct {
+		name      string
+		spoil     func(t *testing.T, db *gorm.DB, scenario *outboundSettlementScenario)
+		wantError string
 	}{
-		{name: "missing transfer effects", fee: "0.000021", feeRaw: "21000000000000", feeHold: "0.001", feeEvidence: true, postingFee: "0.000021", wantError: "paired transfer effects"},
-		{name: "missing fee effect", fee: "0.000021", feeRaw: "21000000000000", feeHold: "0.001", transferEvidence: true, postingFee: "0.000021", wantError: "signer fee effect"},
-		{name: "posting differs from receipt fee", fee: "0.000021", feeRaw: "21000000000000", feeHold: "0.001", transferEvidence: true, feeEvidence: true, postingFee: "0.00002", wantError: "must equal"},
-		{name: "fee exceeds maximum hold", fee: "0.002", feeRaw: "2000000000000000", feeHold: "0.001", transferEvidence: true, feeEvidence: true, postingFee: "0.002", wantError: "held amount"},
-		{name: "raw display mismatch", fee: "0.000021", feeRaw: "21000000000001", feeHold: "0.001", transferEvidence: true, feeEvidence: true, postingFee: "0.000021", wantError: "raw/display"},
-	}
-	for _, test := range tests {
+		{"missing transfer effects", func(t *testing.T, db *gorm.DB, scenario *outboundSettlementScenario) {
+			testutil.MustExec(t, db, `UPDATE chain_events SET status = 'orphaned' WHERE chain_transaction_id = ?`,
+				scenario.transaction.ID)
+		}, "paired transfer effects"},
+		{"principal one unit over", func(_ *testing.T, _ *gorm.DB, scenario *outboundSettlementScenario) {
+			scenario.withdrawal.Amount = testutil.MustParseExactAmount("25.123457")
+		}, "withdrawal asset and amount exactly"},
+		{"principal of a standard no EVM chain has", func(t *testing.T, db *gorm.DB, scenario *outboundSettlementScenario) {
+			testutil.WithTriggersDisabled(t, db, "chain_assets", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `UPDATE chain_assets SET standard = 'tron_trc20' WHERE id = ?`,
+					scenario.fixture.TokenAssetID)
+			})
+		}, "bound-signer transaction"},
+		{"posting differs from receipt fee", func(_ *testing.T, _ *gorm.DB, scenario *outboundSettlementScenario) {
+			scenario.fee = testutil.MustParseExactAmount("0.000020999999999999")
+		}, "must equal"},
+	} {
 		t.Run(test.name, func(t *testing.T) {
 			db := testutil.NewPostgresDB(t)
 			fixture := testutil.SeedOutboundAssetFixture(t, db)
 			scenario := seedOutboundSettlementScenario(
 				t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-				test.fee, test.feeRaw, test.feeHold, true, test.transferEvidence, test.feeEvidence,
+				"0.000021", "21000000000000", "0.001", true, true,
 			)
-			postingFee := testutil.MustParseExactAmount(test.postingFee)
+			test.spoil(t, db, &scenario)
 			err := settleOutboundScenario(db, scenario, true, true,
-				scenario.nativeAccount, fixture.NativeAssetID, postingFee,
+				scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
 			)
 			if err == nil || !strings.Contains(err.Error(), test.wantError) {
 				t.Fatalf("settlement error = %v, want %q", err, test.wantError)
@@ -201,7 +206,7 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", false, false, true,
+		"0.000021", "21000000000000", "0.001", false, false,
 	)
 	now := time.Now().UTC()
 	if err := db.Model(&testutil.WithdrawalReservation{}).
@@ -212,6 +217,15 @@ func TestEVMFailedReceiptSettlesFeeOnly(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatalf("release failed-withdrawal principal hold: %v", err)
 	}
+	testutil.RequireRefusal(t, db.Transaction(func(tx *gorm.DB) error {
+		if err := insertPosting(tx, newOutboundSettlementPosting(scenario.withdrawal, scenario.nativeAccount,
+			models.LedgerPostingRoleNetworkFee, scenario.fee)); err != nil {
+			return err
+		}
+		return tx.Exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'attempts_exhausted',
+			failure_message = 'test', completed_at = now(), updated_at = now() WHERE id = ?`, scenario.withdrawal.ID).Error
+	}), "23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
+		"charge a fee to a payout that failed off the chain")
 	if err := settleOutboundScenario(db, scenario, false, true,
 		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
 	); err != nil {
@@ -261,7 +275,7 @@ func TestEVMFeeSettlementRejectsWrongAssetAccountAndNetwork(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		"0.000021", "21000000000000", "0.001", true, true,
 	)
 
 	nonNative := newOutboundSettlementPosting(
@@ -273,6 +287,10 @@ func TestEVMFeeSettlementRejectsWrongAssetAccountAndNetwork(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "native asset") {
 		t.Fatalf("non-native fee posting error = %v, want native-asset rejection", err)
 	}
+	testutil.RequireRefusal(t, insertSettlementPosting(db, scenario, newOutboundSettlementPosting(
+		scenario.withdrawal, scenario.nativeAccount, models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
+	)), "23514", "withdrawal principal settlement must match one confirmed withdrawal asset and amount exactly",
+		"settle a token principal in the native asset")
 
 	for _, mutate := range []struct {
 		name string
@@ -437,13 +455,39 @@ func TestOutboundBroadcastAttemptsRequireFreshDBTimeLease(t *testing.T) {
 	}
 }
 
+// A payout broadcast on its confirmed transaction, both holds active: settleOutboundScenario ends it.
 func seedOutboundSettlementScenario(
 	t *testing.T,
 	db *gorm.DB,
 	fixture testutil.OutboundAssetFixture,
 	principalAssetID uuid.UUID,
 	principalAmount, principalRawAtomic, feeAmount, feeRawAtomic, feeHold string,
-	succeeded, includeTransfer, includeFee bool,
+	succeeded, includeTransfer bool,
+) outboundSettlementScenario {
+	t.Helper()
+	scenario := seedSettlementWithoutTransactionRole(t, db, fixture, principalAssetID, principalAmount,
+		principalRawAtomic, feeAmount, feeRawAtomic, feeHold, succeeded, includeTransfer)
+	linkWithdrawalTransactionRole(t, db, scenario)
+	return scenario
+}
+
+func linkWithdrawalTransactionRole(t *testing.T, db *gorm.DB, scenario outboundSettlementScenario) {
+	t.Helper()
+	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
+		ChainTransactionID: scenario.transaction.ID,
+		BlockchainID:       scenario.fixture.BlockchainID, Role: models.LedgerTransactionSourceWithdrawal,
+	}).Error; err != nil {
+		t.Fatalf("create withdrawal transaction role: %v", err)
+	}
+}
+
+func seedSettlementWithoutTransactionRole(
+	t *testing.T,
+	db *gorm.DB,
+	fixture testutil.OutboundAssetFixture,
+	principalAssetID uuid.UUID,
+	principalAmount, principalRawAtomic, feeAmount, feeRawAtomic, feeHold string,
+	succeeded, includeTransfer bool,
 ) outboundSettlementScenario {
 	t.Helper()
 	now := time.Now().UTC()
@@ -484,22 +528,24 @@ func seedOutboundSettlementScenario(
 	transaction, block := createConfirmedOutboundTransaction(
 		t, db, fixture.BlockchainID, feeAmount, feeRawAtomic, succeeded,
 	)
-	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
-		ChainTransactionID: transaction.ID,
-		BlockchainID:       fixture.BlockchainID, Role: models.LedgerTransactionSourceWithdrawal,
-	}).Error; err != nil {
-		t.Fatalf("create withdrawal transaction role: %v", err)
-	}
 	scenario := outboundSettlementScenario{
 		fixture: fixture, principalAccount: principalAccount, nativeAccount: nativeAccount,
 		withdrawal: withdrawal, principalReservation: principalReservation,
 		feeReservation: feeReservation, transaction: transaction, block: block,
 		principalRawAtomic: principalRawAtomic,
-		fee:                testutil.MustParseExactAmount(feeAmount), feeRawAtomic: feeRawAtomic,
+		fee:                testutil.MustParseExactAmount(feeAmount), succeeded: succeeded,
 	}
-	insertOutboundCanonicalEvidence(t, db, scenario, includeTransfer, includeFee)
-	if err := finishOutboundWithdrawal(db, withdrawal.ID, transaction, succeeded); err != nil {
-		t.Fatalf("finish outbound withdrawal from receipt: %v", err)
+	if includeTransfer {
+		insertOutboundTransferEvidence(t, db, scenario)
+	}
+	// A fresh stamp, not `now` above: a payout is broadcast after it was created.
+	broadcastAt := time.Now().UTC()
+	if err := db.Table("withdrawals").Where("id = ?", withdrawal.ID).Updates(map[string]any{
+		"status": models.WithdrawalStatusBroadcast, "chain_transaction_id": transaction.ID,
+		"tx_hash": transaction.TxHash, "broadcast_at": broadcastAt, "lease_owner": nil,
+		"lease_acquired_at": nil, "lease_expires_at": nil, "updated_at": broadcastAt,
+	}).Error; err != nil {
+		t.Fatalf("link the broadcast transaction: %v", err)
 	}
 	return scenario
 }
@@ -553,109 +599,70 @@ func createConfirmedOutboundTransaction(
 	return transaction, block
 }
 
-func insertOutboundCanonicalEvidence(
-	t *testing.T,
-	db *gorm.DB,
-	scenario outboundSettlementScenario,
-	includeTransfer, includeFee bool,
-) {
+func insertOutboundTransferEvidence(t *testing.T, db *gorm.DB, scenario outboundSettlementScenario) {
 	t.Helper()
 	now := time.Now().UTC()
-	if includeTransfer {
-		kind := "evm_erc20_transfer"
-		if scenario.withdrawal.ChainAssetID == scenario.fixture.NativeAssetID {
-			kind = "evm_native_transfer"
-		}
-		event := models.ChainEvent{
-			ID: uuid.New(), BlockchainID: scenario.fixture.BlockchainID,
-			ChainTransactionID: &scenario.transaction.ID, BlockID: &scenario.block.ID,
-			BlockPosition: &scenario.block.Position, BlockHash: scenario.block.BlockHash,
-			EventKey: "evm:" + scenario.transaction.TxHash + ":transfer",
-			TxID:     scenario.transaction.TxHash, EventKind: kind,
-			Source: models.ChainEventSourceNode, Status: models.ChainEventStatusCanonical,
-			Finality: models.ChainFinalityConfirmed, AllowlistRevision: 1,
-			EventTime: &now, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
-		}
-		if err := db.Omit(clause.Associations).Create(&event).Error; err != nil {
-			t.Fatalf("create canonical transfer event: %v", err)
-		}
-		effects := []models.ChainEffect{
-			{
-				ID: uuid.New(), BlockchainID: scenario.fixture.BlockchainID, EventID: event.ID,
-				EffectKey: "from:" + testutil.OutboundSettlementSigner, EffectIndex: 0,
-				ChainAssetID: scenario.withdrawal.ChainAssetID, Address: testutil.OutboundSettlementSigner,
-				Amount: scenario.withdrawal.Amount.Neg(), RawAmount: "-" + scenario.principalRawAtomic,
-				Kind: models.ChainEffectKindBalanceDelta, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now,
-			},
-			{
-				ID: uuid.New(), BlockchainID: scenario.fixture.BlockchainID, EventID: event.ID,
-				EffectKey: "to:" + strings.ToLower(scenario.withdrawal.DestinationAddress), EffectIndex: 1,
-				ChainAssetID: scenario.withdrawal.ChainAssetID, Address: strings.ToLower(scenario.withdrawal.DestinationAddress),
-				Amount: scenario.withdrawal.Amount, RawAmount: scenario.principalRawAtomic,
-				Kind: models.ChainEffectKindBalanceDelta, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now,
-			},
-		}
-		if err := db.Omit(clause.Associations).Create(&effects).Error; err != nil {
-			t.Fatalf("create canonical transfer effects: %v", err)
-		}
+	kind := "evm_erc20_transfer"
+	if scenario.withdrawal.ChainAssetID == scenario.fixture.NativeAssetID {
+		kind = "evm_native_transfer"
 	}
-	if includeFee {
-		event := models.ChainEvent{
-			ID: uuid.New(), BlockchainID: scenario.fixture.BlockchainID,
-			ChainTransactionID: &scenario.transaction.ID, BlockID: &scenario.block.ID,
-			BlockPosition: &scenario.block.Position, BlockHash: scenario.block.BlockHash,
-			EventKey: "evm:" + scenario.transaction.TxHash + ":fee",
-			TxID:     scenario.transaction.TxHash, EventKind: "evm_transaction_fee",
-			Source: models.ChainEventSourceNode, Status: models.ChainEventStatusCanonical,
-			Finality: models.ChainFinalityConfirmed, AllowlistRevision: 1,
-			EventTime: &now, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
-		}
-		if err := db.Omit(clause.Associations).Create(&event).Error; err != nil {
-			t.Fatalf("create canonical fee event: %v", err)
-		}
-		effect := models.ChainEffect{
+	event := models.ChainEvent{
+		ID: uuid.New(), BlockchainID: scenario.fixture.BlockchainID,
+		ChainTransactionID: &scenario.transaction.ID, BlockID: &scenario.block.ID,
+		BlockPosition: &scenario.block.Position, BlockHash: scenario.block.BlockHash,
+		EventKey: "evm:" + scenario.transaction.TxHash + ":transfer",
+		TxID:     scenario.transaction.TxHash, EventKind: kind,
+		Source: models.ChainEventSourceNode, Status: models.ChainEventStatusCanonical,
+		Finality: models.ChainFinalityConfirmed, AllowlistRevision: 1,
+		EventTime: &now, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now, UpdatedAt: now,
+	}
+	if err := db.Omit(clause.Associations).Create(&event).Error; err != nil {
+		t.Fatalf("create canonical transfer event: %v", err)
+	}
+	effects := []models.ChainEffect{
+		{
 			ID: uuid.New(), BlockchainID: scenario.fixture.BlockchainID, EventID: event.ID,
-			EffectKey: "payer:" + testutil.OutboundSettlementSigner, EffectIndex: 0,
-			ChainAssetID: scenario.fixture.NativeAssetID, Address: testutil.OutboundSettlementSigner,
-			Amount: scenario.fee.Neg(), RawAmount: "-" + scenario.feeRawAtomic,
-			Kind: models.ChainEffectKindFee, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now,
-		}
-		if err := db.Omit(clause.Associations).Create(&effect).Error; err != nil {
-			t.Fatalf("create canonical fee effect: %v", err)
-		}
+			EffectKey: "from:" + testutil.OutboundSettlementSigner, EffectIndex: 0,
+			ChainAssetID: scenario.withdrawal.ChainAssetID, Address: testutil.OutboundSettlementSigner,
+			Amount: scenario.withdrawal.Amount.Neg(), RawAmount: "-" + scenario.principalRawAtomic,
+			Kind: models.ChainEffectKindBalanceDelta, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now,
+		},
+		{
+			ID: uuid.New(), BlockchainID: scenario.fixture.BlockchainID, EventID: event.ID,
+			EffectKey: "to:" + strings.ToLower(scenario.withdrawal.DestinationAddress), EffectIndex: 1,
+			ChainAssetID: scenario.withdrawal.ChainAssetID, Address: strings.ToLower(scenario.withdrawal.DestinationAddress),
+			Amount: scenario.withdrawal.Amount, RawAmount: scenario.principalRawAtomic,
+			Kind: models.ChainEffectKindBalanceDelta, Metadata: datatypes.JSON([]byte(`{}`)), CreatedAt: now,
+		},
+	}
+	if err := db.Omit(clause.Associations).Create(&effects).Error; err != nil {
+		t.Fatalf("create canonical transfer effects: %v", err)
 	}
 }
 
-func finishOutboundWithdrawal(
-	db *gorm.DB,
-	withdrawalID uuid.UUID,
-	transaction models.ChainTransaction,
-	succeeded bool,
-) error {
+// Ends the payout as confirmed, or failed on chain.
+func finishOutboundWithdrawal(db *gorm.DB, scenario outboundSettlementScenario, confirmed bool) error {
+	now := time.Now().UTC()
+	updates := map[string]any{"status": models.WithdrawalStatusConfirmed, "completed_at": now, "updated_at": now}
+	if !confirmed {
+		updates["status"] = models.WithdrawalStatusFailed
+		updates["failure_code"] = "protocol_execution_failed"
+		updates["failure_message"] = "transaction execution reverted"
+	}
+	return db.Table("withdrawals").Where("id = ?", scenario.withdrawal.ID).Updates(updates).Error
+}
+
+// The posting alone in the transaction that ends its payout: the posting's deferred check answers first.
+func insertSettlementPosting(db *gorm.DB, scenario outboundSettlementScenario, posting models.LedgerPosting) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		now := time.Now().UTC()
-		if err := tx.Table("withdrawals").Where("id = ?", withdrawalID).Updates(map[string]any{
-			"status":               models.WithdrawalStatusBroadcast,
-			"chain_transaction_id": transaction.ID, "tx_hash": transaction.TxHash,
-			"broadcast_at": now, "lease_owner": nil, "lease_acquired_at": nil,
-			"lease_expires_at": nil, "updated_at": now,
-		}).Error; err != nil {
+		if err := insertPosting(tx, posting); err != nil {
 			return err
 		}
-		updates := map[string]any{
-			"completed_at": now, "updated_at": now,
-		}
-		if succeeded {
-			updates["status"] = models.WithdrawalStatusConfirmed
-		} else {
-			updates["status"] = models.WithdrawalStatusFailed
-			updates["failure_code"] = "protocol_execution_failed"
-			updates["failure_message"] = "transaction execution reverted"
-		}
-		return tx.Table("withdrawals").Where("id = ?", withdrawalID).Updates(updates).Error
+		return finishOutboundWithdrawal(tx, scenario, scenario.succeeded)
 	})
 }
 
+// Posts, consumes and ends the payout in one transaction, in the order of outbound.SettleHolds.
 func settleOutboundScenario(
 	db *gorm.DB,
 	scenario outboundSettlementScenario,
@@ -665,20 +672,15 @@ func settleOutboundScenario(
 	feeAmount ledger.ExactAmount,
 ) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		now := time.Now().UTC()
 		if settlePrincipal {
 			posting := newOutboundSettlementPosting(
 				scenario.withdrawal, scenario.principalAccount,
 				models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 			)
-			if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
+			if err := insertPosting(tx, posting); err != nil {
 				return err
 			}
-			if err := tx.Model(&testutil.WithdrawalReservation{}).
-				Where("id = ?", scenario.principalReservation.ID).Updates(map[string]any{
-				"status":                models.WithdrawalReservationStatusConsumed,
-				"settlement_posting_id": posting.ID, "terminal_at": now, "updated_at": now,
-			}).Error; err != nil {
+			if err := consumeOutboundHold(tx, scenario.principalReservation.ID, posting.ID); err != nil {
 				return err
 			}
 		}
@@ -688,19 +690,23 @@ func settleOutboundScenario(
 				models.LedgerPostingRoleNetworkFee, feeAmount,
 			)
 			posting.ChainAssetID = feeAssetID
-			if err := tx.Omit(clause.Associations).Create(&posting).Error; err != nil {
+			if err := insertPosting(tx, posting); err != nil {
 				return err
 			}
-			if err := tx.Model(&testutil.WithdrawalReservation{}).
-				Where("id = ?", scenario.feeReservation.ID).Updates(map[string]any{
-				"status":                models.WithdrawalReservationStatusConsumed,
-				"settlement_posting_id": posting.ID, "terminal_at": now, "updated_at": now,
-			}).Error; err != nil {
+			if err := consumeOutboundHold(tx, scenario.feeReservation.ID, posting.ID); err != nil {
 				return err
 			}
 		}
-		return nil
+		return finishOutboundWithdrawal(tx, scenario, scenario.succeeded)
 	})
+}
+
+func consumeOutboundHold(db *gorm.DB, holdID, postingID uuid.UUID) error {
+	now := time.Now().UTC()
+	return db.Model(&testutil.WithdrawalReservation{}).Where("id = ?", holdID).Updates(map[string]any{
+		"status":                models.WithdrawalReservationStatusConsumed,
+		"settlement_posting_id": postingID, "terminal_at": now, "updated_at": now,
+	}).Error
 }
 
 func newOutboundSettlementPosting(

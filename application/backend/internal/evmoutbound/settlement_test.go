@@ -97,34 +97,16 @@ func TestProcessNextCanonicalWithdrawalLinksDetectedTransactionOnce(t *testing.T
 
 func TestProcessNextCanonicalWithdrawalEvidenceConflictRollsBack(t *testing.T) {
 	t.Parallel()
-	tests := []struct {
-		name            string
-		includeTransfer bool
-		includeFee      bool
-		sender          string
-		refusal         string
-	}{
-		{name: "missing fee", includeTransfer: true, includeFee: false, sender: testSignerAddress,
-			refusal: "fee settlement requires the exact canonical signer fee effect"},
-		{name: "wrong signer", includeTransfer: true, includeFee: true, sender: "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			refusal: ErrCanonicalSettlementConflict.Error()},
+	fixture := seedCanonicalSettlementFixture(t, models.ChainTransactionStateConfirmed, true, true, true,
+		"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+	_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
+	if !errors.Is(err, ErrCanonicalSettlementConflict) {
+		t.Fatalf("a stranger's transaction answered %v, want ErrCanonicalSettlementConflict", err)
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			fixture := seedCanonicalSettlementFixture(
-				t, models.ChainTransactionStateConfirmed, true,
-				test.includeTransfer, test.includeFee, test.sender,
-			)
-			_, err := fixture.broadcast.store.processNextCanonicalWithdrawalAllNetworks(t.Context(), "settlement-worker")
-			if err == nil || !strings.Contains(err.Error(), test.refusal) {
-				t.Fatalf("conflicting canonical evidence answered %v, want %s", err, test.refusal)
-			}
-			if strings.Contains(err.Error(), broadcastSignedSecret) || strings.Contains(err.Error(), "kms://secret") {
-				t.Fatalf("settlement error exposed signed evidence: %v", err)
-			}
-			assertCanonicalSettlementState(t, fixture, models.WithdrawalStatusBroadcast, 0, 0, 0, 0)
-		})
+	if strings.Contains(err.Error(), broadcastSignedSecret) || strings.Contains(err.Error(), "kms://secret") {
+		t.Fatalf("settlement error exposed signed evidence: %v", err)
 	}
+	assertCanonicalSettlementState(t, fixture, models.WithdrawalStatusBroadcast, 0, 0, 0, 0)
 }
 
 func TestProcessNextCanonicalWithdrawalConcurrentSingleSettlement(t *testing.T) {

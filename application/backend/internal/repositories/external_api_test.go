@@ -197,7 +197,7 @@ func TestExternalAPILedgerBalancesUseTheExactLedgerAndOnlyActiveHolds(t *testing
 		t.Fatalf("release balance hold: %v", err)
 	}
 
-	consumeBalanceReservation(t, db, fixture, tokenAccount, "4")
+	testutil.SeedChargedPrincipal(t, db, testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "4").ID)
 
 	records, err := store.GetLedgerBalances(
 		context.Background(), fixture.BlockchainID,

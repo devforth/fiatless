@@ -121,6 +121,7 @@ var (
 		"internal/treasurycustody/evaluate.go":     2,
 
 		// Test support.
+		"internal/testutil/charged_payout.go":   2, // a payout's fixture names it by its id
 		"internal/testutil/db.go":               1, // the lock a lane takes after a payout's case
 		"internal/testutil/forged_top_up.go":    2, // the top-up and sweep a stolen api password writes
 		"internal/testutil/outbound.go":         5,

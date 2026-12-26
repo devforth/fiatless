@@ -3,11 +3,13 @@ package outbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -649,6 +651,46 @@ func TestAnInternalMovesFeePastItsHoldIsNamedAndAFailedOneEndsFailed(t *testing.
 	if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE withdrawal_id IN (?, ?)`,
 		overrun, failed); got != 0 {
 		t.Fatalf("internal moves posted %d settlements", got)
+	}
+}
+
+// A move that reads failed is planned again and its fee alone counted: one whose transaction moved the money is never
+// written so, and one the chain failed is.
+func TestAnInternalMoveFailsOnlyWhereItsTransactionDid(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []models.WithdrawalKind{models.WithdrawalKindSweep, models.WithdrawalKindGasTopUp} {
+		for _, succeeded := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s succeeded %t", kind, succeeded), func(t *testing.T) {
+				t.Parallel()
+				f := newKindsFixture(t)
+				wallet, address := f.depositWallet(t)
+				payer := address
+				if kind == models.WithdrawalKindSweep {
+					f.sweep(t, f.native, wallet, address, "3")
+				} else {
+					f.topUp(t, wallet, address, "1.1")
+					payer = kindsTreasury
+				}
+				sent := f.send(t, f.store, f.claim(t, kind == models.WithdrawalKindSweep), "1")
+				landed := f.land(t, sent.TxHash, payer, "0.5", succeeded)
+				if err := f.settle(); err != nil {
+					t.Fatalf("link the move: %v", err)
+				}
+				if succeeded {
+					testutil.RequireRefusal(t, FinishWithdrawal(f.db, sent.WithdrawalID, landed, false, "failed", time.Now()),
+						"23514", "payout_failed_on_chain", "fail a move its transaction made")
+					return
+				}
+				f.postFee(t, landed)
+				if err := f.settle(); err != nil {
+					t.Fatalf("settle the move the chain failed: %v", err)
+				}
+				if got := f.text(t, `SELECT status || '/' || failure_code FROM withdrawals WHERE id = ?`,
+					sent.WithdrawalID); got != "failed/"+ProtocolExecutionFailed {
+					t.Fatalf("the move the chain failed is %s", got)
+				}
+			})
+		}
 	}
 }
 

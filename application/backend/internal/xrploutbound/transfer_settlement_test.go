@@ -57,7 +57,7 @@ func TestAnXRPPayoutTheChainLeftUnclearFailsOnlyAsRuled(t *testing.T) {
 	for pass := range 2 {
 		err := f.settleAsRuntime(t)
 		if !errors.Is(err, outbound.ErrSettlementRefused) ||
-			!strings.Contains(err.Error(), "XRPL principal settlement requires exact canonical paired transfer effects") {
+			!strings.Contains(err.Error(), "principal settlement requires exact canonical paired transfer effects") {
 			t.Fatalf("pass %d = %v, want the principal refused", pass, err)
 		}
 	}

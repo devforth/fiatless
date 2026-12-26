@@ -57,7 +57,7 @@ func TestABitcoinPayoutSettlesOnlyOnAnOutputOfItsAmountToItsDestination(t *testi
 			for pass := range 2 {
 				err := f.trySettleAsRuntime(t)
 				if !errors.Is(err, outbound.ErrSettlementRefused) ||
-					!strings.Contains(err.Error(), "Bitcoin principal settlement requires exact canonical paired transfer effects") {
+					!strings.Contains(err.Error(), "principal settlement requires exact canonical paired transfer effects") {
 					t.Fatalf("pass %d = %v, want the principal refused", pass, err)
 				}
 			}

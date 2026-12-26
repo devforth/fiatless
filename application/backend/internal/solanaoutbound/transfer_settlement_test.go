@@ -88,7 +88,7 @@ func TestASuccessDecodedBeforeItsTokenWasListedIsNotReadAsMovingNothing(t *testi
 	txHash, fee := f.sendAccepted(t, f.splRequest(100_000, 100_100, 0))
 	f.observeVerdict(t, txHash, fee, true, false)
 	if err := f.settleAsRuntime(t); !errors.Is(err, outbound.ErrSettlementRefused) ||
-		!strings.Contains(err.Error(), "Solana principal settlement requires exact canonical paired transfer effects") {
+		!strings.Contains(err.Error(), "principal settlement requires exact canonical paired transfer effects") {
 		t.Fatalf("settle = %v, want the principal refused, not the payout failed", err)
 	}
 	if got := f.scalar(t, settledPayout, f.withdrawalID); got !=

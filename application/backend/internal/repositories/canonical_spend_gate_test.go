@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -225,25 +224,4 @@ func TestAQueuedPayoutsLeaseAndAnotherTransactionsHashAreRefused(t *testing.T) {
 	if err := confirming("linked-hash"); err != nil {
 		t.Fatalf("link a payout to the transaction with its hash: %v", err)
 	}
-}
-
-// A consumed hold as its row alone, settled by an operator's debit: how a payout settles is the lanes' to prove.
-func consumeBalanceReservation(
-	t *testing.T,
-	db *gorm.DB,
-	fixture testutil.OutboundAssetFixture,
-	account models.LedgerAccount,
-	amount string,
-) {
-	t.Helper()
-	settlement := debitOutboundAdjustment(t, db, account, amount)
-	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, account.ChainAssetID, amount)
-	testutil.MustExec(t, db, `ALTER TABLE withdrawal_reservations DISABLE TRIGGER USER`)
-	testutil.MustExec(t, db, `
-		INSERT INTO withdrawal_reservations (id, withdrawal_id, ledger_account_id, blockchain_id, chain_asset_id, purpose,
-		    amount, status, withdrawal_fencing_token, reservation_token, reserved_by, settlement_posting_id, terminal_at)
-		SELECT gen_random_uuid(), ?, ledger_account_id, blockchain_id, chain_asset_id, 'principal',
-		       amount, 'consumed', 1, gen_random_uuid(), 'balance-test', id, now()
-		  FROM ledger_postings WHERE id = ?`, withdrawal.ID, settlement.ID)
-	testutil.MustExec(t, db, `ALTER TABLE withdrawal_reservations ENABLE TRIGGER USER`)
 }

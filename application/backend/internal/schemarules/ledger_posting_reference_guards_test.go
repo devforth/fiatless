@@ -2,6 +2,7 @@ package schemarules
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,7 +30,7 @@ func TestChainEffectPostingMustMatchTheCanonicalEffect(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		"0.000021", "21000000000000", "0.001", true, true,
 	)
 
 	var effect models.ChainEffect
@@ -74,7 +75,7 @@ func TestWithdrawalSettlementPostingMustBeADebit(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		"0.000021", "21000000000000", "0.001", true, true,
 	)
 
 	credited := newOutboundSettlementPosting(
@@ -88,6 +89,21 @@ func TestWithdrawalSettlementPostingMustBeADebit(t *testing.T) {
 		"credit a ledger account for a withdrawal it paid out")
 	t.Logf("arm 91 refused from %s", refusal.Where)
 
+	landed := func(state string, confirmations int) {
+		testutil.MustExec(t, db, `
+			UPDATE chain_transactions
+			   SET state = ?, current_confirmation_count = ?, remaining_confirmation_count = required_confirmation_count - ?,
+			       progress_percent = 100 * ? / required_confirmation_count,
+			       confirmed_at = CASE WHEN ? = 'confirmed' THEN now() END
+			 WHERE id = ?`, state, confirmations, confirmations, confirmations, state, scenario.transaction.ID)
+	}
+	landed("detected", 0)
+	testutil.RequireRefusal(t, settleOutboundScenario(db, scenario, true, true,
+		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
+	), "23514", "withdrawal settlement requires one confirmed chain transaction debit",
+		"settle a withdrawal whose transaction is short of its depth")
+	landed("confirmed", int(*scenario.transaction.RequiredConfirmationCount))
+
 	if err := settleOutboundScenario(db, scenario, true, true,
 		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
 	); err != nil {
@@ -95,12 +111,14 @@ func TestWithdrawalSettlementPostingMustBeADebit(t *testing.T) {
 	}
 }
 
-// Reachable only while the withdrawal is still broadcast with its transaction linked; the fixture sits there.
 func TestWithdrawalSettlementNeedsTheWithdrawalTransactionRole(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
-	scenario := seedSettlementWithoutTransactionRole(t, db, fixture, true)
+	scenario := seedSettlementWithoutTransactionRole(
+		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
+		"0.000021", "21000000000000", "0.001", true, true,
+	)
 
 	principal := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.principalAccount,
@@ -112,88 +130,12 @@ func TestWithdrawalSettlementNeedsTheWithdrawalTransactionRole(t *testing.T) {
 		"settle a withdrawal whose transaction its ledger cannot see")
 	t.Logf("arm 101 refused from %s", refusal.Where)
 
-	// Confirming belongs to the control: withdrawals_confirmation_guard refuses it while the row is missing.
-	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
-		ChainTransactionID: scenario.transaction.ID,
-		BlockchainID:       fixture.BlockchainID,
-		Role:               models.LedgerTransactionSourceWithdrawal,
-	}).Error; err != nil {
-		t.Fatalf("link the withdrawal transaction role: %v", err)
-	}
-	if err := finishOutboundWithdrawal(db, scenario.withdrawal.ID, scenario.transaction, true); err != nil {
-		t.Fatalf("finish the withdrawal from its receipt: %v", err)
-	}
+	linkWithdrawalTransactionRole(t, db, scenario)
 	if err := settleOutboundScenario(db, scenario, true, true,
 		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
 	); err != nil {
 		t.Fatalf("settle once the transaction is visible: %v", err)
 	}
-}
-
-// seedOutboundSettlementScenario minus the ledger_chain_transaction_roles row; keep the two in step.
-func seedSettlementWithoutTransactionRole(
-	t *testing.T, db *gorm.DB, fixture testutil.OutboundAssetFixture, succeeded bool,
-) outboundSettlementScenario {
-	t.Helper()
-	now := time.Now().UTC()
-	if err := db.Omit(clause.Associations).Create(&models.ChainSignerBinding{
-		BlockchainID: fixture.BlockchainID, SignerProfile: "outbound-test",
-		DerivationScheme: "bip44", CoinType: 60, MainAddress: testutil.OutboundSettlementSigner,
-		MainDerivationPath: "m/44'/60'/0'/0/0", ActivatedAt: now,
-		CreatedBy: "posting-guard-test", ChangeReason: "settlement fixture", CreatedAt: now,
-	}).Error; err != nil {
-		t.Fatalf("create the signer binding: %v", err)
-	}
-	const (
-		owner       = "evm-outbound-worker"
-		amount      = "25.123456"
-		rawAtomic   = "25123456"
-		feeAmount   = "0.000021"
-		feeRaw      = "21000000000000"
-		feeHoldSize = "0.001"
-	)
-	nativeAccount := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
-	testutil.CreditOutboundAccount(t, db, nativeAccount, testutil.MustParseExactAmount("10"))
-	principalAccount := testutil.CreateOutboundAccount(t, db, fixture, fixture.TokenAssetID)
-	testutil.CreditOutboundAccount(t, db, principalAccount, testutil.MustParseExactAmount("100"))
-
-	withdrawal := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, amount)
-	fence := testutil.ClaimOutboundWithdrawal(t, db, withdrawal.ID, owner)
-	principalReservation := testutil.NewOutboundReservation(
-		principalAccount, withdrawal,
-		models.WithdrawalReservationPurposePrincipal, amount, fence, owner,
-	)
-	if err := db.Omit(clause.Associations).Create(&principalReservation).Error; err != nil {
-		t.Fatalf("create the principal hold: %v", err)
-	}
-	feeReservation := testutil.NewOutboundReservation(
-		nativeAccount, withdrawal,
-		models.WithdrawalReservationPurposeNetworkFee, feeHoldSize, fence, owner,
-	)
-	if err := db.Omit(clause.Associations).Create(&feeReservation).Error; err != nil {
-		t.Fatalf("create the fee hold: %v", err)
-	}
-	transaction, block := createConfirmedOutboundTransaction(
-		t, db, fixture.BlockchainID, feeAmount, feeRaw, succeeded,
-	)
-	scenario := outboundSettlementScenario{
-		fixture: fixture, principalAccount: principalAccount, nativeAccount: nativeAccount,
-		withdrawal: withdrawal, principalReservation: principalReservation,
-		feeReservation: feeReservation, transaction: transaction, block: block,
-		principalRawAtomic: rawAtomic,
-		fee:                testutil.MustParseExactAmount(feeAmount), feeRawAtomic: feeRaw,
-	}
-	insertOutboundCanonicalEvidence(t, db, scenario, true, true)
-	// A fresh stamp, not `now` above: a payout is broadcast after it was created.
-	broadcastAt := time.Now().UTC()
-	if err := db.Table("withdrawals").Where("id = ?", withdrawal.ID).Updates(map[string]any{
-		"status": models.WithdrawalStatusBroadcast, "chain_transaction_id": transaction.ID,
-		"tx_hash": transaction.TxHash, "broadcast_at": broadcastAt, "lease_owner": nil,
-		"lease_acquired_at": nil, "lease_expires_at": nil, "updated_at": broadcastAt,
-	}).Error; err != nil {
-		t.Fatalf("link the broadcast transaction: %v", err)
-	}
-	return scenario
 }
 
 // The family is the network's runtime identity, whatever its chain code says.
@@ -205,7 +147,7 @@ func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
 			fixture := testutil.SeedOutboundAssetFixtureNamed(t, db, code, "eip155")
 			scenario := seedOutboundSettlementScenario(
 				t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-				"0.000021", "21000000000000", "0.001", true, true, true,
+				"0.000021", "21000000000000", "0.001", true, true,
 			)
 
 			setSender := func(address string) {
@@ -226,7 +168,7 @@ func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
 				models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 			)
 			refusal := testutil.RequireRefusal(t,
-				insertPosting(db, principal),
+				insertSettlementPosting(db, scenario, principal),
 				"23514", "EVM principal settlement requires a successful bound-signer transaction",
 				"settle a principal against a stranger's transaction")
 			t.Logf("arm 119 refused from %s", refusal.Where)
@@ -236,7 +178,7 @@ func TestWithdrawalSettlementNeedsTheBoundSigner(t *testing.T) {
 				models.LedgerPostingRoleNetworkFee, scenario.fee,
 			)
 			refusal = testutil.RequireRefusal(t,
-				insertPosting(db, fee),
+				insertSettlementPosting(db, scenario, fee),
 				"23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
 				"settle a fee against a stranger's transaction")
 			t.Logf("arm 262 refused from %s", refusal.Where)
@@ -258,7 +200,7 @@ func TestWithdrawalSettlementNeedsTheNetworksRuntimeIdentity(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixtureNamed(t, db, "evm-8453", "")
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		"0.000021", "21000000000000", "0.001", true, true,
 	)
 	for _, posting := range []models.LedgerPosting{
 		newOutboundSettlementPosting(scenario.withdrawal, scenario.principalAccount,
@@ -279,63 +221,74 @@ func TestWithdrawalSettlementNeedsTheNetworksRuntimeIdentity(t *testing.T) {
 	}
 }
 
-// EVM is the network's identity, not its chain code: a failed receipt cannot confirm the payout.
+// EVM is the network's identity, not its chain code: a failed receipt cannot confirm the payout, and neither of its
+// debits stands beside a confirmation the chain denies.
 func TestAConfirmedEVMPayoutNeedsASuccessfulReceipt(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixtureNamed(t, db, "outbound-evm", "eip155")
-	scenario := seedSettlementWithoutTransactionRole(t, db, fixture, false)
-	if err := db.Omit(clause.Associations).Create(&models.LedgerChainTransactionRole{
-		ChainTransactionID: scenario.transaction.ID, BlockchainID: fixture.BlockchainID,
-		Role: models.LedgerTransactionSourceWithdrawal,
-	}).Error; err != nil {
-		t.Fatalf("link the withdrawal transaction role: %v", err)
-	}
-	testutil.RequireRefusal(t, finishOutboundWithdrawal(db, scenario.withdrawal.ID, scenario.transaction, true),
+	scenario := seedOutboundSettlementScenario(
+		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
+		"0.000021", "21000000000000", "0.001", false, false,
+	)
+	testutil.RequireRefusal(t, finishOutboundWithdrawal(db, scenario, true),
 		"23514", "confirmed EVM withdrawal requires a successful receipt outcome",
 		"confirm a payout whose receipt failed")
-	if err := finishOutboundWithdrawal(db, scenario.withdrawal.ID, scenario.transaction, false); err != nil {
+	confirmed := scenario
+	confirmed.succeeded = true
+	settle := func(scenario outboundSettlementScenario, principal bool) error {
+		return settleOutboundScenario(db, scenario, principal, !principal,
+			scenario.nativeAccount, fixture.NativeAssetID, scenario.fee)
+	}
+	testutil.RequireRefusal(t, settle(confirmed, true),
+		"23514", "EVM principal settlement requires a successful bound-signer transaction",
+		"charge a principal its failed receipt never moved")
+	testutil.RequireRefusal(t, settle(confirmed, false),
+		"23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
+		"charge the fee of a failed receipt to a confirmed payout")
+	if err := finishOutboundWithdrawal(db, scenario, false); err != nil {
 		t.Fatalf("fail the payout its receipt failed: %v", err)
 	}
 }
 
-func TestWithdrawalFeeNeedsAWellFormedRawFee(t *testing.T) {
+// A payout reads confirmed only once the ledger was charged its principal, and failed on chain only where its
+// transaction failed: a settlement that posts one half of either ends nothing.
+func TestAPayoutEndsOnlyAsItsLedgerAndItsTransactionSay(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		"0.000021", "21000000000000", "0.001", true, true,
 	)
-
-	setRawFee := func(raw string) {
-		t.Helper()
-		result := db.Exec(`UPDATE chain_transactions SET raw_fee = ? WHERE id = ?`,
-			raw, scenario.transaction.ID)
-		if result.Error != nil {
-			t.Fatalf("set the raw fee to %q: %v", raw, result.Error)
+	// Another payout's debit is not this one's.
+	testutil.SeedChargedPrincipal(t, db, testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.TokenAssetID, "1").ID)
+	testutil.RequireRefusal(t, finishOutboundWithdrawal(db, scenario, true),
+		"23514", "payout_confirmed_is_debited", "confirm a payout with no debit")
+	testutil.RequireRefusal(t, settleOutboundScenario(db, scenario, false, true,
+		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
+	), "23514", "payout_confirmed_is_debited", "confirm a payout its fee alone was posted for")
+	failed := scenario
+	failed.succeeded = false
+	testutil.RequireRefusal(t, settleOutboundScenario(db, failed, false, true,
+		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
+	), "23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
+		"charge the fee of a paid payout to one that reads failed")
+	testutil.RequireRefusal(t, db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		if err := tx.Model(&testutil.WithdrawalReservation{}).Where("id = ?", scenario.principalReservation.ID).
+			Updates(map[string]any{"status": models.WithdrawalReservationStatusReleased, "terminal_at": now,
+				"release_reason_code": "test", "released_by": "test", "updated_at": now}).Error; err != nil {
+			return err
 		}
-		if result.RowsAffected != 1 {
-			t.Fatalf("setting the raw fee touched %d rows", result.RowsAffected)
-		}
-	}
-
-	setRawFee("21000000000000 wei")
-	fee := newOutboundSettlementPosting(
-		scenario.withdrawal, scenario.nativeAccount,
-		models.LedgerPostingRoleNetworkFee, scenario.fee,
-	)
-	refusal := testutil.RequireRefusal(t,
-		insertPosting(db, fee),
-		"23514", "linked transaction fee raw/display values are inconsistent",
-		"settle a fee whose atomic value is not an integer")
-	t.Logf("arm 283 refused from %s", refusal.Where)
-
-	setRawFee("21000000000000")
-	if err := settleOutboundScenario(db, scenario, false, true,
+		return finishOutboundWithdrawal(tx, scenario, true)
+	}), "23514", "payout_confirmed_is_debited", "confirm a payout whose principal was freed")
+	testutil.RequireRefusal(t, finishOutboundWithdrawal(db, scenario, false),
+		"23514", "payout_failed_on_chain", "fail on chain a payout its transaction paid")
+	if err := settleOutboundScenario(db, scenario, true, true,
 		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
 	); err != nil {
-		t.Fatalf("settle the fee against a well-formed raw fee: %v", err)
+		t.Fatalf("settle the payout with both its debits: %v", err)
 	}
 }
 
@@ -350,14 +303,14 @@ func TestRentSettlementArms(t *testing.T) {
 		fixture := testutil.SeedOutboundAssetFixture(t, db)
 		scenario := seedOutboundSettlementScenario(
 			t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-			"0.000021", "21000000000000", "0.001", false, false, true,
+			"0.000021", "21000000000000", "0.001", false, false,
 		)
 		rent := newOutboundSettlementPosting(
 			scenario.withdrawal, scenario.nativeAccount,
 			models.LedgerPostingRoleRent, rentAmount,
 		)
 		refusal := testutil.RequireRefusal(t,
-			insertPosting(db, rent),
+			insertSettlementPosting(db, scenario, rent),
 			"23514", "rent settlement requires a confirmed successful withdrawal",
 			"charge rent for an account a failed payment never created")
 		t.Logf("arm 317 refused from %s", refusal.Where)
@@ -368,7 +321,7 @@ func TestRentSettlementArms(t *testing.T) {
 		fixture := testutil.SeedOutboundAssetFixture(t, db)
 		scenario := seedOutboundSettlementScenario(
 			t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-			"0.000021", "21000000000000", "0.001", true, true, true,
+			"0.000021", "21000000000000", "0.001", true, true,
 		)
 
 		onToken := newOutboundSettlementPosting(
@@ -376,7 +329,7 @@ func TestRentSettlementArms(t *testing.T) {
 			models.LedgerPostingRoleRent, rentAmount,
 		)
 		refusal := testutil.RequireRefusal(t,
-			insertPosting(db, onToken),
+			insertSettlementPosting(db, scenario, onToken),
 			"23514", "withdrawal rent settlement must use the network native asset",
 			"charge rent in the token being sent")
 		t.Logf("arm 328 refused from %s", refusal.Where)
@@ -386,68 +339,11 @@ func TestRentSettlementArms(t *testing.T) {
 			models.LedgerPostingRoleRent, rentAmount,
 		)
 		refusal = testutil.RequireRefusal(t,
-			insertPosting(db, onNative),
+			insertSettlementPosting(db, scenario, onNative),
 			"23514", "rent settlement requires the landed intent that funded the account",
 			"charge rent no signed intent ever funded")
 		t.Logf("arm 352 refused from %s", refusal.Where)
 	})
-}
-
-// An OP-stack L1 fee past its hold is posted as the chain charged it, beside the incident naming exactly the excess.
-func TestAPayoutFeePastItsHoldIsPostedOnlyBesideItsIncident(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	fixture := testutil.SeedOutboundAssetFixture(t, db)
-	scenario := seedOutboundSettlementScenario(
-		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.00125", "1250000000000000", "0.001", true, true, true,
-	)
-	meta := models.WalletMeta{ID: uuid.New(), BlockchainID: fixture.BlockchainID}
-	treasury := models.Wallet{
-		ID: uuid.New(), Address: testutil.OutboundSettlementSigner, MetaID: meta.ID, DerivationPath: "m/44'/60'/0'/0/0",
-	}
-	for _, row := range []any{&meta, &treasury} {
-		if err := db.Omit(clause.Associations).Create(row).Error; err != nil {
-			t.Fatalf("seed the treasury wallet: %v", err)
-		}
-	}
-	// The incident and the posting share a transaction, so a refused posting takes its incident with it.
-	settled := func(excess string) error {
-		return db.Transaction(func(tx *gorm.DB) error {
-			if excess != "" {
-				if err := tx.Exec(`
-					INSERT INTO treasury_incidents (
-						blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind
-					) VALUES (?, ?, ?, ?, ?::numeric, 'fee_hold_overrun')`,
-					fixture.BlockchainID, scenario.transaction.ID, treasury.ID, fixture.NativeAssetID,
-					excess).Error; err != nil {
-					t.Fatalf("raise the incident: %v", err)
-				}
-			}
-			return settleOutboundScenario(tx, scenario, true, true,
-				scenario.nativeAccount, fixture.NativeAssetID, scenario.fee)
-		})
-	}
-
-	const held = "reservation consumption must reference its matching settlement debit within the held amount"
-	testutil.RequireRefusal(t, settled(""), "23514", held, "post a fee past its hold that no incident names")
-	testutil.RequireRefusal(t, settled("-0.0003"), "23514", held,
-		"post a fee past its hold beside an incident naming another excess")
-	// The reservation guard refuses first; with it off in this private database, the posting guard refuses alone.
-	toggle := func(state string) {
-		if err := db.Exec(`ALTER TABLE withdrawal_reservations ` + state +
-			` TRIGGER withdrawal_reservations_identity_guard`).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	toggle("DISABLE")
-	testutil.RequireRefusal(t, settled("-0.0003"), "23514",
-		"withdrawal settlement posting requires one matching consumed reservation",
-		"post a fee past its hold beside another excess, past the reservation guard")
-	toggle("ENABLE")
-	if err := settled("-0.00025"); err != nil {
-		t.Fatalf("post the fee beside the incident naming its excess: %v", err)
-	}
 }
 
 // Nothing else notices a posting whose hold stays active: the reservation points at the posting, not back.
@@ -457,7 +353,7 @@ func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		"0.000021", "21000000000000", "0.001", true, true,
 	)
 
 	principal := newOutboundSettlementPosting(
@@ -465,10 +361,23 @@ func TestWithdrawalSettlementNeedsItsConsumedReservation(t *testing.T) {
 		models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 	)
 	refusal := testutil.RequireRefusal(t,
-		insertPosting(db, principal),
+		insertSettlementPosting(db, scenario, principal),
 		"23514", "withdrawal settlement posting requires one matching consumed reservation",
 		"settle a principal while its hold stays active")
 	t.Logf("arm 387 refused from %s", refusal.Where)
+
+	resizeHold := func(by string) {
+		testutil.WithTriggersDisabled(t, db, "withdrawal_reservations", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `UPDATE withdrawal_reservations SET amount = amount + ?::numeric WHERE id = ?`,
+				by, scenario.principalReservation.ID)
+		})
+	}
+	resizeHold("-0.000001")
+	testutil.RequireRefusal(t, settleOutboundScenario(db, scenario, true, false,
+		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
+	), "23514", "withdrawal settlement posting requires one matching consumed reservation",
+		"settle a principal its hold does not cover")
+	resizeHold("0.000001")
 
 	if err := settleOutboundScenario(db, scenario, true, false,
 		scenario.nativeAccount, fixture.NativeAssetID, scenario.fee,
@@ -556,7 +465,7 @@ func TestUnreachablePostingSourceArmsAreTheTableCheck(t *testing.T) {
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
 		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		"0.000021", "21000000000000", "0.001", true, true,
 	)
 
 	adjustmentRole := newOutboundSettlementPosting(
@@ -582,67 +491,88 @@ func TestUnreachablePostingSourceArmsAreTheTableCheck(t *testing.T) {
 		"post from a source the CASE has no branch for")
 }
 
-// Each account family's fee sender proof: the bound signer's own address, case-folded on EVM alone, never a missing one.
-func TestEachAccountFamilyProvesItsFeeSenderByItsOwnSpelling(t *testing.T) {
+// Who paid a payout's fee is each family's own answer: its signer's address, case-folded on EVM alone, never a
+// stranger's; a family with no answer of its own proves nobody. A payout failed on chain posts its fee alone.
+func TestEachAccountFamilysFeeIsPaidByItsSigner(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
-	for _, c := range []struct {
-		family, sender, signer string
-		want                   bool
-	}{
-		{"evm", "0xAbCd00", "0xabcd00", true},
-		{"evm", "0xabcd00", "0xabcd01", false},
-		{"tron", "TAbcd", "TAbcd", true},
-		{"tron", "TAbcd", "Tabcd", false},
-		{"solana", "Abcd", "Abcd", true},
-		{"solana", "Abcd", "abcd", false},
-		{"xrpl", "rAbcd", "rAbcd", true},
-		{"xrpl", "rAbcd", "rabcd", false},
+	const stranger, otherCase, signer = "stranger", "the signer in capitals", "the signer"
+	addresses := map[string]string{
+		stranger: postingGuardOtherSigner, otherCase: strings.ToUpper(testutil.OutboundSettlementSigner),
+		signer: testutil.OutboundSettlementSigner,
+	}
+	for namespace, settles := range map[string]string{
+		"eip155": otherCase, "tron": signer, "solana": signer, "xrpl": signer, "cosmos": "",
 	} {
-		var proved, unbound bool
-		if err := db.Raw(`SELECT public.`+c.family+`_withdrawal_fee_sender_proved(?, ?)`, c.sender, c.signer).
-			Scan(&proved).Error; err != nil {
-			t.Fatalf("%s proves %s against %s: %v", c.family, c.sender, c.signer, err)
-		}
-		if proved != c.want {
-			t.Errorf("%s proves a fee sent by %s for the signer %s: %v, want %v", c.family, c.sender, c.signer, proved,
-				c.want)
-		}
-		if err := db.Raw(`SELECT public.`+c.family+`_withdrawal_fee_sender_proved(?, NULL)`, c.sender).
-			Scan(&unbound).Error; err != nil || unbound {
-			t.Errorf("%s proves a fee sent by %s with no bound signer: %v, %v", c.family, c.sender, unbound, err)
-		}
+		t.Run(namespace, func(t *testing.T) {
+			fixture := testutil.SeedOutboundAssetFixtureNamed(t, db, "fee-"+namespace, namespace)
+			scenario := seedOutboundSettlementScenario(
+				t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
+				"0.000021", "21000000000000", "0.001", false, false,
+			)
+			for _, sender := range []string{stranger, otherCase, signer} {
+				testutil.MustExec(t, db, `UPDATE chain_transactions SET sender_address = ? WHERE id = ?`,
+					addresses[sender], scenario.transaction.ID)
+				err := settleOutboundScenario(db, scenario, false, true,
+					scenario.nativeAccount, fixture.NativeAssetID, scenario.fee)
+				if sender == settles {
+					if err != nil {
+						t.Fatalf("settle the fee %s paid: %v", sender, err)
+					}
+					return
+				}
+				testutil.RequireRefusal(t, err,
+					"23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
+					"settle the fee "+sender+" paid")
+			}
+		})
 	}
 }
 
-// The fee posting's family dispatch fails closed: a namespace with no sender proof of its own proves no sender, even
-// one that reads as the bound signer.
-func TestAFeeOnAFamilyWithNoSenderProofIsRefused(t *testing.T) {
+// The key and the unique name a debit once, for a hold of its own payout and account; the posting's check asks that
+// the hold be of its purpose, which on a native payout one account cannot tell.
+func TestAHoldIsConsumedOnlyByItsOwnDebit(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	fixture := testutil.SeedOutboundAssetFixture(t, db)
 	scenario := seedOutboundSettlementScenario(
-		t, db, fixture, fixture.TokenAssetID, "25.123456", "25123456",
-		"0.000021", "21000000000000", "0.001", true, true, true,
+		t, db, fixture, fixture.NativeAssetID, "0.25", "250000000000000000",
+		"0.000021", "21000000000000", "0.25", true, true,
+	)
+	const owner = "evm-outbound-worker"
+	other := testutil.CreateOutboundWithdrawal(t, db, fixture, fixture.NativeAssetID, "0.25")
+	othersHold := testutil.NewOutboundReservation(scenario.nativeAccount, other,
+		models.WithdrawalReservationPurposePrincipal, "0.25", testutil.ClaimOutboundWithdrawal(t, db, other.ID, owner), owner)
+	if err := db.Omit(clause.Associations).Create(&othersHold).Error; err != nil {
+		t.Fatalf("hold the other payout's principal: %v", err)
+	}
+	principal := newOutboundSettlementPosting(
+		scenario.withdrawal, scenario.principalAccount, models.LedgerPostingRolePrincipal, scenario.withdrawal.Amount,
 	)
 	fee := newOutboundSettlementPosting(
 		scenario.withdrawal, scenario.nativeAccount, models.LedgerPostingRoleNetworkFee, scenario.fee,
 	)
-	judge := func(namespace string) error {
-		return db.Exec(`
-			SELECT public.validate_withdrawal_fee_posting(
-			           jsonb_populate_record(NULL::public.ledger_postings, jsonb_build_object(
-			               'withdrawal_id', ?::uuid, 'blockchain_id', ?::uuid, 'chain_asset_id', ?::uuid,
-			               'amount', ?::numeric)),
-			           'confirmed', NULL, spend.id, spend.fee, spend.raw_fee, spend.sender_address, ?, ?)
-			  FROM chain_transactions AS spend WHERE spend.id = ?`,
-			*fee.WithdrawalID, fee.BlockchainID, fee.ChainAssetID, fee.Amount.String(), namespace,
-			testutil.OutboundSettlementSigner, scenario.transaction.ID).Error
+	consumedBy := func(posting models.LedgerPosting, hold uuid.UUID) error {
+		return db.Transaction(func(tx *gorm.DB) error {
+			if err := insertPosting(tx, posting); err != nil {
+				return err
+			}
+			if err := consumeOutboundHold(tx, hold, posting.ID); err != nil {
+				return err
+			}
+			return finishOutboundWithdrawal(tx, scenario, true)
+		})
 	}
-	if err := judge("eip155"); err != nil {
-		t.Fatalf("judge the EVM fee of the bound signer's transaction: %v", err)
+	testutil.RequireRefusal(t, consumedBy(principal, othersHold.ID), "23503", "fk_withdrawal_reservations_settlement_posting",
+		"consume one payout's hold by another's debit")
+	const unmatched = "withdrawal settlement posting requires one matching consumed reservation"
+	testutil.RequireRefusal(t, consumedBy(principal, scenario.feeReservation.ID), "23514", unmatched,
+		"consume the fee's hold by the principal's debit")
+	testutil.RequireRefusal(t, consumedBy(fee, scenario.principalReservation.ID), "23514", unmatched,
+		"consume the principal's hold by the fee's debit")
+	if err := consumedBy(principal, scenario.principalReservation.ID); err != nil {
+		t.Fatalf("consume the principal's hold by its debit: %v", err)
 	}
-	testutil.RequireRefusal(t, judge("cosmos"),
-		"23514", "fee settlement requires a bound-signer confirmed or protocol-failed receipt",
-		"settle a fee on a network whose family has no sender proof")
+	testutil.RequireRefusal(t, consumeOutboundHold(db, othersHold.ID, principal.ID),
+		"23505", "withdrawal_reservations_settlement_posting_id_key", "consume a second hold by one debit")
 }

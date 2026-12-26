@@ -430,6 +430,7 @@ func seedConfirmedWithdrawal(
 	`, txHash, now, now, withdrawal.ID).Error; err != nil {
 		t.Fatalf("broadcast fixture withdrawal: %v", err)
 	}
+	testutil.SeedChargedPrincipal(t, db, withdrawal.ID)
 	if err := db.Exec(`
 		UPDATE withdrawals
 		   SET status = 'confirmed', chain_transaction_id = ?, completed_at = ?,
