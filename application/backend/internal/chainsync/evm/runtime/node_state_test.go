@@ -498,6 +498,38 @@ func TestAnAddressWithAnythingAtTheScannersTipIsNotCertified(t *testing.T) {
 	}
 }
 
+// Native coins above the credited sum are the balance check's to report once a block above the address's floor was read
+// without its internal transfers; anything else still fails the proof.
+func TestCoinsFromAnUntracedTransactionDoNotFailTheProof(t *testing.T) {
+	f := newNodeStateFixture(t, testRuntimeConfig())
+	paid, short := f.allocate(t, nil), f.allocate(t, nil)
+	transaction, receipt := nativeTransfer(t, short.address, big.NewInt(5))
+	f.node.exposeTransferBlock(t, uint64(short.boundary.Position)+1, transaction, receipt)
+	tip := f.advance(t)
+	if err := evmruntime.RecordUntraced(context.Background(), f.db, f.blockchainID, "node-state-test", f.node.blockNumber,
+		tip.Hex(), []string{"0xa"}); err != nil {
+		t.Fatal(err)
+	}
+	later := f.allocate(t, nil)
+	if later.floor != int64(f.node.blockNumber) {
+		t.Fatalf("the later address's floor is %d, want the untraced block %d", later.floor, f.node.blockNumber)
+	}
+	f.state.mu.Lock()
+	f.state.native[stateKey{paid.address, tip}] = big.NewInt(1)
+	f.state.native[stateKey{short.address, tip}] = big.NewInt(4)
+	f.state.native[stateKey{later.address, tip}] = big.NewInt(1)
+	f.state.mu.Unlock()
+	f.settle(t, paid, short, later)
+	if status, code := f.outcome(t, paid); status != "completed" {
+		t.Errorf("paid in the untraced block: history = %s (%s), want completed", status, code)
+	}
+	for name, wallet := range map[string]allocatedWallet{"holds less than credited": short, "created after the block": later} {
+		if status, code := f.outcome(t, wallet); status != "failed" || code != "history_evm_node_state_balance_mismatch" {
+			t.Errorf("%s: history = %s (%s), want failed with history_evm_node_state_balance_mismatch", name, status, code)
+		}
+	}
+}
+
 // A node keeps only recent state; the activation block's may be gone by the time history runs.
 func TestAWalletWhoseBoundaryStateIsPrunedIsProvedAtTheScannersTip(t *testing.T) {
 	f := newNodeStateFixture(t, testRuntimeConfig())
@@ -947,6 +979,11 @@ func TestATokenBalanceIsProvedAtTheScannersTip(t *testing.T) {
 	ctx := context.Background()
 	f := newNodeStateFixture(t, testRuntimeConfig())
 	tip := f.advance(t)
+	// Token payments are read from the logs, so an untraced transaction excuses none.
+	if err := evmruntime.RecordUntraced(ctx, f.db, f.blockchainID, "node-state-test", f.node.blockNumber, tip.Hex(),
+		[]string{"0xa"}); err != nil {
+		t.Fatal(err)
+	}
 	const contract = "0xdac17f958d2ee523a2206206994597c13d831ec7"
 	native := chainevm.Asset{ChainAssetID: f.assetID, Decimals: 18}
 	tokens := f.adapter(t, historyevm.AssetSnapshot{Revision: 2, Native: &native, Tokens: map[string]chainevm.Asset{

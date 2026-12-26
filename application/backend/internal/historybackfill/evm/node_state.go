@@ -132,6 +132,16 @@ func (a *Adapter) prove(
 			return nodeStateUnavailable(err)
 		}
 		held, err := atomicSum(credited[asset.id], asset.decimals)
+		// The balance check opens a gap for these coins, and it reads only addresses whose history is complete.
+		if err == nil && balance != nil && asset.contract == "" && balance.Cmp(held) > 0 {
+			untraced, err := a.passedUntraced(ctx, job, tip.position)
+			if err != nil {
+				return err
+			}
+			if untraced {
+				continue
+			}
+		}
 		if err != nil || balance == nil || balance.Cmp(held) != 0 {
 			return nodeStateRefused("history_evm_node_state_balance_mismatch", fmt.Errorf(
 				"asset %s: the node holds %v at block %d, the wallet is credited %q",
@@ -196,6 +206,24 @@ func (a *Adapter) credited(
 		}
 	}
 	return scannerTip{position: rows[0].Position, hash: common.HexToHash(hash)}, credited, nil
+}
+
+// Whether the scanner read a block above the wallet's floor without the internal transfers of some transaction.
+func (a *Adapter) passedUntraced(ctx context.Context, job historybackfill.Job, tip int64) (bool, error) {
+	var passed bool
+	if err := a.db.WithContext(ctx).Raw(`
+		SELECT EXISTS (
+			SELECT 1
+			  FROM chain_sync_checkpoints AS checkpoint
+			  JOIN audit_events AS event
+			    ON event.target_type = 'chain_sync_checkpoint' AND event.target_id = checkpoint.id::text
+			 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ?
+			   AND event.action = 'chain_sync_checkpoint.pass_untraceable'
+			   AND event.metadata->'position' BETWEEN to_jsonb(?::bigint) AND to_jsonb(?::bigint))
+	`, job.BlockchainID, chainevm.Stream, *job.HistoryFloorPosition+1, tip).Scan(&passed).Error; err != nil {
+		return false, fmt.Errorf("read the blocks passed without their internal transfers: %w", err)
+	}
+	return passed, nil
 }
 
 // Recorded before activation, so the scanner linked no wallet; only unlinked canonical records come back.
