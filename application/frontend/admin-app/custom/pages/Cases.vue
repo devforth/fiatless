@@ -150,6 +150,7 @@
                       <span v-else-if="row.action?.door === 'end'" class="cases-above">
                         <FailPayout
                           :withdrawal-id="row.action.id"
+                          :move="row.tag ?? ''"
                           :facts="[{ k: row.tag ?? '', v: row.action.id }]"
                           @done="refresh([row.tab])"
                           @refused="refresh([row.tab])"

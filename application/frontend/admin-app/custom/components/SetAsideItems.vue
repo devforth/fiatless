@@ -13,6 +13,7 @@
     <FailPayout
       v-if="isMove(item) && can(core.adminUser, END_PAYOUT_DOOR)"
       :withdrawal-id="item.item_id"
+      :move="LANES[item.move_kind ?? '']"
       :facts="[{ k: LANES[item.move_kind ?? ''], v: item.item_id }]"
       @done="emit('changed')"
       @refused="emit('changed')"

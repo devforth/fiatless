@@ -58,6 +58,8 @@ test("a sweep's or a gas top-up's case that waits for a person is ended where it
     assert.equal(page.text().includes("Open payout"), false, "links to a page it has not");
     await button(page, "It was not paid")!.trigger("click");
     await settle();
+    assert.match(openDialog().text(), _move_kind === "sweep" ? /End this sweep as/ : /End this gas top-up as/);
+    assert.doesNotMatch(openDialog().text(), /payout|merchant/i, "no merchant hears of it");
     await openDialog().find('input[type="checkbox"]').setValue(true);
     await openDialog().find('input[type="text"]').setValue("another transaction took its nonce");
     await openDialog().find("form").trigger("submit");
