@@ -248,6 +248,19 @@ test("a payout refused in its dry run reads as unsent, names who refused it, and
   }
 });
 
+// The lost database may have paid it: "nothing is sent until then" would invite a second payment or a refund beside it.
+test("a payout a restore sent to approval asks for the merchant's word, and none is said never sent once rejected", () => {
+  const recovery = readFileSync(new URL("../../../../backend/internal/ops/recovery.go", import.meta.url), "utf8");
+  const approval_reason = /const restoredPayoutReason = "([^"]+)"/.exec(recovery)?.[1];
+  const restored = withdrawalView({ status: "needs_approval", approval_reason });
+  assert.match(restored.why, /Ask the merchant whether it was paid before you approve it/);
+  assert.doesNotMatch(restored.why, /Nothing is reserved or sent/);
+  assert.match(withdrawalView({ status: "needs_approval", approval_reason: "over a limit" }).why, /over its limits/);
+  const rejected = withdrawalView({ status: "failed", failure_code: "rejected_by_operator" });
+  assert.equal(rejected.chainProof, "No chain payment recorded");
+  assert.doesNotMatch(rejected.reason + rejected.why, /untouched|never signed/);
+});
+
 // XRPL's destination refusals once read as their raw codes.
 test("a payout XRPL refuses for its destination reads as unsent and says what the destination needs", () => {
   const view = (code: string) => withdrawalView({ status: "failed", failure_code: code });

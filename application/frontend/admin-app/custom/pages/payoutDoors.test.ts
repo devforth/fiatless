@@ -60,6 +60,8 @@ test("Approve posts the reason to the payout's approve route, Reject to its reje
     { route: `POST /withdrawals/${ID}/reject`, body: { reason: "the customer asked to cancel", not_paid_by: [] } },
   ]);
   assert.equal(refusalShown(), "Nothing changed: this payout no longer waits for approval. Reload the page.");
+  // After a restore the lost database may have sent it.
+  assert.doesNotMatch(openDialog().text(), /nothing was sent/i);
 });
 
 // Approve asks for a fresh code, and the code's dialog says what is approved: the amount, the asset and the whole

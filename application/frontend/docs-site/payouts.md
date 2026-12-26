@@ -80,7 +80,7 @@ The install's operator may hold payouts for a person's approval ([Payout approva
 A held payout answers `202` with `status: "needs_approval"`, and `approval_reason` says which limit held it, such as `over the 25,000 USD limit for 24 hours (25,400 USD in the last 24 hours)`. `payout.needs_approval` tells you the same. Nothing is reserved or sent while it waits. The operator then:
 
 - approves it: it becomes `queued` and goes out like any other payout, and `payout.queued` follows;
-- or rejects it: it fails with `failure.code` `rejected_by_operator`, nothing having been sent, and `payout.failed` follows.
+- or rejects it: it fails with `failure.code` `rejected_by_operator`, and `payout.failed` follows.
 
 `approval_reason` stays on the payout, and on its later events, once it is approved or rejected. A webhook endpoint that chose its events receives `payout.needs_approval` only once you add it.
 

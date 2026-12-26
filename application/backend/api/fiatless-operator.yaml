@@ -1402,8 +1402,7 @@ paths:
       description: |
         For the operator console. Fails a payout that waits as
         `needs_approval` with `rejected_by_operator`, and the merchant gets
-        `payout.failed`. It never signed, so nothing is sent and nothing it
-        held stays held.
+        `payout.failed`. Nothing it signed can land, and it holds nothing.
 
         Refused as approvePayout is, and with `transfer_pays_this_payout` while
         the chain shows a transfer of exactly this payout: end it as paid

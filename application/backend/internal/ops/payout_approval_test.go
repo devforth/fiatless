@@ -152,7 +152,8 @@ func TestApprovingQueuesAHeldPayoutAndKeepsWhoApprovedIt(t *testing.T) {
 	}
 }
 
-// Rejecting fails the held payout with rejected_by_operator; it never signed, so nothing else changes.
+// Rejecting fails the held payout with rejected_by_operator and changes nothing else. The merchant is not told that
+// nothing was sent: a lost database may have sent a payout a restore put back to approval.
 func TestRejectingFailsAHeldPayout(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
@@ -179,6 +180,11 @@ func TestRejectingFailsAHeldPayout(t *testing.T) {
 		",payout.failed:" + heldReason + " audits=withdrawal.rejected"
 	if got := heldPayoutState(t, db, payout); got != want {
 		t.Fatalf("the rejected payout reads %s, want %s", got, want)
+	}
+	var told string
+	if err := db.Raw(`SELECT failure_message FROM withdrawals WHERE id = ?`, payout).Scan(&told).Error; err != nil ||
+		told != "An operator rejected this payout while it waited for approval." {
+		t.Fatalf("the merchant is told %q (%v)", told, err)
 	}
 }
 

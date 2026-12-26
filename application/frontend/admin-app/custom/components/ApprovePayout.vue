@@ -9,7 +9,7 @@
 
       <div class="space-y-3 text-sm text-consoleText">
         <p v-if="approve">It is queued at once and sent like any other payout. It cannot be taken back once sent.</p>
-        <p v-else>It fails, and the merchant is told an operator rejected it. Nothing was sent.</p>
+        <p v-else>It fails, and the merchant is told an operator rejected it.</p>
         <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5">
           <dt class="s-muted">Payout</dt>
           <dd class="m-0 [overflow-wrap:anywhere] tabular-nums">{{ withdrawalId }}</dd>

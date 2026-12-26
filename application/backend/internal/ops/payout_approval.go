@@ -17,7 +17,7 @@ import (
 const (
 	// The failure code the merchant sees on a payout an operator rejected while it waited for approval.
 	RejectedByOperatorCode    = "rejected_by_operator"
-	rejectedByOperatorMessage = "An operator rejected this payout while it waited for approval; nothing was sent."
+	rejectedByOperatorMessage = "An operator rejected this payout while it waited for approval."
 
 	// Why the approval doors refused.
 	PayoutNotAwaitingApproval  = "payout_not_awaiting_approval"

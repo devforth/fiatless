@@ -340,7 +340,7 @@ webhooks:
                     approval_reason: every payout needs an operator's approval
                     failure:
                       code: rejected_by_operator
-                      message: An operator rejected this payout while it waited for approval; nothing was sent.
+                      message: An operator rejected this payout while it waited for approval.
               failed_by_operator:
                 summary: Failed by the operator
                 value:

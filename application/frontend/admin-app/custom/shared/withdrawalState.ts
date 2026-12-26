@@ -128,11 +128,12 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
     why: "The amount is below the destination's dust limit, which no Bitcoin node relays, so it was never sent.",
     broadcast: false,
   },
-  // An operator rejected a payout the install's approval held: it never signed, so nothing was reserved or sent.
+  // After a restore, the lost database may have sent the payout an operator rejected here.
   rejected_by_operator: {
-    reason: "Rejected by an operator · funds untouched",
-    why: "An operator rejected this payout while it waited for approval, so it was never signed and paid no fee. The merchant was told it failed.",
-    broadcast: false,
+    reason: "Rejected by an operator",
+    why: "An operator rejected this payout while it waited for approval. The merchant was told it failed.",
+    broadcast: true,
+    chainProof: "No chain payment recorded",
   },
   // The merchant API's word for a failure with no recorded reason; the database always records one.
   payout_failed: {
@@ -160,6 +161,12 @@ const IN_FLIGHT = new Set(["needs_approval", "queued", "signing", "broadcast", "
 const APPROVAL_WHY =
   "The install holds a payout over its limits, or one that needs a fresh USD price and has none, until an " +
   "operator approves it. Nothing is reserved or sent until then; a rejection fails it and tells the merchant.";
+
+// How the reason of a payout recovery-accept sent to approval begins (restoredPayoutReason in recovery.go).
+const RESTORED = "a backup was restored";
+const RESTORED_WHY =
+  "The lost database may have sent it already. Ask the merchant whether it was paid before you approve it, and " +
+  "reject it only once the merchant knows.";
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
@@ -331,7 +338,7 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   if (status === "needs_approval") {
     const held = text(record?.approval_reason);
     reason = held ? `Waiting for approval: ${held}` : "Waiting for approval";
-    why = APPROVAL_WHY;
+    why = held.startsWith(RESTORED) ? RESTORED_WHY : APPROVAL_WHY;
   } else if (!reason && waiting && status === "queued") {
     reason = waiting.reason;
     why = waiting.why;
