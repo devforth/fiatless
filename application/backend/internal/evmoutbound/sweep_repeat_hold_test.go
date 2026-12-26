@@ -1,23 +1,19 @@
 package evmoutbound
 
 import (
-	"context"
 	"math/big"
 	"strings"
 	"testing"
 
-	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
-	"gorm.io/gorm"
 )
 
-// The repeat hold covers gas top-ups. A database restored to before a top-up landed queues it again; with
-// a treasury incident naming its twin's transaction (the treasury's native to the deposit, exactly its amount) the
-// treasury signs nothing until an operator releases it as paying something else.
-func TestARestoredGasTopUpWhoseTwinLandedWaitsOnItsIncident(t *testing.T) {
+// The repeat hold passes a gas top-up by: one a lost database already sent, its transfer recorded as an outflow, stays
+// on the deposit address, so the next is sent at once with nothing for an operator to release.
+func TestAGasTopUpWhoseTwinLandedIsSentAgain(t *testing.T) {
 	t.Parallel()
 	f := seedSweepFixture(t)
 	source := f.source(t, 14)
@@ -25,23 +21,10 @@ func TestARestoredGasTopUpWhoseTwinLandedWaitsOnItsIncident(t *testing.T) {
 	f.landedTwin(t, source.lower(), "0.001", "1000000000000000")
 	node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
 		deposits: map[common.Address]*big.Int{common.HexToAddress(source.address): new(big.Int)}}
-	run := func() {
-		asRuntime(t, f.preparationFixture, map[uuid.UUID]NodeRPC{f.blockchainID: node},
-			func(worker *Worker) { cycle(t, worker, 1) })
-	}
-	run()
-	if state := sweepState(t, f.db, topUpID); state != "queued/0/-/0/0/-" || len(node.sent) != 0 {
-		t.Fatalf("the top-up whose twin landed is %s with %d sent, want queued and unsent", state, len(node.sent))
-	}
-	release := releaseDoor(t, f.db, topUpID, "that transfer paid another top-up")
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if _, err := ops.ReleaseRepeatedPayout(context.Background(), runtime, release); err != nil {
-			t.Fatalf("release: %v", err)
-		}
-	})
-	run()
+	asRuntime(t, f.preparationFixture, map[uuid.UUID]NodeRPC{f.blockchainID: node},
+		func(worker *Worker) { cycle(t, worker, 1) })
 	if state := sweepState(t, f.db, topUpID); !strings.HasPrefix(state, "broadcast/1/") || len(node.sent) != 1 {
-		t.Fatalf("the released top-up is %s with %d sent, want it sent", state, len(node.sent))
+		t.Fatalf("the top-up whose twin landed is %s with %d sent, want it sent", state, len(node.sent))
 	}
 }
 
