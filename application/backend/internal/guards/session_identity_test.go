@@ -6,8 +6,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// The role harness uses SET ROLE, which changes current_user but not session_user, so a branch on
-// session_user is never tested as deployed. The two-argument pg_has_role defaults to current_user.
+// session_user names who logged in, not the role in force: SET ROLE and a SECURITY DEFINER function leave it alone, so
+// a branch on it answers otherwise than the grants do. The two-argument pg_has_role defaults to current_user.
 func TestNoSchemaObjectBranchesOnSessionUser(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
@@ -59,10 +59,7 @@ func TestNoSchemaObjectBranchesOnSessionUser(t *testing.T) {
 		t.Fatalf("scan schema sources for session_user: %v", err)
 	}
 	for _, b := range branches {
-		t.Errorf("%s %q branches on session_user; SET ROLE does not change it, so "+
-			"testutil.WithPostgresRole cannot tell the deployment roles apart here. "+
-			"Read current_user instead, or give this object a test that connects "+
-			"with testutil.PostgresRoleDSN.", b.Kind, b.Name)
+		t.Errorf("%s %q branches on session_user, which is not the role in force: read current_user", b.Kind, b.Name)
 	}
 
 	// Counted per arm: a broken function arm would barely move a total.

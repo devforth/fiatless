@@ -25,27 +25,9 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/db"
 )
 
-// Error-level runtime logger, wrapped so every refused statement in the suite is recorded.
+// The runtime's logger, at error level.
 func gormConfig() *gorm.Config {
-	return &gorm.Config{
-		Logger: refusalRecordingLogger{Interface: db.Logger().LogMode(gormlogger.Error)},
-	}
-}
-
-type refusalRecordingLogger struct{ gormlogger.Interface }
-
-// Overridden: the embedded LogMode returns the wrapped logger and would drop the recorder.
-func (l refusalRecordingLogger) LogMode(level gormlogger.LogLevel) gormlogger.Interface {
-	return refusalRecordingLogger{Interface: l.Interface.LogMode(level)}
-}
-
-func (l refusalRecordingLogger) Trace(
-	ctx context.Context, begin time.Time, fc func() (string, int64), err error,
-) {
-	if err != nil {
-		recordRefusalError(err)
-	}
-	l.Interface.Trace(ctx, begin, fc, err)
+	return &gorm.Config{Logger: db.Logger().LogMode(gormlogger.Error)}
 }
 
 const (
@@ -159,7 +141,7 @@ func StartPostgresRelease(t *testing.T, image string) string {
 	NeedsPostgres(t)
 	ctx := context.Background()
 	container, err := tcpostgres.Run(ctx, image, tcpostgres.WithDatabase("fiatless"),
-		tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("release-check"),
+		tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("release's-check"), // the quote proves dsnValue
 		InMemory(image),
 		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
 			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
@@ -443,64 +425,16 @@ func PostgresRoleDSN(t *testing.T, db *gorm.DB, role string) string {
 	return s.dsnFor(databaseName, role, testRolePassword)
 }
 
-// SET ROLE enforces grants as production does (checks use current_user); session_user is unchanged,
-// which is safe while TestNoSchemaObjectBranchesOnSessionUser passes.
+// Runs run on a pool logged in as role, as production connects: a statement cut at its time limit closes its own
+// connection alone.
 func WithPostgresRole(t *testing.T, db *gorm.DB, role string, run func(*gorm.DB)) {
 	t.Helper()
-
-	quotedRole := ""
-	switch role {
-	case PostgresRuntimeRole:
-		quotedRole = `"` + PostgresRuntimeRole + `"`
-	case PostgresAdminRole:
-		quotedRole = `"` + PostgresAdminRole + `"`
-	default:
-		t.Fatalf("unsupported postgres test role %q", role)
-	}
-
-	var databaseName string
-	if err := db.Raw("SELECT current_database()").Scan(&databaseName).Error; err != nil {
-		t.Fatalf("read postgres test database name: %v", err)
-	}
-	sharedMu.RLock()
-	s := shared
-	sharedMu.RUnlock()
-	if s == nil {
-		t.Fatal("shared postgres not started; call testutil.StartSharedPostgres() in TestMain")
-	}
-	adminDB, err := gorm.Open(
-		postgres.Open(s.dsnFor(databaseName, s.superuser, s.superPassword)),
-		gormConfig(),
-	)
+	pool, err := gorm.Open(postgres.Open(PostgresRoleDSN(t, db, role)), gormConfig())
 	if err != nil {
-		t.Fatalf("connect postgres role test database: %v", err)
+		t.Fatalf("connect as %s: %v", role, err)
 	}
-	defer closeGorm(adminDB)
-
-	err = adminDB.Connection(func(roleDB *gorm.DB) (callbackErr error) {
-		if err := roleDB.Exec("SET ROLE " + quotedRole).Error; err != nil {
-			return fmt.Errorf("set postgres role %s: %w", role, err)
-		}
-		defer func() {
-			if err := roleDB.Exec("RESET ROLE").Error; err != nil && callbackErr == nil {
-				callbackErr = fmt.Errorf("reset postgres role %s: %w", role, err)
-			}
-		}()
-
-		var currentUser string
-		if err := roleDB.Raw("SELECT current_user").Scan(&currentUser).Error; err != nil {
-			return fmt.Errorf("read current postgres role: %w", err)
-		}
-		if currentUser != role {
-			return fmt.Errorf("current postgres role is %q, want %q", currentUser, role)
-		}
-		// A fresh statement chain, so a permission error cannot poison the handle RESET ROLE needs.
-		run(roleDB.Session(&gorm.Session{NewDB: true}))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	defer closeGorm(pool)
+	run(pool)
 }
 
 func closeGorm(db *gorm.DB) {

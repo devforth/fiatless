@@ -102,6 +102,22 @@ func TestTheBindingsNameEachNetworksStateAgainstThisSeed(t *testing.T) {
 	}
 }
 
+// What starting over removes, a merchant's payouts and the install's own moves apart.
+func TestTheStartOverPreviewCountsPayoutsAndInternalMovesApart(t *testing.T) {
+	f := testutil.SeedKindFixture(t)
+	if _, _, err := f.InsertPair(f.Wallet, f.Address); err != nil {
+		t.Fatal(err)
+	}
+	f.MustInsert(t, f.Payout())
+	handler := NewTreasuryBindingHandler(f.DB, func() []provisioning.TreasuryHalt {
+		return []provisioning.TreasuryHalt{derivedHalt(f.Network.BlockchainID, derivedTron)}
+	})
+	preview := listBindings(t, handler)[f.Network.BlockchainID].StartOver
+	if preview == nil || preview.Payouts != 1 || preview.Sweeps != 2 || preview.InFlight != 3 {
+		t.Fatalf("a payout, a sweep and its gas top-up preview as %+v, want 1 payout, 2 sweeps and 3 in flight", preview)
+	}
+}
+
 // A bound network may start over only when its node lost the chain it was read on; a halted one always may.
 func TestAStartOverIsOfferedToAHaltedOrAResetNetwork(t *testing.T) {
 	for _, c := range []struct {

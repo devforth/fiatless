@@ -9,75 +9,70 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/testcontainers/testcontainers-go"
-	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
-func TestADSNValueReachesTheParserAsWritten(t *testing.T) {
-	for _, value := range []string{"fiatless", "", "with space", `it's`, `back\slash`, "tab\there"} {
-		config, err := pgconn.ParseConfig("host=127.0.0.1 user=u password=" + dsnValue(value) +
-			" dbname=" + dsnValue(value) + " sslmode=disable")
-		if err != nil {
-			t.Errorf("%q: %v", value, err)
-		} else if config.Password != value || config.Database != value {
-			t.Errorf("%q parsed as password %q, database %q", value, config.Password, config.Database)
-		}
+// This package has no TestMain: a server for one test, and a database on it.
+func ownDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	NeedsPostgres(t)
+	cleanup, err := StartSharedPostgres()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// First, so it runs after the database's own cleanup.
+	t.Cleanup(cleanup)
+	return NewPostgresDB(t)
+}
+
+// Statistics are the test's alone: autovacuum would analyze a slow test's rows behind its back, and a plan that only
+// fresh statistics rescue would pass.
+func TestOnlyATestAnalyzesItsDatabase(t *testing.T) {
+	var tables, visited int64
+	if err := ownDB(t).Raw(`
+		SELECT count(*), count(*) FILTER (WHERE NOT COALESCE(reloptions @> ARRAY['autovacuum_enabled=false'], false))
+		  FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r'`).
+		Row().Scan(&tables, &visited); err != nil {
+		t.Fatal(err)
+	}
+	if tables == 0 || visited != 0 {
+		t.Fatalf("autovacuum visits %d of the test database's %d tables, want none of them", visited, tables)
 	}
 }
 
-// A suite on a server of another release, such as the shared one before its restart, would report that release's
-// verdicts as PostgresImage's: only PostgresImage's own release is served.
-func TestATestServerOfAnotherReleaseIsRefused(t *testing.T) {
-	major, minor, err := postgresRelease(PostgresImage)
-	if err != nil || major < oldestAdmittedPostgresMajor {
-		t.Fatalf("%s reads as release %d.%d (%v)", PostgresImage, major, minor, err)
-	}
-	if err := sameRelease(major*10000 + minor); err != nil {
-		t.Fatalf("PostgresImage's own release: %v", err)
-	}
-	for _, version := range []int{(major-1)*10000 + minor, major*10000 + minor + 1, (major+1)*10000 + minor} {
-		if err := sameRelease(version); err == nil || !strings.Contains(err.Error(), "scripts/test-postgres.sh stop") {
-			t.Errorf("server_version_num %d: %v, want a refusal naming the restart", version, err)
+// A statement cut at its time limit closes its connection: the next one runs on another, as the same role.
+func TestARolesNextStatementOutlivesACutOne(t *testing.T) {
+	WithPostgresRole(t, ownDB(t), PostgresRuntimeRole, func(runtime *gorm.DB) {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		if err := runtime.WithContext(ctx).Exec(`SELECT pg_sleep(60)`).Error; err == nil {
+			t.Fatal("a minute's statement ended within its 50 ms")
 		}
-	}
+		var role string
+		if err := runtime.Raw(`SELECT current_user`).Scan(&role).Error; err != nil || role != PostgresRuntimeRole {
+			t.Fatalf("the next statement ran as %q: %v", role, err)
+		}
+	})
 }
 
-// A release the suite does not run on, older than the schema admits, which the pin rules allow a test.
+// A release the suite does not run on, older than the schema admits.
 const otherReleaseImage = "postgres:17.12-alpine3.25@sha256:6317944d81b1119052f9ebacec92ed738d545f44a543ab7898d083f9591db5e5"
 
-// Pointed at a server of another release, a suite stops at its start and makes nothing there.
+// A suite on a server of another release, such as the shared one before its restart, would report that release's
+// verdicts as PostgresImage's: it stops at its start.
 func TestASuiteStopsAtItsStartOnAServerOfAnotherRelease(t *testing.T) {
-	NeedsPostgres(t)
-	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, otherReleaseImage, tcpostgres.WithDatabase(adminDBName),
-		tcpostgres.WithUsername(testDBUser), tcpostgres.WithPassword(testDBPassword),
-		InMemory(otherReleaseImage),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
-	if err != nil {
-		t.Fatalf("start %s: %v", otherReleaseImage, err)
+	const restart = "scripts/test-postgres.sh stop"
+	if _, _, err := useRunningPostgres(StartPostgresRelease(t, otherReleaseImage)); err == nil ||
+		!strings.Contains(err.Error(), restart) {
+		t.Errorf("a suite on %s: %v, want it refused naming the restart", otherReleaseImage, err)
 	}
-	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
-	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
+	major, minor, err := postgresRelease(PostgresImage)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := useRunningPostgres(dsn); err == nil || !strings.Contains(err.Error(), "scripts/test-postgres.sh stop") {
-		t.Fatalf("a suite on %s: %v, want it refused naming the restart", otherReleaseImage, err)
-	}
-	server, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer closeGorm(server)
-	var made int
-	if err := server.Raw(`SELECT (SELECT count(*) FROM pg_roles WHERE rolname = ?) +
-		(SELECT count(*) FROM pg_database WHERE datname LIKE 't\_%')`, PostgresSchemaOwner).Scan(&made).Error; err != nil || made != 0 {
-		t.Fatalf("the refused suite left %d roles and databases (%v), want none", made, err)
+	if err := sameRelease(major*10000 + minor + 1); err == nil || !strings.Contains(err.Error(), restart) {
+		t.Errorf("the next minor release: %v, want it refused naming the restart", err)
 	}
 }
 

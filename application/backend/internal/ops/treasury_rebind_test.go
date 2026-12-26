@@ -298,6 +298,36 @@ func TestStartingOverWaitsForEveryPayoutAndSweepOfTheNetwork(t *testing.T) {
 	}
 }
 
+func TestAPurgeRefusesANetworkThatDoesNotExist(t *testing.T) {
+	f := newRebindFixture(t)
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		testutil.RequireRefusal(t, runtime.Exec(`SELECT public.purge_network_data(?, true)`, uuid.New()).Error, "55000",
+			"start_over_no_network", "start over a network that does not exist")
+	})
+}
+
+// A table outside the schema names a block of the network: no purge may remove it, and the start changes nothing.
+func TestStartingOverRefusesWhileAnotherSchemaNamesItsRows(t *testing.T) {
+	f := newRebindFixture(t)
+	block := uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
+		VALUES (?, ?, 40, ?, ?, now(), 'canonical')`, block, f.network, strings.Repeat("ab", 32),
+		strings.Repeat("cd", 32))
+	testutil.MustExec(t, f.db, `CREATE SCHEMA elsewhere`)
+	testutil.MustExec(t, f.db, `CREATE TABLE elsewhere.kept (block_id uuid REFERENCES public.chain_blocks (id))`)
+	testutil.MustExec(t, f.db, `INSERT INTO elsewhere.kept VALUES (?)`, block)
+	_, err := f.rebind(t, startOverName, f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0),
+		f.halt())
+	requireRebindRefusal(t, err, RebindRowsReferenced)
+	if !strings.Contains(err.Error(), "chain_blocks") {
+		t.Fatalf("the refusal %q does not name chain_blocks", err)
+	}
+	if got := f.state(t); got != unboundState {
+		t.Fatalf("a refused start changed %s", got)
+	}
+}
+
 // A writer with the runtime's password moves no treasury by itself: the database wants a person's console decision of
 // this network and reason, of the last few minutes, and one decision moves the binding once.
 func TestTheDatabaseRebindsOnlyOnAPersonsConsoleDecision(t *testing.T) {

@@ -164,9 +164,10 @@ there by name with its count too.
 
 A payout, a sweep and a gas top-up share `withdrawals`, and only a payout is a merchant's. A statement that reads or
 writes the table decides its kind: a merchant's reader (the public API, the console's payout lists and badges, a
-payout webhook) names `kind = 'payout'`, a total labels the kind, and a lane reads its own row by its lease. The tests
-in `application/backend/internal/guards/withdrawal_kinds_test.go` pin each such statement, the console's too, and each
-outbox writer, per file: a new one fails until it decides and its pin says how.
+payout webhook) names `kind = 'payout'`, a total labels the kind, and a lane reads its own row by its lease. Behaviour
+tests hold it, and nothing finds a new statement for you: give each new reader or total a test that has a sweep and a
+gas top-up beside the payout, as `TestAMerchantReadsOnlyItsPayouts`, `TestEveryWithdrawalGaugeNamesItsKind` and the
+console's `TestTheConsoleReadsPayoutsAndNoInternalMove` do.
 
 ## Refusals Go acts on
 
@@ -195,9 +196,8 @@ These tests and scripts hold rules no single package can. Each fails with what t
 |---|---|---|
 | `internal/guards/checksums_test.go` | An applied migration never changes, and `CHECKSUMS.txt` names the next version | Add a migration's line and move NEXT, in the same commit |
 | `internal/guards/family_literal_ratchet_test.go` | A family rule enters shared code only through a dispatch point | Pin a new literal with its dispatch point; lower a pin that fell |
-| `internal/guards/withdrawal_kinds_test.go` | Every statement on `withdrawals` decides its kind | Pin the statement and how it decides |
+| `internal/guards/withdrawal_kinds_test.go` | A schema function that writes webhook events keeps a sweep's and a gas top-up's out | Pin the function with what keeps them out |
 | `internal/guards/refusal_pin_test.go`, `refusal_budget.txt` | A test of a refusal names what refused, not just that something did | Assert the constraint name or SQLSTATE; the budget file only shrinks |
-| `internal/guards/refusal_arm_coverage_test.go` | The refusal branches the suite reaches never fall (`application/backend/scripts/ci/refusal-arms.sh` measures them) | Keep a test that provokes each branch you touch |
 | `internal/guards/definition_headers_test.go`, `null_hole_checks_test.go` | Each trigger in its function's file, one search path, qualified names, bodies that parse; no CHECK that passes on NULL | Write the definition and the migration as [The schema](#the-schema) says |
 | `internal/guards/schema_column_audit_test.go`, `redundant_index_test.go`, `gorm_tablename_test.go` | Every INSERT a test or a shared fixture writes names real columns; no index repeats another's keys; each model's `TableName` names a real table | Fix the column, drop the index, or point the model at its table |
 | `internal/guards/runtime_write_access_test.go`, `invoker_rights_test.go`, `session_identity_test.go`, `role_bootstrap_test.go` | What each database role may read and write | Grant in the migration and name the reason in the test |

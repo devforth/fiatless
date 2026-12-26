@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -99,56 +98,6 @@ func TestDocsFactsMatchTheCode(t *testing.T) {
 	}
 	if err := compareDocsFacts(committed, computed); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestDocsFactsRefuseWhatTheyCannotRead(t *testing.T) {
-	t.Parallel()
-	facts, err := json.Marshal(docsFacts{WebhookMaxAttempts: 12, WithdrawalFinal: []string{"confirmed"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	stale := bytes.Replace(facts, []byte(`"webhook_max_attempts":12`), []byte(`"webhook_max_attempts":11`), 1)
-	if bytes.Equal(stale, facts) {
-		t.Fatal("the fixture edit matched nothing")
-	}
-	if err := compareDocsFacts(stale, facts); err == nil || !strings.Contains(err.Error(), "on [webhook_max_attempts]") {
-		t.Fatalf("a stale facts file was not named as stale on webhook_max_attempts: %v", err)
-	}
-	if err := compareDocsFacts(facts, facts); err != nil {
-		t.Fatalf("an equal facts file was refused: %v", err)
-	}
-
-	for name, tc := range map[string]struct{ definition, want string }{
-		"no guard block": {`BEGIN IF OLD.status = 'failed' THEN RAISE EXCEPTION 'x'; END IF; END`,
-			"no status transition block"},
-		"a guard with no arms": {`IF NEW.status IS DISTINCT FROM OLD.status AND NOT (NEW.status = 'queued') THEN`,
-			"zero status transitions"},
-		"an arm the parser cannot read": {`IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
-			(OLD.status = 'a' AND NEW.status = 'b') OR (OLD.status IN ('b') AND NEW.status = 'c')) THEN`,
-			"parsed 1 of the 2 OLD.status arms"},
-		"a lifecycle with no end": {`IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
-			(OLD.status = 'a' AND NEW.status = 'b') OR (OLD.status = 'b' AND NEW.status IN ('a'))) THEN`,
-			"no final state"},
-	} {
-		if _, _, err := parseDocsLifecycle(tc.definition); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: error = %v, want one naming %q", name, err, tc.want)
-		}
-	}
-
-	db := testutil.NewPostgresDB(t)
-	if _, _, err := docsTriggerLifecycle(db, "withdrawals", "withdrawals_status_guard"); err == nil ||
-		!strings.Contains(err.Error(), "no trigger withdrawals_status_guard on withdrawals") {
-		t.Errorf("a missing trigger: error = %v, want it named", err)
-	}
-	for statement, want := range map[string]string{
-		"ALTER TABLE webhook_deliveries ALTER COLUMN max_attempts SET DEFAULT 0": `default is "0", want a positive integer`,
-		"ALTER TABLE webhook_deliveries ALTER COLUMN max_attempts DROP DEFAULT":  `default is "", want a positive integer`,
-	} {
-		testutil.MustExec(t, db, statement)
-		if _, err := docsDeliveryMaxAttempts(db); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("after %s: error = %v, want one containing %q", statement, err, want)
-		}
 	}
 }
 

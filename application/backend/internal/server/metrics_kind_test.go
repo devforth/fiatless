@@ -154,3 +154,25 @@ func TestThePayoutsLaneAgesPayoutsAlone(t *testing.T) {
 		requireNoGauge(t, renderAsRuntime(t, db, nil), laneSeries(n, "payouts"))
 	})
 }
+
+// The approval's gauges and limits count USD values, approvals and payouts that wait for one: the schema lets no sweep
+// and no gas top-up hold any of them.
+func TestNoInternalMoveHoldsAUSDValueOrAnApproval(t *testing.T) {
+	db, n := evmMoneyNetwork(t)
+	wallet := n.depositWallet(t)
+	for kind, id := range map[string]uuid.UUID{
+		"sweep":      n.sweep(t, wallet, "queued", time.Hour, 0, "", ""),
+		"gas top-up": n.gasTopUp(t, wallet, "queued", time.Hour, 0),
+	} {
+		for column, constraint := range map[string]string{
+			"usd_value = 1":            "ck_withdrawals_usd_value",
+			"approval_reason = 'held'": "ck_withdrawals_approval",
+		} {
+			testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+				testutil.RequireRefusal(t, tx.SavePoint("held").Exec(`UPDATE withdrawals SET `+column+` WHERE id = ?`, id).Error,
+					"23514", constraint, "a "+kind+" with "+column)
+				tx.RollbackTo("held")
+			})
+		}
+	}
+}

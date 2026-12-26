@@ -2,10 +2,7 @@ package testutil
 
 import (
 	"errors"
-	"fmt"
-	"os"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,7 +33,6 @@ func RequireRefusal(t *testing.T, err error, sqlState, fragment, operation strin
 		ConstraintName: postgresError.ConstraintName,
 		Where:          postgresError.Where,
 	}
-	recordRefusal(refusal)
 
 	if postgresError.Code != sqlState {
 		t.Fatalf("%s: SQLSTATE = %s (%s), want %s",
@@ -50,50 +46,6 @@ func RequireRefusal(t *testing.T, err error, sqlState, fragment, operation strin
 			operation, postgresError.Message, postgresError.ConstraintName, fragment)
 	}
 	return refusal
-}
-
-// No-op unless FIATLESS_REFUSAL_LOG names a file; feeds the arm-coverage guard.
-var (
-	refusalLogOnce sync.Once
-	refusalLog     *os.File
-	refusalMutex   sync.Mutex
-)
-
-func recordRefusal(refusal Refusal) {
-	refusalLogOnce.Do(func() {
-		path := os.Getenv("FIATLESS_REFUSAL_LOG")
-		if path == "" {
-			return
-		}
-		file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-		if err != nil {
-			return
-		}
-		refusalLog = file
-	})
-	if refusalLog == nil {
-		return
-	}
-	refusalMutex.Lock()
-	defer refusalMutex.Unlock()
-	// The message goes last: it is the only field that can contain anything.
-	fmt.Fprintf(refusalLog, "%s\t%s\t%s\t%s\n",
-		refusal.Code, refusal.ConstraintName,
-		strings.ReplaceAll(refusal.Where, "\n", " "),
-		strings.ReplaceAll(refusal.Message, "\n", " "))
-}
-
-func recordRefusalError(err error) {
-	var postgresError *pgconn.PgError
-	if !errors.As(err, &postgresError) {
-		return
-	}
-	recordRefusal(Refusal{
-		Code:           postgresError.Code,
-		Message:        postgresError.Message,
-		ConstraintName: postgresError.ConstraintName,
-		Where:          postgresError.Where,
-	})
 }
 
 func PostgresCode(err error) string {

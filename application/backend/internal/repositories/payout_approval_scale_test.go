@@ -31,7 +31,8 @@ func TestTheApprovalLimitsReadTheLastDaysPayoutsAlone(t *testing.T) {
 			Scan(&counted); err != nil {
 			return err
 		}
-		if read := testutil.RowsRead(t, tx, "withdrawals") - before; counted != recent || read > 3*recent {
+		// Each of the day's payouts is an index entry and a row.
+		if read := testutil.RowsRead(t, tx, "withdrawals") - before; counted != recent || read < 2*recent || read > 3*recent {
 			t.Errorf("the limits count %d payouts reading %d payouts and index entries of %d, want the last day's %d", counted,
 				read, older+recent, recent)
 		}

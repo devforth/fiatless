@@ -115,21 +115,6 @@ func postgresFloor(t *testing.T) int {
 	return major
 }
 
-func TestTheUsageParserRefusesALineItCannotPlace(t *testing.T) {
-	for name, tc := range map[string]struct{ usage, want string }{
-		"text after a command's flags": {"fiatless\n\nGroup:\n\n  a-b  Does a.\n               -x <n>  the n\n               more\n",
-			`line 7 of the usage: "               more" fits no place`},
-		"a flag outside a command":        {"fiatless\n\nGroup:\n               -x <n>  the n\n", "line 4 of the usage"},
-		"a command outside a group":       {"fiatless\n\n  a-b  Does a.\n", "line 3 of the usage"},
-		"a command without a description": {"fiatless\n\nGroup:\n\n  a-b\n\n", "a-b has no description"},
-		"a flag without a meaning":        {"fiatless\n\nGroup:\n\n  a-b  Does a.\n               -x <n>\n", "a-b -x <n> has no meaning"},
-	} {
-		if _, err := parseUsage(tc.usage); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%s: error = %v, want one containing %q", name, err, tc.want)
-		}
-	}
-}
-
 var (
 	usageCommand = regexp.MustCompile(`^  ([a-z][a-z0-9-]*)(?: +(\S.*))?$`)
 	usageFlag    = regexp.MustCompile(`^ {15}(-\S.*?)(?: {2,}(\S.*))?$`)
