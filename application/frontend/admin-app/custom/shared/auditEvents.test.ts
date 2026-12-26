@@ -173,7 +173,7 @@ const BACKEND_ACTIONS = [
   "treasury.recovery_outflow_recorded",
   "recovery.opened",
   "recovery.accepted",
-  "recovery.widened",
+  "recovery.superseded",
   "deposit_gap.credit",
   "deposit_gap.credit_reversed",
   "deposit_gap.superseded",

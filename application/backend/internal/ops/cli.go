@@ -160,8 +160,9 @@ the deposit addresses handed out after its point; the chain does not.
   recovery-begin
                Declare a restore before the api serves: payouts, sweeps and
                new deposit addresses wait until recovery-accept. The api opens
-               one by itself when the database's cluster changed; an earlier
-               point than an open recovery reaches back to widens it.
+               one by itself when the database's cluster changed. Each restore
+               has its own: one found open is closed as superseded, and the
+               index floors are entered again.
                -recovery-point <time>
                                     the point restored to, RFC 3339
                -operator <name>     who is accountable
@@ -212,12 +213,14 @@ the deposit addresses handed out after its point; the chain does not.
                Close the recovery once every scanner has read the blocks of
                the first 5 minutes after it opened (and on Solana 183 blocks,
                on XRPL 21 ledgers, made after them), every unknown transfer is
-               decided, every network
-               has a floor, and the EVM payout lane has
-               checked the treasury nonce of each EVM network with a payout
-               not yet sent, and sees no treasury transaction pending that has
-               not landed, and each EVM treasury's stated nonce is below one
-               this database signed or a confirmed block shows taken.
+               decided, every network has a floor, the Bitcoin payout lane
+               has read its node's mempool, at a block the scanner holds, on
+               each active network with any payout and on each it has read
+               before, and the EVM payout lane has checked the treasury nonce
+               of each EVM network with a payout not yet sent, and sees no
+               treasury transaction pending that has not landed, and each EVM
+               treasury's stated nonce is below one this database signed or a
+               confirmed block shows taken.
                -old-evm-nonce <network id>=<n>
                                     the highest nonce the network's treasury
                                     used on the old instance or an explorer,

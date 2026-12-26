@@ -116,9 +116,10 @@ func (f *outboundFixture) recoveryStatus(t *testing.T) string {
 	return status.String()
 }
 
+// The networks read clean: a row with no tip says that a transaction of the old database is still in the mempool.
 func (f *outboundFixture) readings(t *testing.T) string {
 	t.Helper()
-	return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`)
+	return f.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`)
 }
 
 const historyOwed = "on Bitcoin outbound test the treasury's history walk still owes coins"
@@ -224,30 +225,41 @@ func TestTheRecoveryMempoolReadingWaitsForTheTreasurysHistoryWalk(t *testing.T) 
 	}
 }
 
-// With no payout waiting there, the accept does not wait for the network's reading, and status names no wait for it.
+// With no payout ever asked for there, or its family off and none waiting, the accept does not wait for the network's
+// reading, and status names no wait for it. An explorer is named where the family is on.
 func TestRecoveryStatusNamesTheTreasurysWalkOnlyWhereTheAcceptWaitsForTheReading(t *testing.T) {
 	t.Parallel()
-	f := newOutboundFixture(t)
-	mustExec(t, f.db, `DELETE FROM withdrawals WHERE id = ?`, f.withdrawalID)
-	f.treasuryWalk(t, "pending")
-	if _, err := ops.BeginRecovery(context.Background(), f.db, ops.BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	f.ingest(t)
-	f.pastTheRecoveryWindow(t)
-	// The floor's line keeps the list of what the accept waits for non-empty.
-	if status := f.recoveryStatus(t); strings.Contains(status, historyOwed) ||
-		!strings.Contains(status, "Before recovery-accept:\n  - no deposit index floor is set on Bitcoin outbound test") {
-		t.Fatalf("with no payout waiting, recovery-status names a wait for the reading:\n%s", status)
+	for _, off := range []bool{false, true} {
+		f := newOutboundFixture(t)
+		if off {
+			mustExec(t, f.db, `UPDATE withdrawals SET status = 'failed', next_attempt_at = NULL, failure_code = 'test',
+				failure_message = 'test', completed_at = clock_timestamp() WHERE id = ?`, f.withdrawalID)
+			mustExec(t, f.db, `UPDATE chains SET is_active = FALSE`)
+		} else {
+			mustExec(t, f.db, `DELETE FROM withdrawals WHERE id = ?`, f.withdrawalID)
+		}
+		f.treasuryWalk(t, "pending")
+		if _, err := ops.BeginRecovery(context.Background(), f.db, ops.BeginRecoveryRequest{
+			RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+			t.Fatal(err)
+		}
+		f.ingest(t)
+		f.pastTheRecoveryWindow(t)
+		// The floor's line keeps the list of what the accept waits for non-empty.
+		if status := f.recoveryStatus(t); strings.Contains(status, historyOwed) ||
+			strings.Contains(status, "look at the treasury address "+f.treasury) == off ||
+			!strings.Contains(status, "Before recovery-accept:\n  - no deposit index floor is set on Bitcoin outbound test") {
+			t.Fatalf("family off %v: recovery-status names a wait for the reading:\n%s", off, status)
+		}
 	}
 }
 
 // A reading cut short keeps its position only over the coin set it began on: a history page landing while it waits,
-// or a walk that completed in between, may add a coin before the position, so it starts over at the first coin.
+// or a walk that completed in between, may add a coin before the position, so it starts over at the first coin. So does
+// a block found in between: it may have taken a transaction out of the mempool the first page did not show.
 func TestAResumedRecoveryMempoolReadingStartsOverWhenTheTreasurysHistoryMoves(t *testing.T) {
 	t.Parallel()
-	for _, moved := range []string{"nothing moves", "a history page lands", "a walk completes"} {
+	for _, moved := range []string{"nothing moves", "a history page lands", "a walk completes", "a block is found"} {
 		t.Run(moved, func(t *testing.T) {
 			f := newOutboundFixture(t)
 			if moved != "a history page lands" {
@@ -271,6 +283,16 @@ func TestAResumedRecoveryMempoolReadingStartsOverWhenTheTreasurysHistoryMoves(t 
 				if spender, err := f.readAsRuntime(t, node, from); err != nil || spender != "" ||
 					node.asked != 1_200-mempoolReadingPage || f.readings(t) != "1" {
 					t.Fatalf("resumed over the same walk: spender %q (%v) after %d coins, %s readings", spender, err,
+						node.asked, f.readings(t))
+				}
+				return
+			}
+			if moved == "a block is found" {
+				tip := Tip{Position: 6, Hash: strings.Repeat("66", 32)}
+				node := &cuttingNode{pages: 1_000, tip: tip}
+				if spender, err := f.readAsRuntime(t, node, from); err != nil || spender != "" || node.asked != 1_200 ||
+					f.readings(t) != "1" {
+					t.Fatalf("resumed at another tip: spender %q (%v) after %d of 1200 coins, %s readings", spender, err,
 						node.asked, f.readings(t))
 				}
 				return
@@ -316,10 +338,10 @@ func (n *besideNode) MempoolSpenders(ctx context.Context, outpoints []Outpoint) 
 }
 
 // The statement that records the reading checks the coin set again: a history page imported, or a walk completed,
-// while the last page was asked leaves it unrecorded, to be read again from the first coin.
+// while the last page was asked leaves it unrecorded, to be read again from the first coin. So does a block found then.
 func TestTheRecoveryMempoolReadingIsNotRecordedOverHistoryThatMovedWhileItRead(t *testing.T) {
 	t.Parallel()
-	for _, moved := range []string{"a history page lands", "a walk completes"} {
+	for _, moved := range []string{"a history page lands", "a walk completes", "a block is found"} {
 		t.Run(moved, func(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.treasuryWalk(t, "completed")
@@ -330,13 +352,17 @@ func TestTheRecoveryMempoolReadingIsNotRecordedOverHistoryThatMovedWhileItRead(t
 			}
 			f.ingest(t)
 			f.pastTheRecoveryWindow(t)
-			node := &besideNode{beside: func() {
-				if moved == "a history page lands" {
+			node := &besideNode{}
+			node.beside = func() {
+				switch moved {
+				case "a history page lands":
 					f.historyPage(t, strings.Repeat("a7", 32), 3, 900_000)
-					return
+				case "a walk completes":
+					f.treasuryWalked(t)
+				default:
+					node.tip = Tip{Position: 6, Hash: strings.Repeat("66", 32)}
 				}
-				f.treasuryWalked(t)
-			}}
+			}
 			from := &MempoolPosition{}
 			if spender, err := f.readAsRuntime(t, node, from); err != nil || spender != "" || node.asked != 3 ||
 				f.readings(t) != "0" || *from != (MempoolPosition{}) {

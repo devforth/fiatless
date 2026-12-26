@@ -61,11 +61,11 @@ var runtimeWithheld = map[string]map[string]string{
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; settle-payout inserts it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
-		// The recovery doors append; by column grant only a hold's acceptance and reach, and a floor.
-		"recovery_holds":             "a recovery is evidence; the doors widen and accept it by column grant",
+		// The recovery doors append; by column grant only a hold's closing, a floor and a reading's tip and hashes.
+		"recovery_holds":             "a recovery is evidence; the doors close it by column grant",
 		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
 		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",
-		"recovery_send_readings":     "a reading is evidence; the EVM payout lane inserts it and nothing edits it",
+		"recovery_send_readings":     "a reading is evidence; its payout lane inserts it; Bitcoin's replaces the tip and adds hashes by column grant",
 		"outbox_events":              "an event is what a merchant is told; the publisher updates only published_at, by column grant",
 		// The Hold sends door inserts the hold and deletes it on release; both are audited.
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",

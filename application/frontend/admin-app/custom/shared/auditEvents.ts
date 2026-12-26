@@ -253,7 +253,7 @@ const LABELS: Record<string, string> = {
   "treasury.recovery_outflow_recorded": "Recorded a recovery outflow",
   "recovery.opened": "Opened a recovery",
   "recovery.accepted": "Accepted a recovery",
-  "recovery.widened": "Widened a recovery",
+  "recovery.superseded": "Closed a recovery for a new one",
   "admin_console.deposit_gaps.credit": "Requested a gap credit",
   "deposit_gap.credit": "Credited a deposit gap",
   "deposit_gap.credit_reversed": "Reversed a gap credit",

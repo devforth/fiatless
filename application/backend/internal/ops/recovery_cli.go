@@ -35,16 +35,24 @@ func runRecoveryBegin(ctx context.Context, db *gorm.DB, output io.Writer, args [
 	if err != nil {
 		return err
 	}
-	verb := "opened"
-	if begun.Widened {
-		verb = "widened"
-	}
-	fmt.Fprintf(output, `%s recovery %s, reaching back to %s
+	fmt.Fprintf(output, `opened recovery %s, reaching back to %s
   audit event: %s
-
+`, begun.Hold.ID, stamp(begun.Hold.RestoredThrough), begun.Hold.AuditEventID)
+	if closed := begun.Superseded; closed != nil {
+		fmt.Fprintf(output, `
+Closed recovery %s, open since %s: the backup held it, or
+recovery-begin ran twice. The new recovery reaches back to the earlier point of
+the two. Transfers you matched or recorded stay decided. Enter again:
+  - recovery-index-floor on every network that hands out deposit addresses, with
+    the highest index handed out before this failure: the old number may be too low
+The scanners' first %s and the payout lanes' checks start again by
+themselves.
+`, closed.ID, stamp(closed.OpenedAt), recoveryReadMargin)
+	}
+	fmt.Fprint(output, `
 Payouts, sweeps and new deposit addresses wait until recovery-accept. Start the
 api, let every scanner catch up, then follow recovery-status.
-`, verb, begun.Hold.ID, stamp(begun.Hold.RestoredThrough), begun.AuditEventID)
+`)
 	return nil
 }
 
@@ -245,14 +253,44 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 			return err
 		}
 		fmt.Fprintln(out, "\nBefore recovery-accept:")
-		if len(blockers) == 0 {
-			fmt.Fprintln(out, `  nothing: recovery-accept -operator <you> -reason "<what you checked>"`)
-		}
 		for _, blocker := range blockers {
 			fmt.Fprintln(out, "  - "+blocker)
 		}
-		return printTreasuryHistoryWaits(tx, blockers, out)
+		if err := printTreasuryHistoryWaits(tx, blockers, out); err != nil {
+			return err
+		}
+		if err := printTreasuriesToLookAt(tx, out); err != nil {
+			return err
+		}
+		if len(blockers) == 0 {
+			fmt.Fprintln(out, `  nothing holds it: recovery-accept -operator <you> -reason "<what you checked>"`)
+		}
+		return nil
 	})
+}
+
+// Holds nothing: a Bitcoin node that never showed the old database's send cannot be told from one that saw none.
+func printTreasuriesToLookAt(tx *gorm.DB, out io.Writer) error {
+	var treasuries []struct {
+		Network string `gorm:"column:name"`
+		Address string `gorm:"column:main_address"`
+	}
+	if err := tx.Raw(`
+		SELECT blockchain.name, signer.main_address
+		  FROM chain_signer_bindings AS signer
+		  JOIN blockchains AS blockchain ON blockchain.id = signer.blockchain_id
+		  JOIN chains AS family ON family.id = blockchain.chain_id AND family.is_active
+		  JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = signer.blockchain_id
+		 WHERE runtime.namespace = ?
+		 ORDER BY 1`, bitcoinNamespace).Scan(&treasuries).Error; err != nil {
+		return fmt.Errorf("read the Bitcoin treasuries: %w", err)
+	}
+	for _, treasury := range treasuries {
+		fmt.Fprintf(out, "  - on %s look at the treasury address %s on an explorer for an unconfirmed outgoing "+
+			"transaction, and wait for one until it confirms: a node that crashed, was replaced or keeps no mempool "+
+			"shows none\n", treasury.Network, treasury.Address)
+	}
+	return nil
 }
 
 // Why a Bitcoin network's mempool reading the accept waits for has not run: the treasury's history still owes coins.

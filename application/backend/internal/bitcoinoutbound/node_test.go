@@ -2,12 +2,14 @@ package bitcoinoutbound
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
@@ -109,5 +111,61 @@ func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
 				t.Fatalf("MempoolSpenders = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A node over HTTP: answer gives a method's result.
+func coreNode(t *testing.T, answer func(method string, params json.RawMessage) string) *NodeRPC {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string
+			Params json.RawMessage
+		}
+		_ = json.NewDecoder(r.Body).Decode(&request)
+		_, _ = io.WriteString(w, `{"result":`+answer(request.Method, request.Params)+`,"error":null,"id":1}`)
+	}))
+	t.Cleanup(server.Close)
+	client, err := chainbitcoin.NewNodeClient(chainbitcoin.NodeConfig{Endpoint: server.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node, err := NewNodeRPC(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return node
+}
+
+// A reading counts by this block's height and hash as chain_blocks spells them: both from one answer, or none. A node
+// that does not say its saved mempool is loaded gives none either.
+func TestTheNodesTipIsOneAnswersHeightAndHash(t *testing.T) {
+	t.Parallel()
+	hash := strings.Repeat("a1", 32)
+	tip := fmt.Sprintf(`{"blocks":850000,"headers":850001,"bestblockhash":%q}`, strings.ToUpper(hash))
+	for _, tc := range []struct{ chain, mempool, want string }{
+		{tip, `{"loaded":true}`, "850000 " + hash},
+		{tip, `{"loaded":false}`, "refused"},
+		{tip, `{"size":0}`, "refused"},
+		{`{"blocks":850000}`, `{"loaded":true}`, "refused"},
+		{`null`, `{"loaded":true}`, "refused"},
+	} {
+		var asked atomic.Int32
+		node := coreNode(t, func(method string, _ json.RawMessage) string {
+			if method == "getmempoolinfo" {
+				return tc.mempool
+			}
+			asked.Add(1)
+			return tc.chain
+		})
+		tip, err := node.Tip(context.Background())
+		got := fmt.Sprintf("%d %s", tip.Position, tip.Hash)
+		if err != nil {
+			got = "refused"
+		}
+		if got != tc.want || asked.Load() != 1 {
+			t.Fatalf("the tip of %s with the mempool %s is %s (%v) after %d calls, want %s in one", tc.chain, tc.mempool,
+				got, err, asked.Load(), tc.want)
+		}
 	}
 }

@@ -611,7 +611,18 @@ func TestSigningRefusesAnUnfundedTreasury(t *testing.T) {
 	}
 }
 
+// The node's tip: the fixture's newest scanned block unless a test moves it.
+type tipNode struct{ tip Tip }
+
+func (n *tipNode) Tip(context.Context) (Tip, error) {
+	if n.tip == (Tip{}) {
+		return Tip{Position: 5, Hash: strings.Repeat("22", 32)}, nil
+	}
+	return n.tip, nil
+}
+
 type stubNode struct {
+	tipNode
 	outcome SendOutcome
 	err     error
 	calls   int

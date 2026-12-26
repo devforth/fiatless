@@ -48,7 +48,7 @@ func TestARecoveryMempoolReadingItsShareCutsReadsOnNextCycle(t *testing.T) {
 
 	node := &pagingMempoolNode{pages: 2}
 	worker := f.worker(t, node, &stubFees{rate: 10})
-	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) }
+	readings := func() string { return f.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`) }
 	cycle := func() time.Duration {
 		t.Helper()
 		node.answered = 0
@@ -79,7 +79,8 @@ func TestARecoveryMempoolReadingItsShareCutsReadsOnNextCycle(t *testing.T) {
 	node.spenders, node.asked = map[string]string{fourth: stranger}, 0
 	cycle()
 	cycle()
-	if node.asked != 4*mempoolReadingPage || readings() != "0" ||
+	cycle()
+	if node.asked != coins || readings() != "0" ||
 		!strings.Contains(logs.String(), "txid="+stranger) {
 		t.Fatalf("a stranger in the fourth page: %d coins asked, %s readings, logged %q", node.asked, readings(),
 			logs.String())

@@ -405,8 +405,6 @@ func TestARestoredPayoutTheChainShowsPaidIsSettledOnItsTransferAndNeverSentAgain
 	if err != nil || floor.RestoredLastIndex != 3 || floor.IndexFloor != 9 {
 		t.Fatalf("floor = %+v, %v", floor, err)
 	}
-	// A failover during the recovery: the accept takes the cluster serving now.
-	f.restore(t)
 	f.scanned(t)
 	accepted, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
 		accepted, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
@@ -449,7 +447,7 @@ func TestWithoutARecoveryTheLaneClaimsAPayoutTheChainAlreadyPaid(t *testing.T) {
 	}
 }
 
-func TestTheStartupGuardRecordsTheClusterAndOpensOneRecoveryWhenItChanges(t *testing.T) {
+func TestTheStartupGuardRecordsTheClusterAndOpensARecoveryEachTimeItChanges(t *testing.T) {
 	f := newRecoveryFixture(t)
 	ctx := context.Background()
 	guard := func() *RecoveryHold {
@@ -490,16 +488,21 @@ func TestTheStartupGuardRecordsTheClusterAndOpensOneRecoveryWhenItChanges(t *tes
 	if again := guard(); again == nil || again.ID != opened.ID {
 		t.Fatalf("a restart during the recovery returned %+v, want the open hold", again)
 	}
+	// A second restore has a recovery of its own, back to the earlier point; the first one closes.
 	f.restore(t)
-	if again := guard(); again == nil || again.ID != opened.ID {
-		t.Fatalf("a second change during the recovery opened %+v, want the one open", again)
+	second := guard()
+	if second == nil || second.ID == opened.ID || !second.RestoredThrough.Equal(opened.RestoredThrough) ||
+		!strings.Contains(second.OpenReason, opened.ID.String()) {
+		t.Fatalf("a second change during the recovery opened %+v, want a new hold that names %s", second, opened.ID)
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM recovery_holds`); got != "1" {
-		t.Fatalf("%s holds exist", got)
+	if got := f.scalar(t, `SELECT count(*) || ' holds, open: ' || string_agg(id::text, ',') FILTER (WHERE accepted_at IS NULL)
+		FROM recovery_holds`); got != "2 holds, open: "+second.ID.String() {
+		t.Fatalf("after the second change: %s", got)
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM audit_events WHERE action = 'recovery.opened'
-		AND actor_type = 'system' AND actor_id = 'fiatless:startup'`); got != "1" {
-		t.Fatalf("%s audit rows record the opening", got)
+	if got := f.scalar(t, `SELECT string_agg(action || ' ' || target_id, ', ' ORDER BY occurred_at) FROM audit_events
+		WHERE actor_type = 'system' AND actor_id = 'fiatless:startup'`); got != "recovery.opened "+opened.ID.String()+
+		", recovery.superseded "+opened.ID.String()+", recovery.opened "+second.ID.String() {
+		t.Fatalf("the audit rows are %s", got)
 	}
 }
 
@@ -548,33 +551,198 @@ func TestOpeningARecoveryClearsTheRestoredLanesFailureStreaks(t *testing.T) {
 	}
 }
 
-func TestRecoveryBeginOpensOnceAndOnlyWidens(t *testing.T) {
+// Run twice by mistake too: its output names the recovery it closed and what to enter again.
+func TestRecoveryBeginClosesTheRecoveryItFindsOpen(t *testing.T) {
 	f := newRecoveryFixture(t)
 	ctx := context.Background()
-	begin := func(point time.Time) (BegunRecovery, error) {
-		return asRuntime(t, f.db, func(runtime *gorm.DB) (BegunRecovery, error) {
-			return BeginRecovery(ctx, runtime, BeginRecoveryRequest{
-				RecoveryPoint: point, Operator: "bob", Reason: "restored from the 09:00 recovery point"})
-		})
-	}
 	point := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
-	if _, err := begin(time.Now().Add(time.Hour)); !errors.Is(err, ErrInvalidRecovery) {
+	_, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(time.Hour), Operator: "bob",
+		Reason: "restored"})
+	if !errors.Is(err, ErrInvalidRecovery) {
 		t.Fatalf("a future point = %v", err)
 	}
-	begun, err := begin(point)
-	if err != nil || begun.Widened || begun.Hold.Cause != RecoveryCauseDeclared ||
-		!begun.Hold.RestoredThrough.Equal(point) || begun.Hold.OpenedBy != "cli:bob" {
-		t.Fatalf("begin = %+v, %v", begun, err)
+	begin := func(point time.Time) (RecoveryHold, string) {
+		t.Helper()
+		output, err := asRuntime(t, f.db, func(runtime *gorm.DB) (string, error) {
+			var output strings.Builder
+			err := runRecoveryBegin(ctx, runtime, &output, []string{"-recovery-point", point.Format(time.RFC3339),
+				"-operator", "bob", "-reason", "restored from the 09:00 recovery point"})
+			return output.String(), err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hold, err := openHold(f.db, "")
+		if err != nil || hold == nil {
+			t.Fatalf("the open recovery = %+v, %v", hold, err)
+		}
+		return *hold, output
 	}
-	_, err = begin(point.Add(time.Minute))
-	requireRecoveryRefusal(t, err, RecoveryAlreadyOpen)
-	widened, err := begin(point.Add(-time.Minute))
-	if err != nil || !widened.Widened || widened.Hold.ID != begun.Hold.ID ||
-		!widened.Hold.RestoredThrough.Equal(point.Add(-time.Minute)) {
-		t.Fatalf("widen = %+v, %v", widened, err)
+	first, output := begin(point)
+	if first.Cause != RecoveryCauseDeclared || !first.RestoredThrough.Equal(point) || first.OpenedBy != "cli:bob" ||
+		first.OpenReason != "restored from the 09:00 recovery point" || strings.Contains(output, "Closed recovery") {
+		t.Fatalf("begin = %+v:\n%s", first, output)
 	}
-	if got := f.scalar(t, `SELECT public.recovery_hold_open()::text`); got != "true" {
-		t.Fatalf("recovery_hold_open() = %s", got)
+	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{BlockchainID: f.network, Index: 9,
+		Operator: "bob", Reason: "the log"}); err != nil {
+		t.Fatal(err)
+	}
+	before := first
+	for _, declared := range []time.Time{point.Add(time.Minute), point.Add(-time.Minute)} {
+		again, output := begin(declared)
+		want := declared
+		if before.RestoredThrough.Before(want) {
+			want = before.RestoredThrough
+		}
+		if again.ID == before.ID || !again.RestoredThrough.Equal(want) {
+			t.Fatalf("begin at %s = %+v, want a new hold back to %s", declared, again, want)
+		}
+		for _, said := range []string{"Closed recovery " + before.ID.String(), "recovery-index-floor on every network",
+			"reaching back to " + stamp(want)} {
+			if !strings.Contains(output, said) {
+				t.Fatalf("begin run again does not say %q:\n%s", said, output)
+			}
+		}
+		var status strings.Builder
+		if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
+			t.Fatal(err)
+		}
+		for _, said := range []string{"it found recovery " + before.ID.String(), "no deposit index floor is set"} {
+			if !strings.Contains(status.String(), said) {
+				t.Fatalf("recovery-status does not say %q:\n%s", said, status.String())
+			}
+		}
+		before = again
+	}
+	if got := f.scalar(t, `SELECT count(*) || ' of ' || (SELECT count(*) FROM recovery_holds) FROM recovery_holds
+		WHERE accepted_at IS NULL AND public.recovery_hold_open()`); got != "1 of 3" {
+		t.Fatalf("%s holds are open", got)
+	}
+	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (string, error) {
+		return "", runtime.Exec(`UPDATE recovery_holds SET restored_through = now()`).Error
+	}); testutil.PostgresCode(err) != "42501" {
+		t.Fatalf("the api's role moves a recovery's reach: %v", err)
+	}
+}
+
+// Before: a backup taken during an open recovery, scanned and floored, brought it back as finished: the accept passed
+// before the scanner had read one block since the restore, and the lane took the payout the lost database had paid.
+func TestABackupTakenDuringARecoveryWaitsForEveryScannerAgain(t *testing.T) {
+	f := newRecoveryFixture(t)
+	ctx := context.Background()
+	begin := func(db *gorm.DB) BegunRecovery {
+		t.Helper()
+		begun, err := asRuntime(t, db, func(runtime *gorm.DB) (BegunRecovery, error) {
+			return BeginRecovery(ctx, runtime, BeginRecoveryRequest{
+				RecoveryPoint: time.Now(), Operator: "bob", Reason: "restored"})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return begun
+	}
+	accept := func(db *gorm.DB) error {
+		_, err := asRuntime(t, db, func(runtime *gorm.DB) (RecoveryHold, error) {
+			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "checked"})
+			return hold, err
+		})
+		return err
+	}
+	first := begin(f.db)
+	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{BlockchainID: f.network, Index: 3,
+		Operator: "alice", Reason: "the log"}); err != nil {
+		t.Fatal(err)
+	}
+	f.scanned(t)
+	restore := testutil.Dump(t, f.db)
+	if err := accept(f.db); err != nil {
+		t.Fatalf("accept the first recovery: %v", err)
+	}
+	if lease, err := f.claim(t); err != nil || lease.WithdrawalID != f.payout {
+		t.Fatalf("the lost database's lane took %+v, %v; want the payout", lease, err)
+	}
+
+	restored := *f
+	restored.db = restore(t)
+	lane, err := outbound.NewStore(restored.db, outbound.Lane{Name: "tron", Namespace: "tron", Protocol: "tron"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored.lane = lane
+	if second := begin(restored.db); second.Superseded == nil || second.Superseded.ID != first.Hold.ID {
+		t.Fatalf("recovery-begin on the backup closed %+v, want the backup's own %s", second.Superseded, first.Hold.ID)
+	}
+	refusal := requireRecoveryRefusal(t, accept(restored.db), RecoveryNotSettled)
+	for _, want := range []string{"has not yet read the blocks of the first 5 minutes", "no deposit index floor"} {
+		if !strings.Contains(refusal.Message, want) {
+			t.Errorf("the accept refusal lacks %q: %s", want, refusal.Message)
+		}
+	}
+	if lease, err := restored.claim(t); !errors.Is(err, outbound.ErrNoWork) {
+		t.Fatalf("the restored lane took %s, which the lost database had paid (%v)", lease.WithdrawalID, err)
+	}
+}
+
+// Before: a standby promoted while the api ran, or a restore nobody declared, brought back a recovery with every step
+// done: the accept closed it and recorded the new cluster, so nothing ever held what the lost database had paid. Fail
+// payout trusted the same steps, and the lost primary's send could pay the payout after it.
+func TestARecoveryOpenedOnAnotherClusterIsNotAccepted(t *testing.T) {
+	f := newRecoveryFixture(t)
+	ctx := context.Background()
+	const elsewhere = "this recovery was opened on another cluster: run recovery-begin"
+	begin := func() {
+		t.Helper()
+		if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now(), Operator: "bob",
+			Reason: "restored"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{BlockchainID: f.network, Index: 3,
+			Operator: "bob", Reason: "the log"}); err != nil {
+			t.Fatal(err)
+		}
+		f.scanned(t)
+	}
+	accept := func() error {
+		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
+			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "checked"})
+			return hold, err
+		})
+		return err
+	}
+	status := func() string {
+		t.Helper()
+		var status strings.Builder
+		if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
+			t.Fatal(err)
+		}
+		return status.String()
+	}
+	overdue := f.overduePayout(t)
+	begin()
+	f.restore(t)
+	_, err := failPayoutAsRuntime(t, f.db, cliFailPayout(overdue))
+	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "restart the api or run recovery-begin")
+	if refusal := requireRecoveryRefusal(t, accept(), RecoveryNotSettled); !strings.HasSuffix(refusal.Message,
+		"stays open:\n  - "+elsewhere) {
+		t.Fatalf("on another cluster the accept says %q, want that alone", refusal.Message)
+	}
+	if said := status(); !strings.Contains(said, "Before recovery-accept:\n  - "+elsewhere) {
+		t.Fatalf("recovery-status does not name the other cluster:\n%s", said)
+	}
+	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
+		t.Fatalf("the lane took %s, which the lost database had paid (%v)", lease.WithdrawalID, err)
+	}
+	begin()
+	if said := status(); !strings.Contains(said, "nothing holds it: recovery-accept") {
+		t.Fatalf("with its own recovery begun and settled, recovery-status says:\n%s", said)
+	}
+	// An identity nobody can read proves no other cluster.
+	f.restore(t)
+	testutil.MustExec(t, f.db, `
+		CREATE OR REPLACE FUNCTION public.database_identity_now(OUT system_identifier text, OUT timeline bigint)
+		    LANGUAGE sql AS $$ SELECT NULL::text, NULL::bigint $$`)
+	if err := accept(); err != nil {
+		t.Fatalf("accept on an unreadable identity: %v", err)
 	}
 }
 
@@ -1919,9 +2087,10 @@ func TestTheAcceptWaitsTheFirstMinutesByTheDatabaseClockToo(t *testing.T) {
 
 // A recovery the api opened reaches back to its last start, before the point restored to: a payout that failed before
 // it opened may be the old database's own failure, which nothing pays, so the operator dates it. On a declared recovery
-// any failure in its reach was made here.
+// any failure in its reach was made here, unless it closed one the api opened and took over its reach.
 func TestAPayoutFailedBeforeTheApiOpenedTheRecoveryIsLeftForTheOperatorToDate(t *testing.T) {
-	for _, declared := range []bool{false, true} {
+	for _, opened := range []string{"api", "recovery-begin", "api, then recovery-begin"} {
+		declared := opened == "recovery-begin"
 		f := newRecoveryFixture(t)
 		ctx := context.Background()
 		failed := f.overduePayout(t)
@@ -1931,16 +2100,17 @@ func TestAPayoutFailedBeforeTheApiOpenedTheRecoveryIsLeftForTheOperatorToDate(t 
 			       next_attempt_at = NULL, completed_at = now() - interval '1 hour',
 			       updated_at = now()
 			 WHERE id = ?`, failed)
-		if declared {
-			if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(-90 * time.Minute),
-				Operator: "bob", Reason: "restored"}); err != nil {
-				t.Fatal(err)
-			}
-		} else {
+		if !declared {
 			f.restore(t)
 			testutil.MustExec(t, f.db, `UPDATE database_identities SET recorded_at = now() - interval '2 hours'`)
 			if hold, err := GuardDatabaseIdentity(ctx, f.db); err != nil || hold == nil {
 				t.Fatalf("the guard opened %+v (%v)", hold, err)
+			}
+		}
+		if opened != "api" {
+			if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(-90 * time.Minute),
+				Operator: "bob", Reason: "restored"}); err != nil {
+				t.Fatal(err)
 			}
 		}
 		f.landed(t, paidHash, f.family.destination, "1", 1100000, 0)
@@ -1954,7 +2124,7 @@ func TestAPayoutFailedBeforeTheApiOpenedTheRecoveryIsLeftForTheOperatorToDate(t 
 		for _, said := range []string{status.String(), refusal.Message} {
 			if dated := strings.Contains(said, "if before, the old database failed it"); dated == declared ||
 				!strings.Contains(said, failed.String()) {
-				t.Errorf("declared %t: the failure inside the reach is named %s:\n%s", declared,
+				t.Errorf("opened by %s: the failure inside the reach is named %s:\n%s", opened,
 					map[bool]string{true: "for the operator to date", false: "as paid twice"}[dated], said)
 			}
 		}

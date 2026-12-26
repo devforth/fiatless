@@ -164,13 +164,13 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 				var readings string
 				if !inFlight {
 					testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxID)
-					restored.ingest(t)
 				}
+				restored.ingest(t)
 				restored.pastTheRecoveryWindow(t)
 				if err := worker.ProcessNext(ctx); err != nil {
 					t.Fatalf("a cycle during the recovery: %v", err)
 				}
-				readings = restored.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`)
+				readings = restored.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`)
 				if node.calls != 0 || restored.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
 					f.withdrawalID) != "queued" {
 					t.Fatalf("the lane sent %d times during the recovery", node.calls)
@@ -182,7 +182,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 					}
 					var refusal *ops.RecoveryRefusal
 					if err := restored.accept(t); !errors.As(err, &refusal) || refusal.Code != ops.RecoveryNotSettled ||
-						!strings.Contains(refusal.Message, "the Bitcoin payout lane has not yet read the node's mempool") {
+						!strings.Contains(refusal.Message, "no block the scanner here has read holds it: "+prepared.TxID) {
 						t.Fatalf("accept with the old database's transaction in the mempool = %v", err)
 					}
 					// It confirms; the mempool lets it go.
@@ -214,7 +214,7 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 					t.Fatalf("a cycle after the match: %v", err)
 				}
 				// Read once the old database's transaction left the mempool, or at the first cycle when it never was.
-				if got := restored.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`); got != "1" ||
+				if got := restored.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`); got != "1" ||
 					!inFlight && readings != "1" {
 					t.Fatalf("the lane recorded %s mempool readings (%s at the first cycle)", got, readings)
 				}
@@ -530,7 +530,7 @@ func (f *outboundFixture) treasuryCoins(t *testing.T, count int) {
 
 // The reading waits until the UTXO ingester has passed the recovery's first minutes, then asks the node about every
 // treasury coin, available or reserved, page by page: a version of ours in the mempool does not hold it, another
-// transaction does until it leaves; a recorded reading is not read again.
+// transaction leaves no reading that counts until it leaves, whether an earlier one was clean or not.
 func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -562,7 +562,7 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 		}
 		return spender
 	}
-	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) }
+	readings := func() string { return f.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`) }
 	if spender := read(); spender != "" || node.asked != 0 || readings() != "0" {
 		t.Fatalf("before the ingester passed the recovery's first minutes: spender %q, %d outpoints asked, %s "+
 			"readings", spender, node.asked, readings())
@@ -581,8 +581,16 @@ func TestTheRecoveryMempoolReadingReadsEveryTreasuryCoinOnceIngested(t *testing.
 		t.Fatalf("with only our own version pending: spender %q after %d of 1200 coins, %s readings", spender,
 			node.asked, readings())
 	}
-	if read(); node.asked != 1_200 {
-		t.Fatalf("a recorded reading was read again: %d outpoints asked", node.asked)
+	// Recorded, it is read again at every cycle while the recovery is open, and the new reading replaces it.
+	node.asked, node.tip = 0, Tip{Position: 6, Hash: strings.Repeat("66", 32)}
+	if read(); node.asked != 1_200 || f.scalar(t, `SELECT string_agg(tip_position || ' ' || tip_hash, ',')
+		FROM recovery_send_readings`) != "6 "+node.tip.Hash {
+		t.Fatalf("at the next tip: %d outpoints asked, %s readings", node.asked, readings())
+	}
+	node.spenders[smallest] = stranger
+	if spender := read(); spender != stranger || f.scalar(t, `SELECT count(tip_hash)::text
+		FROM recovery_send_readings`) != "0" {
+		t.Fatalf("a stranger's transaction found after a clean reading: spender %q, and that reading still stands", spender)
 	}
 }
 
@@ -624,7 +632,7 @@ func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testi
 				}
 				elapsed := time.Since(started)
 				t.Logf("%s: %d coins read in %s", statistics, node.asked, elapsed)
-				if node.asked != coins || f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) != "1" {
+				if node.asked != coins || f.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`) != "1" {
 					t.Fatalf("%s: %d of %d coins asked", statistics, node.asked, coins)
 				}
 				// One budget: the rest is the node's answers, a few milliseconds a page.
@@ -639,6 +647,7 @@ func TestTheRecoveryMempoolReadingFitsItsCycleAtTwoHundredThousandCoins(t *testi
 
 // Answers pages, then runs out of time as the reading's budget does.
 type cuttingNode struct {
+	tipNode
 	pages, asked int
 	spenders     map[string]string
 }
@@ -659,8 +668,8 @@ func (n *cuttingNode) MempoolSpenders(_ context.Context, outpoints []Outpoint) (
 }
 
 // Before: each cycle read the treasury's coins from the first again, so a reading longer than the cycle never ended
-// and the recovery stayed open. Now a reading cut short resumes past the clean pages it read; a stranger's spend sends
-// it back to the first coin, since its change, once confirmed, may hold the next one's.
+// and the recovery stayed open. Now a reading cut short resumes past the pages it read. Strangers' spends are all kept,
+// on whichever page, or a node that dies next would show the later ones to nobody; the next reading starts over.
 func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
@@ -677,7 +686,7 @@ func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	readings := func() string { return f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`) }
+	readings := func() string { return f.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`) }
 	from := &MempoolPosition{}
 	cut := &cuttingNode{pages: 1}
 	if _, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, cut, from); !errors.Is(err, context.DeadlineExceeded) ||
@@ -685,14 +694,20 @@ func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
 		t.Fatalf("a reading cut after its first page: %v after %d coins (%d kept), %s readings", err, cut.asked,
 			from.read, readings())
 	}
-	// A stranger's transaction spends a coin of the second page.
-	second := f.scalar(t, `SELECT txid || ':' || vout FROM bitcoin_utxos WHERE address = ?
-		ORDER BY amount_sat DESC, id OFFSET ? LIMIT 1`, f.treasury, mempoolReadingPage+1)
-	stranger := &cuttingNode{pages: 1_000, spenders: map[string]string{second: strings.Repeat("e1", 32)}}
+	// Strangers' transactions spend two coins of the second page and one of the third.
+	stranger := &cuttingNode{pages: 1_000, spenders: map[string]string{}}
+	for n, offset := range []int{mempoolReadingPage + 1, mempoolReadingPage + 2, 2*mempoolReadingPage + 1} {
+		stranger.spenders[f.scalar(t, `SELECT txid || ':' || vout FROM bitcoin_utxos WHERE address = ?
+			ORDER BY amount_sat DESC, id OFFSET ? LIMIT 1`, f.treasury, offset)] = strings.Repeat("e"+strconv.Itoa(n), 32)
+	}
 	if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, stranger, from); err != nil ||
-		spender == "" || stranger.asked != mempoolReadingPage {
-		t.Fatalf("resumed past the first page: spender %q (%v) after %d coins, want the stranger on the next page",
-			spender, err, stranger.asked)
+		spender == "" || stranger.asked != coins-mempoolReadingPage || readings() != "0" {
+		t.Fatalf("resumed past the first page: spender %q (%v) after %d coins, %s readings, want a stranger",
+			spender, err, stranger.asked, readings())
+	}
+	if got := f.scalar(t, `SELECT array_to_string(ARRAY(SELECT left(seen, 2) FROM recovery_send_readings,
+		unnest(seen_txids) AS seen ORDER BY 1), ' ')`); got != "e0 e1 e2" {
+		t.Fatalf("the transactions kept: %s, want all three", got)
 	}
 	clean := &cuttingNode{pages: 1_000}
 	if spender, err := f.store.ReadRecoveryMempool(ctx, f.blockchainID, clean, from); err != nil || spender != "" ||
@@ -704,6 +719,7 @@ func TestTheRecoveryMempoolReadingResumesWhereItStopped(t *testing.T) {
 
 // Answers until it has answered a page holding one of the coins named, then runs out of time as the budget does.
 type pausingNode struct {
+	tipNode
 	pauseAfter map[string]bool
 	spenders   map[string]string
 	paused     bool
@@ -808,7 +824,7 @@ func TestTheRecoveryMempoolReadingLeavesTheCycleItsTime(t *testing.T) {
 		t.Fatalf("the node was asked %d times and the cycle took %s, its reading's budget %s", node.asked, elapsed,
 			mempoolReadingBudget)
 	}
-	if got := f.scalar(t, `SELECT count(*)::text FROM recovery_send_readings`); got != "0" {
+	if got := f.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`); got != "0" {
 		t.Fatalf("an unanswered reading was recorded %s times", got)
 	}
 }

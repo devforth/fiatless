@@ -94,7 +94,8 @@ back held: after its recovery is accepted, switch **Hold sends** off.
    ```
 
    For a dump, that is the time the dump started, not the time its file was finished. Until `recovery-accept`, no payout,
-   sweep or new customer address goes out. Scanning, crediting and the API run.
+   sweep or new customer address goes out. Scanning, crediting and the API run. Nothing checked for an earlier restore
+   counts for this one ([A backup taken during a recovery](#backup-taken-during-a-recovery)).
 5. **Start the api, with its payout lanes on** as before. The recovery holds their sends, but they must run to look for
    the old database's pending ones. Each scanner reads every block since the recovery point, so later deposits are
    credited again. If its node no longer serves those blocks, `/readyz` names the network: give it a node that does.
@@ -143,7 +144,11 @@ for each step. Run it and the commands below with the newest image, and give eac
      JOIN chains AS family ON family.id = network.chain_id AND family.is_active
     WHERE hold.accepted_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM recovery_send_readings AS reading
-                       WHERE reading.hold_id = hold.id AND reading.blockchain_id = network.id)
+                       WHERE reading.hold_id = hold.id AND reading.blockchain_id = network.id
+                         AND (runtime.namespace = 'eip155' OR EXISTS (
+                              SELECT 1 FROM chain_blocks AS block
+                               WHERE block.blockchain_id = network.id AND block.position = reading.tip_position
+                                 AND block.block_hash = reading.tip_hash AND block.status = 'canonical')))
       AND NOT EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift
                        WHERE drift.blockchain_id = network.id AND drift.observed_at > hold.opened_at)
     ORDER BY 1;
@@ -294,7 +299,8 @@ A send of the old database may still land. The accept waits until none can, by t
 | --- | --- |
 | Every one | Its scanner has read the first 5 minutes of blocks after the recovery opened |
 | Solana, XRPL | Also 183 blocks, or 21 ledgers, made after those minutes |
-| EVM and Bitcoin, with a payout still to send | The payout lane has seen that no send of the old database is pending. Keep `EVM_OUTBOUND_ENABLED` and `BITCOIN_OUTBOUND_ENABLED` on |
+| EVM, with a payout still to send | The payout lane has seen that no send of the old database is pending. Keep `EVM_OUTBOUND_ENABLED` on |
+| Bitcoin, with any payout, sent or not, or once its payout lane has read the mempool | The payout lane has seen the same in its node's mempool, at a block the scanner here has read too, and every transaction it saw there is in such a block. Keep `BITCOIN_OUTBOUND_ENABLED` on |
 | EVM, with a pending treasury transaction ([TreasuryNonceDrift](../alerts/payouts.md#treasurynoncedrift)) | It landed and you decided it in step 1, or the nodes dropped it |
 
 Switch no chain family off and retire no network meanwhile. A network that holds an unfinished payout must run until its
@@ -304,13 +310,40 @@ scanner has caught up. If a recovery command runs for minutes, run
 ### A Bitcoin send still in the mempool {#bitcoin-mempool-reading}
 
 A Bitcoin send never expires. The payout lane asks the node which transactions in its mempool spend the treasury's coins,
-with `gettxspendingprevout`: Bitcoin Core 24 or later, and in the RPC user's `rpcwhitelist` if it has one.
+with `gettxspendingprevout` and `getmempoolinfo`: Bitcoin Core 24 or later, and both in the RPC user's `rpcwhitelist` if
+it has one. It asks at every cycle while the recovery is open.
 
-- **The api logs a txid at every cycle.** The old database sent it. Wait until it confirms, then decide it in step 1. One
-  with a fee too low for today can wait two weeks, until the nodes drop it, and every network's payouts wait with it.
-- **The node does not answer.** The log says so with the node's error: fix or replace the node.
+- **`recovery-accept` refuses right after a new block.** An answer counts only while the scanner here holds the node's
+  newest block: a transaction that just left the mempool is in that block. Wait for the scanner and run it again.
+- **Before the accept, look at the treasury address on an explorer** for an unconfirmed outgoing transaction, and wait
+  for one until it confirms. A node that crashed, was replaced or keeps no mempool shows none, so nothing here waits for
+  it. `recovery-status` prints the address.
+- **`recovery-status` names a transaction.** The old database sent it, for a payout this one may not hold. The accept
+  waits until it confirms, also when the node shows it no more: decide it then in step 1. One with a fee too low for
+  today can wait two weeks, until the nodes drop it, and every network's payouts wait with it. When no node or explorer
+  has it any more, run `recovery-begin` again: it starts the readings over.
+- **The node does not answer.** The log says so with the node's error: fix or replace the node. One that just restarted
+  is still loading its saved mempool, and its answers count once it has.
 - **`recovery-status` names the treasury's history walk.** A running walk ends by itself. For a failed one, fix the cause
   `fiatless history` names, then run `history-resume -wallet <id>`.
+
+### A backup taken during a recovery {#backup-taken-during-a-recovery}
+
+Every restore has a recovery of its own. When `recovery-begin`, or the api at its start, finds one open, it closes it and
+opens a new one. Run twice by mistake, `recovery-begin` does the same.
+
+- **What you see.** `recovery-begin` prints `Closed recovery` with its id and the time it was opened. In
+  `recovery-status` the new one's reason ends with the same.
+- **What stays.** Each transfer you matched or recorded stays decided. The new recovery reaches back to the earlier point
+  of the two, so status may list transfers from before this restore.
+- **What you enter again.** The floor on every network, as in step 3: the highest index handed out before this failure.
+  The number you set during the closed recovery is too low if addresses went out after it.
+- **What starts again by itself.** The first 5 minutes of blocks on every scanner, and the payout lanes' checks.
+
+Does `recovery-status` show a recovery that was open since before this restore? Then this restore has none yet: run
+`recovery-begin`. The same holds after a failover while the api kept running. `recovery-accept`
+(`this recovery was opened on another cluster`) and **Fail payout** refuse until then, unless the database hides which
+cluster it is.
 
 ### When a transfer does not match its payout {#match-refusals}
 
