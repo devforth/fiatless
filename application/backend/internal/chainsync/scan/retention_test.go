@@ -828,7 +828,8 @@ func TestEveryKeyToABlockByIdAndNetworkRefusesWithoutLookingForAnother(t *testin
 func TestEveryStoredBlockHashIsKeptOrReadAlone(t *testing.T) {
 	t.Parallel()
 	readAlone := map[string]string{
-		"treasury_counts.block_hash": "a Count's evidence; nothing compares it to a block",
+		"treasury_counts.block_hash":         "a Count's evidence; nothing compares it to a block",
+		"unreadable_transactions.block_hash": "a skip's block; compared only to the header a node serves",
 	}
 	kept := map[string]bool{}
 	for _, named := range namedByHash {

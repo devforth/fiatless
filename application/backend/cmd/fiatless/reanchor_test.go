@@ -1,9 +1,6 @@
 package main
 
 import (
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,11 +27,6 @@ func TestTheBinaryOpensTheNodesReanchorReads(t *testing.T) {
 func TestTheDoorsReadTheirNodeURLFromAFileWhenTheFlagIsLeftOut(t *testing.T) {
 	admin := testutil.NewPostgresDB(t)
 	sepolia := chainids.GetEthereumBlockchainID(models.EthereumTestnetSepolia).String()
-	// The Tron check asks its node first; the node's own refusal ends it at once.
-	tron := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"Error":"r30-refusal-from-the-node"}`)
-	}))
-	defer tron.Close()
 	base := []string{runtimeDSN(t, admin), "MODE=testnet", "API_AUTH_KEYS_JSON=" + apiKeys()}
 	for _, door := range []struct {
 		setting, url, past string
@@ -46,8 +38,6 @@ func TestTheDoorsReadTheirNodeURLFromAFileWhenTheFlagIsLeftOut(t *testing.T) {
 		{"FIATLESS_ARCHIVE_URL", "https://archive.example", "has no live:evm:canonical:v1 checkpoint",
 			[]string{"evm-untraceable-pass", "-network", sepolia, "-operator", "alice", "-reason",
 				"the block's trace outlasts the node"}},
-		{"FIATLESS_TRON_TRACE_NODE_URL", tron.URL, "r30-refusal-from-the-node", []string{"tron-unreadable-check",
-			"-tx", strings.Repeat("ab", 32), "-block", strings.Repeat("cd", 32)}},
 	} {
 		file := filepath.Join(t.TempDir(), "node_url")
 		if err := os.WriteFile(file, []byte(door.url+"/v1/secret-provider-key\n"), 0o600); err != nil {

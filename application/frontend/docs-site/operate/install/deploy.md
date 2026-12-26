@@ -192,7 +192,7 @@ Some commands need the api stopped, such as `fiatless recovery-begin`. Stop it, 
 new container with the same settings; on the one image, `FIATLESS_ENV_FILE` names your settings file.
 
 When a command needs a node URL that holds a key, write the URL in a file on this host and set
-`FIATLESS_ARCHIVE_URL_FILE` or `FIATLESS_TRON_TRACE_NODE_URL_FILE` to its path, so no command line shows it.
+`FIATLESS_ARCHIVE_URL_FILE` to its path, so no command line shows it.
 
 ## A network left out {#a-network-left-out}
 

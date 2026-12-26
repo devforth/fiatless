@@ -117,6 +117,7 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
       many("Networks", view("blockchains")),
       one("Add tokens", "custom:blockchains.configure", "Lists a token, switches its deposits and payouts"),
       one("Clear a scanner halt", "custom:scanners.clear_halt", "Lets a halted scanner read on"),
+      one("Skip a transaction", "custom:scanners.skip_unreadable", "Passes one a scanner cannot read"),
       many("Confirmations", view("confirmation_policy_heads")),
       one("Set confirmations", "custom:confirmation_policy.configure", "Decides when a deposit is final"),
       one("Set fee limits", "custom:fee_policy.configure", "Caps what a payout may spend in fees"),

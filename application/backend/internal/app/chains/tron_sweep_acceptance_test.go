@@ -3,11 +3,13 @@ package chains
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"encoding/binary"
 	"math/big"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -32,7 +34,14 @@ const (
 	tronNodeBandwidth, tronNodeEnergy, tronNodeActivation = 1_000, 100, 1_100_000
 )
 
-var tronCustomer = common.FromHex("41a614f803b6fd780986a42c78ec9c7f77e6ded13c")
+var (
+	tronCustomerKey, _ = crypto.ToECDSA(common.LeftPadBytes([]byte{7}, 32))
+	tronCustomer       = tronKeyAddress(tronCustomerKey)
+)
+
+func tronKeyAddress(key *ecdsa.PrivateKey) []byte {
+	return append([]byte{0x41}, crypto.PubkeyToAddress(key.PublicKey).Bytes()...)
+}
 
 // A java-tron whose blocks hold what was broadcast to it, and whose accounts and USDT hold what those blocks moved.
 type tronLedgerNode struct {
@@ -40,6 +49,8 @@ type tronLedgerNode struct {
 	mu   sync.Mutex
 	usdt map[string]int64
 	open []*core.Transaction
+	// How far past the wall clock the next blocks are stamped.
+	ahead time.Duration
 	// Why each refused broadcast was refused.
 	refused []string
 }
@@ -102,8 +113,20 @@ func (n *tronLedgerNode) pay(t *testing.T, destination, token string, amount int
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.open = append(n.open, &core.Transaction{RawData: &core.TransactionRaw{FeeLimit: 100_000_000,
-		Timestamp: n.head, Contract: []*core.Transaction_Contract{{Type: kind, Parameter: parameter}}}})
+	n.sign(t, tronCustomerKey, &core.TransactionRaw{FeeLimit: 100_000_000, Timestamp: n.head,
+		Contract: []*core.Transaction_Contract{{Type: kind, Parameter: parameter}}})
+}
+
+// Into the next block, signed by key: java-tron takes any key the owner's permissions name.
+func (n *tronLedgerNode) sign(t *testing.T, key *ecdsa.PrivateKey, raw *core.TransactionRaw) {
+	t.Helper()
+	transaction := &core.Transaction{RawData: raw}
+	signature, err := crypto.Sign(tronNodeID(transaction), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transaction.Signature = [][]byte{signature}
+	n.open = append(n.open, transaction)
 }
 
 func (n *tronLedgerNode) mine() {
@@ -113,6 +136,7 @@ func (n *tronLedgerNode) mine() {
 	id := make([]byte, 32)
 	binary.BigEndian.PutUint64(id[24:], uint64(number))
 	block := &api.BlockExtention{Blockid: id, BlockHeader: tronHeader(number, parent.Blockid)}
+	block.BlockHeader.RawData.Timestamp += n.ahead.Milliseconds()
 	for _, transaction := range n.open {
 		info, refusal := n.run(transaction, parent.BlockHeader.RawData.Timestamp)
 		if refusal != "" {

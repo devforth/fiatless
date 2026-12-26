@@ -39,6 +39,15 @@ func TestEachDoorTakesItsOwnConsoleRowOnce(t *testing.T) {
 					return DoorAnswer{failed.AuditEventID, failed.ConsoleAuditEventID, failed.FailedBy, failed.FailedAt}, err
 				}}
 		},
+		"skip unreadable": func(t *testing.T) auditedDoor {
+			f := newUnreadableFixture(t)
+			return auditedDoor{f.db, skipUnreadableConsoleAction, "blockchain", f.network,
+				skipDecision(unreadBlock, unreadTx), ErrInvalidConsoleDoor,
+				func(event uuid.UUID) (DoorAnswer, error) {
+					skipped, err := f.skip(t, unreadBlock, unreadTx, event)
+					return skipped.DoorAnswer, err
+				}}
+		},
 		"start over": func(t *testing.T) auditedDoor {
 			f := newRebindFixture(t)
 			return auditedDoor{f.db, rebindConsoleAction, "blockchain", f.network,

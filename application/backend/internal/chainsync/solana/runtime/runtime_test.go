@@ -165,8 +165,9 @@ func transfer(
 func nodeRendering(t *testing.T, transaction *solanago.Transaction) *solanarpc.DataBytesOrJSON {
 	t.Helper()
 	keys := make([]map[string]any, 0, len(transaction.Message.AccountKeys))
-	for _, key := range transaction.Message.AccountKeys {
-		keys = append(keys, map[string]any{"pubkey": key.String(), "source": "transaction"})
+	for index, key := range transaction.Message.AccountKeys {
+		keys = append(keys, map[string]any{"pubkey": key.String(), "source": "transaction",
+			"signer": index < int(transaction.Message.Header.NumRequiredSignatures)})
 	}
 	encoded, err := json.Marshal(map[string]any{"signatures": transaction.Signatures, "accountKeys": keys})
 	if err != nil {
@@ -463,9 +464,6 @@ func TestRuntimeRefusesUnsafeConfiguration(t *testing.T) {
 		{"a rewind deeper than the absence proof waits out", func(c *solanaruntime.Config) {
 			c.MaxReorgDepth = solanaruntime.MaxReorgDepthCeiling + 1
 		}, "SOLANA_CANONICAL_MAX_REORG_DEPTH is above 32"},
-		{"a pass that names no block", func(c *solanaruntime.Config) {
-			c.PassUnreadable = signatureHash(0x31)
-		}, "SOLANA_CANONICAL_PASS_UNREADABLE"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			config := testConfig("solana-runtime-test")

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -116,8 +117,19 @@ func TestNileTransferBehindAFiveByteTagCreditsTheOneSunTheChainMoved(t *testing.
 	}
 }
 
-// A body java refuses is named with its block; a pass skips it only there, and never hides a readable body.
-func TestAnUnreadableContractIsNamedAndPassedOnlyInItsBlock(t *testing.T) {
+// A person's skips, by transaction and block, and everything a read asked about.
+type skipped struct {
+	transaction, block string
+	asked              []scan.Unreadable
+}
+
+func (s *skipped) by(_ context.Context, unread scan.Unreadable) (bool, error) {
+	s.asked = append(s.asked, unread)
+	return unread.TxHash == s.transaction && unread.BlockHash == s.block, nil
+}
+
+// A body java refuses is named with its block; a skip leaves it out only there, and is not even asked of a readable body.
+func TestAnUnreadableContractIsNamedAndSkippedOnlyInItsBlock(t *testing.T) {
 	block, infos := nileWireAnswers(t)
 	var parameter *anypb.Any
 	for _, transaction := range block.Transactions {
@@ -128,62 +140,73 @@ func TestAnUnreadableContractIsNamedAndPassedOnlyInItsBlock(t *testing.T) {
 	readable := parameter.Value
 	// An end-group tag outside any group: protobuf-java's parseFrom refuses it.
 	parameter.Value = append(append([]byte(nil), readable...), 0xc4, 0x06)
-
-	_, err := nileSource(t, block, infos, RPCSourceConfig{}).Block(context.Background(), nileWireBlock)
-	var named *scan.ReadFailure
-	if !errors.As(err, &named) || named.Reason != ContractUnreadable || !errors.Is(err, javaproto.ErrRefused) {
-		t.Fatalf("error = %v, want a %s read failure", err, ContractUnreadable)
+	read := func(skips *skipped) (scan.BlockEnvelope[Observation], error) {
+		config := RPCSourceConfig{}
+		if skips != nil {
+			config.Skipped = skips.by
+		}
+		return nileSource(t, block, infos, config).Block(context.Background(), nileWireBlock)
 	}
-	for _, name := range []string{"72441760", nileWireBlockHash, nileWireTransaction} {
-		if !strings.Contains(err.Error(), name) {
-			t.Fatalf("error %q does not name %s", err, name)
+
+	for name, skips := range map[string]*skipped{
+		"nobody is asked":          nil,
+		"no one skipped it":        {},
+		"skipped in another block": {transaction: nileWireTransaction, block: strings.Repeat("ab", 32)},
+		"another one is skipped":   {transaction: strings.Repeat("ab", 32), block: nileWireBlockHash},
+	} {
+		_, err := read(skips)
+		var named *scan.ReadFailure
+		if !errors.As(err, &named) || named.Reason != ContractUnreadable || !errors.Is(err, javaproto.ErrRefused) {
+			t.Fatalf("%s: error = %v, want a %s read failure", name, err, ContractUnreadable)
+		}
+		for _, name := range []string{"72441760", nileWireBlockHash, nileWireTransaction} {
+			if !strings.Contains(err.Error(), name) {
+				t.Fatalf("error %q does not name %s", err, name)
+			}
 		}
 	}
 
-	elsewhere := map[string]string{nileWireTransaction: strings.Repeat("ab", 32)}
-	if _, err := nileSource(t, block, infos, RPCSourceConfig{PassUnreadable: elsewhere}).Block(
-		context.Background(), nileWireBlock); !errors.As(err, &named) {
-		t.Fatalf("a pass proven for another block let this one through: %v", err)
-	}
-
-	passed := map[string]string{nileWireTransaction: nileWireBlockHash}
-	envelope, err := nileSource(t, block, infos, RPCSourceConfig{PassUnreadable: passed}).Block(
-		context.Background(), nileWireBlock)
+	skips := &skipped{transaction: nileWireTransaction, block: nileWireBlockHash}
+	envelope, err := read(skips)
 	if err != nil {
-		t.Fatalf("passed block: %v", err)
+		t.Fatalf("skipped block: %v", err)
 	}
 	if len(envelope.Observations) != 12 {
 		t.Fatalf("observations = %d, want the 12 other transactions", len(envelope.Observations))
 	}
 	for _, observation := range envelope.Observations {
 		if observation.TxHash == nileWireTransaction {
-			t.Fatal("the passed transaction was observed")
+			t.Fatal("the skipped transaction was observed")
 		}
 	}
+	if len(skips.asked) != 1 || skips.asked[0].Position != nileWireBlock || skips.asked[0].Sender != "" ||
+		!slices.Equal(skips.asked[0].Signers, []string{"TDk9Xo9B18po7We4ZGVVBX2juegZwGrqZW"}) {
+		t.Fatalf("asked %+v, want the one transaction with its block, who signed it and no sure sender", skips.asked)
+	}
 
-	parameter.Value = readable
-	envelope, err = nileSource(t, block, infos, RPCSourceConfig{PassUnreadable: passed}).Block(
-		context.Background(), nileWireBlock)
-	if err != nil || len(envelope.Observations) != 13 {
-		t.Fatalf("a pass hid a readable body: %d observations, %v", len(envelope.Observations), err)
+	parameter.Value, skips.asked = readable, nil
+	envelope, err = read(skips)
+	if err != nil || len(envelope.Observations) != 13 || skips.asked != nil {
+		t.Fatalf("a skip hid a readable body: %d observations, %v, asked %+v", len(envelope.Observations), err,
+			skips.asked)
 	}
 }
 
-func TestPassUnreadableEntriesAreTransactionAtBlock(t *testing.T) {
-	passed, err := ParsePassUnreadable(" 0x" + strings.ToUpper(nileWireTransaction) + "@" + nileWireBlockHash + ", ")
-	if err != nil || len(passed) != 1 || passed[nileWireTransaction] != nileWireBlockHash {
-		t.Fatalf("passed = %v, %v", passed, err)
-	}
-	for _, malformed := range []string{
-		nileWireTransaction,
-		nileWireTransaction + "@",
-		nileWireTransaction + "@" + strings.Repeat("0", 64),
-		"@" + nileWireBlockHash,
-		nileWireBlockHash[:62] + "@" + nileWireBlockHash,
-	} {
-		if _, err := ParsePassUnreadable(malformed); err == nil ||
-			!strings.Contains(err.Error(), "is not <transaction id>@<block hash>") {
-			t.Errorf("%q: %v, want it refused as not <transaction id>@<block hash>", malformed, err)
+// The question failed, so nobody skipped it: the block stays unread under its own name.
+func TestAFailedQuestionIsNeverASkip(t *testing.T) {
+	block, infos := nileWireAnswers(t)
+	for _, transaction := range block.Transactions {
+		if hex.EncodeToString(transaction.Txid) == nileWireTransaction {
+			parameter := transaction.Transaction.RawData.Contract[0].Parameter
+			parameter.Value = append(append([]byte(nil), parameter.Value...), 0xc4, 0x06)
 		}
+	}
+	lost := errors.New("the database went away")
+	_, err := nileSource(t, block, infos, RPCSourceConfig{Skipped: func(context.Context, scan.Unreadable) (bool, error) {
+		return true, lost
+	}}).Block(context.Background(), nileWireBlock)
+	var named *scan.ReadFailure
+	if !errors.As(err, &named) || named.Reason != ContractUnreadable || !errors.Is(err, lost) {
+		t.Fatalf("error = %v, want the %s failure with the database's", err, ContractUnreadable)
 	}
 }

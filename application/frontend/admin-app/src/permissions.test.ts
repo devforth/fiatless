@@ -531,6 +531,7 @@ const ROUTE_KEYS = [
   ["POST /admin/api/withdrawals/:withdrawalId/fail-consumed-nonce", "custom:withdrawals.fail_consumed_nonce"],
   ["POST /admin/api/withdrawals/:withdrawalId/fail", "custom:withdrawals.fail"],
   ["POST /admin/api/networks/:networkId/clear-halt", "custom:scanners.clear_halt"],
+  ["POST /admin/api/networks/:networkId/skip-unreadable", "custom:scanners.skip_unreadable"],
   ["POST /admin/api/cases/:caseId/resolve", "custom:cases.resolve"],
   ["POST /admin/api/assets/:assetId/capability", "custom:blockchains.configure"],
   ["GET /admin/api/payout-sends", "withdrawals:list"],
@@ -787,7 +788,7 @@ test("the catalog covers every registered resource and reads in sidebar order", 
 
   assert.equal(
     catalogKeys(catalogInputFromConfig(await liveConfig())).size,
-    105,
+    106,
     "the permission vocabulary changed size without a decision",
   );
 });
@@ -816,7 +817,13 @@ test("every door in the vocabulary is a key, and the risky ones are marked", asy
   assert.equal(risk("lane_items.return"), "high");
   assert.equal(risk("withdrawals.fail_consumed_nonce"), "high");
   assert.equal(risk("withdrawals.fail"), "high");
-  for (const door of ["payouts.release_repeated", "payouts.hold", "cases.resolve", "scanners.clear_halt"]) {
+  for (const door of [
+    "payouts.release_repeated",
+    "payouts.hold",
+    "cases.resolve",
+    "scanners.clear_halt",
+    "scanners.skip_unreadable",
+  ]) {
     assert.equal(risk(door), "high", door);
   }
   assert.equal(risk("reference.read"), "normal");

@@ -1,7 +1,6 @@
 package tron
 
 import (
-	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -56,8 +55,12 @@ const (
 
 var errInfoMissing = errors.New("has no transaction info")
 
-// A note java-tron may add in a later release; the operator's pass skips it as it does an unreadable body.
-var errNoteUnclassified = errors.New("this decoder cannot classify")
+// What a later java-tron may bring, a person may skip like a body it refuses: a note, or a contract type that says no
+// payer of its fee.
+var (
+	errNoteUnclassified = errors.New("this decoder cannot classify")
+	errNoPayer          = errors.New("charges a fee with no readable payer")
+)
 
 func namedIfTooLarge(err error) error {
 	if !grpcclient.ResponseTooLarge(err) && !errors.Is(err, javaproto.ErrBodyTooLarge) {
@@ -70,10 +73,10 @@ func namedIfTooLarge(err error) error {
 }
 
 type RPCSource struct {
-	rpc            RPC
-	clock          func() time.Time
-	passUnreadable map[string]string
-	cheap          *CheapReads
+	rpc     RPC
+	clock   func() time.Time
+	skipped func(context.Context, scan.Unreadable) (bool, error)
+	cheap   *CheapReads
 
 	// The last heads read, which a cheap read reuses and bounds its ranges by.
 	headsMu sync.Mutex
@@ -92,8 +95,8 @@ type RPCSource struct {
 
 type RPCSourceConfig struct {
 	Clock func() time.Time
-	// Transaction id to block hash: unreadable contracts or notes an operator proved touch no tracked address.
-	PassUnreadable map[string]string
+	// Whether a person skipped this unreadable transaction in this block (scan.SkippedBy); nil is never.
+	Skipped func(context.Context, scan.Unreadable) (bool, error)
 	// Nil reads every block in full.
 	Cheap *CheapReads
 }
@@ -109,30 +112,8 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 	if config.Cheap != nil && (config.Cheap.Cheap == nil || config.Cheap.Ranges == nil || config.Cheap.Watched == nil) {
 		return nil, errors.New("Tron cheap reads need the mode, a range reader and the watched set")
 	}
-	return &RPCSource{rpc: rpc, clock: clock, passUnreadable: config.PassUnreadable, cheap: config.Cheap,
+	return &RPCSource{rpc: rpc, clock: clock, skipped: config.Skipped, cheap: config.Cheap,
 		cached: map[uint64]cachedBlock{}, infos: map[string]keptInfos{}}, nil
-}
-
-// ParsePassUnreadable reads "<transaction id>@<block hash>" entries, comma-separated.
-func ParsePassUnreadable(value string) (map[string]string, error) {
-	passed := map[string]string{}
-	position := 0
-	for entry := range strings.SplitSeq(value, ",") {
-		if entry = strings.TrimSpace(entry); entry == "" {
-			continue
-		}
-		position++
-		txID, blockHash, found := strings.Cut(entry, "@")
-		normalizedTx, txErr := chainhash.Transaction(chainhash.Tron, txID)
-		normalizedBlock, blockErr := chainhash.Block(chainhash.Tron, blockHash)
-		if !found || txErr != nil || blockErr != nil {
-			// By position, never quoted: /readyz shows it unauthenticated, and a value pasted by mistake may be a key.
-			return nil, fmt.Errorf("entry %d is not <transaction id>@<block hash> (%v): correct it and recreate the "+
-				"api with the new environment", position, cmp.Or(txErr, blockErr))
-		}
-		passed[normalizedTx] = normalizedBlock
-	}
-	return passed, nil
 }
 
 // Cheap mode reads the head once a range: at every 3-second poll it alone would spend a free plan's day.
@@ -214,12 +195,12 @@ func (s *RPCSource) block(
 		return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(fmt.Errorf(
 			"read Tron transaction info for block %d: %w", position, err))
 	}
-	return s.observeInfos(header, block, infos, head)
+	return s.observeInfos(ctx, header, block, infos, head)
 }
 
 // A block's observations from all of its infos.
 func (s *RPCSource) observeInfos(
-	header scan.BlockHeader, block *api.BlockExtention, infos []*core.TransactionInfo, head bool,
+	ctx context.Context, header scan.BlockHeader, block *api.BlockExtention, infos []*core.TransactionInfo, head bool,
 ) (scan.BlockEnvelope[Observation], error) {
 	listed := make(map[string]struct{}, len(block.Transactions))
 	for _, transaction := range block.Transactions {
@@ -246,7 +227,7 @@ func (s *RPCSource) observeInfos(
 		}
 		byTxID[id] = info
 	}
-	return s.observe(header, block, byTxID, nil, head)
+	return s.observe(ctx, header, block, byTxID, nil, head)
 }
 
 // A header whose transaction list its txTrieRoot can carry: java-tron roots an empty block at zero
@@ -268,8 +249,8 @@ func rootedHeaderOf(block *api.BlockExtention) (scan.BlockHeader, error) {
 
 // One block's observations from its infos; a cheap read names the transactions it read (wanted), nil being all.
 func (s *RPCSource) observe(
-	header scan.BlockHeader, block *api.BlockExtention, byTxID map[string]*core.TransactionInfo,
-	wanted map[string]bool, head bool,
+	ctx context.Context, header scan.BlockHeader, block *api.BlockExtention,
+	byTxID map[string]*core.TransactionInfo, wanted map[string]bool, head bool,
 ) (scan.BlockEnvelope[Observation], error) {
 	position := header.Position
 	envelope := scan.BlockEnvelope[Observation]{
@@ -291,13 +272,13 @@ func (s *RPCSource) observe(
 				"%w: java-tron keeps transaction infos only with storage.transHistory.switch on; turn it on, or point "+
 					"TRON_NODE_ADDRESS at a node that keeps them", err)}
 		}
-		if errors.Is(err, javaproto.ErrRefused) || errors.Is(err, errNoteUnclassified) {
-			// Passed only while still unreadable, and only in the block the operator's proof named.
-			if s.passUnreadable[hex.EncodeToString(transaction.GetTxid())] == header.Hash {
-				continue
+		// A body java-tron takes from nobody is the node's fault, not a transaction's.
+		if errors.Is(err, javaproto.ErrRefused) || errors.Is(err, errNoteUnclassified) ||
+			errors.Is(err, errNoPayer) && !errors.Is(err, javaproto.ErrBodyTooLarge) {
+			if err := s.leaveOut(ctx, header, transaction, err); err != nil {
+				return scan.BlockEnvelope[Observation]{}, err
 			}
-			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: ContractUnreadable,
-				Err: fmt.Errorf("Tron block %d %s: %w", header.Position, header.Hash, err)}
+			continue
 		}
 		if err != nil {
 			return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(err)
@@ -307,6 +288,29 @@ func (s *RPCSource) observe(
 		}
 	}
 	return envelope, nil
+}
+
+// nil when a person skipped a transaction this decoder just refused, in this very block; else why the block stays unread.
+func (s *RPCSource) leaveOut(
+	ctx context.Context, header scan.BlockHeader, transaction *api.TransactionExtention, refused error,
+) error {
+	unreadable := &scan.ReadFailure{Reason: ContractUnreadable,
+		Err: fmt.Errorf("Tron block %d %s: %w", header.Position, header.Hash, refused)}
+	if s.skipped == nil {
+		return unreadable
+	}
+	signers, sender := signedBy(transaction)
+	skipped, err := s.skipped(ctx, scan.Unreadable{
+		Position: header.Position, BlockHash: header.Hash, TxHash: hex.EncodeToString(transaction.GetTxid()),
+		Signers: signers, Sender: sender,
+	})
+	if err != nil {
+		return errors.Join(unreadable, err)
+	}
+	if !skipped {
+		return unreadable
+	}
+	return nil
 }
 
 func (s *RPCSource) blockAt(ctx context.Context, position uint64) (*api.BlockExtention, error) {
@@ -576,8 +580,7 @@ func unattributable(txID string, info *core.TransactionInfo, cause error) (Obser
 	if info.Fee == 0 && len(info.Log) == 0 {
 		return Observation{}, false, nil
 	}
-	return Observation{}, false, fmt.Errorf(
-		"Tron transaction %s charges a fee with no readable payer: %w", txID, cause)
+	return Observation{}, false, fmt.Errorf("Tron transaction %s %w: %w", txID, errNoPayer, cause)
 }
 
 // A freeze's amount is in the signed contract; what the system hands back is known only after
@@ -665,23 +668,20 @@ func internalTransfersOf(info *core.TransactionInfo) ([]InternalTransfer, error)
 		if sun == 0 {
 			continue
 		}
-		from, err := NormalizeAddress(hex.EncodeToString(internal.CallerAddress))
-		if err != nil {
-			return nil, fmt.Errorf("internal transaction %d caller: %w", index, err)
-		}
-		to, err := NormalizeAddress(hex.EncodeToString(internal.TransferToAddress))
-		if err != nil {
-			return nil, fmt.Errorf("internal transaction %d recipient: %w", index, err)
-		}
+		from, fromErr := NormalizeAddress(hex.EncodeToString(internal.CallerAddress))
+		to, toErr := NormalizeAddress(hex.EncodeToString(internal.TransferToAddress))
 		note := string(internal.Note)
 		moves, known := internalNoteMovesSpendableTRX(note)
-		// Only as an account paying itself; between two accounts it stays unclassified.
-		if !known && selfStakingNotes[note] && from == to {
-			continue
-		}
-		if !known {
+		// Before the addresses, which a new note may leave out, as voteWitness does.
+		if !known && (!selfStakingNotes[note] || from != to) {
 			return nil, fmt.Errorf("internal transaction %d carries %d SUN under a note %q %w",
 				index, sun, note, errNoteUnclassified)
+		}
+		if fromErr != nil {
+			return nil, fmt.Errorf("internal transaction %d caller: %w", index, fromErr)
+		}
+		if toErr != nil {
+			return nil, fmt.Errorf("internal transaction %d recipient: %w", index, toErr)
 		}
 		if !moves {
 			continue

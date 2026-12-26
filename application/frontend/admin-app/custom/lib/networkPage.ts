@@ -17,6 +17,7 @@ import {
 } from "../shared/exactDecimal.js";
 import { agoText, homeHero, totalNote, usdText, type HomeRow } from "../shared/homeBalances.js";
 import { DEFAULT_DOCS_URL } from "../shared/runbooks.js";
+import type { UnreadableTransaction } from "../shared/consoleDoors.js";
 import type { SweepState } from "../shared/sweeps.js";
 import {
   countOffer,
@@ -129,12 +130,16 @@ export type NetworkLine = {
   /** Where Top up leads; null asks an admin instead. Only a shortfall has it. */
   topUp?: string | null;
   count?: { asset: TreasuryAsset; offer: CountOffer };
+  /** A transaction the scanner cannot read and a person may skip. */
+  skip?: UnreadableTransaction;
 };
 
 export type AttentionInput = {
   adminUser: unknown;
   checkpoint: ChainRow | undefined;
   history: ChainRow | undefined;
+  /** What this network's scanner cannot read and waits on. */
+  unreadable: UnreadableTransaction[];
   shortfalls: Shortfall[];
   /** Queued payouts of this network, oldest first: a single waiting payout links to its page. */
   queued: { id: string; chain_asset_id: string }[];
@@ -147,7 +152,13 @@ export type AttentionInput = {
   /** Set-aside items of customer addresses whose key derives another address (KEY_MISMATCH), one per address and asset. */
   keyMismatches: { chain_asset_id: string | null }[];
   symbolOf: (assetId: string) => string;
-  hrefs: { payout: (id: string) => string; payouts: string; cases: (tab: string) => string };
+  hrefs: {
+    payout: (id: string) => string;
+    payouts: string;
+    cases: (tab: string) => string;
+    /** The explorer's page of a transaction; "" without one. */
+    transaction: (hash: string) => string;
+  };
 };
 
 // The sweep lanes' code for a customer address whose key derives another address.
@@ -167,6 +178,22 @@ export function attentionLines(input: AttentionInput): NetworkLine[] {
       detail: `Block ${chainPosition(point.next_position)}`,
       href: "",
       tone: "bad",
+    });
+  }
+  for (const item of input.unreadable) {
+    lines.push({
+      key: `unreadable:${item.block}:${item.transaction}`,
+      what: `Cannot read a transaction in block ${chainPosition(item.position)}`,
+      short: "",
+      detail:
+        item.ours === null
+          ? "The node does not show for sure who sent it, so look before you skip"
+          : item.ours
+            ? "One of your own addresses made this transaction, so it cannot be skipped"
+            : "",
+      href: input.hrefs.transaction(item.transaction),
+      tone: "bad",
+      skip: item.ours ? undefined : item,
     });
   }
   if (input.history?.status === "failed" && treasuryHistoryFailure(input.history.failure_code).alert) {

@@ -2,7 +2,6 @@ package solana
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,13 +9,11 @@ import (
 	"net/http"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	solanaclient "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
-	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 
@@ -97,11 +94,11 @@ var (
 )
 
 type RPCSource struct {
-	rpc            RPC
-	clock          func() time.Time
-	commitment     solanarpc.CommitmentType
-	passUnreadable map[string]string
-	empty          emptySlots
+	rpc        RPC
+	clock      func() time.Time
+	commitment solanarpc.CommitmentType
+	skipped    func(context.Context, scan.Unreadable) (bool, error)
+	empty      emptySlots
 }
 
 // What finalized answers proved of empty slots: a block names its parent, so every slot between is empty,
@@ -182,8 +179,8 @@ type RPCSourceConfig struct {
 	Clock func() time.Time
 	// Commitment defaults to finalized; `processed` is not legal for getBlock.
 	Commitment solanarpc.CommitmentType
-	// Signature to block hash, both base58: unreadable transactions an operator proved touch no tracked address.
-	PassUnreadable map[string]string
+	// Whether a person skipped this unreadable transaction in this block (scan.SkippedBy); nil is never.
+	Skipped func(context.Context, scan.Unreadable) (bool, error)
 }
 
 func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
@@ -191,10 +188,10 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		return nil, errors.New("Solana RPC is required")
 	}
 	source := &RPCSource{
-		rpc:            rpc,
-		clock:          config.Clock,
-		commitment:     config.Commitment,
-		passUnreadable: config.PassUnreadable,
+		rpc:        rpc,
+		clock:      config.Clock,
+		commitment: config.Commitment,
+		skipped:    config.Skipped,
 	}
 	if source.clock == nil {
 		source.clock = time.Now
@@ -206,28 +203,6 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		return nil, errors.New("Solana getBlock does not support the processed commitment")
 	}
 	return source, nil
-}
-
-// ParsePassUnreadable reads "<signature>@<block hash>" entries, comma-separated, base58 or 0x-hex.
-func ParsePassUnreadable(value string) (map[string]string, error) {
-	passed := map[string]string{}
-	position := 0
-	for entry := range strings.SplitSeq(value, ",") {
-		if entry = strings.TrimSpace(entry); entry == "" {
-			continue
-		}
-		position++
-		signature, blockHash, _ := strings.Cut(entry, "@")
-		normalizedSignature, signatureErr := NormalizeSignature(signature)
-		normalizedBlock, blockErr := normalizeHash("block hash", blockHash, chainhash.Block)
-		if signatureErr != nil || blockErr != nil {
-			// By position, never quoted: /readyz shows it unauthenticated, and a value pasted by mistake may be a key.
-			return nil, fmt.Errorf("entry %d is not <signature>@<block hash> (%v): correct it and recreate the api "+
-				"with the new environment", position, cmp.Or(signatureErr, blockErr))
-		}
-		passed[normalizedSignature] = normalizedBlock
-	}
-	return passed, nil
 }
 
 // A confirmed or finalized bank's latest blockhash is its own block's, so one call names the head's slot and hash; a
@@ -300,7 +275,7 @@ func (s *RPCSource) streamBlock(
 				return answerError(response)
 			}
 			var err error
-			header, err = s.readAnswer(newAnswerStream(response.Body, maxTransactionBytes), position, visit)
+			header, err = s.readAnswer(ctx, newAnswerStream(response.Body, maxTransactionBytes), position, visit)
 			return err
 		})
 	return header, err
@@ -322,7 +297,7 @@ func answerError(response *http.Response) error {
 }
 
 func (s *RPCSource) readAnswer(
-	stream *answerStream, position uint64, visit func(Observation) error,
+	ctx context.Context, stream *answerStream, position uint64, visit func(Observation) error,
 ) (scan.BlockHeader, error) {
 	var header *scan.BlockHeader
 	if err := stream.Open('{'); err != nil {
@@ -358,7 +333,7 @@ func (s *RPCSource) readAnswer(
 			if token != json.Delim('{') {
 				return fmt.Errorf("getBlock answered a %T, not a block", token)
 			}
-			read, err := s.readBlock(stream, position, visit)
+			read, err := s.readBlock(ctx, stream, position, visit)
 			header = &read
 			var done settled
 			if err != nil && !errors.As(err, &done) {
@@ -380,7 +355,7 @@ func (s *RPCSource) readAnswer(
 
 // The block's fields as Agave orders them: the hash before the transactions, the time after them.
 func (s *RPCSource) readBlock(
-	stream *answerStream, position uint64, visit func(Observation) error,
+	ctx context.Context, stream *answerStream, position uint64, visit func(Observation) error,
 ) (scan.BlockHeader, error) {
 	var block solanarpc.GetBlockResult
 	count, lists := 0, 0
@@ -406,7 +381,7 @@ func (s *RPCSource) readBlock(
 				return notOneList(position)
 			}
 			at := blockRef{position: position, blockhash: block.Blockhash, hash: block.Blockhash.String()}
-			return s.readTransactions(stream, at, &count, visit)
+			return s.readTransactions(ctx, stream, at, &count, visit)
 		}
 		return stream.Skip()
 	})
@@ -480,11 +455,11 @@ const maxTransactionDecoders = 4
 // Read in order, decoded across cores, handed to visit in order: the protocol's largest block is gigabytes of JSON,
 // and one core decodes it in about half a lease. The first error in block order ends the read.
 func (s *RPCSource) readTransactions(
-	stream *answerStream, at blockRef, count *int, visit func(Observation) error,
+	ctx context.Context, stream *answerStream, at blockRef, count *int, visit func(Observation) error,
 ) error {
 	type decoded struct {
+		raw         json.RawMessage
 		observation Observation
-		passed      bool
 		err         error
 	}
 	type job struct {
@@ -499,12 +474,11 @@ func (s *RPCSource) readTransactions(
 	for range workers {
 		decoders.Go(func() {
 			for next := range jobs {
-				var result decoded
-				result.passed, result.err = s.recoverRead(at, next.index,
-					func() string { return firstSignature(next.raw) }, func() (passed bool, err error) {
-						result.observation, passed, err = s.decodeTransaction(next.raw, at, next.index)
-						return passed, err
-					})
+				result := decoded{raw: next.raw}
+				result.err = recoverRead(at, next.index, func() (err error) {
+					result.observation, err = decodeTransaction(next.raw, at, next.index)
+					return err
+				})
 				next.out <- result
 			}
 		})
@@ -515,20 +489,19 @@ func (s *RPCSource) readTransactions(
 		var first error
 		for out := range inOrder {
 			result := <-out
-			switch {
-			case first != nil, result.passed:
-			case result.err != nil:
-				first = result.err
-			default:
-				_, first = s.recoverRead(at, int(result.observation.TransactionIndex), //nolint:gosec // G115: the counter it came from
-					func() string { return result.observation.Signature }, func() (bool, error) {
-						if err := visit(result.observation); err != nil {
-							return false, settled{err}
-						}
-						return false, nil
-					})
-			}
 			if first != nil {
+				continue
+			}
+			if first = result.err; first == nil {
+				first = recoverRead(at, int(result.observation.TransactionIndex), func() error { //nolint:gosec // G115: the counter it came from
+					if err := visit(result.observation); err != nil {
+						return settled{err}
+					}
+					return nil
+				})
+			}
+			// Here alone, in block order: a skip is asked for the first transaction that stops the block.
+			if first = s.leaveOut(ctx, at, result.raw, first); first != nil {
 				failed.Store(true)
 			}
 		}
@@ -564,17 +537,10 @@ func (s *RPCSource) readTransactions(
 // Stops the read once visit refused a transaction; that refusal is what the read returns.
 var errVisitEnded = errors.New("the block's read stopped at a refused transaction")
 
-// A panic in a goroutine passes every recover but its own and ends the process: here it is the transaction's
-// refusal, or passed when the operator's pass names its signature in this block.
-func (s *RPCSource) recoverRead(
-	at blockRef, index int, signature func() string, read func() (bool, error),
-) (passed bool, err error) {
+// A panic in a goroutine passes every recover but its own and ends the process: here it is the transaction's refusal.
+func recoverRead(at blockRef, index int, read func() error) (err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			if s.passes(signature(), at) {
-				passed, err = true, nil
-				return
-			}
 			err = settled{&scan.ReadFailure{Reason: TransactionUnreadable, Err: fmt.Errorf(
 				"Solana slot %d block %s transaction %d: reading it panicked: %v (see "+
 					"https://fiatless.devforth.io/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
@@ -584,33 +550,76 @@ func (s *RPCSource) recoverRead(
 	return read()
 }
 
-// The operator proved this transaction, by signature, in this block alone, touches no tracked address.
-func (s *RPCSource) passes(signature string, at blockRef) bool {
-	key, err := NormalizeSignature(signature)
-	passed, ok := s.passUnreadable[key]
-	return err == nil && ok && passed == at.hash
+// nil when a person skipped the unreadable transaction err refuses, in this very block; any other err as it is.
+func (s *RPCSource) leaveOut(ctx context.Context, at blockRef, raw json.RawMessage, err error) error {
+	refused, ok := errors.AsType[settled](err)
+	if !ok || s.skipped == nil {
+		return err
+	}
+	if unreadable, ok := errors.AsType[*scan.ReadFailure](refused.err); !ok || unreadable.Reason != TransactionUnreadable {
+		return err
+	}
+	signature, signers, sender := signedBy(raw)
+	if signature == "" {
+		return err
+	}
+	skipped, askErr := s.skipped(ctx, scan.Unreadable{
+		Position: at.position, BlockHash: at.hash, TxHash: signature, Signers: signers, Sender: sender,
+	})
+	switch {
+	case askErr != nil:
+		return settled{errors.Join(refused.err, askErr)}
+	case skipped:
+		return nil
+	}
+	return err
 }
 
-// The answer's first signature, "" when even that cannot be read.
-func firstSignature(raw json.RawMessage) string {
+// What names an unreadable transaction: its first signature, "" when even that cannot be read; the accounts marked as
+// its signers; and the first of them, who pays its fee, "" unless they are a message's first ones, one a signature.
+func signedBy(raw json.RawMessage) (signature string, signers []string, sender string) {
 	var entry struct {
 		Transaction struct {
-			Signatures []string `json:"signatures"`
+			Signatures  []json.RawMessage `json:"signatures"`
+			AccountKeys []json.RawMessage `json:"accountKeys"`
 		} `json:"transaction"`
 	}
-	if json.Unmarshal(raw, &entry) != nil || len(entry.Transaction.Signatures) == 0 {
-		return ""
+	// A mistyped field leaves the others read.
+	_ = json.Unmarshal(raw, &entry)
+	if len(entry.Transaction.Signatures) == 0 || json.Unmarshal(entry.Transaction.Signatures[0], &signature) != nil {
+		return "", nil, ""
 	}
-	return entry.Transaction.Signatures[0]
+	signature, err := NormalizeSignature(signature)
+	if err != nil {
+		return "", nil, ""
+	}
+	inPlace := true
+	for index, account := range entry.Transaction.AccountKeys {
+		var key struct {
+			Pubkey string `json:"pubkey"`
+			Signer bool   `json:"signer"`
+		}
+		_ = json.Unmarshal(account, &key)
+		if !key.Signer {
+			continue
+		}
+		inPlace = inPlace && index < len(entry.Transaction.Signatures)
+		if _, err := solanago.PublicKeyFromBase58(key.Pubkey); err == nil {
+			signers = append(signers, key.Pubkey)
+		}
+	}
+	if inPlace && len(signers) == len(entry.Transaction.Signatures) {
+		sender = signers[0]
+	}
+	return signature, signers, sender
 }
 
-// passed: an unreadable transaction the operator proved harmless, skipped.
-func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index int) (Observation, bool, error) {
+func decodeTransaction(raw json.RawMessage, at blockRef, index int) (Observation, error) {
 	var entry renderedEntry
 	decodeErr := json.Unmarshal(raw, &entry)
 	var mistyped *json.UnmarshalTypeError
 	if decodeErr != nil && !errors.As(decodeErr, &mistyped) {
-		return Observation{}, false, decodeErr
+		return Observation{}, decodeErr
 	}
 	signature, keys, err := renderedTransaction(entry.Transaction)
 	if err == nil && decodeErr != nil {
@@ -620,11 +629,7 @@ func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index in
 		err = readableTokenBalances(entry.Meta)
 	}
 	if err != nil {
-		// Passed only while still unreadable, and only in the block the operator's proof named.
-		if s.passes(signature, at) {
-			return Observation{}, true, nil
-		}
-		return Observation{}, false, settled{&scan.ReadFailure{Reason: TransactionUnreadable,
+		return Observation{}, settled{&scan.ReadFailure{Reason: TransactionUnreadable,
 			Err: fmt.Errorf("Solana slot %d block %s transaction %d %s: %w (see "+
 				"https://fiatless.devforth.io/operate/incidents/halted-scanner#a-solana-transaction-the-scanner-cannot-read)",
 				at.position, at.blockhash, index,
@@ -632,9 +637,9 @@ func (s *RPCSource) decodeTransaction(raw json.RawMessage, at blockRef, index in
 	}
 	observation, err := observationOf(at, uint64(index), signature, keys, entry.Meta) //nolint:gosec // G115: a counter from 0
 	if err != nil {
-		return Observation{}, false, settled{fmt.Errorf("Solana slot %d transaction %d: %w", at.position, index, err)}
+		return Observation{}, settled{fmt.Errorf("Solana slot %d transaction %d: %w", at.position, index, err)}
 	}
-	return observation, false, nil
+	return observation, nil
 }
 
 // Each mint and owner is a key: a base58 string that decodes to 32 bytes is that key's one spelling.

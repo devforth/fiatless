@@ -135,6 +135,9 @@ func seedStartOverNetwork(t *testing.T, db *gorm.DB) startOverNetwork {
 		INSERT INTO deposit_balance_readings (deposit_wallet_id, chain_asset_id, blockchain_id, from_position, to_position,
 			block_hash, balance, read_at)
 		VALUES (?, ?, ?, 5, 5, ?, 5, now())`, n.deposit, asset, id, hash(5))
+	exec(`INSERT INTO unreadable_transactions (blockchain_id, block_hash, tx_hash, block_position, signers,
+			skip_audit_event_id)
+		VALUES (?, ?, 'unreadable', 5, '{}', ?)`, id, hash(5), audit)
 	// Where the block prune stopped goes with the blocks: the next prune walks from the oldest again.
 	exec(`INSERT INTO chain_blocks_retention_cursors (blockchain_id, examined_position, examined_hash, kept)
 		VALUES (?, 5, ?, 1)`, id, hash(5))

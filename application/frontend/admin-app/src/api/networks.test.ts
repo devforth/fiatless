@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FLOW_SQL, READ_MODES_SQL, flowWindow, initNetworksApi } from "./networks.js";
+import { FLOW_SQL, READ_MODES_SQL, UNREADABLE_SQL, flowWindow, initNetworksApi } from "./networks.js";
 import { harness, quietly, session, type Fakes, type Row } from "./testHarness.js";
 
 const NETWORK = "2f1d9f38-8b5a-4f2e-9a1c-6d0d2c7b4e11";
@@ -193,6 +193,15 @@ test("network status carries each network read on a small node plan", async () =
   assert.deepEqual(reply.body.read_modes, [mode]);
   assert.match(READ_MODES_SQL, /FROM public\.node_read_modes AS mode\s+JOIN public\.blockchains AS chain/);
   assert.doesNotMatch(READ_MODES_SQL, /check_requested_by/);
+});
+
+test("network status carries what a scanner cannot read, without the error's text", async () => {
+  const waiting = { blockchain_id: NETWORK, position: "72441760", block: "b", transaction: "t", ours: false };
+  const h = networks((sql) => (sql === UNREADABLE_SQL ? [waiting] : []));
+  const reply = await h.get("status", ["blockchains:list"]);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body.unreadable, [waiting]);
+  assert.doesNotMatch(UNREADABLE_SQL, /last_error/);
 });
 
 const CHECK = ":networkId/check-plan";

@@ -100,6 +100,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:payouts.hold`: the Hold sends switch on Payouts; security_admin only.
 - `custom:cases.resolve`: Resolve on a payout's reconciliation case in Cases; security_admin only.
 - `custom:scanners.clear_halt`: Clear halt on a halted network's page; security_admin only.
+- `custom:scanners.skip_unreadable`: Skip… on a transaction a Tron or Solana scanner cannot read, on the network's page; security_admin only.
 - `custom:sessions.manage`: End sessions on Users; security_admin only.
 - `custom:twofa.reset`: Reset 2FA on Users; security_admin only.
 - `custom:assistant.use`: ask you; security_admin only.

@@ -264,7 +264,13 @@ const base = (extra: Partial<AttentionInput> = {}): AttentionInput => ({
   openCases: 0,
   keyMismatches: [],
   symbolOf: (id) => (id === "usdt" ? "USDT" : ""),
-  hrefs: { payout: (id) => `/p/${id}`, payouts: "/payouts", cases: (tab) => `/cases?tab=${tab}` },
+  unreadable: [],
+  hrefs: {
+    payout: (id) => `/p/${id}`,
+    payouts: "/payouts",
+    cases: (tab) => `/cases?tab=${tab}`,
+    transaction: (hash) => `https://explorer/${hash}`,
+  },
   ...extra,
 });
 const short = {
@@ -292,6 +298,45 @@ test("a payout the treasury cannot fund is one line with Top up, or a note to as
   assert.equal(asked.what, "3 payouts waiting");
   assert.equal(asked.href, "/payouts");
   assert.equal(asked.topUp, null, "without the key no Top up, and the page asks an admin");
+});
+
+test("a transaction the scanner cannot read links to its explorer page, and may be skipped unless it is proven ours", () => {
+  const stranger = { position: "72441760", block: "b1", transaction: "t1", ours: false };
+  const unsure = { ...stranger, transaction: "t3", ours: null };
+  const lines = attentionLines(
+    base({
+      unreadable: [stranger, { ...stranger, transaction: "t2", ours: true }, unsure],
+    }),
+  );
+  assert.deepEqual(lines.slice(0, 3), [
+    {
+      key: "unreadable:b1:t1",
+      what: "Cannot read a transaction in block 72,441,760",
+      short: "",
+      detail: "",
+      href: "https://explorer/t1",
+      tone: "bad",
+      skip: stranger,
+    },
+    {
+      key: "unreadable:b1:t2",
+      what: "Cannot read a transaction in block 72,441,760",
+      short: "",
+      detail: "One of your own addresses made this transaction, so it cannot be skipped",
+      href: "https://explorer/t2",
+      tone: "bad",
+      skip: undefined,
+    },
+    {
+      key: "unreadable:b1:t3",
+      what: "Cannot read a transaction in block 72,441,760",
+      short: "",
+      detail: "The node does not show for sure who sent it, so look before you skip",
+      href: "https://explorer/t3",
+      tone: "bad",
+      skip: unsure,
+    },
+  ]);
 });
 
 test("what needs a person comes worst first, each with at most one action", () => {

@@ -6,6 +6,7 @@ import {
   HOLD_SENDS_DOOR,
   RELEASE_PAYOUT_DOOR,
   RESOLVE_CASE_DOOR,
+  SKIP_UNREADABLE_DOOR,
   capabilityDecision,
   caseDecision,
   doorRequest,
@@ -13,6 +14,7 @@ import {
   parseCaseSubmission,
   parseReasonSubmission,
   parseSendsSubmission,
+  parseSkipSubmission,
   sendsDecision,
 } from "../../custom/shared/consoleDoors.js";
 import {
@@ -23,6 +25,7 @@ import {
   send,
   setAssetCapability,
   setPayoutSends,
+  skipUnreadable,
 } from "./publicApi.js";
 import { route } from "./route.js";
 import { ACTOR_KEY } from "./treasuryIncidents.js";
@@ -44,6 +47,30 @@ export function initConsoleDoorsApi(app: express.Application, admin: AdminForth)
     }),
     handle: async ({ res, value, auditEventId }) =>
       send(res, await clearNetworkHalt(value.id, doorRequest({ reason: value.reason }, auditEventId))),
+  });
+
+  route(app, admin, {
+    method: "post",
+    path: "/networks/:networkId/skip-unreadable",
+    key: SKIP_UNREADABLE_DOOR,
+    parse: (req) => parseSkipSubmission(req.params?.networkId, req.body),
+    // Not "block_hash" or "tx_hash": the trail redacts any key naming a hash, and the backend reads these back.
+    audit: ({ network_id, ...decision }) => ({
+      action: "scanners.skip_unreadable",
+      targetType: "blockchain",
+      targetId: network_id,
+      after: decision,
+    }),
+    handle: async ({ res, value, auditEventId }) => {
+      const { network_id, block, transaction, ...decision } = value;
+      send(
+        res,
+        await skipUnreadable(
+          network_id,
+          doorRequest({ block_hash: block, tx_hash: transaction, ...decision }, auditEventId),
+        ),
+      );
+    },
   });
 
   route(app, admin, {

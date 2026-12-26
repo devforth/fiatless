@@ -2,11 +2,11 @@ package solana
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -140,22 +140,107 @@ func TestATransactionTheSourceCannotReadIsNamedWithItsBlock(t *testing.T) {
 	}
 }
 
-// The pass skips exactly the transaction it names, only in the block it names, and only while unreadable.
-func TestAPassSkipsOnlyItsUnreadableTransactionInItsBlock(t *testing.T) {
-	unreadable := solanarpc.TransactionWithMeta{
-		Transaction: rawTransaction(t, map[string]any{"signatures": []string{solanago.Signature{2}.String()},
-			"accountKeys": []map[string]string{{"pubkey": "not a key"}}}),
-		Meta: strangerMeta(),
+// In a recorded block every signature is one account's the rendering marks as a signer, the fee payer first.
+func TestARecordedRenderingNamesEverySigner(t *testing.T) {
+	raw, err := os.ReadFile("testdata/mainnet-467234496-accounts.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	block := blockWith(t, unreadable)
-	read := func(pass string) ([]string, error) {
-		t.Helper()
-		passed, err := ParsePassUnreadable(pass)
+	var block struct {
+		Transactions []json.RawMessage `json:"transactions"`
+	}
+	if err := json.Unmarshal(raw, &block); err != nil || len(block.Transactions) != 7 {
+		t.Fatalf("%d transactions, %v", len(block.Transactions), err)
+	}
+	for index, raw := range block.Transactions {
+		var entry renderedEntry
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			t.Fatal(err)
+		}
+		id, keys, err := renderedTransaction(entry.Transaction)
 		if err != nil {
 			t.Fatal(err)
 		}
-		source, err := NewRPCSource(&fakeRPC{slot: 100, blocks: map[uint64]*solanarpc.GetBlockResult{100: block}},
-			RPCSourceConfig{PassUnreadable: passed})
+		var signatures struct{ Signatures []string }
+		if err := json.Unmarshal(entry.Transaction, &signatures); err != nil {
+			t.Fatal(err)
+		}
+		signature, signers, sender := signedBy(raw)
+		if signature != id || sender != keys[0] || !slices.Equal(signers, keys[:len(signatures.Signatures)]) {
+			t.Errorf("transaction %d: %s signed by %v, sent by %q, want %s and %v", index, signature, signers, sender,
+				id, keys[:len(signatures.Signatures)])
+		}
+	}
+}
+
+// Every account marked as a signer is one; the first is the sender only when they are the message's first ones, one a
+// signature.
+func TestARenderingNamesItsSenderOnlyWhenItShowsEverySigner(t *testing.T) {
+	one, two := solanago.PublicKey{1}.String(), solanago.PublicKey{2}.String()
+	key := func(pubkey any, signer any) map[string]any { return map[string]any{"pubkey": pubkey, "signer": signer} }
+	for name, test := range map[string]struct {
+		signatures int
+		keys       []any
+		signers    []string
+		sender     string
+	}{
+		"every one":                 {2, []any{key(one, true), key(two, true), key("not-a-key", false)}, []string{one, two}, one},
+		"a mark fewer":              {2, []any{key(one, true), key(two, false)}, []string{one}, ""},
+		"a mark more":               {1, []any{key(one, true), key(two, true)}, []string{one, two}, ""},
+		"a mark more, no key":       {1, []any{key(one, true), key("not-a-key", true)}, []string{one}, ""},
+		"no account":                {1, nil, nil, ""},
+		"a mark on another account": {1, []any{key(one, false), key(two, true)}, []string{two}, ""},
+		"a signer's key garbled":    {2, []any{key("not-a-key", true), key(two, true)}, []string{two}, ""},
+		"a signer's key mistyped":   {1, []any{key(1, true), key(two, false)}, nil, ""},
+		"marks as text":             {1, []any{key(one, "true"), key(two, "false")}, nil, ""},
+		"accounts as text":          {1, []any{one, two}, nil, ""},
+	} {
+		signatures := []string{}
+		for seed := range test.signatures {
+			signatures = append(signatures, solanago.Signature{byte(seed + 1)}.String())
+		}
+		raw, err := json.Marshal(map[string]any{"transaction": map[string]any{"signatures": signatures,
+			"accountKeys": test.keys}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if signature, signers, sender := signedBy(raw); signature != signatures[0] || sender != test.sender ||
+			!slices.Equal(signers, test.signers) {
+			t.Errorf("%s: %s signed by %v, sent by %q, want %v and %q", name, signature, signers, sender, test.signers,
+				test.sender)
+		}
+	}
+}
+
+// A person's skips, by transaction and block, and everything a read asked about.
+type skipped struct {
+	transaction, block string
+	asked              []scan.Unreadable
+}
+
+func (s *skipped) by(_ context.Context, unread scan.Unreadable) (bool, error) {
+	s.asked = append(s.asked, unread)
+	return unread.TxHash == s.transaction && unread.BlockHash == s.block, nil
+}
+
+// A skip leaves out exactly the transaction it names, only in the block it names, and is asked once, only of the first
+// transaction that stops the block.
+func TestASkipLeavesOutOnlyItsUnreadableTransactionInItsBlock(t *testing.T) {
+	payer := solanago.PublicKey{7}.String()
+	unreadable := solanarpc.TransactionWithMeta{
+		Transaction: rawTransaction(t, map[string]any{"signatures": []string{solanago.Signature{2}.String()},
+			"accountKeys": []map[string]any{{"pubkey": payer, "signer": true}, {"pubkey": "not a key", "signer": false},
+				{"pubkey": solanago.PublicKey{8}.String()}, {"pubkey": 9, "signer": false}}}),
+		Meta: strangerMeta(),
+	}
+	block := blockWith(t, unreadable)
+	read := func(skips *skipped) ([]string, error) {
+		t.Helper()
+		config := RPCSourceConfig{}
+		if skips != nil {
+			config.Skipped = skips.by
+		}
+		source, err := NewRPCSource(&fakeRPC{slot: 100, blocks: map[uint64]*solanarpc.GetBlockResult{100: block}}, config)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -167,48 +252,58 @@ func TestAPassSkipsOnlyItsUnreadableTransactionInItsBlock(t *testing.T) {
 		return signatures, err
 	}
 
-	hexHash := "0x" + hex.EncodeToString(block.Blockhash[:])
-	for _, pass := range []string{
-		solanago.Signature{2}.String() + "@" + block.Blockhash.String(),
-		signatureHex(2) + "@" + hexHash,
+	skips := &skipped{transaction: solanago.Signature{2}.String(), block: block.Blockhash.String()}
+	signatures, err := read(skips)
+	if err != nil || len(signatures) != 2 || signatures[0] != (solanago.Signature{1}).String() ||
+		signatures[1] != (solanago.Signature{3}).String() {
+		t.Fatalf("skipped: %v, %v; want the two readable transactions", signatures, err)
+	}
+	// What it cannot read hides nobody who signed it.
+	if len(skips.asked) != 1 || skips.asked[0].Position != 100 || skips.asked[0].Sender != payer ||
+		!slices.Equal(skips.asked[0].Signers, []string{payer}) {
+		t.Fatalf("asked %+v, want the one transaction with its slot and who signed it", skips.asked)
+	}
+	for name, skips := range map[string]*skipped{
+		"nobody is asked":          nil,
+		"no one skipped it":        {},
+		"skipped in another block": {transaction: solanago.Signature{2}.String(), block: solanago.Hash{0x44}.String()},
+		"another one is skipped":   {transaction: solanago.Signature{1}.String(), block: block.Blockhash.String()},
 	} {
-		signatures, err := read(pass)
-		if err != nil || len(signatures) != 2 || signatures[0] != (solanago.Signature{1}).String() ||
-			signatures[1] != (solanago.Signature{3}).String() {
-			t.Fatalf("pass %s: %v, %v; want the two readable transactions", pass, signatures, err)
+		var named *scan.ReadFailure
+		if _, err := read(skips); !errors.As(err, &named) || named.Reason != TransactionUnreadable {
+			t.Fatalf("%s: %v, want %s", name, err, TransactionUnreadable)
 		}
 	}
+	// A readable transaction is read whatever a person skipped.
+	block.Transactions[1] = block.Transactions[2]
+	skips = &skipped{transaction: solanago.Signature{1}.String(), block: block.Blockhash.String()}
+	if signatures, err := read(skips); err != nil || len(signatures) != 3 || skips.asked != nil {
+		t.Fatalf("a skip hid a readable transaction: %v, %v, asked %+v", signatures, err, skips.asked)
+	}
+	// With no readable first signature nothing names it for a person: the read stops and nobody is asked.
+	block.Transactions[1].Transaction = rawTransaction(t, map[string]any{"signatures": []string{"none"}})
+	if _, err := read(skips); err == nil || !strings.Contains(err.Error(), "no readable signature") || skips.asked != nil {
+		t.Fatalf("a transaction with no id: %v, asked %+v; want the block unread and nobody asked", err, skips.asked)
+	}
+}
+
+// The question failed, so nobody skipped it, and the node did serve the block: nothing asks whether the slot is empty.
+func TestAFailedQuestionIsNeverASkip(t *testing.T) {
+	block := blockWith(t, solanarpc.TransactionWithMeta{
+		Transaction: rawTransaction(t, map[string]any{"signatures": []string{solanago.Signature{2}.String()}}),
+		Meta:        strangerMeta(),
+	})
+	lost := errors.New("the database went away")
+	node := &fakeRPC{slot: 100, blocks: map[uint64]*solanarpc.GetBlockResult{100: block}}
+	source, err := NewRPCSource(node, RPCSourceConfig{Skipped: func(context.Context, scan.Unreadable) (bool, error) {
+		return true, lost
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = scantest.Collect(context.Background(), source, 100)
 	var named *scan.ReadFailure
-	if _, err := read(solanago.Signature{2}.String() + "@" + solanago.Hash{0x44}.String()); !errors.As(err, &named) {
-		t.Fatalf("a pass naming another block skipped the transaction: %v", err)
-	}
-	if _, err := read(solanago.Signature{9}.String() + "@" + block.Blockhash.String()); !errors.As(err, &named) {
-		t.Fatalf("a pass naming another transaction skipped this one: %v", err)
-	}
-	// A readable transaction is read whatever a pass says.
-	signatures, err := read(solanago.Signature{1}.String() + "@" + block.Blockhash.String() + "," +
-		solanago.Signature{2}.String() + "@" + block.Blockhash.String())
-	if err != nil || len(signatures) != 2 || signatures[0] != (solanago.Signature{1}).String() {
-		t.Fatalf("a pass hid a readable transaction: %v, %v", signatures, err)
-	}
-}
-
-func signatureHex(seed byte) string {
-	signature := solanago.Signature{seed}
-	return "0x" + hex.EncodeToString(signature[:])
-}
-
-func TestAPassEntryMustNameASignatureAndABlock(t *testing.T) {
-	signature, hash := solanago.Signature{5}.String(), solanago.Hash{6}.String()
-	passed, err := ParsePassUnreadable(" " + signature + "@" + hash + " ,, ")
-	if err != nil || len(passed) != 1 || passed[signature] != hash {
-		t.Fatalf("pass = %v, %v", passed, err)
-	}
-	for _, entry := range []string{
-		signature, signature + "@", "@" + hash, hash + "@" + hash, signature + "@" + signature, "x@" + hash,
-	} {
-		if _, err := ParsePassUnreadable(entry); err == nil || !strings.Contains(err.Error(), "<signature>@<block hash>") {
-			t.Fatalf("entry %q = %v, want it refused", entry, err)
-		}
+	if !errors.As(err, &named) || named.Reason != TransactionUnreadable || !errors.Is(err, lost) {
+		t.Fatalf("error = %v, want the %s failure with the database's", err, TransactionUnreadable)
 	}
 }

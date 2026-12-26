@@ -54,6 +54,13 @@ const LANES_SQL = `
    ORDER BY health.task_name
 `;
 
+// The transactions a scanner or a treasury's history walk cannot read and waits on, for a person to skip.
+export const UNREADABLE_SQL = `
+  SELECT blockchain_id, block_position::text AS position, block_hash AS block, tx_hash AS transaction, ours
+    FROM public.unreadable_transactions_waiting
+   ORDER BY block_position DESC, tx_hash
+`;
+
 // The networks whose node's plan refused full reads (node_read_modes); a row goes once full reads return. Who asked a
 // check stays on the audit row.
 export const READ_MODES_SQL = `
@@ -157,17 +164,19 @@ export function initNetworksApi(app: express.Application, admin: AdminForth) {
       // Worker errors can quote node URLs, so they keep the checkpoint list's own gate.
       const mayReadLanes = sessionCan(req.adminUser, "chain_sync_checkpoints:list");
       try {
-        const [checkpoints, history, lanes, readModes] = await Promise.all([
+        const [checkpoints, history, lanes, readModes, unreadable] = await Promise.all([
           client().query(CHECKPOINT_SQL),
           client().query(HISTORY_SQL),
           mayReadLanes ? client().query(LANES_SQL) : null,
           client().query(READ_MODES_SQL),
+          client().query(UNREADABLE_SQL),
         ]);
         res.json({
           checkpoints: checkpoints.rows,
           history: history.rows,
           lanes: lanes ? lanes.rows : null,
           read_modes: readModes.rows,
+          unreadable: unreadable.rows,
         });
       } catch (error: unknown) {
         unavailable(res, "Network status", error);

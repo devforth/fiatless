@@ -149,8 +149,9 @@ func (n *solanaLedgerNode) mine() {
 		for _, signature := range transaction.Signatures {
 			signatures = append(signatures, signature.String())
 		}
-		for _, key := range keys {
-			rendered = append(rendered, map[string]any{"pubkey": key.String()})
+		for index, key := range keys {
+			rendered = append(rendered, map[string]any{"pubkey": key.String(),
+				"signer": index < int(transaction.Message.Header.NumRequiredSignatures)})
 		}
 		before, beforeTokens := n.accounts.rendered(keys)
 		balances, tokens := after.rendered(keys)

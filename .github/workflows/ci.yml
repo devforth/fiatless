@@ -57,9 +57,8 @@ jobs:
         run: |
           set -euo pipefail
           tests='TestALedgerOfTransactionsAtTheMetadataCapIsReadInBoundedMemory
-          TestABlockOfPrevoutHeavyInputsIsReadInBoundedMemory
-          TestTheUnreadableCheckReadsAnAttackerSizedTransaction'
-          go test -json -count=1 -run "^(${tests//$'\n'/|})\$" ./internal/chainsync/{xrpl,bitcoin} ./internal/ops |
+          TestABlockOfPrevoutHeavyInputsIsReadInBoundedMemory'
+          go test -json -count=1 -run "^(${tests//$'\n'/|})\$" ./internal/chainsync/{xrpl,bitcoin} |
             tee "$RUNNER_TEMP/plain.json" | jq -j 'select(.Output) | .Output'
           for test in $tests; do
             jq -e --arg test "$test" 'select(.Action == "pass" and .Test == $test)' "$RUNNER_TEMP/plain.json" >/dev/null ||

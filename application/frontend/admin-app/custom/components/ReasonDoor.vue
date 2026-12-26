@@ -29,20 +29,24 @@
       :note="note ?? ''"
       :confirm="confirm"
       :done="done"
+      :ready="!unready"
       :send="send"
       @done="emit('done')"
-    />
+    >
+      <slot />
+    </CaseDialog>
   </span>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import CaseDialog from "./CaseDialog.vue";
 import { doorRefusal } from "../shared/consoleDoors";
 import { consoleReply } from "../shared/api";
 
-// path: the console route the door posts to; body: what it sends beside the reason. as="switch" draws a switch in the
-// switchOn state (Vue reads an absent boolean prop as false, so the shape needs its own prop).
+// path: the console route the door posts to; body: what it sends beside the reason; unready: what the slot asks for is not
+// given yet. as="switch" draws a switch in the switchOn state (Vue reads an absent boolean prop as false, so the shape
+// needs its own prop).
 const props = defineProps<{
   label: string;
   title: string;
@@ -51,13 +55,15 @@ const props = defineProps<{
   done: string;
   as?: "button" | "switch";
   body?: Record<string, unknown>;
-  facts?: { k: string; v: string }[];
+  facts?: { k: string; v: string; href?: string }[];
   note?: string;
+  unready?: boolean;
   switchOn?: boolean;
   compact?: boolean;
 }>();
-const emit = defineEmits<{ (e: "done"): void }>();
+const emit = defineEmits<{ (e: "done"): void; (e: "toggle", open: boolean): void }>();
 const open = ref(false);
+watch(open, (value) => emit("toggle", value));
 
 // The S secondary button with the switch's track inside, as Auto sweep draws it; a compact one is the track alone.
 const face = computed(() => [

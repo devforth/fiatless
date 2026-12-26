@@ -88,22 +88,47 @@ func TestSourceRefusesNotesThatOnlyResembleJavaTrons(t *testing.T) {
 		"withdrawExpireUnfreezeWhileSleeping", "unfreezeBalanceV2ForBandwidthAndEnergy",
 	} {
 		info := successInfo(0x81, 0)
-		info.InternalTransactions = []*core.InternalTransaction{notedLeg(note, 0xcc, 0xcc, trx(1))}
+		leg := notedLeg(note, 0xcc, 0xcc, trx(1))
+		info.InternalTransactions = []*core.InternalTransaction{leg}
 		rpc := &fakeTronRPC{
 			blocks: map[int64]*api.BlockExtention{
 				60: testBlock(60, 60, 59, contractCall(t, 0x81, 0x11, 0xcc, 0, true)),
 			},
 			infos: map[int64][]*core.TransactionInfo{60: {info}},
 		}
-		_, err := newTestSource(t, rpc).Block(context.Background(), 60)
-		if err == nil || !strings.Contains(err.Error(), "note \""+note+"\" this decoder cannot classify") {
-			t.Fatalf("note %q: error = %v, want a named refusal", note, err)
+		// A new note may name no receiver, as voteWitness does.
+		for _, leg.TransferToAddress = range [][]byte{rawAddress(0xcc), nil} {
+			_, err := newTestSource(t, rpc).Block(context.Background(), 60)
+			if err == nil || !strings.Contains(err.Error(), "note \""+note+"\" this decoder cannot classify") {
+				t.Fatalf("note %q to %x: error = %v, want a named refusal", note, leg.TransferToAddress, err)
+			}
 		}
 	}
 }
 
-// An unclassified note waits under the unreadable reason, and the operator's pass skips that transaction alone.
-func TestAnUnclassifiedNoteIsPassedOnlyInItsBlock(t *testing.T) {
+// java-tron names both ends of every leg that moves TRX: without one it is the node's answer, never a person's to skip.
+func TestSourceRefusesAMovingLegWithoutAnEnd(t *testing.T) {
+	for end, spoil := range map[string]func(*core.InternalTransaction){
+		"caller":    func(leg *core.InternalTransaction) { leg.CallerAddress = nil },
+		"recipient": func(leg *core.InternalTransaction) { leg.TransferToAddress = nil },
+	} {
+		info := successInfo(0x81, 0)
+		leg := notedLeg("call", 0xcc, 0x33, trx(1))
+		spoil(leg)
+		info.InternalTransactions = []*core.InternalTransaction{leg}
+		_, err := newTestSource(t, &fakeTronRPC{
+			blocks: map[int64]*api.BlockExtention{60: testBlock(60, 60, 59, contractCall(t, 0x81, 0x11, 0xcc, 0, true))},
+			infos:  map[int64][]*core.TransactionInfo{60: {info}},
+		}).Block(context.Background(), 60)
+		if _, named := errors.AsType[*scan.ReadFailure](err); err == nil || named ||
+			!strings.Contains(err.Error(), "internal transaction 0 "+end) {
+			t.Errorf("a leg without its %s: %v, want it refused and not named for a skip", end, err)
+		}
+	}
+}
+
+// An unclassified note waits under the unreadable reason, and a skip leaves out that transaction alone.
+func TestAnUnclassifiedNoteIsSkippedOnlyInItsBlock(t *testing.T) {
 	info := successInfo(0x83, 0)
 	info.InternalTransactions = []*core.InternalTransaction{
 		notedLeg("withdrawExpireUnfreezeWhileSleeping", 0xcc, 0x44, trx(1))}
@@ -112,8 +137,8 @@ func TestAnUnclassifiedNoteIsPassedOnlyInItsBlock(t *testing.T) {
 			contractCall(t, 0x83, 0x11, 0xcc, 0, true), transferTransaction(t, 0x84, 0x11, 0x22, 5))},
 		infos: map[int64][]*core.TransactionInfo{61: {info, successInfo(0x84, 0)}},
 	}
-	read := func(pass map[string]string) (scan.BlockEnvelope[Observation], error) {
-		source, err := NewRPCSource(rpc, RPCSourceConfig{PassUnreadable: pass})
+	read := func(skips *skipped) (scan.BlockEnvelope[Observation], error) {
+		source, err := NewRPCSource(rpc, RPCSourceConfig{Skipped: skips.by})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -125,18 +150,18 @@ func TestAnUnclassifiedNoteIsPassedOnlyInItsBlock(t *testing.T) {
 	}
 	txID := hex.EncodeToString(rawHash(0x83))
 
-	_, err = read(nil)
+	_, err = read(&skipped{})
 	var named *scan.ReadFailure
 	if !errors.As(err, &named) || named.Reason != ContractUnreadable ||
 		!strings.Contains(err.Error(), txID) || !strings.Contains(err.Error(), header.Hash) {
 		t.Fatalf("error = %v, want a %s read failure naming the transaction and block", err, ContractUnreadable)
 	}
-	if _, err := read(map[string]string{txID: strings.Repeat("ab", 32)}); !errors.As(err, &named) {
-		t.Fatalf("a pass proven for another block let this one through: %v", err)
+	if _, err := read(&skipped{transaction: txID, block: strings.Repeat("ab", 32)}); !errors.As(err, &named) {
+		t.Fatalf("a skip in another block let this one through: %v", err)
 	}
-	envelope, err := read(map[string]string{txID: header.Hash})
+	envelope, err := read(&skipped{transaction: txID, block: header.Hash})
 	if err != nil || len(envelope.Observations) != 1 || envelope.Observations[0].TxHash == txID {
-		t.Fatalf("passed block: %#v, %v; want the other transaction alone", envelope.Observations, err)
+		t.Fatalf("skipped block: %#v, %v; want the other transaction alone", envelope.Observations, err)
 	}
 }
 

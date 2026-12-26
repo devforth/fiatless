@@ -113,4 +113,11 @@ func TestTheConsoleDoorsAnswerOverHTTP(t *testing.T) {
 	assertCodedError(t, call(handler.ClearHalt, http.MethodPost, "/api/v1/admin/networks/x/clear-halt",
 		`{"reason":"the node is fixed","console_audit_event_id":"`+uuid.NewString()+`"}`),
 		http.StatusNotFound, "resource_not_found", "public-api-test")
+	assertCodedError(t, call(handler.SkipUnreadable, http.MethodPost, "/api/v1/admin/networks/x/skip-unreadable",
+		`{"block_hash":"b","tx_hash":"t","nothing_left_own_addresses":true,"reason":"a stranger's",
+			"console_audit_event_id":"`+uuid.NewString()+`"}`),
+		http.StatusNotFound, "resource_not_found", "public-api-test")
+	assertCodedError(t, call(handler.SkipUnreadable, http.MethodPost, "/api/v1/admin/networks/x/skip-unreadable",
+		`{"block_hash":"b","tx_hash":"t","reason":"a stranger's","console_audit_event_id":"`+uuid.NewString()+`"}`),
+		http.StatusBadRequest, "invalid_request", "public-api-test")
 }

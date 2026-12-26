@@ -213,6 +213,8 @@ const LABELS: Record<string, string> = {
   "api.recompose_restart": "Restarted to start a chain",
   "chain_sync_checkpoint.clear_halt": "Cleared a scanner halt",
   "admin_console.scanners.clear_halt": "Asked to clear a scanner halt",
+  "chain_sync_checkpoint.skip_unreadable": "Skipped a transaction",
+  "admin_console.scanners.skip_unreadable": "Asked to skip a transaction",
   "chain_sync_checkpoint.reanchor": "Re-anchored a scanner",
   "chain_sync_checkpoint.pass_untraceable": "Passed an untraceable block",
   "chain_signer_binding.bind": "Bound a treasury",

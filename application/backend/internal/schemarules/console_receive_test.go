@@ -350,9 +350,31 @@ func TestTheConsoleChartsATreasuryTheScannerCoveredThroughTheWindow(t *testing.T
 	}
 }
 
-// A block passed untraced, or a gap re-anchored over, inside the window may hold a movement nothing kept.
+// The console's own role reads what a scanner waits on, a big position whole and no error text beside it.
+func TestTheConsoleReadsATransactionItsScannerCannotRead(t *testing.T) {
+	h := seedHoldingsFixture(t)
+	h.provision(t)
+	mustExec(t, h.db, `UPDATE chain_sync_checkpoints SET next_position = 9007199254740993,
+		last_error = 'tron_contract_unreadable' WHERE id = ?`, h.checkpoint)
+	mustExec(t, h.db, `INSERT INTO unreadable_transactions (blockchain_id, block_hash, tx_hash, block_position, signers,
+			sender)
+		VALUES (?, 'b10c', '7c', 9007199254740993, '{}', 'a-stranger'), (?, 'b10c', '7d', 9007199254740993, '{}', NULL)`,
+		h.blockchainID, h.blockchainID)
+	rows := asConsole(t, h.db, consoleSQL(t, "api/networks.ts", "UNREADABLE_SQL"))
+	named := func(transaction string, ours any) map[string]any {
+		return map[string]any{"blockchain_id": h.blockchainID.String(), "position": "9007199254740993", "block": "b10c",
+			"transaction": transaction, "ours": ours}
+	}
+	if want := []map[string]any{named("7c", false), named("7d", nil)}; fmt.Sprint(rows) != fmt.Sprint(want) {
+		t.Fatalf("the console reads %v, want %v", rows, want)
+	}
+}
+
+// A block passed untraced, a transaction skipped, or a gap re-anchored over, inside the window may hold a movement
+// nothing kept.
 func TestTheConsoleChartsNoTreasuryAcrossABlockTheScannerPassed(t *testing.T) {
-	for _, action := range []string{"chain_sync_checkpoint.pass_untraceable", "chain_sync_checkpoint.reanchor"} {
+	for _, action := range []string{"chain_sync_checkpoint.pass_untraceable", "chain_sync_checkpoint.reanchor",
+		"chain_sync_checkpoint.skip_unreadable"} {
 		t.Run(action, func(t *testing.T) {
 			h := seedHoldingsFixture(t)
 			h.provision(t)

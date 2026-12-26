@@ -10,6 +10,7 @@ import {
   HOLD_SENDS_DOOR,
   RELEASE_PAYOUT_DOOR,
   RESOLVE_CASE_DOOR,
+  SKIP_UNREADABLE_DOOR,
   doorRefusal,
 } from "../../custom/shared/consoleDoors.js";
 
@@ -26,7 +27,11 @@ type Door = {
   targetType: string;
   after: Row;
   backendPath: string;
+  // What the backend gets, where it names the recorded decision otherwise.
+  sent?: Row;
 };
+const BLOCK = "0000000004515fa0c7d1c2b3a4958677685940312233445566778899aabbccdd";
+const TRANSACTION = "9c78f385c7d1c2b3a4958677685940312233445566778899aabbccddeeff0011";
 const DOORS: Door[] = [
   {
     route: "POST /networks/:networkId/clear-halt",
@@ -67,6 +72,18 @@ const DOORS: Door[] = [
     targetType: "payout_sends",
     after: { held: true, reason: REASON },
     backendPath: "/api/v1/admin/payout-sends",
+  },
+  // The trail redacts a key that names a hash, and the backend compares the row: the row's keys name none.
+  {
+    route: "POST /networks/:networkId/skip-unreadable",
+    key: SKIP_UNREADABLE_DOOR,
+    params: { networkId: ID },
+    body: { block: BLOCK, transaction: TRANSACTION, nothing_left_own_addresses: true, reason: REASON },
+    action: "admin_console.scanners.skip_unreadable",
+    targetType: "blockchain",
+    after: { block: BLOCK, transaction: TRANSACTION, nothing_left_own_addresses: true, reason: REASON },
+    backendPath: `/api/v1/admin/networks/${ID}/skip-unreadable`,
+    sent: { block_hash: BLOCK, tx_hash: TRANSACTION, nothing_left_own_addresses: true, reason: REASON },
   },
   {
     route: "POST /withdrawals/:withdrawalId/release",
@@ -116,7 +133,7 @@ test("the audit row comes first and names the person; the backend gets exactly w
     assert.equal(h.fetched[0].path, door.backendPath);
     assert.equal(h.fetched[0].method, "POST");
     // The backend refuses unknown fields, compares these with the row, and finds the person through the row's id.
-    assert.deepEqual(h.fetched[0].body, { ...door.after, console_audit_event_id: row.id }, door.route);
+    assert.deepEqual(h.fetched[0].body, { ...(door.sent ?? door.after), console_audit_event_id: row.id }, door.route);
   }
 });
 
@@ -141,6 +158,14 @@ test("a malformed request reaches neither the audit trail nor the backend", asyn
   for (const enabled of [undefined, "false", 0, null])
     malformed.push([capability, capability.params, { ...capability.body, enabled }]);
   for (const held of [undefined, "true", 1, null]) malformed.push([sends, sends.params, { ...sends.body, held }]);
+
+  const skip = DOORS.find((door) => door.key === SKIP_UNREADABLE_DOOR)!;
+  for (const field of ["block", "transaction"]) {
+    for (const value of [undefined, "", "0".repeat(31), "0".repeat(89), `${BLOCK} `, "'; DROP TABLE", 42])
+      malformed.push([skip, skip.params, { ...skip.body, [field]: value }]);
+  }
+  for (const value of [undefined, false, "true", 1])
+    malformed.push([skip, skip.params, { ...skip.body, nothing_left_own_addresses: value }]);
 
   for (const [door, params, body] of malformed) {
     const h = doors();
@@ -181,7 +206,7 @@ test("who held sends is an email: payout readers see the hold, audit readers alo
 });
 
 test("every refusal the backend names reads as what to do next; anything else as the backend said it", async () => {
-  assert.equal(DOOR_REFUSAL_CODES.length, 11);
+  assert.equal(DOOR_REFUSAL_CODES.length, 14);
   for (const code of DOOR_REFUSAL_CODES) {
     assert.match(doorRefusal(409, { error: { code, message: "raw" } }), /^Nothing changed: /, code);
   }

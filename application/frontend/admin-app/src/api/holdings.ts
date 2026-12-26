@@ -9,9 +9,9 @@ import { reasonOf } from "../logSafe.js";
 export const HOLDING_RANGES = [7, 30, 90] as const;
 
 // The window ($1, its first movement's instant) needs only its own movements: they are all kept when the live scanner
-// has scanned past the reading, is not halted, has passed or re-anchored over no block since $1, and either tracked the
-// treasury before the window (it is provisioned after the treasury, so from its first block on) or the treasury's
-// history was walked whole. An EVM treasury that has paid out never completes that walk, and still charts.
+// has scanned past the reading, is not halted, has passed, skipped or re-anchored over nothing since $1, and either
+// tracked the treasury before the window (it is provisioned after the treasury, so from its first block on) or the
+// treasury's history was walked whole. An EVM treasury that has paid out never completes that walk, and still charts.
 // An asset with no reading, or a treasury with no wallet to keep its movements, has no series: nothing anchors it.
 export const HOLDINGS_SQL = `
   SELECT custody.blockchain_id, custody.chain_asset_id, deployment.coin_id,
@@ -23,7 +23,8 @@ export const HOLDINGS_SQL = `
                       SELECT 1 FROM public.audit_events AS passed
                        WHERE passed.target_type = 'chain_sync_checkpoint' AND passed.target_id = point.id::text
                          AND passed.occurred_at >= $1::timestamptz
-                         AND passed.action IN ('chain_sync_checkpoint.reanchor', 'chain_sync_checkpoint.pass_untraceable')),
+                         AND passed.action IN ('chain_sync_checkpoint.reanchor', 'chain_sync_checkpoint.pass_untraceable',
+                                               'chain_sync_checkpoint.skip_unreadable')),
                   false) AS covered
     FROM public.treasury_custody AS custody
     JOIN public.wallet_meta AS meta ON meta.blockchain_id = custody.blockchain_id

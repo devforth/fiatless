@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
@@ -233,9 +234,10 @@ func TestSourceAttributesFeesOfUnmodelledContracts(t *testing.T) {
 		blocks: map[int64]*api.BlockExtention{11: testBlock(11, 11, 10, opaque)},
 		infos:  map[int64][]*core.TransactionInfo{11: {successInfo(0x52, 100)}},
 	}
-	if _, err := newTestSource(t, unreadable).Block(context.Background(), 11); err == nil ||
+	_, err = newTestSource(t, unreadable).Block(context.Background(), 11)
+	if named, ok := errors.AsType[*scan.ReadFailure](err); !ok || named.Reason != ContractUnreadable ||
 		!strings.Contains(err.Error(), "no readable payer") {
-		t.Fatalf("unattributable fee error = %v", err)
+		t.Fatalf("unattributable fee error = %v, want it named for a person's skip", err)
 	}
 
 	free := &fakeTronRPC{

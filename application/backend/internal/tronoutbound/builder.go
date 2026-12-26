@@ -17,7 +17,6 @@ import (
 	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
 	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 
-	"github.com/ethereum/go-ethereum/crypto"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 )
@@ -365,23 +364,12 @@ func tronHash(raw []byte) string {
 }
 
 func verifyRecoveredSender(digest, signature []byte, expected string) error {
-	publicKey, err := crypto.Ecrecover(digest, signature)
+	recovered, err := chaintron.SignerOf(digest, signature)
 	if err != nil {
-		return fmt.Errorf("%w: signature does not recover: %v", ErrInvalidSigner, err)
+		return fmt.Errorf("%w: %v", ErrInvalidSigner, err)
 	}
-	if len(publicKey) != 65 {
-		return fmt.Errorf("%w: recovered key is malformed", ErrInvalidSigner)
-	}
-	digested := crypto.Keccak256(publicKey[1:])
-	recovered, err := tronaddress.NewTronAddressFromBytes(
-		append([]byte{0x41}, digested[len(digested)-20:]...))
-	if err != nil {
-		return fmt.Errorf("%w: recovered address is invalid: %v", ErrInvalidSigner, err)
-	}
-	if !strings.EqualFold(recovered.String(), expected) {
-		return fmt.Errorf(
-			"%w: signature recovers to %s, expected %s",
-			ErrInvalidSigner, recovered.String(), expected)
+	if !strings.EqualFold(recovered, expected) {
+		return fmt.Errorf("%w: signature recovers to %s, expected %s", ErrInvalidSigner, recovered, expected)
 	}
 	return nil
 }

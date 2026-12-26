@@ -43,7 +43,7 @@ var (
 		"internal/historybackfill/enrollment.go":        1,
 		"internal/ledger/wire.go":                       4, // the signers' wire widths by chain code: ledger.MaxTransferAtomic
 		"internal/models/chain_events.go":               5,
-		"internal/ops/cli.go":                           3, // each family door's command name
+		"internal/ops/cli.go":                           1, // each family door's command name
 		"internal/ops/consumed_payout.go":               1,
 		"internal/ops/fail_reorged_payout.go":           1, // the reorg door takes Tron's proof alone
 		"internal/ops/reanchor.go":                      1,
@@ -64,8 +64,6 @@ var (
 	// from shared code. Each is listed, so a family-named file is a decision and never a way past the pins above.
 	familyFilesInSharedPackages = map[string]int{
 		"internal/ops/evm_untraceable_pass.go":         1,
-		"internal/ops/solana_unreadable_check.go":      2,
-		"internal/ops/tron_unreadable_check.go":        2,
 		"internal/routes/transactions/bitcoin_flow.go": 2,
 		"internal/sweeps/evm.go":                       0,
 		"internal/sweeps/solana.go":                    0,

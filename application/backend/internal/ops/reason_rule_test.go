@@ -67,6 +67,11 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Reason: reason, ConsoleAuditEventID: id})
 			return err
 		},
+		"skip unreadable": func(operator, reason string) error {
+			_, err := SkipUnreadable(ctx, db, SkipUnreadableRequest{NetworkID: id, BlockHash: "block", TxHash: "transaction",
+				NothingLeftOwnAddresses: true, Operator: operator, Reason: reason, ConsoleAuditEventID: id})
+			return err
+		},
 		"resolve case": func(operator, reason string) error {
 			_, err := ResolveCase(ctx, db, ResolveCaseRequest{CaseID: id, Outcome: "resolved",
 				Code: "confirmed_on_chain", Operator: operator, Reason: reason})

@@ -44,8 +44,6 @@ type Config struct {
 	Owner string
 	// Small: at finalized any fork is already an incident that needs a human. At most MaxReorgDepthCeiling.
 	MaxReorgDepth uint64 `env:"SOLANA_CANONICAL_MAX_REORG_DEPTH, default=32"`
-	// "<signature>@<block hash>" entries an operator proved harmless, as the halted-scanner page says.
-	PassUnreadable string `env:"SOLANA_CANONICAL_PASS_UNREADABLE"`
 
 	History historybackfill.Config
 }
@@ -101,12 +99,9 @@ func New(db *gorm.DB, rpc NodeRPC, network Network, config Config) (*Bundle, err
 			"on; set it at or below %d and recreate the api (at finalized a deeper fork halts the scanner for an "+
 			"operator)", MaxReorgDepthCeiling, MaxReorgDepthCeiling)
 	}
-	passUnreadable, err := solana.ParsePassUnreadable(config.PassUnreadable)
-	if err != nil {
-		return nil, fmt.Errorf("SOLANA_CANONICAL_PASS_UNREADABLE: %w", err)
-	}
 	// Reads at finalized; not a knob: a rooted slot never rolls back, so any count is honest there.
-	source, err := solana.NewRPCSource(rpc, solana.RPCSourceConfig{PassUnreadable: passUnreadable})
+	source, err := solana.NewRPCSource(rpc, solana.RPCSourceConfig{
+		Skipped: scan.SkippedBy(db, network.BlockchainID)})
 	if err != nil {
 		return nil, fmt.Errorf("compose Solana source: %w", err)
 	}

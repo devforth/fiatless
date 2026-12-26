@@ -130,6 +130,13 @@ export const DOORS: readonly Door[] = [
     risk: "high",
   },
   {
+    door: "scanners.skip_unreadable",
+    label: "Skip a transaction a scanner cannot read",
+    description:
+      "Lets the Tron or Solana scanner go on past one transaction it cannot read, never one your own addresses signed. A payment in it is then missing until it is credited.",
+    risk: "high",
+  },
+  {
     door: "sweeps.run",
     label: "Run a sweep",
     description: "Sweep now on a network, or an asset's sweep minimum.",

@@ -221,42 +221,6 @@
             ]
           },
           {
-            "name": "tron-unreadable-check",
-            "description": "Check, before you pass it with TRON_CANONICAL_PASS_UNREADABLE, that a transaction the Tron scanner cannot read (tron_contract_unreadable) names no address this deployment tracks. It reads the transaction, its execution and its block's balance trace from a java-tron node's HTTP API, finds every address there, Base58 or hex (topics, ABI data, 41-prefixed values), and prints them. Refused, naming why, when one is tracked or the node lacks an answer: mainnet TronGrid keeps no balance trace. The network's configured node (TRON_NODE_ADDRESS) must record the transaction alike, with the same contract in the same block, or the pass is refused too. Read-only: it records nothing.",
-            "flags": [
-              {
-                "flag": "-tx <id>",
-                "meaning": "the transaction the scanner names"
-              },
-              {
-                "flag": "-block <hash>",
-                "meaning": "the block the scanner names"
-              },
-              {
-                "flag": "-node <url>",
-                "meaning": "a java-tron HTTP API of this network whose storage.balance.history.lookup was true when it processed the block; https on mainnet unless the address is private and the URL has no query; left out, from FIATLESS_TRON_TRACE_NODE_URL or its _FILE"
-              }
-            ]
-          },
-          {
-            "name": "solana-unreadable-check",
-            "description": "Check, before you pass it with SOLANA_CANONICAL_PASS_UNREADABLE, that a transaction the Solana scanner cannot read (solana_transaction_unreadable) names no address this deployment tracks. It asks the network's configured node (SOLANA_NODE_URL) for the transaction in jsonParsed and for its finalized block, and compares every account key, every token balance's owner and any address anywhere in the answer with the tracked addresses. Refused, naming why, when one is tracked, when an account or owner is no address, or when the block is not the one named. Read-only: it records nothing.",
-            "flags": [
-              {
-                "flag": "-network <uuid>",
-                "meaning": "the checkpoint's network id"
-              },
-              {
-                "flag": "-tx <signature>",
-                "meaning": "the transaction the scanner names"
-              },
-              {
-                "flag": "-block <hash>",
-                "meaning": "the block the scanner names"
-              }
-            ]
-          },
-          {
             "name": "reverse-gap-credit",
             "description": "Reverse an operator's deposit gap credit that a decoder later recorded again, when the ledger counts exactly that credit more than the chain holds at the address (LedgerAboveChain). A credit naming the transaction is reversed by itself as the transaction posts; this is for one that named none, or another. Refused, reversing nothing, unless the alarm is open, its reading settled and unchanged, its amount the credit's, no spend at the address names no wallet, and the asset's ledger account is active.",
             "flags": [
@@ -551,10 +515,6 @@
       "default": "32"
     },
     {
-      "name": "SOLANA_CANONICAL_PASS_UNREADABLE",
-      "default": ""
-    },
-    {
       "name": "SOLANA_NODE_URL",
       "default": ""
     },
@@ -597,10 +557,6 @@
     {
       "name": "TRON_CANONICAL_MAX_REORG_DEPTH",
       "default": "64"
-    },
-    {
-      "name": "TRON_CANONICAL_PASS_UNREADABLE",
-      "default": ""
     },
     {
       "name": "TRON_NODE_ADDRESS",

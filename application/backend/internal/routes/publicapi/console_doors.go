@@ -11,9 +11,9 @@ import (
 	"gorm.io/gorm"
 )
 
-// The console's doors that replaced CLI commands: clearing a halt, resolving a case, an asset's deposits and payouts,
-// holding payout sends, and sending a payout an outside transaction seemed to pay. Each takes the person from the audit
-// row the console wrote first, never from the key.
+// The console's doors that replaced CLI commands: clearing a halt, skipping an unreadable transaction, resolving a
+// case, an asset's deposits and payouts, holding payout sends, and sending a payout an outside transaction seemed to
+// pay. Each takes the person from the audit row the console wrote first, never from the key.
 type ConsoleDoorsHandler struct {
 	db *gorm.DB
 }
@@ -24,6 +24,7 @@ func NewConsoleDoorsHandler(db *gorm.DB) *ConsoleDoorsHandler {
 
 func (h *ConsoleDoorsHandler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/admin/networks/{network_id}/clear-halt", adaptError(h.ClearHalt))
+	router.Handle("POST /api/v1/admin/networks/{network_id}/skip-unreadable", adaptError(h.SkipUnreadable))
 	router.Handle("POST /api/v1/admin/cases/{id}/resolve", adaptError(h.ResolveCase))
 	router.Handle("POST /api/v1/admin/assets/{asset_id}/capability", adaptError(h.SetCapability))
 	router.Handle("GET /api/v1/admin/payout-sends", adaptError(h.PayoutSends))
@@ -34,6 +35,14 @@ func (h *ConsoleDoorsHandler) Register(router *routes.Router) {
 type consoleDoorRequest struct {
 	Reason              string    `json:"reason"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+}
+
+type skipUnreadableRequest struct {
+	BlockHash               string    `json:"block_hash"`
+	TxHash                  string    `json:"tx_hash"`
+	NothingLeftOwnAddresses bool      `json:"nothing_left_own_addresses"`
+	Reason                  string    `json:"reason"`
+	ConsoleAuditEventID     uuid.UUID `json:"console_audit_event_id"`
 }
 
 type resolveCaseRequest struct {
@@ -112,6 +121,22 @@ func (h *ConsoleDoorsHandler) ClearHalt(w http.ResponseWriter, r *http.Request) 
 	cleared, err := ops.ClearHalt(r.Context(), h.db, ops.ClearHaltRequest{NetworkID: network,
 		Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, cleared, err)
+}
+
+func (h *ConsoleDoorsHandler) SkipUnreadable(w http.ResponseWriter, r *http.Request) error {
+	network, err := pathUUID(r, "network_id")
+	if err != nil {
+		return err
+	}
+	var payload skipUnreadableRequest
+	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
+	if err != nil {
+		return err
+	}
+	skipped, err := ops.SkipUnreadable(r.Context(), h.db, ops.SkipUnreadableRequest{NetworkID: network,
+		BlockHash: payload.BlockHash, TxHash: payload.TxHash, NothingLeftOwnAddresses: payload.NothingLeftOwnAddresses,
+		Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
+	return h.answer(w, r, skipped, err)
 }
 
 func (h *ConsoleDoorsHandler) ResolveCase(w http.ResponseWriter, r *http.Request) error {

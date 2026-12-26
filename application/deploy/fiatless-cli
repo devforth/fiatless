@@ -5,9 +5,9 @@
 #   FIATLESS_CONTAINER  the container to run it in: fiatless, as the image's docker run names it, by default; with the
 #                       production composition, its api's container (docker compose ps api names it)
 #   FIATLESS_ENV_FILE   the container's settings file, read only while a container docker run made is stopped
-#   FIATLESS_ARCHIVE_URL, FIATLESS_TRON_TRACE_NODE_URL
-#                       a command's node URL, or a file on this host holding it, named by FIATLESS_ARCHIVE_URL_FILE or
-#                       FIATLESS_TRON_TRACE_NODE_URL_FILE: the command gets it by name, so no command line shows it
+#   FIATLESS_ARCHIVE_URL
+#                       a command's node URL, or a file on this host holding it, named by FIATLESS_ARCHIVE_URL_FILE:
+#                       the command gets it by name, so no command line shows it
 #
 # While the container runs, the command runs inside it. A command that needs the api stopped, such as recovery-begin,
 # runs once you stop the container: in a new container of the same image, on the same volumes, with the same settings.
@@ -15,20 +15,19 @@
 set -eu
 
 pass=
-for name in FIATLESS_ARCHIVE_URL FIATLESS_TRON_TRACE_NODE_URL; do
-    value=$(printenv "$name") || value=
-    file=$(printenv "${name}_FILE") || file=
-    if [ -n "$file" ]; then
-        if [ -n "$value" ]; then
-            echo "fiatless-cli: $name and ${name}_FILE are both set: keep one" >&2
-            exit 1
-        fi
-        value=$(cat -- "$file")
-        [ -n "$value" ] || { echo "fiatless-cli: ${name}_FILE names an empty file: write $name's value into it" >&2; exit 1; }
-        export "$name=$value"
+name=FIATLESS_ARCHIVE_URL
+value=$(printenv "$name") || value=
+file=$(printenv "${name}_FILE") || file=
+if [ -n "$file" ]; then
+    if [ -n "$value" ]; then
+        echo "fiatless-cli: $name and ${name}_FILE are both set: keep one" >&2
+        exit 1
     fi
-    if [ -n "$value" ]; then pass="$pass -e $name"; fi
-done
+    value=$(cat -- "$file")
+    [ -n "$value" ] || { echo "fiatless-cli: ${name}_FILE names an empty file: write $name's value into it" >&2; exit 1; }
+    export "$name=$value"
+fi
+if [ -n "$value" ]; then pass="-e $name"; fi
 
 container=${FIATLESS_CONTAINER:-fiatless}
 running=$(docker container inspect -f '{{.State.Running}}' "$container" 2>/dev/null) || {

@@ -38,13 +38,18 @@ type sweepAcceptance struct {
 func (a *sweepAcceptance) round(t *testing.T) {
 	t.Helper()
 	a.node.mine()
-	for _, task := range a.chain.Tasks() {
-		if !slices.ContainsFunc([]string{"-live-", "-confirmation-", "-history-", "-withdrawal-", "-sweep-planner"},
-			func(part string) bool { return strings.Contains(task.Name, part) }) {
-			continue
+	a.run(func(task string, err error) {
+		if err != nil {
+			t.Fatalf("%s: %v", task, err)
 		}
-		if err := task.Do(context.Background()); err != nil {
-			t.Fatalf("%s: %v", task.Name, err)
+	})
+}
+
+func (a *sweepAcceptance) run(answered func(task string, err error)) {
+	for _, task := range a.chain.Tasks() {
+		if slices.ContainsFunc([]string{"-live-", "-confirmation-", "-history-", "-withdrawal-", "-sweep-planner"},
+			func(part string) bool { return strings.Contains(task.Name, part) }) {
+			answered(task.Name, task.Do(context.Background()))
 		}
 	}
 }

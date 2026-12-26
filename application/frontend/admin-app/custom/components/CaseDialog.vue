@@ -25,7 +25,16 @@
           <dl v-if="facts.length" class="case-dialog-facts">
             <div v-for="fact in facts" :key="fact.k">
               <dt>{{ fact.k }}</dt>
-              <dd>{{ fact.v }}</dd>
+              <dd>
+                <a
+                  v-if="fact.href"
+                  :href="fact.href"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="s-link s-link-text"
+                  >{{ fact.v }}<span class="sr-only"> (opens in a new tab)</span></a
+                ><template v-else>{{ fact.v }}</template>
+              </dd>
             </div>
           </dl>
           <slot name="choice" />
@@ -84,7 +93,7 @@ import { checkCountReason } from "../shared/treasuryCount";
 const props = withDefaults(
   defineProps<{
     title: string;
-    facts?: { k: string; v: string }[];
+    facts?: { k: string; v: string; href?: string }[];
     note?: string;
     confirm: string;
     done: string;

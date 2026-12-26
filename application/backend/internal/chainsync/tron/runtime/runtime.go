@@ -39,8 +39,6 @@ type Config struct {
 	Owner string
 	// A fork deeper than this is an incident, not a reorg.
 	MaxReorgDepth uint64 `env:"TRON_CANONICAL_MAX_REORG_DEPTH, default=64"`
-	// "<transaction id>@<block hash>" entries an operator proved harmless, as the halted-scanner page says.
-	PassUnreadable string `env:"TRON_CANONICAL_PASS_UNREADABLE"`
 
 	History historybackfill.Config
 }
@@ -92,17 +90,14 @@ func New(db *gorm.DB, rpc tron.RPC, network Network, config Config) (*Bundle, er
 			"TRON_CANONICAL_MAX_REORG_DEPTH exceeds %d, the depth the absence proofs trust: write at most %d and "+
 				"recreate the api with the new environment", tron.AbsenceProofDepth, tron.AbsenceProofDepth)
 	}
-	passUnreadable, err := tron.ParsePassUnreadable(config.PassUnreadable)
-	if err != nil {
-		return nil, fmt.Errorf("TRON_CANONICAL_PASS_UNREADABLE: %w", err)
-	}
 	var cheap *tron.CheapReads
 	if network.Cheap != nil {
 		reads := *network.Cheap
 		reads.Watched = Watched(db, network.BlockchainID)
 		cheap = &reads
 	}
-	source, err := tron.NewRPCSource(rpc, tron.RPCSourceConfig{PassUnreadable: passUnreadable, Cheap: cheap})
+	source, err := tron.NewRPCSource(rpc, tron.RPCSourceConfig{
+		Skipped: scan.SkippedBy(db, network.BlockchainID), Cheap: cheap})
 	if err != nil {
 		return nil, fmt.Errorf("compose Tron source: %w", err)
 	}

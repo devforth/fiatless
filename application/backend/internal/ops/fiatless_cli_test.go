@@ -99,24 +99,22 @@ func TestFiatlessCLIHandsTheCommandItsNodeURLByName(t *testing.T) {
 		{"the composition, stopped", "false", " api reanchor -network n\n", deployed,
 			[]string{"FAKE_PATH=/app/fiatless", "FAKE_PROJECT=fiatless"}},
 	} {
-		for _, setting := range []string{ArchiveURLSetting, TronTraceURLSetting} {
-			for _, given := range []string{setting + "=" + url, setting + "_FILE=" + file} {
-				run := runFiatlessCLI(t, shape.running, append([]string{"FAKE_SETTING=" + setting, given},
-					shape.settings...)...)
-				last := run.argv[strings.LastIndex(strings.TrimSuffix(run.argv, "\n"), "\n")+1:]
-				switch {
-				case run.err != nil || !strings.HasSuffix(run.argv, shape.command):
-					t.Errorf("%s, %s: %v %s; docker ran\n%swant it to end %q", shape.name, given, run.err, run.output,
-						run.argv, shape.command)
-				case shape.compose != "" && (run.compose != shape.compose ||
-					!strings.HasPrefix(last, "compose --project-directory /srv/fiatless run --rm --no-deps -e ")):
-					t.Errorf("%s, %s: docker ran %q with\n%swant compose run --rm --no-deps from the deploy's files:\n%s",
-						shape.name, given, last, run.compose, shape.compose)
-				case run.value != url:
-					t.Errorf("%s, %s: the command reads %s as %q, want the URL", shape.name, given, setting, run.value)
-				case strings.Contains(run.argv, url):
-					t.Errorf("%s, %s: a command line shows the URL:\n%s", shape.name, given, run.argv)
-				}
+		for _, given := range []string{ArchiveURLSetting + "=" + url, ArchiveURLSetting + "_FILE=" + file} {
+			run := runFiatlessCLI(t, shape.running, append([]string{"FAKE_SETTING=" + ArchiveURLSetting, given},
+				shape.settings...)...)
+			last := run.argv[strings.LastIndex(strings.TrimSuffix(run.argv, "\n"), "\n")+1:]
+			switch {
+			case run.err != nil || !strings.HasSuffix(run.argv, shape.command):
+				t.Errorf("%s, %s: %v %s; docker ran\n%swant it to end %q", shape.name, given, run.err, run.output,
+					run.argv, shape.command)
+			case shape.compose != "" && (run.compose != shape.compose ||
+				!strings.HasPrefix(last, "compose --project-directory /srv/fiatless run --rm --no-deps -e ")):
+				t.Errorf("%s, %s: docker ran %q with\n%swant compose run --rm --no-deps from the deploy's files:\n%s",
+					shape.name, given, last, run.compose, shape.compose)
+			case run.value != url:
+				t.Errorf("%s, %s: the command reads the URL as %q", shape.name, given, run.value)
+			case strings.Contains(run.argv, url):
+				t.Errorf("%s, %s: a command line shows the URL:\n%s", shape.name, given, run.argv)
 			}
 		}
 	}
@@ -131,10 +129,8 @@ func TestFiatlessCLIHandsTheCommandItsNodeURLByName(t *testing.T) {
 		"are both set":     {ArchiveURLSetting + "=" + url, ArchiveURLSetting + "_FILE=" + file},
 		"node-url.missing": {ArchiveURLSetting + "_FILE=" + file + ".missing"},
 		// As the api's own _FILE settings: an empty file is refused, never passed on as no value.
-		ArchiveURLSetting + "_FILE names an empty file: write " + ArchiveURLSetting + "'s value into it": {
-			ArchiveURLSetting + "_FILE=" + empty},
-		TronTraceURLSetting + "_FILE names an empty file: write " + TronTraceURLSetting + "'s value into it": {
-			TronTraceURLSetting + "_FILE=" + newline},
+		ArchiveURLSetting + "_FILE names an empty file":               {ArchiveURLSetting + "_FILE=" + empty},
+		"empty file: write " + ArchiveURLSetting + "'s value into it": {ArchiveURLSetting + "_FILE=" + newline},
 	} {
 		run := runFiatlessCLI(t, "true", append(settings, "FAKE_SETTING="+ArchiveURLSetting)...)
 		if run.err == nil || !strings.Contains(run.output, refusal) || strings.Contains(run.argv, "\nexec ") {

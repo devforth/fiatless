@@ -2,7 +2,6 @@ package solana
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -136,7 +135,7 @@ func TestTransactionsBeforeTheBlockHashAreRefused(t *testing.T) {
 }
 
 // A mint or owner that is no key, or a mistyped metadata field, is a transaction this release cannot read:
-// named, with its signature, so an operator's pass can clear it; never a decode failure with no door.
+// named, with its signature, so a person's skip can clear it; never a decode failure with no door.
 func TestUnreadableMetadataIsNamedWithItsSignature(t *testing.T) {
 	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
 	signature := solanago.Signature{4}
@@ -158,16 +157,13 @@ func TestUnreadableMetadataIsNamedWithItsSignature(t *testing.T) {
 				!strings.Contains(err.Error(), signature.String()) {
 				t.Fatalf("%s = %v, want %s naming %s", name, err, TransactionUnreadable, signature)
 			}
-			passed, err := ParsePassUnreadable(signature.String() + "@" + streamedBlockhash)
-			if err != nil {
-				t.Fatal(err)
-			}
-			source, err := NewRPCSource(answering(body), RPCSourceConfig{PassUnreadable: passed})
+			skips := &skipped{transaction: signature.String(), block: streamedBlockhash}
+			source, err := NewRPCSource(answering(body), RPCSourceConfig{Skipped: skips.by})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if _, err := source.Block(context.Background(), 100, func(Observation) error { return nil }); err != nil {
-				t.Fatalf("%s with the operator's pass = %v, want the transaction skipped", name, err)
+				t.Fatalf("%s with a person's skip = %v, want the transaction left out", name, err)
 			}
 		})
 	}
@@ -258,30 +254,23 @@ func TestAPanicInTheReadIsTheTransactionsRefusal(t *testing.T) {
 	}
 }
 
-// A read that panics on a transaction every time is named solana_transaction_unreadable, and the operator's
-// SOLANA_CANONICAL_PASS_UNREADABLE entry for its signature in that block now clears it, in the decode as in the visit;
-// another block's entry, or none, still holds the read.
-func TestAPanickingTransactionIsPassedOnlyByItsEntryForThatBlock(t *testing.T) {
+// A read that panics on a transaction every time is named solana_transaction_unreadable, and a skip of its signature in
+// that block clears it; a skip in another block, or none, still holds the read.
+func TestAPanickingTransactionIsSkippedOnlyInItsBlock(t *testing.T) {
 	head := `"blockhash":"` + streamedBlockhash + `","previousBlockhash":"` + streamedParent + `",`
 	panicking := solanago.Signature{2, 1}
-	at := blockRef{position: 100, blockhash: solanago.MustHashFromBase58(streamedBlockhash)}
-	at.hash = at.blockhash.String()
-	for _, test := range []struct {
-		name, pass string
-		passed     bool
+	for name, test := range map[string]struct {
+		skips   *skipped
+		skipped bool
 	}{
-		{"no entry", "", false},
-		{"its entry", panicking.String() + "@" + streamedBlockhash, true},
-		{"another block's entry", panicking.String() + "@" + streamedParent, false},
+		"no one skipped it":        {&skipped{}, false},
+		"skipped":                  {&skipped{transaction: panicking.String(), block: streamedBlockhash}, true},
+		"skipped in another block": {&skipped{transaction: panicking.String(), block: streamedParent}, false},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			pass, err := ParsePassUnreadable(test.pass)
-			if err != nil {
-				t.Fatal(err)
-			}
+		t.Run(name, func(t *testing.T) {
 			source, err := NewRPCSource(answering(streamedBlock(head, 20, func(index int) string {
 				return streamedTransaction(solanago.Signature{byte(index), 1}, plainMeta)
-			}, `,"blockTime":1`)), RPCSourceConfig{PassUnreadable: pass})
+			}, `,"blockTime":1`)), RPCSourceConfig{Skipped: test.skips.by})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -295,22 +284,19 @@ func TestAPanickingTransactionIsPassedOnlyByItsEntryForThatBlock(t *testing.T) {
 			})
 			var named *scan.ReadFailure
 			refused := errors.As(err, &named) && named.Reason == TransactionUnreadable
-			if refused == test.passed || test.passed && (err != nil || visited != 19) {
-				t.Fatalf("a visit panicking on transaction 2 = %v after %d visits, want passed %t", err, visited,
-					test.passed)
-			}
-
-			raw := json.RawMessage(streamedTransaction(panicking, plainMeta))
-			passed, err := source.recoverRead(at, 2, func() string { return firstSignature(raw) }, func() (bool, error) {
-				panic("a decoder bug")
-			})
-			var read settled
-			refused = errors.As(err, &read) && errors.As(read.err, &named) && named.Reason == TransactionUnreadable
-			if passed != test.passed || refused == test.passed {
-				t.Fatalf("a decode panicking on transaction 2 = passed %t, %v; want passed %t", passed, err,
-					test.passed)
+			if refused == test.skipped || test.skipped && (err != nil || visited != 19) {
+				t.Fatalf("a visit panicking on transaction 2 = %v after %d visits, want skipped %t", err, visited,
+					test.skipped)
 			}
 		})
+	}
+	// A decode's panic is the same refusal, which the read hands to the same question.
+	at := blockRef{position: 100, blockhash: solanago.MustHashFromBase58(streamedBlockhash)}
+	err := recoverRead(at, 2, func() error { panic("a decoder bug") })
+	var read settled
+	var named *scan.ReadFailure
+	if !errors.As(err, &read) || !errors.As(read.err, &named) || named.Reason != TransactionUnreadable {
+		t.Fatalf("a decode panicking on transaction 2 = %v, want %s", err, TransactionUnreadable)
 	}
 }
 

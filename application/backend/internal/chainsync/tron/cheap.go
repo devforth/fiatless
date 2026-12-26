@@ -352,7 +352,7 @@ func (s *RPCSource) cheapInFull(
 				"its transaction infos were refused: %w; read Tron through a plan or node that serves them, see "+
 				"https://fiatless.devforth.io/operate/connect/tron#small-plans", header.Position, err)}
 	}
-	return s.observeInfos(header, block, infos, head)
+	return s.observeInfos(ctx, header, block, infos, head)
 }
 
 // One block of a cheap range: the transactions a watched address is party to, each with the info the node gives by its
@@ -372,11 +372,11 @@ func (s *RPCSource) cheapObserve(
 		bare := map[string]*core.TransactionInfo{txID: {Id: transaction.GetTxid(), Result: core.TransactionInfo_SUCESS}}
 		candidate, include, err := observationOf(header, uint64(index), transaction, bare)
 		switch {
-		case errors.Is(err, javaproto.ErrRefused) && s.passUnreadable[txID] == header.Hash:
-			continue
 		case errors.Is(err, javaproto.ErrRefused):
-			return scan.BlockEnvelope[Observation]{}, &scan.ReadFailure{Reason: ContractUnreadable,
-				Err: fmt.Errorf("Tron block %d %s: %w", header.Position, header.Hash, err)}
+			if err := s.leaveOut(ctx, header, transaction, err); err != nil {
+				return scan.BlockEnvelope[Observation]{}, err
+			}
+			continue
 		case err != nil:
 			return scan.BlockEnvelope[Observation]{}, namedIfTooLarge(err)
 		}
@@ -412,7 +412,7 @@ func (s *RPCSource) cheapObserve(
 			byTxID[txID] = info
 		}
 	}
-	return s.observe(header, block, byTxID, wanted, head)
+	return s.observe(ctx, header, block, byTxID, wanted, head)
 }
 
 // A transaction's info by its id, from the block the range read holds it in. Our own sends draw on the payouts'

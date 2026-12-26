@@ -190,8 +190,33 @@
                 confirm="Clear halt"
                 done="Halt cleared"
                 note="The scanner reads the block it stopped at again. If what stopped it is still there, it halts again."
-                @done="refresh('status')"
+                @toggle="decide"
               />
+              <ReasonDoor
+                v-else-if="line.skip && can(user, SKIP_UNREADABLE_DOOR)"
+                label="Skip…"
+                title="Skip this transaction?"
+                :facts="[
+                  { k: 'Transaction', v: line.skip.transaction, href: line.href },
+                  { k: 'Block', v: chainPosition(line.skip.position) },
+                ]"
+                :path="`/networks/${encodeURIComponent(id)}/skip-unreadable`"
+                :body="{
+                  block: line.skip.block,
+                  transaction: line.skip.transaction,
+                  nothing_left_own_addresses: looked,
+                }"
+                :unready="!looked"
+                confirm="Skip"
+                done="Transaction skipped"
+                :note="SKIP_NOTE"
+                @toggle="decide"
+              >
+                <label class="case-dialog-check">
+                  <input v-model="looked" type="checkbox" class="h-5 w-5 flex-none" />
+                  <span>I looked it up in a block explorer: the money did not leave any of my addresses</span>
+                </label>
+              </ReasonDoor>
             </AttentionLine>
             <TreasuryIncidents :incidents="incidents" :show-network="false" @acknowledged="refresh('incidents')" />
           </ul>
@@ -458,7 +483,7 @@ import { feeLimitsText, type FeePolicy } from "../lib/feeLimits";
 import AttentionLine from "../components/AttentionLine.vue";
 import DocsText from "../components/DocsText.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
-import { CLEAR_HALT_DOOR } from "../shared/consoleDoors";
+import { CLEAR_HALT_DOOR, SKIP_NOTE, SKIP_UNREADABLE_DOOR, type UnreadableTransaction } from "../shared/consoleDoors";
 import StatusMark from "../components/StatusMark.vue";
 import StepChart from "../components/StepChart.vue";
 import FlowBars from "../components/FlowBars.vue";
@@ -470,6 +495,7 @@ import { formatConsoleDateTime } from "../shared/consoleDate";
 import { resolveDeploymentMode, runtimeModeMeta } from "../shared/deploymentMode";
 import { gapLine, lastCountText, refusalLine, stakedText, type TreasuryNetwork } from "../shared/treasuryCount";
 import { shortAddress, foreignKeyOf } from "../shared/addressDisplay";
+import { explorerTxUrl } from "../shared/explorerLink";
 import { networkTitle } from "../shared/chainHue";
 import { blockchainExplorer } from "../lib/blockchainExplorer";
 import { consoleCatalog, type CatalogNetwork } from "../lib/catalogData";
@@ -536,7 +562,13 @@ type Treasury = {
   explorer_url: string | null;
   chain_code: string | null;
 };
-type Status = { checkpoints: ChainRow[]; history: ChainRow[]; lanes: ChainRow[] | null; read_modes?: unknown };
+type Status = {
+  checkpoints: ChainRow[];
+  history: ChainRow[];
+  lanes: ChainRow[] | null;
+  read_modes?: unknown;
+  unreadable?: (ChainRow & UnreadableTransaction)[];
+};
 
 const route = useRoute();
 const core = useCoreStore();
@@ -603,7 +635,8 @@ const now = ref(Date.now());
 const modeMeta = computed(() => runtimeModeMeta(core.config));
 const mode = computed(() => resolveDeploymentMode(modeMeta.value));
 
-const ofNetwork = (rows: ChainRow[] | null | undefined) => (rows ?? []).filter((row) => row.blockchain_id === id.value);
+const ofNetwork = <T extends ChainRow>(rows: T[] | null | undefined) =>
+  (rows ?? []).filter((row) => row.blockchain_id === id.value);
 const checkpoint = computed(() => ofNetwork(status.value?.checkpoints)[0]);
 // What Clear halt shows before it is pressed: when the scanner stopped and why.
 const haltFacts = computed(() => [
@@ -827,6 +860,7 @@ const lines = computed(() =>
     adminUser: user.value,
     checkpoint: checkpoint.value,
     history: history.value,
+    unreadable: ofNetwork(status.value?.unreadable),
     shortfalls: shortfalls.value,
     queued: queued.value,
     canTopUp: canTopUp.value,
@@ -843,6 +877,7 @@ const lines = computed(() =>
           : "",
       payouts: `${CONSOLE_BASE_URL}/resource/withdrawals`,
       cases: (tab) => `${CONSOLE_BASE_URL}/cases?tab=${tab}`,
+      transaction: (hash) => explorerTxUrl(network.value?.explorer_url, hash) ?? "",
     },
   }),
 );
@@ -962,6 +997,7 @@ const parts: Record<string, () => unknown> = {
   status: () =>
     can(user.value, "blockchains:list") &&
     json("/networks/status").then((answer) => {
+      if (deciding) return;
       status.value = answer;
       now.value = Date.now();
     }),
@@ -1081,6 +1117,16 @@ async function refresh(part: string) {
   } catch {
     warnings.value[part] = WORDS[part];
   }
+}
+
+// The open dialog belongs to a line the new status may drop, with the result: the page takes it once the dialog closes.
+let deciding = false;
+// The Skip dialog's tick, asked anew each time one opens.
+const looked = ref(false);
+function decide(open: boolean) {
+  deciding = open;
+  looked.value = false;
+  if (!open) void refresh("status");
 }
 
 // The charts are read on their own, again on a new range and every 5 minutes: every treasury's days, this network's flow.

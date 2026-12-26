@@ -66,86 +66,57 @@ SELECT actor_id, occurred_at, before_state, metadata
 ## A Tron contract the scanner cannot read
 
 The scanner fails on one block at every cycle, and [LaneFailingEveryCycle](../alerts/lanes.md#lanefailingeverycycle)
-fires. The network's `last_error` is `tron_contract_unreadable`, and `task_health.last_error` names the block and the
-transaction:
+fires. The network's `last_error` is `tron_contract_unreadable`, and its page in the console says **Cannot read a
+transaction in block N**. Deposits, payouts and sweeps on Tron wait behind it. Nothing skips it by itself.
 
-```
-tron_contract_unreadable: Tron block 72441760 0000000004515fa0…: decode Tron transfer contract 9c78f385…: protobuf-java refuses this encoding: …
-```
+1. **Use another node first**, and [recreate the `api`](../install/configuration.md#apply-a-change). If a node spoiled its
+   answers, the scanner goes on.
+2. If the line stays, open its transaction in an explorer. See whom it pays, and copy its id.
+3. If the money did not leave any of your addresses, press **Skip…**, tick that you looked, and give what you saw as the
+   reason. It takes `custom:scanners.skip_unreadable`, which only `security_admin` holds at first. The scanner leaves out
+   that one transaction, only in that block, and goes on within a minute.
+4. If it paid one of your customers, look at [Deposit gaps](../alerts/deposits.md#depositgapsopen) the next day, and
+   paste the id when you credit the gap. On a [small Tron plan](../connect/tron.md#small-plans) the gap can come later.
+   If it paid the treasury, **Count** the difference on Home.
+5. Report the transaction, so that a release can read it.
 
-This release cannot read that transaction. Deposits, payouts and sweeps on Tron wait behind it. Report it. To go on
-before a new release, prove that it moves none of your money, and have the scanner skip it alone:
-
-1. Run the check ([Run a command](../install/deploy.md#commands)) against a java-tron node's HTTP API:
-
-   ```sh
-   fiatless-cli tron-unreadable-check -tx <transaction id> -block <block hash> \
-     -node <node HTTP API>
-   ```
-
-   It looks for your addresses in everything the node says about the transaction. Do not compare by eye: the node shows
-   a TRC-20 recipient only in hex. If the URL holds a key, leave `-node` out and give the URL in a file that
-   `FIATLESS_TRON_TRACE_NODE_URL_FILE` names.
-
-   The node must answer `getblockbalance` for the block. On Nile, `https://nile.trongrid.io` does. On mainnet, TronGrid
-   does not: use your own node that had `storage.balance.history.lookup` set to `true` when it processed the block. A
-   node started from a snapshot from before the block, with that setting on, can sync past it.
-2. **If it refuses, do not skip the transaction.** When it names one of your addresses, the transaction moves your
-   money: wait for a release that reads it. When the node lacks an answer, use another node.
-3. When it finds none of your addresses, save its output and the node's answers with the incident. Paste the node's URL
-   at `read` (curl 8.3 or later):
-
-   ```sh
-   read -rs NODE_URL && export NODE_URL
-   curl -s -X POST --variable %NODE_URL --expand-url '{{NODE_URL}}/wallet/gettransactionbyid' -d '{"value":"<transaction id>","visible":true}'
-   curl -s -X POST --variable %NODE_URL --expand-url '{{NODE_URL}}/wallet/gettransactioninfobyid' -d '{"value":"<transaction id>","visible":true}'
-   curl -s -X POST --variable %NODE_URL --expand-url '{{NODE_URL}}/wallet/getblockbalance' -d '{"hash":"<block hash>","number":<block number>,"visible":true}'
-   unset NODE_URL
-   ```
-
-4. Set `TRON_CANONICAL_PASS_UNREADABLE=<transaction id>@<block hash>` (several are split by commas) and
-   [recreate the `api`](../install/configuration.md#apply-a-change). The scanner goes on within a minute.
-
-Remove the entry once a release reads the transaction.
+Bitcoin and XRPL have no such button: report a transaction that stops one of them.
 
 ## A Solana transaction the scanner cannot read
 
-The same, on Solana: the network's `last_error` is `solana_transaction_unreadable`, and `task_health.last_error` names
-the slot, the block and the transaction:
-
-```
-solana_transaction_unreadable: Solana slot 467234496 block 79paNCbA3zdv… transaction 4 2mNn4cvz…: account key 9 "…": …
-```
-
-1. **Use another provider's node first.** Change `SOLANA_NODE_URL` and
-   [recreate the `api`](../install/configuration.md#apply-a-change). A node or a proxy that spoils its answers is the
-   likely cause, and the scanner then goes on by itself.
-2. If every node gives the same, report it, and check that the transaction moves none of your money. Run it in the api's
-   container ([Run a command](../install/deploy.md#commands)). The network's id ends the address of its page in the
-   console:
-
-   ```sh
-   fiatless solana-unreadable-check -network <network_id> -tx <signature> -block <block hash>
-   ```
-
-3. **If it refuses, do not skip the transaction.** When it names one of your addresses, wait for a release that reads
-   it.
-4. When it finds none of your addresses, save its output and the node's answers with the incident. Paste
-   `SOLANA_NODE_URL` at `read` (curl 8.3 or later):
-
-   ```sh
-   read -rs NODE_URL && export NODE_URL
-   curl -s --variable %NODE_URL --expand-url '{{NODE_URL}}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getTransaction","params":["<signature>",{"encoding":"jsonParsed","commitment":"finalized","maxSupportedTransactionVersion":1}]}'
-   curl -s --variable %NODE_URL --expand-url '{{NODE_URL}}' -X POST -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getBlock","params":[<slot>,{"commitment":"finalized","transactionDetails":"signatures","maxSupportedTransactionVersion":1,"rewards":false}]}'
-   unset NODE_URL
-   ```
-
-5. Set `SOLANA_CANONICAL_PASS_UNREADABLE=<signature>@<block hash>` (several are split by commas) and
-   [recreate the `api`](../install/configuration.md#apply-a-change).
-
-Remove the entry once a release reads the transaction.
+The same, on Solana, with the same button. The network's `last_error` is `solana_transaction_unreadable`. A provider that
+spoils its answers is the likely cause, so change `SOLANA_NODE_URL` first. If the page shows no such line, the node hid
+the transaction's id, and only another node helps.
 
 ## Rare cases {#clear-rare-cases}
+
+### A transaction you cannot skip {#skip-refused}
+
+One of your own addresses signed it: a payout, a sweep, or a payment that someone made by hand from your treasury.
+Skipped, it could be sent a second time. Use another node, or wait for a release that reads it. If the scanner has not
+passed the block yet, it stops again on one you have skipped, once an answer shows your signature.
+
+### A payment of yours that the page does not know {#skip-unsure}
+
+The page knows a transaction as yours by your signature or by the gateway's own records. It cannot know one signed with a
+second key of the treasury's account, or sent by someone you allowed to spend its tokens, with a TRC-20 approval or as a
+Solana delegate. When the node does not show for sure who sent a transaction, the page says so. If the explorer shows
+that the money left one of your addresses, do not skip it: a payout could be sent twice.
+
+### What nobody tells you after a skip {#skip-not-checked}
+
+The balance check does not read an address used before Fiatless, a closed address or a coin you have not enabled. Before
+you skip, look in the explorer for payments to those.
+
+### A skip, then a restore {#skip-and-restore}
+
+A backup from before the skip does not hold it. The scanner stops on the same transaction, and you skip it again, also
+while the recovery is open.
+
+### A gap credited without the id {#skip-credit-without-id}
+
+If the scanner reads the transaction after all, it takes back the credit that names it. A credit that named none stays,
+and [LedgerAboveChain](../alerts/deposits.md#ledgerabovechain) fires: `fiatless reverse-gap-credit` settles it.
 
 ### A reorg deeper than the depth {#reorg-past-depth}
 
@@ -171,9 +142,9 @@ For the payouts the reorg took, see [PayoutOffChain](../alerts/payouts.md#payout
 
 If someone pressed **Count** at a block the reorg replaced, the gateway books what is new in the blocks that replaced it.
 A payment that Count took in and the new blocks do not hold stays in the ledger. If it lands again above the Count's
-block, it is booked a second time. The ledger then counts more than the treasury holds, and the network's page in the
-console shows **Ledger counts more** with the amount. No button corrects it: escalate it to whoever owns the deployment's
-funds.
+block, it is booked a second time. So is a payment you skipped and then counted, once the scanner reads it in a new
+block. The ledger then counts more than the treasury holds, and the network's page in the console shows **Ledger counts
+more** with the amount. No button corrects it: escalate it to whoever owns the deployment's funds.
 
 On Tron, Solana and XRPL the depth cannot be raised. Use another node and clear. If that node agrees with the new blocks
 too, leave the halt and report it.

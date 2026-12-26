@@ -71,6 +71,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
 		// The Send anyway door appends an operator's release beside its audit row.
 		"repeated_payout_releases": "an operator's release is evidence; the door inserts it and nothing edits it",
+		"unreadable_transactions":  "what a scanner could not read; it and the Skip door update their columns by grant",
 		// Only the append-only trigger stopped these before.
 		"audit_events": "the trail is append-only; the runtime inserts and nothing edits",
 		// The door and a built-in network's first start write the next revision; none changes.
@@ -116,7 +117,7 @@ func deleteWithheld() map[string]string {
 		"webhook_endpoints", "xrpl_account_reserves",
 		"withdrawal_settlement_rulings",
 		"database_identities", "recovery_holds", "recovery_index_floors", "recovery_outflow_decisions",
-		"recovery_send_readings", "repeated_payout_releases",
+		"recovery_send_readings", "repeated_payout_releases", "unreadable_transactions",
 	} {
 		withheld[table] = evidence
 	}

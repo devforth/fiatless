@@ -1018,6 +1018,84 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/networks/{network_id}/skip-unreadable:
+    post:
+      operationId: skipUnreadable
+      tags: [Networks]
+      summary: Skip an unreadable transaction
+      description: |
+        For the operator console. Leaves out one transaction a Tron or Solana
+        scanner cannot read, in the one block the scanner named; the scanner
+        goes on by itself. Nothing in it is counted: a payment to a customer
+        is found later by the balance check.
+
+        Refused with `409` when the transaction is already skipped
+        (`already_skipped`), nothing waits for it any more (`not_waiting`),
+        or a signature or the gateway's own record proves that one of the
+        install's own addresses sent it (`transaction_is_ours`).
+        Without such proof the call cannot tell, so send
+        `nothing_left_own_addresses: true` only once a person has looked the
+        transaction up and seen that the money did not leave any address of
+        the install. Send with it the block and transaction the network's page
+        shows, a `reason` and the id of the audit event the console recorded
+        for the person, a few minutes ago at most, for this network, block,
+        transaction, reason and attestation; each event skips once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/NetworkIDPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkipUnreadableRequest'
+      responses:
+        '200':
+          description: The transaction it skipped.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkippedUnreadable'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                block_hash: 000000000480a57ba2ee4a5e0b76f66f4a37cd35da4f1d7a6e4b7ff2d6b1b0a9
+                tx_hash: 7c2d4206c03a883dd9066d920c0a7c5b5a6d3d5e8a6f7b9c0d1e2f3a4b5c6d7e
+                audit_event_id: ab50dcb5-1fbf-5818-b510-d9c29c585eb3
+                console_audit_event_id: 124e6a61-1d15-53bb-ba01-40060b9f9fd9
+                by: owner@example.test
+                at: '2026-12-09T07:41:54.644491Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            The call was refused; `error.code` is `already_skipped`,
+            `not_waiting` or `transaction_is_ours`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/assets/{asset_id}/capability:
     post:
       operationId: setAssetCapability
@@ -4060,6 +4138,59 @@ components:
         halt_reason:
           type: string
           description: Why it halted, as the network's page showed it.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
+    SkipUnreadableRequest:
+      type: object
+      additionalProperties: false
+      required: [block_hash, tx_hash, nothing_left_own_addresses, reason, console_audit_event_id]
+      properties:
+        block_hash:
+          type: string
+          minLength: 1
+          description: The block, as the scanner spells it.
+        tx_hash:
+          type: string
+          minLength: 1
+          description: The transaction, as the scanner spells it.
+        nothing_left_own_addresses:
+          type: boolean
+          const: true
+          description: A person looked the transaction up, and the money did not leave any address of the install.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    SkippedUnreadable:
+      type: object
+      additionalProperties: false
+      required: [network_id, block_hash, tx_hash, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        block_hash:
+          type: string
+          minLength: 1
+        tx_hash:
+          type: string
+          minLength: 1
         audit_event_id:
           type: string
           format: uuid

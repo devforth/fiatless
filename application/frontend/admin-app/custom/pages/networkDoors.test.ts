@@ -1,4 +1,4 @@
-import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, settle } from "../standin/mount.js";
+import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, sent, settle } from "../standin/mount.js";
 import { adminForthApi, core } from "../standin/spa.js";
 
 import assert from "node:assert/strict";
@@ -42,6 +42,131 @@ test("Clear halt is offered on a halted network only with its key, and posts the
     { route: `POST /networks/${NET}/clear-halt`, body: { reason: "the node has the block again" } },
   ]);
   assert.equal(refusalShown(), "Nothing changed: the network's scanner is not halted. Reload the page.");
+});
+
+test("Skip… is offered on a transaction the scanner cannot read only with its key and never on our own, and posts it to the network's skip-unreadable route", async () => {
+  const block = "0000000004515fa0c7d1c2b3a4958677685940312233445566778899aabbccdd";
+  const transaction = "9c78f385c7d1c2b3a4958677685940312233445566778899aabbccddeeff0011";
+  const waiting = (ours: boolean | null, code = "transaction_is_ours") => ({
+    "GET /networks/status": {
+      body: {
+        ...status,
+        checkpoints: [{ blockchain_id: NET, halted_at: null, next_position: 72441760 }],
+        unreadable: [
+          { blockchain_id: NET, position: "72441760", block, transaction, ours },
+          { blockchain_id: "b5b50000-0000-4000-8000-0000000000e2", position: "5", block, transaction, ours: false },
+        ],
+      },
+    },
+    [`POST /networks/${NET}/skip-unreadable`]: refusal(code),
+  });
+  const LINE = "Cannot read a transaction in block 72,441,760";
+  const OURS = "One of your own addresses made this transaction, so it cannot be skipped";
+  const without = await page(["custom:scanners.clear_halt"], waiting(false));
+  assert.ok(without.text().includes(LINE));
+  assert.equal(without.text().includes("in block 5"), false, "another network's");
+  assert.equal(drawn(without, "Skip…"), false);
+
+  const ours = await page(["*"], waiting(true));
+  assert.ok(ours.text().includes(OURS));
+  assert.equal(drawn(ours, "Skip…"), false);
+
+  const unknown = await page(["*"], waiting(null));
+  assert.ok(unknown.text().includes("The node does not show for sure who sent it, so look before you skip"));
+  assert.equal(drawn(unknown, "Skip…"), true);
+
+  const explorer = {
+    data: [{ ...network["/get_resource_data"].data[0], explorer_url: "https://scan.test/tx/{{tx_id}}" }],
+  };
+  const words = {
+    transaction_is_ours:
+      "Nothing changed: one of your own addresses made this transaction, so skipping it could pay twice. Use another node, or wait for a release that reads it.",
+    already_skipped: "Nothing changed: someone has already skipped this transaction. Reload the page.",
+    not_waiting: "Nothing changed: the scanner no longer waits on this transaction. Reload the page.",
+  };
+  for (const [code, sentence] of Object.entries(words)) {
+    const stopped = await mountPage("pages/NetworkDetail.vue", {
+      keys: ["blockchains:list", "custom:scanners.skip_unreadable"],
+      params: { id: NET },
+      adminForth: { "/get_resource_data": explorer },
+      routes: waiting(false, code),
+    });
+    await decide(stopped, "Skip…", "a stranger's contract call, seen on Tronscan", { confirm: "Skip" });
+    assert.deepEqual(posted(), [], "nothing is sent without the tick");
+    assert.ok(openDialog().text().includes("the money did not leave any of my addresses"));
+    await openDialog().find('input[type="checkbox"]').setValue(true);
+    await openDialog().find("form").trigger("submit");
+    await settle();
+    assert.equal(openDialog().find("dd a").attributes("href"), `https://scan.test/tx/${transaction}`);
+    assert.ok(openDialog().text().includes("Try another node first."));
+    assert.ok(openDialog().text().includes("72,441,760"));
+    assert.deepEqual(posted(), [
+      {
+        route: `POST /networks/${NET}/skip-unreadable`,
+        body: {
+          block,
+          transaction,
+          nothing_left_own_addresses: true,
+          reason: "a stranger's contract call, seen on Tronscan",
+        },
+      },
+    ]);
+    assert.equal(refusalShown(), sentence);
+    await button(openDialog(), "Cancel")!.trigger("click");
+    await settle();
+    await button(stopped, "Skip…")!.trigger("click");
+    await settle();
+    assert.equal(openDialog().find<HTMLInputElement>('input[type="checkbox"]').element.checked, false, "asked anew");
+    await button(openDialog(), "Cancel")!.trigger("click");
+    await settle();
+  }
+});
+
+test("Clear halt and Skip… show their result until the person closes the dialog, and only then the page drops the line", async () => {
+  const reading = { ...status, checkpoints: [{ blockchain_id: NET, halted_at: null, next_position: 812 }] };
+  const unreadable = [{ blockchain_id: NET, position: "812", block: "b1", transaction: "t1", ours: false }];
+  for (const { door, path, result, before } of [
+    { door: "Clear halt", path: "clear-halt", result: "Halt cleared", before: status },
+    {
+      door: "Skip…",
+      path: "skip-unreadable",
+      result: "Transaction skipped",
+      before: { ...reading, unreadable },
+    },
+  ]) {
+    const scanner: { body: unknown } = { body: before };
+    const stopped = await page(["*"], { "GET /networks/status": scanner, [`POST /networks/${NET}/${path}`]: {} });
+    const reads = () => sent.filter((request) => request.route === "GET /networks/status").length;
+    const signal = async () => {
+      const seen = reads();
+      window.dispatchEvent(new Event("online"));
+      await new Promise((later) => setTimeout(later, 300));
+      await settle();
+      assert.ok(reads() > seen, "premise: the page follows the scanner live");
+    };
+
+    // The scanner moves while the person still types the reason.
+    await button(stopped, door)!.trigger("click");
+    await settle();
+    scanner.body = reading;
+    await signal();
+    assert.ok(openDialog().exists(), `${door}: a live update took the open dialog away`);
+
+    await openDialog().findAll('input[type="text"]').at(-1)!.setValue("the node has the block again");
+    const tick = openDialog().find('input[type="checkbox"]');
+    if (tick.exists()) await tick.setValue(true);
+    await openDialog().find("form").trigger("submit");
+    await settle();
+    await signal();
+    assert.equal(openDialog().find('[role="status"]').text(), result);
+    assert.ok(button(stopped, door) !== undefined, `${door}: the page dropped the line behind the open dialog`);
+
+    await button(openDialog(), "Close")!.trigger("click");
+    await settle();
+    assert.equal(openDialog().exists(), false);
+    assert.equal(drawn(stopped, door), false, `${door}: the page still shows what the door settled`);
+    stopped.unmount();
+  }
 });
 
 test("Check again is offered on a small node plan only with its key, and asks the network's check-plan route", async () => {

@@ -156,6 +156,7 @@ const BACKEND_ACTIONS = [
   "coin.rate_sources",
   "chain_sync_checkpoint.clear_halt",
   "chain_sync_checkpoint.reanchor",
+  "chain_sync_checkpoint.skip_unreadable",
   "chain_sync_checkpoint.pass_untraceable",
   "chain_signer_binding.bind",
   "chain_signer_binding.start_over",

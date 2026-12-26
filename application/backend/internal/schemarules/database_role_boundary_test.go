@@ -73,6 +73,8 @@ var databaseRoleAdminReads = append(
 	"mcp_connections",
 	// The deposit gaps resource; a view, so the console reads no reading or credit evidence directly.
 	"deposit_gaps",
+	// What a scanner or a history walk cannot read, for a network's page; a view, so no signer reaches the console.
+	"unreadable_transactions_waiting",
 	// Lane items set aside for an operator; no AdminForth resource, Home lists them through a gated route.
 	"lane_item_quarantine",
 	// What a Tron or EVM lane last read its treasury can fund, per asset: the Payouts page and Home say who waits.

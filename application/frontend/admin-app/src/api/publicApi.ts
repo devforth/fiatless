@@ -44,6 +44,7 @@ export const OPERATIONS = {
   setPayoutSends: { method: "POST", path: "/admin/payout-sends" },
   resolveCase: { method: "POST", path: "/admin/cases/{id}/resolve" },
   clearNetworkHalt: { method: "POST", path: "/admin/networks/{network_id}/clear-halt" },
+  skipUnreadable: { method: "POST", path: "/admin/networks/{network_id}/skip-unreadable" },
   setAssetCapability: { method: "POST", path: "/admin/assets/{asset_id}/capability" },
   getPayoutApproval: { method: "GET", path: "/admin/payout-approval" },
   setPayoutApproval: { method: "POST", path: "/admin/payout-approval" },
@@ -391,6 +392,7 @@ export const READERS = {
   setPayoutSends: payoutSendsOf,
   resolveCase: doneOf,
   clearNetworkHalt: doneOf,
+  skipUnreadable: doneOf,
   setAssetCapability: doneOf,
   getPayoutApproval: payoutApprovalOf,
   setPayoutApproval: payoutApprovalOf,
@@ -584,6 +586,7 @@ export const setPayoutSends = (body: Body) => call("setPayoutSends", { body });
 export const resolveCase = (caseId: string, body: Body) => call("resolveCase", { id: caseId, body });
 
 export const clearNetworkHalt = (networkId: string, body: Body) => call("clearNetworkHalt", { id: networkId, body });
+export const skipUnreadable = (networkId: string, body: Body) => call("skipUnreadable", { id: networkId, body });
 
 export const setAssetCapability = (assetId: string, body: Body) => call("setAssetCapability", { id: assetId, body });
 

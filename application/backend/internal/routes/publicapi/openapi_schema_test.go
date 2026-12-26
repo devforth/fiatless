@@ -124,6 +124,9 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"clearNetworkHalt": {request: consoleDoorRequest{}, responses: map[string]any{
 		"200": ops.ClearHaltResult{}, "409": refusalBody{},
 	}},
+	"skipUnreadable": {request: skipUnreadableRequest{}, responses: map[string]any{
+		"200": ops.SkipUnreadableResult{}, "409": refusalBody{},
+	}},
 	"setAssetCapability": {request: assetCapabilityRequest{}, responses: map[string]any{
 		"200": ops.AssetCapabilities{}, "409": refusalBody{},
 	}},

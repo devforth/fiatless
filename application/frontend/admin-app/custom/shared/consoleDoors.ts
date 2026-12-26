@@ -1,10 +1,11 @@
-// The doors that replaced CLI commands: clearing a network's halt, resolving a payout's case, a token's deposits and
-// payouts, holding payout sends, and releasing a payout an outside transfer seemed to pay. The dialogs and the console's
-// routes run the same checks as the backend; the backend decides.
+// The doors that replaced CLI commands: clearing a network's halt, skipping what it cannot read, resolving a payout's
+// case, a token's deposits and payouts, holding payout sends, and releasing a payout an outside transfer seemed to pay.
+// The dialogs and the console's routes run the same checks as the backend; the backend decides.
 import { checkCountReason } from "./treasuryCount.js";
 import { errorMessageOf, isUuid, type Validation } from "./withdrawalForm.js";
 
 export const CLEAR_HALT_DOOR = "custom:scanners.clear_halt";
+export const SKIP_UNREADABLE_DOOR = "custom:scanners.skip_unreadable";
 export const RESOLVE_CASE_DOOR = "custom:cases.resolve";
 export const CAPABILITY_DOOR = "custom:blockchains.configure";
 export const HOLD_SENDS_DOOR = "custom:payouts.hold";
@@ -20,6 +21,46 @@ export function parseReasonSubmission(id: unknown, body: unknown, what: string):
   if (!isUuid(id)) return { ok: false, error: `A ${what} id is required` };
   const reason = checkCountReason(inputOf(body).reason);
   return reason.ok ? { ok: true, value: { id: id.toLowerCase(), reason: reason.value } } : reason;
+}
+
+/** A transaction a scanner waits on, as GET /admin/api/networks/status answers it. ours is true only on proof, and null
+ * when the node's answer does not show for sure who sent it. */
+export type UnreadableTransaction = { position: string; block: string; transaction: string; ours: boolean | null };
+
+export const SKIP_NOTE =
+  "Try another node first. Then open the transaction in an explorer and copy its id. If it paid one of your customers, the balance check usually finds the payment within a day (later on a small Tron plan): paste the id when you credit it from Deposit gaps. The check does not cover addresses used before Fiatless, closed addresses or coins you have not enabled: look for those in the explorer now.";
+
+// Tron spells a hash in hex, Solana in base58.
+const CHAIN_HASH = /^[0-9A-Za-z]{32,88}$/;
+const chainHash = (value: unknown) => (typeof value === "string" && CHAIN_HASH.test(value) ? value : null);
+
+export type SkipSubmission = {
+  network_id: string;
+  block: string;
+  transaction: string;
+  nothing_left_own_addresses: true;
+  reason: string;
+};
+
+export function parseSkipSubmission(networkId: unknown, body: unknown): Validation<SkipSubmission> {
+  if (!isUuid(networkId)) return { ok: false, error: "A network id is required" };
+  const input = inputOf(body);
+  const block = chainHash(input.block);
+  const transaction = chainHash(input.transaction);
+  if (!block || !transaction) return { ok: false, error: "The transaction and its block are required" };
+  if (input.nothing_left_own_addresses !== true) {
+    return {
+      ok: false,
+      error: "Look the transaction up and confirm that the money did not leave any of your addresses",
+    };
+  }
+  const reason = checkCountReason(input.reason);
+  if (!reason.ok) return reason;
+  const network_id = networkId.toLowerCase();
+  return {
+    ok: true,
+    value: { network_id, block, transaction, nothing_left_own_addresses: true, reason: reason.value },
+  };
 }
 
 // What a case's resolution says, in the operator's words, and the code the backend keeps.
@@ -122,6 +163,10 @@ export type PayoutSends = {
 const REFUSALS: Record<string, string> = {
   network_not_halted: "Nothing changed: the network's scanner is not halted. Reload the page.",
   scanner_lease_held: "Nothing changed: a scanner still holds the network. Try again in a minute.",
+  already_skipped: "Nothing changed: someone has already skipped this transaction. Reload the page.",
+  not_waiting: "Nothing changed: the scanner no longer waits on this transaction. Reload the page.",
+  transaction_is_ours:
+    "Nothing changed: one of your own addresses made this transaction, so skipping it could pay twice. Use another node, or wait for a release that reads it.",
   case_not_awaiting_operator: "Nothing changed: automation still owns this case. Reload the page.",
   case_resolved_differently:
     "Nothing changed: the case was already closed another way. The audit log names who closed it.",

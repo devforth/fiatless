@@ -162,44 +162,6 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why the block may be passed
 
-  tron-unreadable-check
-               Check, before you pass it with TRON_CANONICAL_PASS_UNREADABLE,
-               that a transaction the Tron scanner cannot read
-               (tron_contract_unreadable) names no address this deployment
-               tracks. It reads the transaction, its execution and its block's
-               balance trace from a java-tron node's HTTP API, finds every
-               address there, Base58 or hex (topics, ABI data, 41-prefixed
-               values), and prints them. Refused, naming why, when one is
-               tracked or the node lacks an answer: mainnet TronGrid keeps no
-               balance trace. The network's configured node (TRON_NODE_ADDRESS)
-               must record the transaction alike, with the same contract in
-               the same block, or the pass is refused too. Read-only: it
-               records nothing.
-               -tx <id>             the transaction the scanner names
-               -block <hash>        the block the scanner names
-               -node <url>          a java-tron HTTP API of this network whose
-                                    storage.balance.history.lookup was true
-                                    when it processed the block; https on
-                                    mainnet unless the address is private
-                                    and the URL has no query; left out,
-                                    from FIATLESS_TRON_TRACE_NODE_URL
-                                    or its _FILE
-
-  solana-unreadable-check
-               Check, before you pass it with SOLANA_CANONICAL_PASS_UNREADABLE,
-               that a transaction the Solana scanner cannot read
-               (solana_transaction_unreadable) names no address this
-               deployment tracks. It asks the network's configured node
-               (SOLANA_NODE_URL) for the transaction in jsonParsed and for its
-               finalized block, and compares every account key, every token
-               balance's owner and any address anywhere in the answer with the
-               tracked addresses. Refused, naming why, when one is tracked, when
-               an account or owner is no address, or when the block is not the
-               one named. Read-only: it records nothing.
-               -network <uuid>      the checkpoint's network id
-               -tx <signature>      the transaction the scanner names
-               -block <hash>        the block the scanner names
-
   reverse-gap-credit
                Reverse an operator's deposit gap credit that a decoder later
                recorded again, when the ledger counts exactly that credit more
@@ -396,10 +358,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 		return runReanchor(ctx, db, deps.ReanchorNodes, output, args[1:])
 	case "evm-untraceable-pass":
 		return runPassUntraceable(ctx, db, deps.ReanchorNodes, output, args[1:])
-	case "tron-unreadable-check":
-		return runTronUnreadableCheck(ctx, db, deps.TokenReaders, output, args[1:])
-	case "solana-unreadable-check":
-		return runSolanaUnreadableCheck(ctx, db, deps.TokenReaders, output, args[1:])
 	case "reverse-gap-credit":
 		return runReverseGapCredit(ctx, db, output, args[1:])
 	default:
