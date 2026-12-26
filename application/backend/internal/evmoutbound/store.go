@@ -272,7 +272,7 @@ func (s *Store) claim(
 				   )
 				   AND `+quarantine.Filter("withdrawal.id", "", quarantine.Payout)+`
 				   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
-				   AND `+outbound.NoRepeatHold("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps, true)+
+				   AND `+sqlfrag.NoRepeatHold("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps, true)+
 			toppedUp+filter+`
 				 -- A due payout goes before a gas top-up: each holds the treasury's lane until it confirms.
 				 ORDER BY withdrawal.kind = 'gas_top_up', withdrawal.next_attempt_at, withdrawal.created_at,
@@ -346,7 +346,7 @@ func (s *Store) claim(
 			   )
 			   -- Read again after the lane lock: a hold committed while the claim waited holds it.
 			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
-			   AND `+outbound.NoRepeatHold("withdrawal")+`
+			   AND `+sqlfrag.NoRepeatHold("withdrawal")+`
 			 RETURNING withdrawal.id AS withdrawal_id,
 			           withdrawal.lease_owner,
 			           withdrawal.lease_fencing_token,

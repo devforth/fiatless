@@ -394,3 +394,49 @@ func TestAfterAnyRestoreEveryCustomerIsPaidOnceAndNoAddressIsGivenTwice(t *testi
 		})
 	}
 }
+
+// The lost database topped a returning USDT customer's address up after the copy. After the accept the same top-up is due
+// again: the recorded transfer does not hold it, and the address is swept.
+func TestAfterARestoreAnAddressTheLostDatabaseToppedUpIsSweptAgain(t *testing.T) {
+	owner := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, owner)
+	d := newTronDrill(t, owner)
+	d.given = map[string]string{}
+	d.connect(t, owner)
+	d.boot(t)
+	listWhileRunning(t, d.runtime, listedToken{name: "Tron USDT", networkID: d.network, coin: "usdt", decimals: 6,
+		standard: models.AssetStandardTronTRC20, contract: tronUSDT})
+	d.round(t)
+	native, customer := d.handOut(t, "the first database"), d.handOut(t, "the first database")
+	d.round(t)
+	d.fund(native)
+	moves := []string{"sweep:confirmed"}
+	d.until(t, moves...)
+	deposit := func() {
+		d.node.(*tronLedgerNode).pay(t, customer, tronUSDT, 100_000_000)
+		moves = append(moves, "gas_top_up:confirmed", "sweep:confirmed")
+		d.until(t, moves...)
+	}
+	deposit()
+	deposit()
+	copied, before := d.dump(t), time.Now()
+	kept := len(moves)
+	deposit()
+
+	d.connect(t, copied(t))
+	if out, err := d.command(t, "recovery-begin", "-recovery-point", before.UTC().Format(time.RFC3339),
+		"-operator", "bob", "-reason", "the copy"); err != nil {
+		t.Fatalf("recovery-begin: %v\n%s", err, out)
+	}
+	d.boot(t)
+	d.statusThenAccept(t)
+	moves = moves[:kept]
+	deposit()
+	var repeats bool
+	if err := d.db.Raw(`SELECT public.transaction_pays_payout((SELECT id FROM withdrawals WHERE kind = 'gas_top_up'
+		ORDER BY created_at DESC LIMIT 1), (SELECT chain_transaction_id FROM treasury_incidents))`).
+		Scan(&repeats).Error; err != nil || !repeats {
+		t.Fatalf("the last top-up repeats the recorded transfer: %t, %v", repeats, err)
+	}
+	d.requireLedgerIsTheChain(t)
+}

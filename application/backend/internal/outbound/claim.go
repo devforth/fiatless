@@ -91,12 +91,6 @@ func NoOpenCase(withdrawal string) string {
 		   AND parked.status NOT IN ('resolved', 'cancelled'))`
 }
 
-// A payout or a gas top-up leaves the treasury, so an incident's outflow can already have paid it
-// (sqlfrag.NoRepeatHold); a sweep leaves a deposit address.
-func NoRepeatHold(withdrawal string) string {
-	return `(` + withdrawal + `.kind = 'sweep' OR ` + sqlfrag.NoRepeatHold(withdrawal) + `)`
-}
-
 func ExecutionArgs(lease Lease) []any {
 	return []any{lease.WithdrawalID, lease.BlockchainID,
 		lease.Owner, lease.FencingToken}
@@ -141,7 +135,7 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 		SELECT candidate.blockchain_id, bool_or(NOT `+claimScannerReady+`) AS scanner,
 		       bool_or(candidate.repeats) AS repeats,
 		       NOT `+sqlfrag.NoRecoveryHold+` AS recovery, NOT `+sqlfrag.NoPayoutSendHold+` AS sends
-		  FROM (SELECT candidate.blockchain_id, bool_or(NOT `+NoRepeatHold("candidate")+`) AS repeats
+		  FROM (SELECT candidate.blockchain_id, bool_or(NOT `+sqlfrag.NoRepeatHold("candidate")+`) AS repeats
 		          FROM `+claimDue+ClaimedKinds("candidate", sweeps, s.lane.GasTopUps)+`
 		         GROUP BY candidate.blockchain_id) AS candidate
 		 GROUP BY candidate.blockchain_id
@@ -238,7 +232,7 @@ func (s *Store) Claim(
 			   -- the trigger would have admitted.
 			   AND `+claimScannerReady+`
 			   AND `+quarantine.Filter("candidate.id", "", quarantine.Payout)+`
-			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+NoRepeatHold("candidate")+
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+sqlfrag.NoRepeatHold("candidate")+
 			ClaimedKinds("candidate", options.Sweeps, s.lane.GasTopUps)+options.CandidateFilter+`
 			 ORDER BY candidate.created_at, candidate.id
 			 FOR UPDATE SKIP LOCKED
@@ -268,7 +262,7 @@ func (s *Store) Claim(
 			       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
 			 WHERE target.id = ?
 			   -- Read again: a hold committed since the candidate's read holds it.
-			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+NoRepeatHold("target")+`
+			   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+` AND `+sqlfrag.NoRepeatHold("target")+`
 			RETURNING target.id, target.blockchain_id,
 			          target.chain_asset_id, target.lease_fencing_token,
 			          target.attempt_count, target.lease_expires_at

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -111,14 +112,14 @@ func TestHeldSendsAndAnOpenRecoveryHoldEveryKind(t *testing.T) {
 	f.claim(t, true)
 }
 
-// An incident's outflow that already paid a payout or a gas top-up holds it; a sweep leaves a deposit address, so the
-// same rule never holds one, even beside an incident that moved exactly its amount.
-func TestARepeatHoldWaitsAPayoutAndAGasTopUpButNeverASweep(t *testing.T) {
+// An incident's outflow holds the payout it already paid. A gas top-up it moved exactly, such as one a lost database
+// sent, goes to an address of ours and a sweep leaves one, so neither waits.
+func TestARepeatHoldWaitsAPayoutAlone(t *testing.T) {
 	t.Parallel()
 	f := newKindsFixture(t)
-	f.payout(t, f.native, "2.5")
+	payout := f.payout(t, f.native, "2.5")
 	wallet, address := f.depositWallet(t)
-	_, tokenSweep := f.topUp(t, wallet, address, "1.1")
+	topUp, tokenSweep := f.topUp(t, wallet, address, "1.1")
 	other, otherAddress := f.depositWallet(t)
 	nativeSweep := f.sweep(t, f.native, other, otherAddress, "3")
 
@@ -132,8 +133,15 @@ func TestARepeatHoldWaitsAPayoutAndAGasTopUpButNeverASweep(t *testing.T) {
 		INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
 		VALUES (?, ?, ?, ?, -3.6, 'outside_outflow')`, f.network, outflow, wallet, f.native)
 
+	if held := f.text(t, `SELECT string_agg(id::text, ',') FROM withdrawals WHERE NOT `+
+		sqlfrag.NoRepeatHold("withdrawals")); held != payout.String() {
+		t.Fatalf("the outflow holds %s, want the payout %s alone", held, payout)
+	}
+	if got := f.claim(t, false).WithdrawalID; got != topUp {
+		t.Fatalf("the treasury's instance claimed %s, want the top-up %s", got, topUp)
+	}
 	if _, err := f.claimOn(f.store, false); !errors.Is(err, ErrNoWork) {
-		t.Fatalf("the treasury's claim beside the incident = %v, want no work: it repeated a paid outflow", err)
+		t.Fatalf("the treasury's second claim beside the incident = %v, want no work: it repeated a paid outflow", err)
 	}
 	for _, want := range []uuid.UUID{tokenSweep, nativeSweep} {
 		if got := f.claim(t, true).WithdrawalID; got != want {

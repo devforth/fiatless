@@ -51,14 +51,16 @@ const (
 	        WHERE moved.event_id = event.id AND moved.chain_asset_id = incident.chain_asset_id OFFSET 0) AS moved`
 )
 
-// Every payout claim and its mirrors: the payout (alias) repeats no outflow, public.payout_repeats_outflow, asked only
-// of a payout whose asset, amount and destination an incident's transaction moved ('paid' needs them). The arrays are
-// read once per statement, so a scan of many payouts asks it of few.
-func NoRepeatHold(payout string) string {
-	return `(` + payout + `.chain_asset_id <> ALL (ARRAY(SELECT incident.chain_asset_id` + RepeatIncidents + `))
-	OR ` + payout + `.amount <> ALL (ARRAY(SELECT abs(moved.amount)` + repeatMoves + `))
-	OR lower(` + payout + `.destination_address) <> ALL (ARRAY(SELECT lower(moved.address)` + repeatMoves + `))
-	OR NOT public.payout_repeats_outflow(` + payout + `.id))`
+// Every claim and its mirrors: the withdrawal (alias) repeats no outflow, public.payout_repeats_outflow, asked only of
+// one whose asset, amount and destination an incident's transaction moved ('paid' needs them). The arrays are read
+// once per statement, so a scan of many payouts asks it of few. Merchant payouts alone: a gas top-up sent twice stays
+// on an address of ours and lowers the next one, and a sweep leaves one.
+func NoRepeatHold(withdrawal string) string {
+	return `(` + withdrawal + `.kind <> 'payout'
+	OR ` + withdrawal + `.chain_asset_id <> ALL (ARRAY(SELECT incident.chain_asset_id` + RepeatIncidents + `))
+	OR ` + withdrawal + `.amount <> ALL (ARRAY(SELECT abs(moved.amount)` + repeatMoves + `))
+	OR lower(` + withdrawal + `.destination_address) <> ALL (ARRAY(SELECT lower(moved.address)` + repeatMoves + `))
+	OR NOT public.payout_repeats_outflow(` + withdrawal + `.id))`
 }
 
 // How long a payout lane's treasury_payout_headroom row names waits: past every lane's run, and a payout it holds back

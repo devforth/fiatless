@@ -115,7 +115,7 @@ func (s *Store) namePayoutSendHold(ctx context.Context) {
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = withdrawal.blockchain_id AND runtime.namespace = 'eip155'
 		 WHERE ` + outbound.Due("withdrawal") + `
-		   AND NOT ` + outbound.NoRepeatHold("withdrawal")).Scan(&repeated).Error; err != nil {
+		   AND NOT ` + sqlfrag.NoRepeatHold("withdrawal")).Scan(&repeated).Error; err != nil {
 		applog.L().Warn("could not read what holds a payout back", "lane", "evm", "error", err)
 	}
 	for _, network := range repeated {

@@ -51,13 +51,12 @@ func ReleaseRepeatedPayout(
 			Status       string    `gorm:"column:status"`
 			Held         bool      `gorm:"column:held"`
 		}
-		// Locked first, as the fail door locks it: the two doors take turns, and a claim passes the row by. A gas
-		// top-up leaves the treasury too; a sweep never repeats an outflow (outbound.NoRepeatHold).
+		// Locked first, as the fail door locks it: the two doors take turns, and a claim passes the row by.
 		found := tx.Raw(`
 			SELECT withdrawal.blockchain_id, withdrawal.chain_asset_id, withdrawal.status,
 			       NOT `+sqlfrag.NoRepeatHold("withdrawal")+` AS held
 			  FROM withdrawals AS withdrawal
-			 WHERE withdrawal.id = ? AND withdrawal.kind <> 'sweep'
+			 WHERE withdrawal.id = ? AND withdrawal.kind = 'payout'
 			   FOR UPDATE OF withdrawal`, request.WithdrawalID).Scan(&payout)
 		if found.Error != nil {
 			return fmt.Errorf("lock the payout: %w", found.Error)

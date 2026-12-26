@@ -805,10 +805,9 @@ paths:
         while a treasury transfer the gateway did not send moved exactly its
         amount of its asset to its destination: it may already be paid. Once a
         person has checked on chain that the transfer paid something else,
-        this sends the payout: its lane claims it on its next tick. A gas
-        top-up held the same way is released alike. Each transfer it is
-        released from is named in `transactions`; one that pays it exactly
-        later holds it again.
+        this sends the payout: its lane claims it on its next tick. Each
+        transfer it is released from is named in `transactions`; one that
+        pays it exactly later holds it again.
 
         Refused with `409` unless the payout is queued and such a transfer
         holds it (`payout_not_held_by_an_outflow`). Send a `reason` and the id
