@@ -45,14 +45,14 @@ A function's name starts with what it does:
 | `assert_` | checks rows together after the statement or at commit, as a deferred constraint trigger does |
 | `lock_` | takes the lock that serializes the writers of one key |
 | `allocate_`, `assign_`, `stamp_`, `name_`, `order_`, `append_` | writes a value the database owns: a nonce, a generation, a time, a link, an order, an event |
-| `count_`, `uncount_`, `recount_`, `post_`, `queue_` | keeps a total or a queue: adds, removes, rebuilds, or follows a change of what it sums |
+| `count_`, `recount_`, `post_`, `queue_` | keeps a total or a queue: adds, rebuilds, or follows a change of what it sums |
 | `notify_` | tells the console |
 | `hold_`, `purge_`, `rebind_` | an operator door or its gate: holds new work during a recovery, starts a network over, moves its treasury |
 
-A helper is named for the answer it returns (`withdrawal_transfer_movement`, `payout_held_by`, `posting_root`), and
-one family's rule lives in a function named after the family (`bitcoin_payout_coin_spender`,
-`bitcoin_withdrawal_fee_sender_proved`), which shared code calls by name from one dispatch point (CONTRIBUTING.md,
-"Family rules in shared money code").
+A helper is named for the answer it returns (`withdrawal_transfer_movement`, `payout_held_by`,
+`effect_address_spelling`), and one family's rule lives in a function named after the family
+(`bitcoin_payout_coin_spender`, `bitcoin_withdrawal_fee_sender_proved`), which shared code calls by name from one
+dispatch point (CONTRIBUTING.md, "Family rules in shared money code").
 
 A trigger is named `<table>_<verb>_<what>`, or `<table>_<rule>` where its function's name already says the verb
 (`ledger_postings_append_only`, `withdrawals_identity_lifecycle_guard`). PostgreSQL fires a table's triggers of one
@@ -90,22 +90,22 @@ none, since a `SET` clause stops the planner inlining it, and calls only built-i
 
 ## Planner settings
 
-Seven tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `treasury_posted_balances`,
-`wallet_movements`, `late_work_transactions`, `late_work_addresses` and `webhook_delivery_totals`. Their triggers write
-them in the transaction that writes the rows they sum, so a reader takes a balance or a queue by key instead of summing
-the history, and the console, the custody checks and the sweep planner stay fast at airdrop scale. The api's role may
-only read the first four: the trigger functions that write them are `SECURITY DEFINER`, so a new one must be too, or
-every write it follows is refused.
+Six tables are kept totals: `chain_address_balances`, `ledger_account_balances`, `wallet_movements`,
+`late_work_transactions`, `late_work_addresses` and `webhook_delivery_totals`. Their triggers write them in the
+transaction that writes the rows they sum, so a reader takes a balance or a queue by key instead of summing the
+history, and the console, the custody checks and the sweep planner stay fast at airdrop scale. The api's role may only
+read the first three: the trigger functions that write them are `SECURITY DEFINER`, so a new one must be too, or every
+write it follows is refused.
 
 Those triggers, and the readers that take kept rows by key, run inside the statements that write a block's
 thousands of rows, and three planner behaviours made them slow without the settings they carry:
 
-- **JIT off** (14 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
+- **JIT off** (9 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
   statement, which cost more than the statement.
-- **Sequential scans off** (12 functions, each also with JIT off). A session keeps a statement's first plan. Made
+- **Sequential scans off** (9 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
-- **`OFFSET 0` fences** (9 function bodies and 4 views). On stale statistics, a lookup joined to its network
+- **`OFFSET 0` fences** (8 function bodies and 4 views). On stale statistics, a lookup joined to its network
   picked an index that leads with the network and read every row of the network once per row looked up. The fence
   makes the subquery look up by its own key first.
 
@@ -127,7 +127,7 @@ it. A function whose header says it runs with JIT or sequential scans off points
   (`bitcoin_utxos.reserved_by_reservation_id`, checked by `validate_bitcoin_utxo_reservation_network`), and a
   reservation that signed bytes is released only once they can no longer land
   (`reject_release_of_signed_bitcoin_reservation`). Merging them needs a withdrawal with many sources.
-- **Kept totals are kept by about 17 functions on 17 triggers.** A writer cannot skip them, and after every
+- **Kept totals are kept by about 14 functions on 15 triggers.** A writer cannot skip them, and after every
   database test the suite checks each kept total against the sum of its history (`testutil.CheckCustodyTotals`).
   Replacing the mechanism, rather than tuning its plans, is debt.
 - **A large function.** `protect_withdrawal_identity_and_lifecycle` (about 130 lines) holds every arm of one lifecycle.

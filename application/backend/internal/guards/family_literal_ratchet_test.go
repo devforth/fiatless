@@ -81,14 +81,13 @@ var (
 	}
 
 	sharedSQLFamilyLiterals = map[string]int{
-		"effect_address_spelling(text,text)":          1, // the console views' address spelling, kept in the movements
+		"effect_address_spelling(text,text)":          1, // an effect's address spelling: the console views', the movements' and the treasury's
 		"name_requested_effect_at_insert()":           2,
 		"protect_withdrawal_identity_and_lifecycle()": 2,
 		"queue_late_work_of_gate()":                   1,
 		"reject_second_live_send()":                   1, // Tron's send still unanswered
 		// each expiring family's window, with its scanner's stream: the one place it is read
 		"signed_intent_may_land(signed_transaction_intents)": 5,
-		"treasury_takes_root(text,uuid)":                     1, // treasurycustody's treasury spelling, kept in the total
 		"validate_new_outbound_broadcast_attempt()":          1,
 		"validate_signed_transaction_intent()":               1,
 		// EVM's bound-signer principal, and who paid the fee in each family: the check's one dispatch point

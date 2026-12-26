@@ -572,7 +572,6 @@ paths:
                   outbound_reconciliation_cases: 2
                   signed_transaction_intents: 2
                   treasury_funding_gates: 2
-                  treasury_posted_balances: 2
                   wallet_movements: 3
                   wallets: 1
                   withdrawal_reservations: 4

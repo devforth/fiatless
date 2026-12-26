@@ -28,7 +28,6 @@ var runtimeUnwritableTables = map[string]string{
 	"retired_payout_references":      "a started-over network's payout references; only the start-over function writes them",
 	"chain_address_balances":         keptTotal,
 	"ledger_account_balances":        keptTotal,
-	"treasury_posted_balances":       keptTotal,
 	"wallet_movements":               keptTotal,
 }
 
@@ -95,7 +94,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
 		"chain_address_balances":         keptTotal,
 		"ledger_account_balances":        keptTotal,
-		"treasury_posted_balances":       keptTotal,
 		"wallet_movements":               keptTotal,
 	},
 	"UPDATE": {
@@ -144,7 +142,6 @@ var runtimeWithheld = map[string]map[string]string{
 		"wallet_meta":                    "a root keeps its network; the lanes write its last index and history by column grant",
 		"chain_address_balances":         keptTotal,
 		"ledger_account_balances":        keptTotal,
-		"treasury_posted_balances":       keptTotal,
 		"wallet_movements":               keptTotal,
 	},
 	"DELETE": deleteWithheld(),
@@ -211,7 +208,7 @@ func deleteWithheld() map[string]string {
 	// A lane's reading is restated each cycle; a network's start-over removes it as the schema owner.
 	withheld["treasury_payout_headroom"] = "a payout lane's last treasury reading; the lane restates it, never erases it"
 	for _, table := range []string{
-		"chain_address_balances", "ledger_account_balances", "treasury_posted_balances", "wallet_movements",
+		"chain_address_balances", "ledger_account_balances", "wallet_movements",
 	} {
 		withheld[table] = keptTotal
 	}

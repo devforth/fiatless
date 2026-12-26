@@ -167,9 +167,8 @@ func TestTwoWritersAtOnceKeepEachCustodyTotal(t *testing.T) {
 			if err := db.Raw(`
 				SELECT trim_scale((SELECT confirmed_amount FROM chain_address_balances
 				                    WHERE blockchain_id = ? AND chain_asset_id = ? AND address = ?))::text || ' ' ||
-				       trim_scale((SELECT posted FROM treasury_posted_balances
-				                    WHERE blockchain_id = ? AND chain_asset_id = ?))::text`,
-				network, native, treasury, network, native).Row().Scan(&totals); err != nil {
+				       trim_scale((SELECT treasury_posted FROM ledger_account_balances WHERE ledger_account_id = ?))::text`,
+				network, native, treasury, account).Row().Scan(&totals); err != nil {
 				t.Fatal(err)
 			}
 			if totals != want {

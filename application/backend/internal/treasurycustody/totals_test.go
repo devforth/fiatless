@@ -430,8 +430,8 @@ func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO ledger_postings (
 				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
-				source_type, audit_event_id, created_by, effective_at)
-			VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, 'custody-totals-test',
+				source_type, at_treasury, audit_event_id, created_by, effective_at)
+			VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', false, ?, 'custody-totals-test',
 			        now())`, posting, n.account, n.network, n.native, delta, audit)
 		return tx.Exec(`
 			UPDATE deposit_gap_incidents

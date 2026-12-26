@@ -302,10 +302,11 @@ func unsettled(
 }
 
 // The treasury's postings whose root sits above position (effect block, payout inclusion, Count), each with its
-// reversals, signed. treasury_posted_balances holds them all, so it less these is the count at the
-// position: only the blocks, payouts and Counts above it are read, never the treasury's history. A root with no
-// position (an adjustment no Count made) counts at every position, so it is never above one. Payouts and Counts are
-// the treasury's; a credited deposit gap is its deposit wallet's, as its sweep shows. The arguments are SQL expressions.
+// reversals, signed. The account's treasury_posted sums every posting marked the treasury's, so it less these is the
+// count at the position: only the blocks, payouts and Counts above it are read, never the treasury's history. A root
+// with no position (an adjustment no Count made) counts at every position, so it is never above one. Payouts and
+// Counts are the treasury's; a credited deposit gap is its deposit wallet's, as its sweep shows. The arguments are SQL
+// expressions.
 // Each event's effects, each payout's postings by key alone (OFFSET 0): ANDed with the asset or the network, stale
 // statistics pick an index of the treasury's history and read it once per row.
 func treasuryPostingsAbove(network, asset, treasury, position string) string {
@@ -386,8 +387,9 @@ func treasuryCounted(
 	var counted string
 	if err := tx.Raw(`
 		SELECT trim_scale(COALESCE((
-		           SELECT balance.posted FROM treasury_posted_balances AS balance
-		            WHERE balance.blockchain_id = target.network AND balance.chain_asset_id = target.asset), 0)
+		           SELECT balance.treasury_posted FROM ledger_accounts AS account
+		             JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
+		            WHERE account.blockchain_id = target.network AND account.chain_asset_id = target.asset), 0)
 		       - COALESCE((
 		           SELECT sum(above.amount)
 		             FROM (`+treasuryPostingsAbove("target.network", "target.asset", "target.treasury", "target.position")+`)

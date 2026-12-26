@@ -170,7 +170,7 @@ func TestADepositGapIsCreditedOnceToItsCustomer(t *testing.T) {
 		SELECT count(*) FROM ledger_postings AS posting
 		  JOIN audit_events AS audit ON audit.id = posting.audit_event_id
 		 WHERE posting.id = ? AND posting.source_type = 'operator_adjustment' AND posting.direction = 'credit'
-		   AND posting.amount = 3 AND posting.chain_asset_id = ? AND audit.action = 'deposit_gap.credit'
+		   AND posting.amount = 3 AND NOT posting.at_treasury AND posting.chain_asset_id = ? AND audit.action = 'deposit_gap.credit'
 		   AND audit.actor_id = 'owner@example.test' AND audit.target_id = ?`,
 		credit.PostingID, f.native, f.incident.String()); got != 1 {
 		t.Fatal("the credit is not one audited operator adjustment of the gap")
@@ -452,9 +452,10 @@ func TestTheSchemaKeepsADepositGapIncidentHonest(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Each probe differs from the token gap's own adjustment (5, its own audit row) in one respect only.
-	shortPosting, shortAudit := f.adjustment(t, token, "4")
-	nativePosting, nativeAudit := f.adjustment(t, f.native, "5")
-	matchingPosting, matchingAudit := f.adjustment(t, token, "5")
+	shortPosting, shortAudit := f.adjustment(t, token, "4", false)
+	nativePosting, nativeAudit := f.adjustment(t, f.native, "5", false)
+	treasuryPosting, treasuryAudit := f.adjustment(t, token, "5", true)
+	matchingPosting, matchingAudit := f.adjustment(t, token, "5", false)
 	creditWith := `
 		UPDATE deposit_gap_incidents
 		   SET status = 'credited', closed_at = clock_timestamp(), posting_id = ?, audit_event_id = ?,
@@ -484,7 +485,7 @@ func TestTheSchemaKeepsADepositGapIncidentHonest(t *testing.T) {
 				[]any{credit.PostingID, credit.AuditEventID, uuid.New(), other}},
 			{"credited at another size", `
 				UPDATE deposit_gap_incidents SET delta = 2, chain_balance = 7, status = 'credited' WHERE id = ?`,
-				"55000", "a deposit gap is credited as it was last compared", []any{other}},
+				"55000", "a credited one its reading too", []any{other}},
 			{"moved to another kind", `
 				UPDATE deposit_gap_incidents SET kind = 'ledger_above_chain', chain_balance = 0, delta = -5 WHERE id = ?`,
 				"55000", "a deposit gap incident keeps its wallet, asset and kind", []any{other}},
@@ -499,6 +500,9 @@ func TestTheSchemaKeepsADepositGapIncidentHonest(t *testing.T) {
 			{"credited with an adjustment another audit row backs", creditWith, "23514",
 				"a deposit gap credit must be the adjustment that credits its gap",
 				[]any{matchingPosting, shortAudit, uuid.New(), other}},
+			{"credited with the treasury's adjustment", creditWith, "23514",
+				"a deposit gap credit must be the adjustment that credits its gap",
+				[]any{treasuryPosting, treasuryAudit, uuid.New(), other}},
 		} {
 			if err := runtime.Exec(tc.statement, tc.args...).Error; !refusedAs(err, tc.state, tc.message) {
 				t.Errorf("%s: error = %v, want %s %q", tc.name, err, tc.state, tc.message)
@@ -513,10 +517,14 @@ func TestTheSchemaKeepsADepositGapIncidentHonest(t *testing.T) {
 		"deposit gap incidents are evidence and are never deleted") {
 		t.Fatalf("the owner's delete: error = %v, want the evidence refusal", err)
 	}
+	// Credited to no gap, these two would be marked wrong.
+	testutil.WithTriggersDisabled(t, f.db, "ledger_postings", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `DELETE FROM ledger_postings WHERE id IN (?, ?)`, shortPosting, nativePosting)
+	})
 }
 
 // An operator adjustment of amount in asset, backed by an audit row of its own.
-func (f *gapFixture) adjustment(t *testing.T, asset uuid.UUID, amount string) (posting, audit uuid.UUID) {
+func (f *gapFixture) adjustment(t *testing.T, asset uuid.UUID, amount string, atTreasury bool) (posting, audit uuid.UUID) {
 	t.Helper()
 	credit, err := ledger.ParseExactAmount(amount)
 	if err != nil {
@@ -528,7 +536,7 @@ func (f *gapFixture) adjustment(t *testing.T, asset uuid.UUID, amount string) (p
 		}); err != nil {
 			return err
 		}
-		posting, err = creditAdjustment(tx, f.network, asset, credit, audit, "someone", "probe")
+		posting, err = creditAdjustment(tx, f.network, asset, credit, atTreasury, audit, "someone", "probe")
 		return err
 	}); err != nil {
 		t.Fatalf("make an adjustment of %s: %v", amount, err)

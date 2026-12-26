@@ -1,5 +1,5 @@
 -- Rule: a treasury count is evidence: it never changes, sits above the pin, and is the adjustment that credits its
---   gap.
+--   gap to the treasury.
 -- Mechanism: re-check only, on insert, update and delete.
 -- Without it: a custody gap could be counted twice, or its count rewritten.
 CREATE OR REPLACE FUNCTION public.validate_treasury_count() RETURNS trigger
@@ -28,6 +28,7 @@ BEGIN
            AND posting.source_type = 'operator_adjustment'
            AND posting.direction = 'credit'
            AND posting.amount = NEW.gap
+           AND posting.at_treasury
            AND posting.audit_event_id = NEW.audit_event_id) THEN
         RAISE EXCEPTION 'a treasury count must be the adjustment that credits its gap'
             USING ERRCODE = '23514';
@@ -38,17 +39,17 @@ $$;
 
 COMMENT ON FUNCTION public.validate_treasury_count() IS
     'Rule: a treasury count is evidence: it never changes, sits above the pin, and is the adjustment that credits '
-    'its gap. Mechanism: re-check only, on insert, update and delete. Without it: a custody gap could be counted '
-    'twice, or its count rewritten.';
+    'its gap to the treasury. Mechanism: re-check only, on insert, update and delete. Without it: a custody gap '
+    'could be counted twice, or its count rewritten.';
 
 REVOKE ALL ON FUNCTION public.validate_treasury_count() FROM PUBLIC;
 
 -- Rule: a treasury count is evidence: it never changes, sits above the pin, and is the adjustment that credits its
---   gap.
+--   gap to the treasury.
 -- Mechanism: re-check only: BEFORE INSERT or DELETE or UPDATE row trigger running validate_treasury_count.
 -- Without it: a custody gap could be counted twice, or its count rewritten.
 CREATE OR REPLACE TRIGGER treasury_counts_guard BEFORE INSERT OR DELETE OR UPDATE ON public.treasury_counts FOR EACH ROW EXECUTE FUNCTION public.validate_treasury_count();
 COMMENT ON TRIGGER treasury_counts_guard ON public.treasury_counts IS
     'Rule: a treasury count is evidence: it never changes, sits above the pin, and is the adjustment that credits '
-    'its gap. Mechanism: re-check only: BEFORE INSERT or DELETE or UPDATE row trigger running '
+    'its gap to the treasury. Mechanism: re-check only: BEFORE INSERT or DELETE or UPDATE row trigger running '
     'validate_treasury_count. Without it: a custody gap could be counted twice, or its count rewritten.';

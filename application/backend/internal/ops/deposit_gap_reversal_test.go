@@ -201,7 +201,7 @@ func (f *gapFixture) reverseByHand(t *testing.T, posting uuid.UUID) uuid.UUID {
 func TestTheSchemaSupersedesACreditOnlyByItsReversal(t *testing.T) {
 	f := seedDepositGap(t)
 	alarm := f.creditDecodedAgain(t)
-	other, _ := f.adjustment(t, f.native, "3")
+	other, _ := f.adjustment(t, f.native, "3", true)
 	var credit uuid.UUID
 	if err := f.db.Raw(`SELECT posting_id FROM deposit_gap_incidents WHERE id = ?`, f.incident).Row().Scan(&credit); err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestTheSchemaSupersedesACreditOnlyByItsReversal(t *testing.T) {
 				"a deposit gap is superseded only by the reversal of its credit", []any{otherReversal, f.incident}},
 			{"superseded with its credit rewritten", `UPDATE deposit_gap_incidents SET status = 'superseded',
 				reversal_posting_id = ?, credit_reason = 'another' WHERE id = ?`, "55000",
-				"a superseded deposit gap keeps its credit as it was", []any{reversal, f.incident}},
+				"a superseded one its credit too", []any{reversal, f.incident}},
 			{"an open gap superseded", supersede, "55000", "only a credited deposit gap is superseded",
 				[]any{reversal, alarm}},
 			{"an open gap linked to a reversal", `UPDATE deposit_gap_incidents SET reversal_posting_id = ? WHERE id = ?`,

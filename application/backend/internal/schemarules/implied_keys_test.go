@@ -10,10 +10,10 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// Tables whose blockchain_id no key holds: triggers copy the first four's rows from rows that a key holds, and a
+// Tables whose blockchain_id no key holds: triggers copy the first three's rows from rows that a key holds, and a
 // retired reference outlives its payout.
-var networksHeldByNoKey = []string{"chain_address_balances", "late_work_transactions", "treasury_posted_balances",
-	"wallet_movements", "retired_payout_references"}
+var networksHeldByNoKey = []string{"chain_address_balances", "late_work_transactions", "wallet_movements",
+	"retired_payout_references"}
 
 // Few tables have a key to blockchains of their own: the others reach it through the key of a row they name. A key with
 // a NULL column checks nothing, so only one whose columns are all NOT NULL counts.

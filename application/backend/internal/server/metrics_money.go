@@ -45,12 +45,30 @@ SELECT count(*)
   FULL JOIN (SELECT chain_asset_id, address, confirmed_amount FROM chain_address_balances
               WHERE blockchain_id = @network) AS kept USING (chain_asset_id, address)
  WHERE COALESCE(kept.confirmed_amount, 0) <> COALESCE(summed.confirmed, 0)`},
-	{"treasury_posted_balances", `
-SELECT count(*)
-  FROM treasury_posted_sums(@network) AS summed
-  FULL JOIN (SELECT chain_asset_id, posted FROM treasury_posted_balances
-              WHERE blockchain_id = @network) AS kept USING (chain_asset_id)
- WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0)`},
+	// Which postings are the treasury's is worked out again from their effects, the binding and the gaps: a sum over
+	// at_treasury alone would agree with a wrong mark.
+	{"treasury_posted", `
+WITH RECURSIVE judged AS (
+    SELECT root.id, root.ledger_account_id, root.direction, root.amount, root.at_treasury,
+           NOT EXISTS (SELECT 1 FROM deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
+           AND (root.source_type <> 'chain_effect' OR bound.blockchain_id IS NOT NULL) AS ours
+      FROM ledger_postings AS root
+      LEFT JOIN chain_effects AS effect ON effect.id = root.chain_effect_id
+      LEFT JOIN (chain_signer_bindings AS bound JOIN chain_runtime_identities AS runtime USING (blockchain_id))
+        ON bound.blockchain_id = effect.blockchain_id
+       AND effect_address_spelling(runtime.namespace, bound.main_address) = effect.address
+     WHERE root.blockchain_id = @network AND root.reverses_posting_id IS NULL
+    UNION ALL
+    SELECT reversal.id, reversal.ledger_account_id, reversal.direction, reversal.amount, reversal.at_treasury, judged.ours
+      FROM judged JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = judged.id
+)
+SELECT count(*) FROM ledger_accounts AS account
+  LEFT JOIN ledger_account_balances AS balance ON balance.ledger_account_id = account.id
+  LEFT JOIN (SELECT ledger_account_id, bool_or(at_treasury <> ours) AS mismarked,
+                    sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END) FILTER (WHERE ours) AS total
+               FROM judged GROUP BY 1) AS summed ON summed.ledger_account_id = account.id
+ WHERE account.blockchain_id = @network
+   AND (summed.mismarked OR COALESCE(balance.treasury_posted, 0) <> COALESCE(summed.total, 0))`},
 	// Each effect's wallet of ours by address and its event by key, read as recount_wallet_movements reads them.
 	{"wallet_movements", `
 WITH summed AS (
@@ -124,7 +142,7 @@ func (c *metricsCollector) keptTotalsDrift() []metricsSample {
 	for _, key := range series {
 		samples = append(samples, metricsSample{
 			name: "fiatless_kept_totals_drifted", kind: "gauge", value: float64(reads.drifted[key]),
-			help: "Rows of a kept total that differ from the history they sum, by kept table and network; any is a " +
+			help: "Rows of a kept total that differ from the history they sum, by kept total and network; any is a " +
 				"write past the schema's triggers, and the payout gates and Home read the wrong figure.",
 			labels: map[string]string{"kept": key[0], "network_id": key[1]},
 		})

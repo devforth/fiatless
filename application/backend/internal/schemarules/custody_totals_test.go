@@ -94,9 +94,9 @@ func (f *ledgerFixture) custodyTotals(t *testing.T, address string) string {
 	if err := f.db.Raw(`
 		SELECT COALESCE((SELECT trim_scale(confirmed_amount)::text FROM chain_address_balances
 		                  WHERE blockchain_id = ? AND chain_asset_id = ? AND address = ?), '-') || ' ' ||
-		       COALESCE((SELECT trim_scale(posted)::text FROM treasury_posted_balances
-		                  WHERE blockchain_id = ? AND chain_asset_id = ?), '-')`,
-		f.blockchainID, f.assetID, address, f.blockchainID, f.assetID).Row().Scan(&totals); err != nil {
+		       COALESCE((SELECT trim_scale(treasury_posted)::text FROM ledger_account_balances
+		                  WHERE ledger_account_id = ?), '-')`,
+		f.blockchainID, f.assetID, address, f.nativeAccount).Row().Scan(&totals); err != nil {
 		t.Fatalf("read the kept totals: %v", err)
 	}
 	return totals
@@ -120,15 +120,14 @@ func TestTheCustodyTotalsAreWrittenOnlyByTheirTriggers(t *testing.T) {
 
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		for table, column := range map[string]string{"chain_address_balances": "confirmed_amount",
-			"ledger_account_balances": "posted", "treasury_posted_balances": "posted", "wallet_movements": "amount"} {
+			"ledger_account_balances": "treasury_posted", "wallet_movements": "amount"} {
 			for _, write := range []string{`INSERT INTO ` + table + ` (` + column + `) VALUES (1)`,
 				`UPDATE ` + table + ` SET ` + column + ` = 1`, `DELETE FROM ` + table} {
 				testutil.RequireRefusal(t, runtime.Exec(write).Error, "42501", "permission denied for table "+table,
 					"the runtime's "+write)
 			}
 		}
-		for _, function := range []string{"recount_treasury_posted_balances(NULL)", "recount_wallet_movements(NULL)",
-			"recount_wallet_movements_of_wallets(NULL)"} {
+		for _, function := range []string{"recount_wallet_movements(NULL)", "recount_wallet_movements_of_wallets(NULL)"} {
 			name, _, _ := strings.Cut(function, "(")
 			testutil.RequireRefusal(t, runtime.Exec(`SELECT public.`+function).Error, "42501",
 				"permission denied for function "+name, "the runtime's "+function)
@@ -139,7 +138,7 @@ func TestTheCustodyTotalsAreWrittenOnlyByTheirTriggers(t *testing.T) {
 	}
 
 	mustExec(t, f.db, `UPDATE chain_address_balances SET confirmed_amount = 1 WHERE address = ?`, f.walletAddress)
-	mustExec(t, f.db, `UPDATE treasury_posted_balances SET posted = 9 WHERE blockchain_id = ?`, f.blockchainID)
+	mustExec(t, f.db, `UPDATE ledger_account_balances SET treasury_posted = 9 WHERE ledger_account_id = ?`, f.nativeAccount)
 	mustExec(t, f.db, `UPDATE wallet_movements SET amount = 7 WHERE wallet_id = ?`, f.walletID)
 	if drifted := custodyTotalsDrift(t, f.db); len(drifted) != 3 {
 		t.Fatalf("after three totals drifted the runbook's checks list %v, want the address, the treasury and the movement",
@@ -164,10 +163,8 @@ func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
 		if err := f.db.Raw(`
 			SELECT concat_ws(' ', COALESCE((SELECT trim_scale(confirmed_amount)::text FROM chain_address_balances
 			                                 WHERE chain_asset_id = @asset AND address = @customer), '-'),
-			                 COALESCE((SELECT trim_scale(posted)::text FROM ledger_account_balances
-			                            WHERE ledger_account_id = @account), '-'),
-			                 COALESCE((SELECT trim_scale(posted)::text FROM treasury_posted_balances
-			                            WHERE chain_asset_id = @asset), '-'),
+			                 COALESCE((SELECT trim_scale(posted)::text || ' ' || trim_scale(treasury_posted)::text
+			                             FROM ledger_account_balances WHERE ledger_account_id = @account), '- -'),
 			                 COALESCE((SELECT trim_scale(sum(amount))::text FROM wallet_movements
 			                            WHERE wallet_id = @wallet), '-'))`,
 			map[string]any{"asset": f.assetID, "customer": customer, "account": f.nativeAccount, "wallet": wallet}).
@@ -192,7 +189,7 @@ func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
 				INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 				SELECT ?, ?, meta_id, 1, 'm/44h/0h/0h/0/1' FROM wallets WHERE id = ?`, wallet, customer, f.walletID),
 				"4.5 - - 4.5"},
-			{"a deposit's posting", func() { f.postEffect(t, runtime, effect) }, "4.5 4.5 - 4.5"},
+			{"a deposit's posting", func() { f.postEffect(t, runtime, effect) }, "4.5 4.5 0 4.5"},
 			{"a treasury's posting", func() { f.post(t, runtime, posting{f.nativeAccount, "-1.25", uuid.Nil}) },
 				"4.5 3.25 -1.25 4.5"},
 			{"a reorg", func() {
@@ -212,6 +209,117 @@ func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
 			}
 		}
 	})
+}
+
+// The mark of a posting, and of its reversal and that one's reversal.
+func (f *ledgerFixture) marksOf(t *testing.T, db *gorm.DB, id uuid.UUID) string {
+	t.Helper()
+	var marks []string
+	for {
+		var mark string
+		if err := db.Raw(`SELECT at_treasury::text FROM ledger_postings WHERE id = ?`, id).Row().Scan(&mark); err != nil {
+			t.Fatal(err)
+		}
+		marks = append(marks, mark)
+		if len(marks) == 3 { // the amount stays counted, so a sum of the wrong side shows
+			break
+		}
+		reversal, audit := uuid.New(), uuid.New()
+		mustExec(t, db, `
+			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+			VALUES (?, 'system', 'custody-totals-test', 'ledger.reversal', 'ledger_posting', ?, clock_timestamp())`,
+			audit, id.String())
+		mustExec(t, db, `
+			INSERT INTO ledger_postings (
+				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
+				audit_event_id, reverses_posting_id, created_by, effective_at)
+			SELECT ?, ledger_account_id, blockchain_id, chain_asset_id,
+			       CASE direction WHEN 'credit' THEN 'debit' ELSE 'credit' END, amount, 'reversal', 'reversal', ?, id,
+			       'custody-totals-test', now()
+			  FROM ledger_postings WHERE id = ?`, reversal, audit, id)
+		id = reversal
+	}
+	return strings.Join(marks, " ")
+}
+
+// Each posting is marked the treasury's or not as it is written, its reversals as itself. A network with no treasury
+// bound takes a customer's deposit all the same.
+func TestEachPostingSaysWhetherItIsTheTreasurys(t *testing.T) {
+	const treasury = "TCustodyTotalsTreasury0000000003"
+	f := seedLedgerFixture(t, treasury)
+	mustExec(t, f.db, `ALTER TABLE ledger_postings DISABLE TRIGGER ledger_postings_reference_guard`)
+	effectAt := func(address string) func(*gorm.DB) uuid.UUID {
+		return func(db *gorm.DB) (id uuid.UUID) {
+			_, effect := f.movement(t, db, address, "4", "canonical", "confirmed", 10)
+			f.postEffect(t, db, effect)
+			if err := db.Raw(`SELECT id FROM ledger_postings WHERE chain_effect_id = ?`, effect).Row().Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}
+	}
+	for _, write := range []struct {
+		name  string
+		bound bool
+		post  func(*gorm.DB) uuid.UUID
+		want  string
+	}{
+		{"a deposit with no treasury bound", false, effectAt("TCustodyTotalsCustomer0000000003"), "false false false"},
+		{"a deposit", true, effectAt("TCustodyTotalsCustomer0000000003"), "false false false"},
+		{"a top-up of the treasury", true, effectAt(treasury), "true true true"},
+		{"an adjustment", true, func(db *gorm.DB) (id uuid.UUID) {
+			audit := uuid.New()
+			f.post(t, db, posting{f.nativeAccount, "3", audit})
+			if err := db.Raw(`SELECT id FROM ledger_postings WHERE audit_event_id = ?`, audit).Row().Scan(&id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}, "true true true"},
+	} {
+		if write.bound {
+			testutil.BindTreasury(t, f.db, f.blockchainID, treasury)
+		} else {
+			testutil.WithTriggersDisabled(t, f.db, "chain_signer_bindings", func(tx *gorm.DB) {
+				mustExec(t, tx, `DELETE FROM chain_signer_bindings WHERE blockchain_id = ?`, f.blockchainID)
+			})
+		}
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			if got := f.marksOf(t, runtime, write.post(runtime)); got != write.want {
+				t.Errorf("%s and its reversals are marked %s, want %s", write.name, got, write.want)
+			}
+		})
+	}
+	requireNoCustodyDrift(t, f.db, "after every kind of posting")
+}
+
+// A Count is the treasury's money, so a posting marked otherwise is no Count's.
+func TestACountIsThePostingOfTheTreasury(t *testing.T) {
+	f := seedLedgerFixture(t, "TCustodyTotalsTreasury0000000004")
+	count := func(position int64, atTreasury bool) error {
+		return f.db.Transaction(func(tx *gorm.DB) error {
+			id, audit := uuid.New(), uuid.New()
+			mustExec(t, tx, `
+				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+				VALUES (?, 'admin_user', 'custody-totals-test', 'treasury.count', 'chain_asset', 'x', clock_timestamp())`, audit)
+			mustExec(t, tx, `
+				INSERT INTO ledger_postings (
+					id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
+					at_treasury, audit_event_id, created_by, effective_at)
+				VALUES (?, ?, ?, ?, 'credit', 2, 'adjustment', 'operator_adjustment', ?, ?, 'custody-totals-test', now())`,
+				id, f.nativeAccount, f.blockchainID, f.assetID, atTreasury, audit)
+			return tx.Exec(`
+				INSERT INTO treasury_counts (
+					blockchain_id, chain_asset_id, position, custody_balance, counted, gap, posting_id, audit_event_id,
+					console_audit_event_id, reason, created_by)
+				VALUES (?, ?, ?, 2, 0, 2, ?, ?, ?, 'probe', 'custody-totals-test')`,
+				f.blockchainID, f.assetID, position, id, audit, audit).Error
+		})
+	}
+	testutil.RequireRefusal(t, count(10, false), "23514", "a treasury count must be the adjustment that credits its gap",
+		"a Count of a posting that is not the treasury's")
+	if err := count(10, true); err != nil {
+		t.Fatalf("a Count of the treasury's posting: %v", err)
+	}
 }
 
 // A session's first writes of effects, on a young network, must not fix how the totals' triggers read the session's

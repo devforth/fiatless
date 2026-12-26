@@ -221,7 +221,7 @@ func CountTreasury(
 			if err != nil {
 				return err
 			}
-			posting, err := creditAdjustment(tx, network, request.ChainAssetID, gap, audit, person, reason)
+			posting, err := creditAdjustment(tx, network, request.ChainAssetID, gap, true, audit, person, reason)
 			if err != nil {
 				return err
 			}
@@ -256,8 +256,10 @@ func CountTreasury(
 	return count, nil
 }
 
+// A Count credits what the treasury holds; a deposit gap's credit is its customer's, so not the treasury's.
 func creditAdjustment(
-	tx *gorm.DB, networkID, assetID uuid.UUID, gap ledger.ExactAmount, auditID uuid.UUID, person, reason string,
+	tx *gorm.DB, networkID, assetID uuid.UUID, gap ledger.ExactAmount, atTreasury bool, auditID uuid.UUID,
+	person, reason string,
 ) (uuid.UUID, error) {
 	if err := tx.Exec(`
 		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
@@ -286,10 +288,10 @@ func creditAdjustment(
 	if err := tx.Exec(`
 		INSERT INTO ledger_postings (
 			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount,
-			role, source_type, audit_event_id, description, created_by, effective_at, created_at
-		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, ?, ?,
+			role, source_type, at_treasury, audit_event_id, description, created_by, effective_at, created_at
+		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, ?, ?, ?,
 		          clock_timestamp(), clock_timestamp())`,
-		postingID, account.ID, networkID, assetID, gap.String(), auditID, reason, person).Error; err != nil {
+		postingID, account.ID, networkID, assetID, gap.String(), atTreasury, auditID, reason, person).Error; err != nil {
 		return uuid.Nil, fmt.Errorf("credit the treasury gap: %w", err)
 	}
 	return postingID, nil

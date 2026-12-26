@@ -163,36 +163,37 @@ SELECT blockchain_id, chain_asset_id, address, kept.confirmed_amount AS kept, su
  WHERE COALESCE(kept.confirmed_amount, 0) <> COALESCE(summed.confirmed, 0);
 ```
 
-What the ledger counts for each treasury:
+What the ledger counts for each treasury, `treasury_posted` of `ledger_account_balances`. The last column counts the
+postings whose `at_treasury` is wrong: the rebuild cannot correct those, so such a row stays listed after it.
 
 ```sql
 -- Treasuries whose kept count is not the sum of their postings
-WITH RECURSIVE roots AS (
-    SELECT root.id, root.blockchain_id, root.chain_asset_id
+WITH RECURSIVE judged AS (
+    SELECT root.id, root.ledger_account_id, root.direction, root.amount, root.at_treasury,
+           NOT EXISTS (SELECT 1 FROM public.deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
+           AND (root.source_type <> 'chain_effect' OR bound.blockchain_id IS NOT NULL) AS ours
       FROM public.ledger_postings AS root
       LEFT JOIN public.chain_effects AS effect ON effect.id = root.chain_effect_id
-      LEFT JOIN public.chain_signer_bindings AS bound ON bound.blockchain_id = root.blockchain_id
-      LEFT JOIN public.chain_runtime_identities AS runtime ON runtime.blockchain_id = root.blockchain_id
+      LEFT JOIN (public.chain_signer_bindings AS bound
+                 JOIN public.chain_runtime_identities AS runtime USING (blockchain_id))
+        ON bound.blockchain_id = effect.blockchain_id
+       AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(bound.main_address)
+                                 ELSE bound.main_address END
      WHERE root.reverses_posting_id IS NULL
-       AND NOT EXISTS (SELECT 1 FROM public.deposit_gap_incidents AS gap WHERE gap.posting_id = root.id)
-       AND (root.source_type <> 'chain_effect'
-            OR (runtime.blockchain_id IS NOT NULL
-                AND effect.address = CASE WHEN runtime.namespace = 'eip155' THEN lower(bound.main_address)
-                                          ELSE bound.main_address END))
-), chain AS (
-    SELECT roots.blockchain_id, roots.chain_asset_id, posting.id, posting.direction, posting.amount
-      FROM roots JOIN public.ledger_postings AS posting ON posting.id = roots.id
     UNION ALL
-    SELECT chain.blockchain_id, chain.chain_asset_id, reversal.id, reversal.direction, reversal.amount
-      FROM chain JOIN public.ledger_postings AS reversal ON reversal.reverses_posting_id = chain.id
+    SELECT reversal.id, reversal.ledger_account_id, reversal.direction, reversal.amount, reversal.at_treasury, judged.ours
+      FROM judged JOIN public.ledger_postings AS reversal ON reversal.reverses_posting_id = judged.id
 ), summed AS (
-    SELECT blockchain_id, chain_asset_id,
-           sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END) AS posted
-      FROM chain GROUP BY 1, 2
+    SELECT ledger_account_id, count(*) FILTER (WHERE at_treasury <> ours) AS wrong_marks,
+           sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END) FILTER (WHERE ours) AS posted
+      FROM judged GROUP BY 1
 )
-SELECT blockchain_id, chain_asset_id, kept.posted AS kept, summed.posted AS postings
-  FROM summed FULL JOIN public.treasury_posted_balances AS kept USING (blockchain_id, chain_asset_id)
- WHERE COALESCE(kept.posted, 0) <> COALESCE(summed.posted, 0);
+SELECT account.blockchain_id, account.chain_asset_id, balance.treasury_posted AS kept, summed.posted AS postings,
+       summed.wrong_marks
+  FROM public.ledger_accounts AS account
+  LEFT JOIN public.ledger_account_balances AS balance ON balance.ledger_account_id = account.id
+  LEFT JOIN summed ON summed.ledger_account_id = account.id
+ WHERE COALESCE(balance.treasury_posted, 0) <> COALESCE(summed.posted, 0) OR summed.wrong_marks > 0;
 ```
 
 Each wallet's movements, which Payments and Transactions show:
@@ -242,9 +243,7 @@ movements:
 
 ```sql
 BEGIN;
-LOCK TABLE public.chain_events, public.chain_effects, public.ledger_postings,
-           public.deposit_gap_incidents, public.chain_signer_bindings, public.chain_runtime_identities
-    IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE public.chain_events, public.chain_effects, public.ledger_postings IN SHARE ROW EXCLUSIVE MODE;
 UPDATE public.chain_address_balances SET confirmed_amount = 0 WHERE confirmed_amount <> 0;
 INSERT INTO public.chain_address_balances AS balance (blockchain_id, chain_asset_id, address, confirmed_amount)
 SELECT effect.blockchain_id, effect.chain_asset_id, effect.address, sum(effect.amount)
@@ -254,7 +253,11 @@ SELECT effect.blockchain_id, effect.chain_asset_id, effect.address, sum(effect.a
    AND event.finality IN ('confirmed', 'finalized') AND event.block_position IS NOT NULL
  GROUP BY 1, 2, 3
     ON CONFLICT (blockchain_id, chain_asset_id, address) DO UPDATE SET confirmed_amount = EXCLUDED.confirmed_amount;
-SELECT public.recount_treasury_posted_balances(id) FROM public.blockchains;
+UPDATE public.ledger_account_balances AS balance
+   SET treasury_posted = COALESCE((
+           SELECT sum(CASE posting.direction WHEN 'credit' THEN posting.amount ELSE -posting.amount END)
+             FROM public.ledger_postings AS posting
+            WHERE posting.ledger_account_id = balance.ledger_account_id AND posting.at_treasury), 0);
 COMMIT;
 ```
 
