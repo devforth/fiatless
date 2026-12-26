@@ -221,11 +221,11 @@ func (w *Worker) processFundable(ctx context.Context, account AccountState, unfu
 		if outbound.IsSameSignedBytes(err) {
 			return w.deferClaim(ctx, execution.Lease, validatedLedgerUnchangedCode)
 		}
-		code := "signing_failed"
 		if errors.Is(err, ErrReserveUnmet) {
-			code = reserveHeldBackCode
+			return errors.Join(err,
+				w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, reserveHeldBackCode))
 		}
-		return errors.Join(err, w.release(ctx, execution.Lease, code))
+		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.Submit)
 	return err
@@ -269,7 +269,7 @@ func (w *Worker) simulate(ctx context.Context, execution Execution) (bool, error
 			w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, "rpc_estimate_failed"))
 	case result == "tecUNFUNDED_PAYMENT":
 		// A spend since the gate's reading took the XRP: a wait for funds, as the fence names it.
-		return false, w.release(ctx, execution.Lease, reserveHeldBackCode)
+		return false, w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, reserveHeldBackCode)
 	}
 	if refusal, ok := destinationRefusals[result]; ok {
 		applog.L().Info("the XRPL node refuses a payout for its destination; it fails unsigned",

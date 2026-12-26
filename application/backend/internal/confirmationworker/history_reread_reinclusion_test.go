@@ -438,12 +438,14 @@ func twoWalksCreditOnce(t *testing.T, pruned bool) {
 	}
 }
 
-// The balance check finds the payment no read gave, and an operator credits it by hand; a walk that finds it later takes
-// the hand credit back as it posts.
-func TestAWalkThatFindsAPaymentAnOperatorCreditedCountsItOnce(t *testing.T) {
-	t.Parallel()
-	f := seedEVMCustomersOn(t, "97")
-	payment := func(blockHash string) chainevm.Observation {
+// A payment of 1 to customer A confirmed, its block replaced, and no read of the new block gave it: the balance check of
+// a chain that holds holds opens that gap. payment is the call in a block of that hash.
+func missedByTheScanner(t *testing.T, holds string) (
+	f evmCustomers, incident uuid.UUID, payment func(blockHash string) chainevm.Observation,
+) {
+	t.Helper()
+	f = seedEVMCustomersOn(t, "97")
+	payment = func(blockHash string) chainevm.Observation {
 		paid := f.rereadObservation(blockHash, rereadFee)
 		paid.Logs = nil
 		return paid
@@ -455,13 +457,19 @@ func TestAWalkThatFindsAPaymentAnOperatorCreditedCountsItOnce(t *testing.T) {
 	f.liveCheckpoint(t, newID, fencedNew)
 	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
 		WHERE id = ?`, f.depositA)
-	f.compareA(t, "1")
-	var incident uuid.UUID
-	var gap string
-	if err := f.db.Raw(`SELECT id, kind || ' ' || status || ' ' || trim_scale(delta)::text
-		FROM deposit_gap_incidents`).Row().Scan(&incident, &gap); err != nil || gap != "deposit_gap open 1" {
-		t.Fatalf("the balance check opened %q (%v), want a gap of 1", gap, err)
+	f.compareA(t, holds)
+	incident, delta := f.openIncident(t, "deposit_gap")
+	if delta != holds {
+		t.Fatalf("the balance check opened a gap of %s, want %s", delta, holds)
 	}
+	return f, incident, payment
+}
+
+// The balance check finds the payment no read gave, and an operator credits it by hand; a walk that finds it later takes
+// the hand credit back as it posts.
+func TestAWalkThatFindsAPaymentAnOperatorCreditedCountsItOnce(t *testing.T) {
+	t.Parallel()
+	f, incident, payment := missedByTheScanner(t, "1")
 	creditAgain(t, f, incident, "1", fencedTxHash)
 	if got := f.etherAtA(t, incident); got != "1 credited" {
 		t.Fatalf("after the operator's credit the ledger holds %s", got)

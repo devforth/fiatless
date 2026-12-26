@@ -900,11 +900,19 @@ func (p *Processor) postEffects(tx *gorm.DB, effects []confirmedEffectRow, now t
 			Direction: direction, Amount: exactAmount,
 			Role: role, SourceType: models.LedgerPostingSourceChainEffect,
 			ChainEffectID: &effect.EffectID, CreatedBy: p.workerID,
-			EffectiveAt: effect.EffectiveAt.UTC(), CreatedAt: now,
+			EffectiveAt: effect.EffectiveAt.UTC(),
 		})
 	}
 	if len(postings) == 0 {
 		return nil, nil
+	}
+	// Read under the accounts' locks: a posting's time never comes before one that committed while it waited.
+	stamped, err := dbclock.Wall(tx)
+	if err != nil {
+		return nil, err
+	}
+	for index := range postings {
+		postings[index].CreatedAt = stamped
 	}
 	if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Omit(clause.Associations).
 		CreateInBatches(&postings, postingChunk).Error; err != nil {

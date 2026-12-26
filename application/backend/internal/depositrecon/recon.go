@@ -456,6 +456,38 @@ var LedgerAtGapSQL = `
 	          FROM deposit_gap_incidents AS gap WHERE gap.id = ?) AS reading
 	  LEFT JOIN LATERAL (` + ownerOf + `) AS owner ON true`
 
+// What the ledger took in since the newest credit of an address and asset, whatever became of that credit, from
+// transactions at or below its block, less every credit taken back since. That credit made the chain and the ledger
+// equal, so an excess above this is money that left the address. What a reorg took and gave back nets to nothing.
+var SinceCreditSQL = `
+	SELECT (COALESCE((
+	           WITH RECURSIVE posted AS (
+	               SELECT posting.id, posting.direction, posting.amount, posting.created_at
+	                 FROM chain_effects AS effect
+	                 JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
+	                 JOIN chain_transactions AS transaction
+	                   ON transaction.id = event.chain_transaction_id AND transaction.inclusion_position <= reading.position
+	                 JOIN ledger_postings AS posting ON posting.chain_effect_id = effect.id
+	                WHERE effect.blockchain_id = reading.blockchain_id AND effect.chain_asset_id = reading.chain_asset_id
+	                  AND effect.address = owner.stored
+	               UNION ALL
+	               SELECT reversal.id, reversal.direction, reversal.amount, reversal.created_at
+	                 FROM posted JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = posted.id)
+	           SELECT sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)
+	             FROM posted WHERE created_at > reading.credited_at), 0)
+	       - COALESCE((
+	           SELECT sum(other.delta)
+	             FROM deposit_gap_incidents AS other
+	             JOIN ledger_postings AS reversal ON reversal.id = other.reversal_posting_id
+	            WHERE other.deposit_wallet_id = reading.deposit_wallet_id AND other.chain_asset_id = reading.chain_asset_id
+	              AND reversal.created_at > reading.credited_at), 0))::text
+	  FROM (SELECT gap.deposit_wallet_id, gap.chain_asset_id, gap.blockchain_id, gap.position,
+	               posting.created_at AS credited_at
+	          FROM deposit_gap_incidents AS gap JOIN ledger_postings AS posting ON posting.id = gap.posting_id
+	         WHERE gap.deposit_wallet_id = ? AND gap.chain_asset_id = ?
+	         ORDER BY posting.created_at DESC LIMIT 1) AS reading
+	  LEFT JOIN LATERAL (` + ownerOf + `) AS owner ON true`
+
 // A pair is comparable once the wallet's history is complete, the scanner holds its block as deep as the network's
 // policy confirms a deposit, both reads agree, nothing moved at the address in their window, and nothing at or below
 // the position still waits on a confirmation, live or walked.

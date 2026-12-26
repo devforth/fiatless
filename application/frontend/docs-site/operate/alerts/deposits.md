@@ -49,29 +49,44 @@ is no button. Do not credit or count anything to make it go away.
 Compare the address's recorded transactions with an explorer:
 
 ```sql
-SELECT gap.deposit_wallet_id, gap.chain_asset_id, gap.position, gap.chain_balance, gap.ledger_balance, gap.delta,
-       credit.credit_tx_hash, credit.closed_at AS credited_at
+SELECT gap.id AS alarm, gap.deposit_wallet_id, gap.chain_asset_id, gap.position, gap.chain_balance, gap.ledger_balance,
+       -gap.delta AS excess, credit.id AS credit, credit.delta AS credited, credit.credit_tx_hash,
+       credit.closed_at AS credited_at
   FROM deposit_gap_incidents AS gap
   LEFT JOIN deposit_gap_incidents AS credit
     ON credit.deposit_wallet_id = gap.deposit_wallet_id AND credit.chain_asset_id = gap.chain_asset_id
    AND credit.status = 'credited'
- WHERE gap.kind = 'ledger_above_chain' AND gap.status = 'open';
+ WHERE gap.kind = 'ledger_above_chain' AND gap.status = 'open'
+ ORDER BY gap.id, credit.closed_at DESC;
 
-SELECT tx_hash, state, wallet_amount, block_position
+SELECT tx_hash, state, wallet_amount, block_position, confirmed_at
   FROM wallet_transactions
  WHERE wallet_id = (SELECT wallet_id FROM deposit_wallets WHERE id = '<deposit wallet id>')
    AND chain_asset_id = '<asset id>'
  ORDER BY block_position;
 ```
 
-- **The difference equals an earlier credit.** The ledger counts that deposit twice. It is reversed by itself when a
-  decoder records the credit's own transaction. Otherwise reverse it:
+- **An earlier credit covers a payment the ledger has recorded since.** The ledger counts that payment twice. A credit
+  is reversed by itself when a decoder records its own transaction for the whole amount. Otherwise reverse it: the credit
+  that equals `excess` if one does, else the one that covers the payment:
 
   ```
-  fiatless reverse-gap-credit -incident <alarm> -credit <credited gap> -amount <delta> -operator <you> -reason "<what you checked>"
+  fiatless reverse-gap-credit -incident <alarm> -credit <credit> -amount <excess> -operator <you> -reason "<what you checked>"
   ```
 
-  The merchant gets `wallet.deposit_credit_reversed`.
+  When the ledger took in nothing since the credit (no `confirmed_at` after `credited_at`), look for an outflow on an
+  explorer before you take it back.
+
+  It takes the credit back whole, also when `excess` is another amount, and the merchant gets
+  `wallet.deposit_credit_reversed`. Then wait for the next comparison:
+  - The credit covered several payments and not all are recorded: a [deposit gap](#depositgapsopen) opens for the rest.
+    Credit it.
+  - This alarm stays, with a smaller `excess`: another credit is counted twice too, or money left the address. Go through
+    this list again.
+
+  It refuses with `alarm_is_not_the_credit` when another credit is the one to reverse, which it names, or when both
+  `excess` and the credit are more than the ledger took in since the address's newest credit, less the credits taken back
+  since: then money may have left the address, as below.
 - **Money left in a transaction the ledger does not have.** Someone else signed with the address's key: treat it as
   [a leaked seed](../incidents/compromise.md#seed).
 - **Neither.** The node answered with old data, or the ledger kept something a reorg took. Compare with a second node, and

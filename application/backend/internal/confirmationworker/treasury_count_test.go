@@ -741,17 +741,18 @@ func TestRacingCountsGiveCountStale(t *testing.T) {
 	}
 }
 
-// Any lock: without the count lock the writer still queues, behind the held transaction's rows.
+// Any lock: without the count lock the writer still queues, behind the held transaction's rows. From pg_locks, as
+// another role's wait event is hidden.
 func waitForLockWait(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting int64
 		if err := db.Raw(`
-			SELECT count(*) FROM pg_stat_activity
-			 WHERE datname = current_database() AND wait_event_type = 'Lock'`).
+			SELECT count(*) FROM pg_locks AS lock JOIN pg_stat_activity AS session ON session.pid = lock.pid
+			 WHERE NOT lock.granted AND session.datname = current_database()`).
 			Row().Scan(&waiting); err != nil {
-			t.Fatalf("read pg_stat_activity: %v", err)
+			t.Fatalf("read pg_locks: %v", err)
 		}
 		if waiting > 0 {
 			return

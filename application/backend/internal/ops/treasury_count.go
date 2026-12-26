@@ -261,26 +261,11 @@ func creditAdjustment(
 	tx *gorm.DB, networkID, assetID uuid.UUID, gap ledger.ExactAmount, atTreasury bool, auditID uuid.UUID,
 	person, reason string,
 ) (uuid.UUID, error) {
-	if err := tx.Exec(`
-		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
-		VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, uuid.New(), networkID, assetID).Error; err != nil {
-		return uuid.Nil, fmt.Errorf("ensure the ledger account: %w", err)
+	account, offChain, err := lockLedgerAccount(tx, networkID, assetID)
+	if err != nil {
+		return uuid.Nil, err
 	}
-	var account struct {
-		ID       uuid.UUID `gorm:"column:id"`
-		OffChain bool      `gorm:"column:off_chain"`
-	}
-	found := tx.Raw(`
-		SELECT id, `+outbound.PayoutOffChain("ledger_accounts.blockchain_id", "ledger_accounts.chain_asset_id")+` AS off_chain
-		  FROM ledger_accounts
-		 WHERE blockchain_id = ? AND chain_asset_id = ? FOR UPDATE`, networkID, assetID).Scan(&account)
-	if found.Error != nil {
-		return uuid.Nil, fmt.Errorf("lock the ledger account: %w", found.Error)
-	}
-	if found.RowsAffected != 1 {
-		return uuid.Nil, ErrCountAssetNotFound
-	}
-	if account.OffChain {
+	if offChain {
 		return uuid.Nil, &CountRefusal{Code: CountNotSettled, Rule: treasurycustody.ReasonPayoutOffChain,
 			Message: payoutOffChainMessage}
 	}
@@ -291,8 +276,29 @@ func creditAdjustment(
 			role, source_type, at_treasury, audit_event_id, description, created_by, effective_at, created_at
 		) VALUES (?, ?, ?, ?, 'credit', ?::numeric, 'adjustment', 'operator_adjustment', ?, ?, ?, ?,
 		          clock_timestamp(), clock_timestamp())`,
-		postingID, account.ID, networkID, assetID, gap.String(), atTreasury, auditID, reason, person).Error; err != nil {
+		postingID, account, networkID, assetID, gap.String(), atTreasury, auditID, reason, person).Error; err != nil {
 		return uuid.Nil, fmt.Errorf("credit the treasury gap: %w", err)
 	}
 	return postingID, nil
+}
+
+// The asset's account, made if it has none: until the transaction ends nothing else posts the asset. offChain says a
+// reorg undid a payout of it.
+func lockLedgerAccount(tx *gorm.DB, networkID, assetID uuid.UUID) (id uuid.UUID, offChain bool, err error) {
+	if err := tx.Exec(`
+		INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id)
+		VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, uuid.New(), networkID, assetID).Error; err != nil {
+		return uuid.Nil, false, fmt.Errorf("ensure the ledger account: %w", err)
+	}
+	err = tx.Raw(`
+		SELECT id, `+outbound.PayoutOffChain("ledger_accounts.blockchain_id", "ledger_accounts.chain_asset_id")+` AS off_chain
+		  FROM ledger_accounts
+		 WHERE blockchain_id = ? AND chain_asset_id = ? FOR UPDATE`, networkID, assetID).Row().Scan(&id, &offChain)
+	if errors.Is(err, sql.ErrNoRows) {
+		return uuid.Nil, false, ErrCountAssetNotFound
+	}
+	if err != nil {
+		return uuid.Nil, false, fmt.Errorf("lock the ledger account: %w", err)
+	}
+	return id, offChain, nil
 }

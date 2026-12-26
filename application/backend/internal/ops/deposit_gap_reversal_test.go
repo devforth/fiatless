@@ -95,8 +95,8 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 		"the alarm counts another amount": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "2"}
 		}, DepositGapChanged},
-		"the alarm is not the whole credit": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET ledger_balance = 10, delta = -2 WHERE id = ?`,
+		"the alarm is not the whole credit, and nothing posted since": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
+			testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET chain_balance = 9, delta = -2 WHERE id = ?`,
 				alarm)
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "2"}
 		}, GapCreditOtherAmount},

@@ -176,3 +176,44 @@ func TestAReversalChainThatCyclesIsRefused(t *testing.T) {
 		t.Fatalf("a posting that reverses itself = %v, want the cycle refused", err)
 	}
 }
+
+// A payment's posting, its reversal by a reorg and its return, each stopped by a session that holds the asset's ledger
+// account: its time is later than that session's, as the ledger took it in later. reverse-gap-credit reads what came in
+// since a credit by these times.
+func TestAPostingsTimeIsLaterThanWhatItWaitedFor(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomersOn(t, "97")
+	mustExec(t, f.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (gen_random_uuid(), ?, ?)`,
+		f.blockchainID, f.token)
+	oldID := f.liveBlock(t, fencedOld, "canonical")
+	for _, step := range []struct {
+		name string
+		post func()
+	}{
+		{"the payment", func() { f.scanned(t, oldID, f.tokenPayment(fencedOld, rereadFee, 5_000_000)) }},
+		{"its reversal", func() { f.rewindBlock100(t, oldID, fencedOld) }},
+		{"its return", func() {
+			f.scanned(t, f.liveBlock(t, fencedNew, "canonical"), f.tokenPayment(fencedNew, rereadFee, 5_000_000))
+		}},
+	} {
+		held := f.db.Begin()
+		defer held.Rollback()
+		mustExec(t, held, `SELECT 1 FROM ledger_accounts WHERE chain_asset_id = ? FOR UPDATE`, f.token)
+		posted := make(chan struct{})
+		go func() { defer close(posted); step.post() }()
+		waitForLockWait(t, f.db)
+		var freed time.Time
+		if err := held.Raw(`SELECT clock_timestamp()`).Row().Scan(&freed); err != nil {
+			t.Fatal(err)
+		}
+		if err := held.Commit().Error; err != nil {
+			t.Fatal(err)
+		}
+		<-posted
+		var later int64
+		if err := f.db.Raw(`SELECT count(*) FROM ledger_postings WHERE chain_asset_id = ? AND created_at > ?`,
+			f.token, freed).Row().Scan(&later); err != nil || later != 1 {
+			t.Errorf("%s: %d postings after the wait (%v), want its own", step.name, later, err)
+		}
+	}
+}

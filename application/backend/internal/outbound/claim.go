@@ -427,7 +427,8 @@ func (s *Store) signedUnderFence(tx *gorm.DB, lease Lease) (bool, error) {
 // Waits out a send an earlier fence signed; retrying sooner only spends attempts.
 const unprovenSendRetryDelay = time.Minute
 
-// A payout the node's dry run answered "not now" waits this long, so the payouts behind it are claimed meanwhile.
+// A payout the node's dry run answered "not now", or the treasury is short for, waits this long, so the payouts behind it
+// are claimed meanwhile.
 const NotNowRetryDelay = time.Minute
 
 // Refuses while this fence has signed; an earlier fence's holds go only once its send is proven absent.

@@ -139,18 +139,22 @@ Operator actions (each records an audit_events row):
 
 
   reverse-gap-credit
-               Reverse an operator's deposit gap credit that a decoder later
-               recorded again, when the ledger counts exactly that credit more
-               than the chain holds at the address (LedgerAboveChain). A
-               credit naming the transaction is reversed by itself as the
-               transaction posts; this is for one that named none, or another.
-               Refused, reversing nothing, unless the alarm is open, its
-               reading settled and unchanged, its amount the credit's, no
-               spend at the address names no wallet, and the asset's ledger
-               account is active.
+               Take back whole an operator's deposit gap credit that a decoder
+               later recorded again, when the ledger counts more than the chain
+               holds at the address (LedgerAboveChain). A credit naming the
+               transaction is reversed by itself as the transaction posts; this
+               is for one that named none, or another, or covered several
+               payments. Refused, reversing nothing, unless the alarm is open,
+               its reading settled and unchanged, its amount the credit's, or
+               the smaller of the two no more than the ledger took in since the
+               address's newest credit, no spend at the address names no wallet,
+               and the asset's ledger account is active. A credit of exactly the
+               alarm's amount goes first. The next comparison opens a gap for
+               what the credit covered and nothing recorded.
                -incident <uuid>     the open ledger_above_chain incident
                -credit <uuid>       the credited deposit gap it counts again
-               -amount <amount>     what the alarm counts above the chain
+               -amount <amount>     what the alarm counts above the chain, not
+                                    the credit's amount
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 

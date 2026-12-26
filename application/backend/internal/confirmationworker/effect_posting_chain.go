@@ -85,6 +85,18 @@ func appendExactPostingReversals(
 	auditID uuid.UUID,
 	now time.Time,
 ) error {
+	accounts := make(map[uuid.UUID]bool, 1)
+	for _, leaf := range leaves {
+		accounts[leaf.LedgerAccountID] = true
+	}
+	// Read under the accounts' locks, as postEffects reads its own.
+	var stamped time.Time
+	if err := tx.Raw(`
+		SELECT max(clock_timestamp())
+		  FROM (SELECT 1 FROM ledger_accounts WHERE id = ANY (?::uuid[]) ORDER BY id FOR UPDATE) AS locked`,
+		skipArray(slices.Collect(maps.Keys(accounts)))).Row().Scan(&stamped); err != nil {
+		return fmt.Errorf("lock the accounts of the postings to reverse: %w", err)
+	}
 	reversals := make([]models.LedgerPosting, len(leaves))
 	for index, leaf := range leaves {
 		direction := models.LedgerPostingDirectionCredit
@@ -97,7 +109,7 @@ func appendExactPostingReversals(
 			Direction: direction, Amount: leaf.Amount,
 			Role: models.LedgerPostingRoleReversal, SourceType: models.LedgerPostingSourceReversal,
 			AuditEventID: &auditID, ReversesPostingID: &leaves[index].ID,
-			CreatedBy: workerID, EffectiveAt: now, CreatedAt: now,
+			CreatedBy: workerID, EffectiveAt: now, CreatedAt: stamped.UTC(),
 		}
 	}
 	return tx.Omit(clause.Associations).CreateInBatches(&reversals, postingChunk).Error

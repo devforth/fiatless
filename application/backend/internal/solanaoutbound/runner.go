@@ -175,14 +175,15 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 		if outbound.IsSameSignedBytes(err) {
 			return w.deferClaim(ctx, execution.Lease, "blockhash_unavailable")
 		}
-		code := "signing_failed"
 		switch {
 		case errors.Is(err, ErrTreasuryRentFloor):
-			code = treasuryHeldBackCode
+			return errors.Join(err,
+				w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, treasuryHeldBackCode))
 		case errors.Is(err, ErrTreasuryTokensShort):
-			code = fundsHeldBackCode
+			return errors.Join(err,
+				w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, fundsHeldBackCode))
 		}
-		return errors.Join(err, w.release(ctx, execution.Lease, code))
+		return errors.Join(err, w.release(ctx, execution.Lease, "signing_failed"))
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.node.Send)
 	return err
@@ -230,9 +231,9 @@ func (w *Worker) dryRun(ctx context.Context, execution Execution, request Signin
 			w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, "rpc_estimate_failed"))
 	case dryRunShortOfSOL:
 		// A spend since the gate's reading: a wait for funds, as the gate names it.
-		return false, w.release(ctx, execution.Lease, treasuryHeldBackCode)
+		return false, w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, treasuryHeldBackCode)
 	case dryRunShortOfTokens:
-		return false, w.release(ctx, execution.Lease, fundsHeldBackCode)
+		return false, w.store.lane.DeferUnsignedClaim(ctx, execution.Lease, outbound.NotNowRetryDelay, fundsHeldBackCode)
 	}
 	answer, _ := json.Marshal(failure)
 	code, message, err := treasurycustody.NodeRefusal(ctx, w.store.db, execution.Lease.WithdrawalID,

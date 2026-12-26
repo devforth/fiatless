@@ -28,15 +28,16 @@ const (
 type ReverseGapCreditRequest struct {
 	// The open ledger_above_chain incident, and the credited gap it counts again.
 	IncidentID, CreditID uuid.UUID
-	// What the alarm counts above the chain, as reviewed: the credit's amount.
+	// What the alarm counts above the chain, as reviewed.
 	Amount           string
 	Operator, Reason string
 }
 
 type ReversedGapCredit struct {
 	IncidentID, CreditID, NetworkID, DepositWalletID, ChainAssetID uuid.UUID
-	Amount                                                         string
-	PostingID, AuditEventID                                        uuid.UUID
+	// The credit's own, whatever the alarm counts.
+	Amount                  string
+	PostingID, AuditEventID uuid.UUID
 }
 
 // A deposit_gap_incidents row as the door reads it.
@@ -54,9 +55,11 @@ type gapRow struct {
 	Canonical       bool       `gorm:"column:canonical"`
 }
 
-// A gap credit a decoder later recorded again, which named no transaction or another, is reversed when the
-// ledger's excess at the address is exactly that credit, under the credit door's guards; the alarm closes at the next
-// comparison. A repeat returns the first reversal and writes nothing (reversed false).
+// A gap credit a decoder later recorded again, which named no transaction or another, is reversed whole, under the
+// credit door's guards: when the ledger's excess at the address is exactly that credit, or when what the ledger took in
+// since the newest credit covers the credit, or the excess and no other credit is exactly that, as one credit can cover
+// several payments and one alarm count several credits. The next comparison closes the alarm, or reads what is left. A
+// repeat returns the first reversal and writes nothing (reversed false).
 func ReverseGapCredit(
 	ctx context.Context, db *gorm.DB, request ReverseGapCreditRequest,
 ) (result ReversedGapCredit, reversed bool, err error) {
@@ -148,9 +151,6 @@ func ReverseGapCredit(
 		case excess.Abs().Cmp(amount) != 0:
 			return refuse(DepositGapChanged, "the ledger counts %s more than the chain now, not %s; review it again",
 				excess.Abs(), amount)
-		case credited.Cmp(amount) != 0:
-			return refuse(GapCreditOtherAmount, "the credit is %s and the alarm counts %s above the chain: only a "+
-				"credit the ledger counts again whole is reversed here", credited, amount)
 		case !alarm.Canonical:
 			return refuse(DepositGapOrphaned, "the block the alarm was read at left the chain; wait for a new reading")
 		}
@@ -187,6 +187,29 @@ func ReverseGapCredit(
 			return refuse(DepositGapUncountedSpend, "before this install allocated the address, its movements that "+
 				"name no wallet spent %s more than they brought in", beforeFloor.Abs())
 		}
+		if credited.Cmp(amount) != 0 {
+			var explained ledger.ExactAmount
+			if err := tx.Raw(depositrecon.SinceCreditSQL, wallet, asset).Row().Scan(&explained); err != nil {
+				return fmt.Errorf("read what the ledger took in since the newest credit: %w", err)
+			}
+			if amount.Cmp(explained) <= 0 {
+				var exact []uuid.UUID
+				if err := tx.Raw(`SELECT id FROM deposit_gap_incidents WHERE deposit_wallet_id = ? AND chain_asset_id = ?
+					AND status = 'credited' AND delta = ?::numeric LIMIT 1`, wallet, asset, amount.String()).
+					Scan(&exact).Error; err != nil {
+					return fmt.Errorf("find the credit that is the alarm: %w", err)
+				}
+				if len(exact) != 0 {
+					return refuse(GapCreditOtherAmount, "the credit of deposit gap %s is exactly the %s the alarm counts "+
+						"above the chain, this one is %s: reverse that one", exact[0], amount, credited)
+				}
+			} else if credited.Cmp(explained) > 0 {
+				// The excess above it left the address unrecorded, and taking back a credit above it would hide that.
+				return refuse(GapCreditOtherAmount, "the credit is %s and the alarm counts %s above the chain, but since the "+
+					"address's newest credit the ledger took in only %s at or below its block, less the credits taken back: "+
+					"money may have left the address", credited, amount, explained)
+			}
+		}
 		var offChain bool
 		if err := tx.Raw(`SELECT `+outbound.PayoutOffChain("?", "?"), network, asset).
 			Row().Scan(&offChain); err != nil {
@@ -200,7 +223,7 @@ func ReverseGapCredit(
 			TargetID: credit.ID.String(), Before: map[string]any{"status": "credited"},
 			After: map[string]any{"status": "superseded"},
 			Metadata: map[string]any{
-				"reason": reason, "ledger_above_chain_incident_id": alarm.ID.String(), "amount": amount.String(),
+				"reason": reason, "ledger_above_chain_incident_id": alarm.ID.String(), "amount": credited.String(),
 				"blockchain_id": credit.NetworkID.String(), "deposit_wallet_id": credit.DepositWalletID.String(),
 				"chain_asset_id": credit.ChainAssetID.String(), "ledger_balance": alarm.LedgerBalance,
 			},
@@ -231,7 +254,7 @@ func ReverseGapCredit(
 		}
 		result, reversed = ReversedGapCredit{
 			IncidentID: alarm.ID, CreditID: credit.ID, NetworkID: credit.NetworkID,
-			DepositWalletID: credit.DepositWalletID, ChainAssetID: credit.ChainAssetID, Amount: amount.String(),
+			DepositWalletID: credit.DepositWalletID, ChainAssetID: credit.ChainAssetID, Amount: credited.String(),
 			PostingID: posting, AuditEventID: auditID,
 		}, true
 		return nil
@@ -291,8 +314,10 @@ func runReverseGapCredit(ctx context.Context, db *gorm.DB, output io.Writer, arg
   audit event: %s
 
 The ledger counts the money once, as the chain movement a decoder recorded. The
-alarm closes at the next comparison. The merchant is sent wallet.deposit_credit_reversed,
-which undoes the earlier wallet.deposit_credited; transaction.confirmed stays the deposit.
+next comparison closes the alarm. If the credit covered more than was recorded, it
+opens a deposit gap for the rest; if the alarm stays, another credit is counted again
+or money left the address. The merchant is sent wallet.deposit_credit_reversed, which
+undoes the earlier wallet.deposit_credited; transaction.confirmed stays the deposit.
 `, done.CreditID, done.NetworkID, done.Amount, done.IncidentID, done.PostingID, done.AuditEventID)
 	return nil
 }

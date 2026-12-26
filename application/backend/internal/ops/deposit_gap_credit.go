@@ -111,15 +111,19 @@ func CreditDepositGap(
 	}
 
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var wallet uuid.UUID
-		if err := tx.Raw(`SELECT deposit_wallet_id FROM deposit_gap_incidents WHERE id = ?`, request.IncidentID).
-			Row().Scan(&wallet); errors.Is(err, sql.ErrNoRows) {
+		var wallet, network, asset uuid.UUID
+		if err := tx.Raw(`SELECT deposit_wallet_id, blockchain_id, chain_asset_id FROM deposit_gap_incidents WHERE id = ?`,
+			request.IncidentID).Row().Scan(&wallet, &network, &asset); errors.Is(err, sql.ErrNoRows) {
 			return ErrDepositGapNotFound
 		} else if err != nil {
 			return fmt.Errorf("find the deposit gap: %w", err)
 		}
 		// The comparison's lock first, as it takes it: neither reads a ledger the other is changing.
 		if err := depositrecon.LockWallet(tx, wallet); err != nil {
+			return err
+		}
+		// Before the ledger is read: a payment posted between the reading and the credit would count twice.
+		if _, _, err := lockLedgerAccount(tx, network, asset); err != nil {
 			return err
 		}
 		var gap struct {

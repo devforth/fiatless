@@ -59,7 +59,14 @@ func (f *fixture) dryRunOutcome(t *testing.T, id uuid.UUID, node *treasuryNode) 
 		  FROM withdrawals AS w WHERE id = ?`, id) + fmt.Sprintf("/%d", node.sent)
 }
 
-// A refusal fails by name, unsigned, asset unpayable; "not now" and no answer wait unspent; a short treasury waits.
+// The fixture's payout is not due again for half a minute at least.
+func (f *fixture) letsOthersPass(t *testing.T) bool {
+	t.Helper()
+	return f.scalar(t, `SELECT (next_attempt_at > clock_timestamp() + interval '30 seconds')::text FROM withdrawals
+		WHERE id = ?`, f.withdrawalID) == "true"
+}
+
+// A refusal fails by name, unsigned, asset unpayable; "not now" and no answer wait unspent; a short treasury waits unspent.
 func TestTheNodesDryRunDecidesEverySolanaPayoutBeforeItIsSigned(t *testing.T) {
 	const refused = "failed/1/" + treasurycustody.NodeRefusesTransfer + "/0/0"
 	const waits = "queued/0/rpc_estimate_failed/0/0"
@@ -82,17 +89,17 @@ func TestTheNodesDryRunDecidesEverySolanaPayoutBeforeItIsSigned(t *testing.T) {
 			answer: `{"ProgramExecutionTemporarilyRestricted":{"account_index":2}}`, want: waits},
 		{name: "no answer", fixture: newFixture, noReply: true, want: waits},
 		{name: "a spend took the SOL", fixture: newFixture, answer: `{"InstructionError":[0,{"Custom":1}]}`,
-			want: "queued/1/" + treasuryHeldBackCode + "/0/0"},
+			want: "queued/0/" + treasuryHeldBackCode + "/0/0"},
 		{name: "the fee payer is short", fixture: newFixture, answer: `"InsufficientFundsForFee"`,
-			want: "queued/1/" + treasuryHeldBackCode + "/0/0"},
+			want: "queued/0/" + treasuryHeldBackCode + "/0/0"},
 		{name: "the treasury would fall below its rent floor", fixture: newFixture,
-			answer: `{"InsufficientFundsForRent":{"account_index":0}}`, want: "queued/1/" + treasuryHeldBackCode + "/0/0"},
+			answer: `{"InsufficientFundsForRent":{"account_index":0}}`, want: "queued/0/" + treasuryHeldBackCode + "/0/0"},
 		{name: "creating the account is short of SOL", fixture: newSPLFixture, rent: destinationRentLamports,
-			answer: `{"InstructionError":[0,{"Custom":1}]}`, want: "queued/1/" + treasuryHeldBackCode + "/0/0"},
+			answer: `{"InstructionError":[0,{"Custom":1}]}`, want: "queued/0/" + treasuryHeldBackCode + "/0/0"},
 		{name: "the token account is short", fixture: newSPLFixture, rent: destinationRentLamports,
-			answer: `{"InstructionError":[1,{"Custom":1}]}`, want: "queued/1/" + fundsHeldBackCode + "/0/0"},
+			answer: `{"InstructionError":[1,{"Custom":1}]}`, want: "queued/0/" + fundsHeldBackCode + "/0/0"},
 		{name: "the token account is short, with no account to create", fixture: newSPLFixture,
-			answer: `{"InstructionError":[0,{"Custom":1}]}`, want: "queued/1/" + fundsHeldBackCode + "/0/0"},
+			answer: `{"InstructionError":[0,{"Custom":1}]}`, want: "queued/0/" + fundsHeldBackCode + "/0/0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.fixture(t)
@@ -119,10 +126,8 @@ func TestTheNodesDryRunDecidesEverySolanaPayoutBeforeItIsSigned(t *testing.T) {
 				f.withdrawalID); tc.want == refused && message != treasurycustody.NodeRefusesTransferMessage {
 				t.Fatalf("failure message %q, want the fixed one", message)
 			}
-			// "Not now" waits long enough for the payouts behind it to be claimed meanwhile.
-			if tc.want == waits && !tc.noReply && f.scalar(t, `
-				SELECT (next_attempt_at > clock_timestamp() + interval '30 seconds')::text FROM withdrawals WHERE id = ?`,
-				f.withdrawalID) != "true" {
+			// "Not now" and a short treasury wait long enough for the payouts behind it to be claimed meanwhile.
+			if strings.HasPrefix(tc.want, "queued/") && !tc.noReply && !f.letsOthersPass(t) {
 				t.Fatal("a payout the node takes only later is due again at once")
 			}
 		})
@@ -355,5 +360,72 @@ func TestTheSolanaDryRunAsksTheNodeToRunTheTransferUnderAFreshBlockhash(t *testi
 				t.Fatalf("Simulate = %s, %v; want %s", answer, err, tc.failure)
 			}
 		})
+	}
+}
+
+// The gate's server still shows the treasury's SOL and the dry run's has it spent, for more cycles than a payout has
+// attempts: it only waits, so it never fails for them.
+func TestASolanaPayoutThatWaitsForTheTreasuryKeepsItsAttempts(t *testing.T) {
+	f := newFixture(t)
+	node := &treasuryNode{treasury: fundedTreasury, dryRun: txError(t, `"InsufficientFundsForFee"`)}
+	const cycles = 11 // withdrawals.max_attempts and one more
+	for range cycles {
+		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`, f.withdrawalID)
+		f.asRuntime(t, node, func(_ *Store, worker *Worker) { _ = worker.ProcessNext(context.Background()) })
+	}
+	if got, want := f.dryRunOutcome(t, f.withdrawalID, node), "queued/0/"+treasuryHeldBackCode+"/0/0"; got != want ||
+		len(node.dryRuns) != cycles {
+		t.Fatalf("the payout is %s after %d dry runs, want %s after %d", got, len(node.dryRuns), want, cycles)
+	}
+}
+
+// Another replica's payout signs between the claim's gate and the fence: the later one waits, its attempt unspent.
+func TestASolanaPayoutTheFenceRefusesKeepsItsAttempt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fixture func(*testing.T) *fixture
+		code    string
+	}{
+		"SOL": {newFixture, treasuryHeldBackCode},
+		"SPL": {newSPLFixture, fundsHeldBackCode},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := tc.fixture(t)
+			node := &treasuryNode{treasury: fundedTreasury, tokens: 2_500_000}
+			node.treasury.Lamports = payoutLamports + testFee + treasuryKeeps
+			node.meanwhile = func() { f.copies(t, f.withdrawalID, 1, "0.000001") }
+			var cycleErr error
+			f.asRuntime(t, node, func(_ *Store, worker *Worker) { cycleErr = worker.ProcessNext(context.Background()) })
+			if got, want := f.dryRunOutcome(t, f.withdrawalID, node), "queued/0/"+tc.code+"/0/0"; got != want ||
+				len(node.dryRuns) != 1 {
+				t.Fatalf("the payout is %s after %d dry run(s) (the cycle answered %v), want %s after one", got,
+					len(node.dryRuns), cycleErr, want)
+			}
+			if !f.letsOthersPass(t) {
+				t.Fatal("a payout the fence refused is due again at once")
+			}
+		})
+	}
+}
+
+// Two payouts the dry run finds the treasury short for wait past the lane's next cycles, 5 seconds apart, so the one
+// behind them that it can pay goes out in the third.
+func TestShortSolanaPayoutsLetTheOneBehindThemOut(t *testing.T) {
+	f := newFixture(t)
+	f.copies(t, f.withdrawalID, 1, "")
+	behind := f.seedWithdrawalOf(t, f.assetID, destinationPubkey, "0.1", "address")
+	node := &treasuryNode{treasury: fundedTreasury}
+	short := txError(t, `{"InstructionError":[0,{"Custom":1}]}`)
+	node.meanwhile = func() {
+		node.dryRun = short
+		if f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, behind) != "queued" {
+			node.dryRun = nil
+		}
+	}
+	for range 3 {
+		f.asRuntime(t, node, func(_ *Store, worker *Worker) { _ = worker.ProcessNext(context.Background()) })
+		mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = next_attempt_at - interval '5 seconds'`)
+	}
+	if got := f.dryRunOutcome(t, behind, node); got != "broadcast/1/-/1/1" {
+		t.Fatalf("the payout behind two short ones is %s after three cycles, want it sent", got)
 	}
 }
