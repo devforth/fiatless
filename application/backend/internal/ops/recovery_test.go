@@ -1116,8 +1116,9 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 					f.scanned(t)
 				}
 				refused(map[uuid.UUID]*uint64{f.network: &five}, RecoveryOldSendsUnstated, fmt.Sprintf(
-					"the recovery test treasury's nonces below %d alone are this database's own or proven taken, so "+
-						"nonce 5", answered))
+					"the recovery test treasury's nonces below %d alone are this database's own or proven taken, and "+
+						"nonce 5 is stated sent. If an explorer shows that one in a block, the EVM payout lane has still "+
+						"to read the treasury's nonce past it", answered), "Only if no node or explorer shows it, state")
 			}
 			f.nonceAnswered(t, 6)
 			f.scanned(t)
@@ -1152,7 +1153,7 @@ func TestTheRestoredCursorCountsTheNoncesBelowItTaken(t *testing.T) {
 		return err
 	}
 	requireSaid(t, requireRecoveryRefusal(t, accept(6), RecoveryOldSendsUnstated).Message,
-		"nonces below 6 alone are this database's own or proven taken, so nonce 6")
+		"nonces below 6 alone are this database's own or proven taken, and nonce 6")
 	if err := accept(5); err != nil {
 		t.Fatalf("the accept with the old instance's highest nonce below the cursor: %v", err)
 	}

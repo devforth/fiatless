@@ -241,6 +241,29 @@ func TestAnOutsideNonceAlreadyBelowTheReorgDepthIsAdoptedOnTheFirstTick(t *testi
 	g.requireProofs(0, proofAt(proofPosition, 1))
 }
 
+// The sends of a lost database, already below the followed reorg depth: while the recovery is open nothing is prepared,
+// so the gate keeps the answer itself, once however many ticks and blocks follow, and the accept reads it.
+func TestARecoveryKeepsTheNonceItReadBelowTheReorgDepthOnce(t *testing.T) {
+	t.Parallel()
+	g := newNonceGate(t, proofTip, 1, &fakeOutboundNode{nonce: 3, canonicalNonce: 3})
+	testutil.OpenRecoveryHold(t, g.db)
+	for tip := int64(proofTip); tip < proofTip+10; tip++ {
+		g.confirm(tip)
+		g.tick(3)
+	}
+	g.requireProofs(2, proofAt(proofPosition, 3))
+	var kept string
+	if err := g.db.Raw(`SELECT (SELECT count(*) FROM evm_nonce_consumption_proofs) || ' answer, ' ||
+		(SELECT count(*) FROM recovery_send_readings) || ' reading, ' ||
+		(SELECT count(*) FROM evm_treasury_nonce_drifts) || ' drift'`).Scan(&kept).Error; err != nil ||
+		kept != "1 answer, 1 reading, 0 drift" {
+		t.Fatalf("ten blocks and thirty ticks kept %s (%v)", kept, err)
+	}
+	if state := payoutState(t, g.preparationFixture, g.payout); !strings.HasPrefix(state, "queued/0/") || len(g.node.sent) != 0 {
+		t.Fatalf("during the recovery the payout is %s after %d sends", state, len(g.node.sent))
+	}
+}
+
 // A stale pending answer below the account nonce the node reports (a lagging backend): signing at it reuses a taken
 // nonce, so the payouts wait named, also once that answer has sunk, and go out at the fresh one.
 func TestAStalePendingAnswerBelowTheAccountNonceWaitsForAFreshOne(t *testing.T) {

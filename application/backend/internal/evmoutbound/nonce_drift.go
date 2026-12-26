@@ -368,9 +368,17 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 		sunkContext, cancelSunk := context.WithTimeout(readContext, w.observationTimeout/2)
 		account, err := NonceAtCanonicalBlock(sunkContext, network.Node, treasury, common.HexToHash(*state.SunkHash))
 		cancelSunk()
-		// Counts at once; preparation keeps it as the proof. A node without that state answers at the confirmed block.
+		// Counts at once, and is kept as the proof: the next tick finds it recorded, and a recovery's accept reads it with
+		// no payout to prepare. A node without that state answers at the confirmed block.
 		if err == nil && account == pending {
 			if held, err := w.heldAtConfirmedBlock(readContext, network, treasury, state, pending); held {
+				return nonce, true, err
+			}
+			if err := RecordNonceConsumption(w.store.db.WithContext(ctx), ConsumedNonceCheck{
+				BlockchainID: state.BlockchainID, Address: state.Treasury, Nonce: strconv.FormatUint(pending-1, 10),
+				BlockID: *state.SunkID, BlockPosition: *state.SunkPosition, BlockHash: *state.SunkHash,
+				ReorgDepth: w.reorgDepth,
+			}, account, network.Provider, w.owner); err != nil {
 				return nonce, true, err
 			}
 			nonce.spent = &AccountNonceAt{

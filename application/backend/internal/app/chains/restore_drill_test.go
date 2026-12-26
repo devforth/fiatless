@@ -366,6 +366,10 @@ func TestAfterAnyRestoreEveryCustomerIsPaidOnceAndNoAddressIsGivenTwice(t *testi
 					"-operator", "bob", "-reason", name); err != nil {
 					t.Fatalf("%s: recovery-begin: %v\n%s", name, err, out)
 				}
+				// The old database's last sends sink below the reorg depth before an api runs here.
+				for range 10 {
+					d.node.mine()
+				}
 				d.boot(t)
 				d.statusThenAccept(t)
 				d.handOut(t, name)

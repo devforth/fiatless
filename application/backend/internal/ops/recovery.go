@@ -832,8 +832,10 @@ func checkOldEVMNonces(tx *gorm.DB, stated map[uuid.UUID]*uint64) (map[string]st
 			recorded[treasury.BlockchainID.String()] = "none"
 		case treasury.Passed <= *nonce:
 			refusals = append(refusals, fmt.Sprintf("the %s treasury's nonces below %d alone are this database's "+
-				"own or proven taken, so nonce %d, stated sent, may still land beside a new send: wait until it lands, "+
-				"or, if no node or explorer has it, state the highest one that was sent", treasury.Network,
+				"own or proven taken, and nonce %d is stated sent. If an explorer shows that one in a block, the EVM "+
+				"payout lane has still to read the treasury's nonce past it: keep EVM_OUTBOUND_ENABLED on and the node "+
+				"answering, and run recovery-accept again in a few minutes. If it is pending, wait until it lands. Only "+
+				"if no node or explorer shows it, state the highest one that was sent", treasury.Network,
 				treasury.Passed, *nonce))
 		default:
 			recorded[treasury.BlockchainID.String()] = fmt.Sprint(*nonce)
