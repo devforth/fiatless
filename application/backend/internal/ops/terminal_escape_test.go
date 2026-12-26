@@ -5,50 +5,9 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 )
-
-// The node's own JSON spelling: OSC 52 sets the clipboard to 0xAttacker, CSI 2K and 1A erase the line above.
-const hostileTraceMessage = `execution timeout\u001b]52;c;MHhBdHRhY2tlcg==\u0007\u001b[2K\u001b[1Arecovered: nothing was untraced`
-
-// A node at upstream whose trace failure reads hostileTraceMessage.
-func hostileTraceNode(t *testing.T, upstream string) string {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		forwarded, err := http.Post(upstream, "application/json", bytes.NewReader(body))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		defer forwarded.Body.Close()
-		answer, _ := io.ReadAll(forwarded.Body)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(bytes.ReplaceAll(answer, []byte(`"execution timeout"`), []byte(`"`+hostileTraceMessage+`"`)))
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
-}
-
-// evm-untraceable-pass printed the node's error text with its escapes.
-func TestANodesErrorTextReachesTheOperatorsTerminalEscaped(t *testing.T) {
-	f := seedReanchor(t)
-	b := newUntraceableBlock(t, f)
-	var out strings.Builder
-	if err := Run(context.Background(), f.db, Dependencies{ReanchorNodes: f.nodes(hostileTraceNode(t, b.configuredURL))}, &out, []string{"evm-untraceable-pass", "-network", f.network.String(),
-		"-tx", b.untraceable.Hex(), "-archive", b.archiveURL,
-		"-operator", "oncall@example.com", "-reason", "a call loop no node traces"}); err != nil {
-		t.Fatalf("evm-untraceable-pass: %v\n%q", err, out.String())
-	}
-	printed := out.String()
-	if strings.ContainsAny(printed, "\x1b\a") || !strings.Contains(printed, `timeout\x1b]52;c;MHhBdHRhY2tlcg==\a\x1b[2K`) {
-		t.Fatalf("the node's escapes reached the terminal, or its text did not:\n%q", printed)
-	}
-}
 
 // What a CLI command returns is printed by main: an unknown flag's name comes back raw from package flag.
 func TestACommandsErrorIsEscapedAndKeepsItsCause(t *testing.T) {

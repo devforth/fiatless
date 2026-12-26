@@ -40,6 +40,9 @@ const (
 
 var ErrInvalidConfiguration = errors.New("invalid canonical EVM runtime configuration")
 
+// What a failed trace's pause is measured on; a test moves it.
+var sourceClock = time.Now
+
 type Node interface {
 	chainevm.RPC
 	runtimeconfig.ChainIDRPC
@@ -171,10 +174,17 @@ func NewBundle(ctx context.Context, db *gorm.DB, networks []Network, config Conf
 		}
 		source, err := chainevm.NewRPCSource(network.Node, chainevm.RPCSourceConfig{
 			ChainID:       bigChainID(network.ChainID),
+			Clock:         sourceClock,
 			OPStack:       opStack,
 			RequireTraces: network.RequireTraces,
 			TraceMethod:   traceMethod,
 			Confirmations: headCount(db, network.BlockchainID),
+			StoredTransfers: func(ctx context.Context, blockHash, txHash string) ([]chainevm.InternalTransfer, error) {
+				return storedTransfers(ctx, db, network.BlockchainID, blockHash, txHash)
+			},
+			RecordUntraced: func(ctx context.Context, position uint64, block string, transactions []string) error {
+				return recordUntraced(ctx, db, network.BlockchainID, resolved.Owner, position, block, transactions)
+			},
 		})
 		if err != nil {
 			return nil, fmt.Errorf("%w: network %s node source: %v", ErrInvalidConfiguration, network.BlockchainID, err)
@@ -351,6 +361,48 @@ func lastTraceMethod(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (
 	return method, err
 }
 
+// What a transaction's trace moved when the scanner read it in this block, before a reorg took the block back. A
+// re-inclusion that moved something else left it under a retired key.
+func storedTransfers(
+	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, blockHash, txHash string,
+) ([]chainevm.InternalTransfer, error) {
+	const traced = ":native:trace:"
+	var moved []chainevm.InternalTransfer
+	err := db.WithContext(ctx).Raw(`
+		SELECT split_part(split_part(event.event_key, ?, 2), '#', 1) AS trace_path,
+		       sender.address AS "from", recipient.address AS "to", recipient.raw_amount AS value_atomic
+		  FROM chain_events AS event
+		  JOIN chain_effects AS sender ON sender.event_id = event.id AND sender.effect_index = 0
+		  JOIN chain_effects AS recipient ON recipient.event_id = event.id AND recipient.effect_index = 1
+		 WHERE event.blockchain_id = ? AND event.tx_id = ? AND event.rewound_from->? IS NOT NULL
+		   AND strpos(event.event_key, ?) > 0
+		 ORDER BY event.event_key`, traced, blockchainID, txHash, blockHash, traced).Scan(&moved).Error
+	return moved, err
+}
+
+// One audit event a block and list, whoever reads it again: after a restart, or a reorg that brings it back. No key
+// holds "hash", which the console hides.
+func recordUntraced(
+	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, actor string, position uint64, block string,
+	transactions []string,
+) error {
+	metadata, err := json.Marshal(map[string]any{"position": position, "block": block, "transactions": transactions})
+	if err != nil {
+		return err
+	}
+	return db.WithContext(ctx).Exec(`
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+		SELECT gen_random_uuid(), 'worker', ?, 'chain_sync_checkpoint.pass_untraceable', 'chain_sync_checkpoint',
+		       checkpoint.id::text, ?::jsonb, clock_timestamp()
+		  FROM chain_sync_checkpoints AS checkpoint
+		 WHERE checkpoint.blockchain_id = ? AND checkpoint.stream = ?
+		   AND NOT EXISTS (
+		       SELECT 1 FROM audit_events AS passed
+		        WHERE passed.target_type = 'chain_sync_checkpoint' AND passed.target_id = checkpoint.id::text
+		          AND passed.action = 'chain_sync_checkpoint.pass_untraceable' AND passed.metadata = ?::jsonb)`,
+		actor, string(metadata), blockchainID, chainevm.Stream, string(metadata)).Error
+}
+
 // Any revision but the checkpoint's means a publish raced: retry next tick, never decode with it.
 func reloadDecoder(
 	ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, revision int64,
@@ -426,49 +478,6 @@ func (b *Bundle) EnqueueExistingWallets(
 // The waits a cut run names on the checkpoint, each of which the next cut may replace with the other.
 var cutRunNames = []string{chainevm.NodeTraceFailed, chainevm.NodeSlowerThanRun}
 
-// The status spelled out, so even a generic plan reads uq_chain_blocks_canonical_position. Bounds from scalar
-// subqueries, never a joined checkpoint: those PostgreSQL prices at a ninth of the network's blocks and scans
-// them all.
-func untraceablePassesQuery(blockchainID uuid.UUID) (string, []any) {
-	return `
-		SELECT (block.metadata->?)::text AS pass, (block.metadata->?)::text AS run
-		  FROM chain_blocks AS block
-		 WHERE block.blockchain_id = ? AND block.status = 'canonical' AND block.metadata->? IS NOT NULL
-		   AND block.position >= (SELECT next_position - ? FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?)
-		   AND block.position < (SELECT next_position FROM chain_sync_checkpoints WHERE blockchain_id = ? AND stream = ?)
-		 ORDER BY block.position`,
-		[]any{chainevm.UntraceablePassKey, chainevm.UntraceableRunKey, blockchainID, chainevm.UntraceablePassKey,
-			chainevm.MaximumUntraceableRun, blockchainID, chainevm.Stream, blockchainID, chainevm.Stream}
-}
-
-// The passes fiatless evm-untraceable-pass left on the blocks a run's length behind the scanner's next, each on the
-// block before the first it passes; a pass is read only for the block whose hash it names.
-func untraceablePasses(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) ([]*chainevm.UntraceablePass, error) {
-	var stored []struct {
-		Pass string  `gorm:"column:pass"`
-		Run  *string `gorm:"column:run"`
-	}
-	query, args := untraceablePassesQuery(blockchainID)
-	if err := db.WithContext(ctx).Raw(query, args...).Scan(&stored).Error; err != nil {
-		return nil, fmt.Errorf("read the untraceable passes behind the scanner's next block: %w", err)
-	}
-	var passes []*chainevm.UntraceablePass
-	for _, row := range stored {
-		var pass chainevm.UntraceablePass
-		var run []*chainevm.UntraceablePass
-		if err := json.Unmarshal([]byte(row.Pass), &pass); err != nil {
-			return nil, fmt.Errorf("decode an untraceable pass behind the scanner's next block: %w", err)
-		}
-		if row.Run != nil {
-			if err := json.Unmarshal([]byte(*row.Run), &run); err != nil {
-				return nil, fmt.Errorf("decode an untraceable run behind the scanner's next block: %w", err)
-			}
-		}
-		passes = append(append(passes, &pass), run...)
-	}
-	return passes, nil
-}
-
 func (b *Bundle) Tasks() []tasks.Task {
 	if !b.Ready() {
 		return nil
@@ -485,19 +494,15 @@ func (b *Bundle) Tasks() []tasks.Task {
 			Timeout: b.schedule.ScannerDrainTimeout, CycleDelay: &liveCycle,
 			Do: func(ctx context.Context) error {
 				started := time.Now()
-				passes, err := untraceablePasses(ctx, b.db, network.id)
-				if err != nil {
-					return err
-				}
-				network.source.PassUntraceable(passes...)
 				result, err := scan.DrainWithin(ctx, network.scanner, b.schedule.LiveDrainMaxSteps, liveCycle)
 				behind.Store(err == nil && result.StoppedShort())
 				if errors.Is(err, scan.ErrWriteInterrupted) {
 					return fmt.Errorf("network eip155:%d (see https://fiatless.devforth.io/operate/connect/evm-nodes#database-waits): %w",
 						network.chainID, err)
 				}
-				// Its node was not asked: neither a clean cycle nor a failure, so a try fails once, not every cycle.
-				if errors.Is(err, chainevm.ErrTraceBackedOff) {
+				// Its node was not asked, or its block is half traced: neither a clean cycle nor a failure, so a try fails
+				// once, not every cycle.
+				if errors.Is(err, chainevm.ErrTraceBackedOff) || errors.Is(err, chainevm.ErrTracingAlone) {
 					return fmt.Errorf("%w on network eip155:%d (see "+
 						"https://fiatless.devforth.io/operate/connect/evm-nodes#untraceable-block): %w",
 						tasks.ErrBackingOff, network.chainID, err)

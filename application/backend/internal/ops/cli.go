@@ -137,30 +137,6 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       why the gap may be skipped
 
-  evm-untraceable-pass
-               Let an EVM live scanner that waits on a block its node cannot
-               trace (evm_node_trace_failed) read it without the block's trace.
-               Each transaction is traced alone on the configured node; those
-               named in -tx must fail their own trace and are read with no
-               internal transfers, after the archive's replay of each shows
-               what it paid tracked addresses. Refused unless every other
-               transaction traces, and unless -uncredited names what the
-               untraced ones paid this deployment, which is then not credited
-               by the scanner. The scanner reads the block at its next cycle.
-               -network <uuid>      network id
-               -blocks <n>          a run: the block and the n-1 after it,
-                                    each proven the same way (1, at most 16)
-               -tx <hash,...>       the transactions whose own trace fails;
-                                    none when each traces alone
-               -archive <url>       an archive node of the network, not its
-                                    configured node, that answers
-                                    debug_traceTransaction with prestateTracer;
-                                    left out, from FIATLESS_ARCHIVE_URL or its
-                                    _FILE
-               -uncredited <wei>    what a refusal named them paying tracked
-                                    addresses, left uncredited
-               -operator <name>     who is accountable
-               -reason <text>       why the block may be passed
 
   reverse-gap-credit
                Reverse an operator's deposit gap credit that a decoder later
@@ -356,8 +332,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 		return runRecoveryAccept(ctx, db, output, args[1:])
 	case "reanchor":
 		return runReanchor(ctx, db, deps.ReanchorNodes, output, args[1:])
-	case "evm-untraceable-pass":
-		return runPassUntraceable(ctx, db, deps.ReanchorNodes, output, args[1:])
 	case "reverse-gap-credit":
 		return runReverseGapCredit(ctx, db, output, args[1:])
 	default:

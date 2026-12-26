@@ -50,6 +50,7 @@ func (c *EthereumClient) StreamCall(
 		return err
 	}
 	answered := false
+	var ofNull error
 	if err := stream.Fields(func(key string) error {
 		switch key {
 		case "result":
@@ -57,7 +58,13 @@ func (c *EthereumClient) StreamCall(
 				return errors.New("a second result")
 			}
 			answered = true
-			return read(stream)
+			null, err := stream.Value(read)
+			if null {
+				// Erigon to v3.3.0 writes a failed call's error after a null result.
+				ofNull = err
+				return nil
+			}
+			return err
 		case "error":
 			// A proxy may send "error":null on success: null is no error, as go-ethereum reads it.
 			var failure *callError
@@ -73,7 +80,7 @@ func (c *EthereumClient) StreamCall(
 	if !answered {
 		return errors.New("the answer has no result")
 	}
-	return nil
+	return ofNull
 }
 
 // go-ethereum's jsonError, so callers tell a missing method by its code as they do for CallContext.

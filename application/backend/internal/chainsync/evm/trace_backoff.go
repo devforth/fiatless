@@ -1,6 +1,7 @@
 package evm
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 // From a block's second failed trace in a row, a pause doubling to its ceiling: that trace may take its node down.
@@ -35,8 +37,11 @@ type traceBackoff struct {
 	failed, held traceFailure
 	failures     int
 	until        time.Time
-	// From the step's failed trace to its next answer: the blocks after it may hold the same transaction.
+	// Until a whole block's trace answers the step, at first or after one failed: the blocks ahead may hold the same
+	// transaction.
 	unanswered bool
+	// The block read one transaction at a time.
+	alone *aloneRead
 }
 
 func (b *traceBackoff) unsettled() bool {
@@ -45,11 +50,30 @@ func (b *traceBackoff) unsettled() bool {
 	return b.unanswered
 }
 
-// As after the step's own failed trace: until its next trace answers.
-func (b *traceBackoff) leaveToTheStep() {
+// The step's reading of the block one transaction at a time; another block's is dropped. It begins after the block's
+// second failed trace, once enough blocks lie above it that a pool's nodes hold the same one: a transaction is asked
+// by its hash alone. Not later, for a full node keeps the state of some 128 blocks.
+func (s *RPCSource) aloneFor(
+	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
+) *aloneRead {
+	mode := s.currentTraceMode()
+	if mode.method() == "" {
+		mode = traceModeCallTracer
+	}
+	b := &s.traceBackoff
+	b.mu.Lock()
+	if b.alone != nil && (b.alone.hash != block.hash || b.alone.mode != mode) {
+		b.alone = nil
+	}
+	alone, due := b.alone, b.held.hash == block.hash && b.failures > 1
+	b.mu.Unlock()
+	if alone != nil || !due || !s.confirmedOnNode(ctx, position+1, traceAloneDepth) {
+		return alone
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.unanswered = true
+	b.alone, b.until = newAloneRead(block.hash, mode, receipts), time.Time{}
+	return b.alone
 }
 
 func (b *traceBackoff) heldFor(hash common.Hash, now time.Time) error {
@@ -63,7 +87,7 @@ func (b *traceBackoff) heldFor(hash common.Hash, now time.Time) error {
 }
 
 // Any other answer for the block ends its pause: a node that traces it, or one that now fails it otherwise.
-func (b *traceBackoff) note(hash common.Hash, err error) {
+func (b *traceBackoff) note(hash common.Hash, err error, alone bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var failure *scan.ReadFailure
@@ -76,7 +100,7 @@ func (b *traceBackoff) note(hash common.Hash, err error) {
 		return
 	}
 	if err == nil {
-		b.unanswered = false
+		b.unanswered = alone
 	}
 	if b.failed.hash == hash {
 		b.failed = traceFailure{}
@@ -98,8 +122,11 @@ func (s *RPCSource) BackOffTrace() time.Time {
 		b.failures = 0
 	}
 	b.held = b.failed
-	b.failures++
 	b.until = time.Time{}
+	if b.alone != nil && b.alone.progressed {
+		b.alone.progressed, b.failures = false, 0
+	}
+	b.failures++
 	if b.failures < 2 {
 		return b.until
 	}

@@ -187,40 +187,6 @@
             ]
           },
           {
-            "name": "evm-untraceable-pass",
-            "description": "Let an EVM live scanner that waits on a block its node cannot trace (evm_node_trace_failed) read it without the block's trace. Each transaction is traced alone on the configured node; those named in -tx must fail their own trace and are read with no internal transfers, after the archive's replay of each shows what it paid tracked addresses. Refused unless every other transaction traces, and unless -uncredited names what the untraced ones paid this deployment, which is then not credited by the scanner. The scanner reads the block at its next cycle.",
-            "flags": [
-              {
-                "flag": "-network <uuid>",
-                "meaning": "network id"
-              },
-              {
-                "flag": "-blocks <n>",
-                "meaning": "a run: the block and the n-1 after it, each proven the same way (1, at most 16)"
-              },
-              {
-                "flag": "-tx <hash,...>",
-                "meaning": "the transactions whose own trace fails; none when each traces alone"
-              },
-              {
-                "flag": "-archive <url>",
-                "meaning": "an archive node of the network, not its configured node, that answers debug_traceTransaction with prestateTracer; left out, from FIATLESS_ARCHIVE_URL or its _FILE"
-              },
-              {
-                "flag": "-uncredited <wei>",
-                "meaning": "what a refusal named them paying tracked addresses, left uncredited"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "why the block may be passed"
-              }
-            ]
-          },
-          {
             "name": "reverse-gap-credit",
             "description": "Reverse an operator's deposit gap credit that a decoder later recorded again, when the ledger counts exactly that credit more than the chain holds at the address (LedgerAboveChain). A credit naming the transaction is reversed by itself as the transaction posts; this is for one that named none, or another. Refused, reversing nothing, unless the alarm is open, its reading settled and unchanged, its amount the credit's, no spend at the address names no wallet, and the asset's ledger account is active.",
             "flags": [

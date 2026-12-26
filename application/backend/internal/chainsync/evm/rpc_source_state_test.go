@@ -16,13 +16,19 @@ import (
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 )
 
-// How nodes answer a trace of state they pruned: collected 2026-09-30, plus geth's path scheme.
+// How nodes answer a trace of state they pruned: collected 2026-09-30 and 2026-12-26, the rest from the clients' sources.
 var prunedStateAnswers = []error{
 	&fakeRPCError{code: -32000, message: "missing trie node"},
 	&fakeRPCError{code: -32000, message: "historical state not available in path scheme yet"},
+	&fakeRPCError{code: -32000, message: "required historical state unavailable (reexec=128)"},
 	&fakeRPCError{code: -32000, message: "state at block #46491457 is pruned"},
 	&fakeRPCError{code: -32000, message: "Unknown state. First available state is 1"},
 	&fakeRPCError{code: -32000, message: "Archive requests require a personal token. Get one at: https://www.allnodes.com/publicnode"},
+	&fakeRPCError{code: -32000, message: "state not available: 0x1f3e"},
+	&fakeRPCError{code: 4444, message: "pruned history unavailable: requested 12316248, earliest available 12406167"},
+	&fakeRPCError{code: -32000, message: "old data not available due to pruning"},
+	&fakeRPCError{code: -32002, message: "No state available for block 100"},
+	&fakeRPCError{code: -32000, message: "World state unavailable"},
 }
 
 // None of these says the node lacks the method: a WAF, a gateway mid-deploy, an upstream outage.

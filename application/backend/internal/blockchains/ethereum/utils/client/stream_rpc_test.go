@@ -95,6 +95,38 @@ func TestAStreamedCallReadsItsResultAndKeepsTheErrorShapes(t *testing.T) {
 	}
 }
 
+// Erigon to v3.3.0 streams a failed call as a null result with the error after it: the error is the answer, whatever the
+// reader makes of null. A null alone is the reader's to judge.
+func TestAnErrorAfterANullResultIsTheCallsError(t *testing.T) {
+	client := streamingNode(t, func(w io.Writer, method string) {
+		answer := `{"jsonrpc":"2.0","id":1,"result":null`
+		if method == "fails" {
+			answer += `,"error":{"code":-32000,"message":"execution timeout"}`
+		}
+		_, _ = io.WriteString(w, answer+`}`)
+	})
+	refused := errors.New("want an object")
+	for name, read := range map[string]func(*httpclient.JSONStream) error{
+		"a reader that takes null as none": func(stream *httpclient.JSONStream) error { return stream.Skip() },
+		"a reader that refuses null": func(stream *httpclient.JSONStream) error {
+			if _, err := stream.Token(); err != nil {
+				return err
+			}
+			return refused
+		},
+	} {
+		var failure gethrpc.Error
+		if err := client.StreamCall(context.Background(), "fails", nil, read); !errors.As(err, &failure) ||
+			failure.ErrorCode() != -32000 || failure.Error() != "execution timeout" {
+			t.Errorf("%s: %v, want the node's error", name, err)
+		}
+		if err := client.StreamCall(context.Background(), "answers null", nil, read); (err != nil) !=
+			(name == "a reader that refuses null") || err != nil && !errors.Is(err, refused) {
+			t.Errorf("%s: null alone reads as %v", name, err)
+		}
+	}
+}
+
 // A result past any ceiling, one value at a time: the heap holds a value, not the answer.
 func TestAStreamedResultOfAnySizeIsHeldAValueAtATime(t *testing.T) {
 	value := strings.Repeat("ab", 4<<20)

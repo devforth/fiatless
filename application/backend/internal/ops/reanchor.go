@@ -162,7 +162,7 @@ func Reanchor(ctx context.Context, db *gorm.DB, open ReanchorNodeOpener, request
 	}
 	result.ArchiveHost = archiveHost
 
-	checkpoint, err := wedgedCheckpoint(ctx, db, request.BlockchainID, retentionReasons)
+	checkpoint, err := wedgedCheckpoint(ctx, db, request.BlockchainID)
 	if err != nil {
 		return result, err
 	}
@@ -250,7 +250,7 @@ func Reanchor(ctx context.Context, db *gorm.DB, open ReanchorNodeOpener, request
 	return result, nil
 }
 
-func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, reasons []string) (reanchorCheckpoint, error) {
+func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID) (reanchorCheckpoint, error) {
 	var checkpoint reanchorCheckpoint
 	found := db.WithContext(ctx).Raw(`
 		SELECT checkpoint.id, checkpoint.next_position, checkpoint.last_block_id, checkpoint.last_block_hash,
@@ -272,10 +272,10 @@ func wedgedCheckpoint(ctx context.Context, db *gorm.DB, blockchainID uuid.UUID, 
 			"Clear halt on the network's console page instead; nothing was written", ErrNotWedged, checkpoint.ID,
 			derefString(checkpoint.HaltReason))
 	}
-	if checkpoint.LastError == nil || !slices.Contains(reasons, *checkpoint.LastError) {
+	if checkpoint.LastError == nil || !slices.Contains(retentionReasons, *checkpoint.LastError) {
 		return checkpoint, fmt.Errorf("%w: checkpoint %s last recorded %q, not %s; a scanner that is only behind, "+
 			"or fails on anything else, keeps every block it has not read: fix its node instead; nothing was written",
-			ErrNotWedged, checkpoint.ID, derefString(checkpoint.LastError), strings.Join(reasons, " or "))
+			ErrNotWedged, checkpoint.ID, derefString(checkpoint.LastError), strings.Join(retentionReasons, " or "))
 	}
 	if checkpoint.LastBlockID == nil || checkpoint.LastBlockHash == nil || checkpoint.NextPosition < 1 {
 		return checkpoint, fmt.Errorf("%w: checkpoint %s holds no block; nothing was written", ErrNotWedged,

@@ -16,6 +16,9 @@ type JSONStream struct {
 	window  *window
 	// The most bytes one token, decoded value or run of whitespace may span.
 	valueLimit int64
+	// What was read since Value began, and whether its last token was null.
+	reads int
+	null  bool
 }
 
 func NewJSONStream(body io.Reader, valueLimit int64) *JSONStream {
@@ -31,13 +34,25 @@ func (s *JSONStream) More() bool {
 
 func (s *JSONStream) Token() (json.Token, error) {
 	s.limit()
-	return s.decoder.Token()
+	token, err := s.decoder.Token()
+	s.reads, s.null = s.reads+1, err == nil && token == nil
+	return token, err
 }
 
 // Decode reads the next value into v.
 func (s *JSONStream) Decode(v any) error {
 	s.limit()
-	return s.decoder.Decode(v)
+	err := s.decoder.Decode(v)
+	raw, ok := v.(*json.RawMessage)
+	s.reads, s.null = s.reads+1, ok && string(*raw) == "null"
+	return err
+}
+
+// Value has read take the next value, and reports whether it was null.
+func (s *JSONStream) Value(read func(*JSONStream) error) (null bool, err error) {
+	s.reads, s.null = 0, false
+	err = read(s)
+	return s.reads == 1 && s.null, err
 }
 
 // Open reads the next token, which must be want.

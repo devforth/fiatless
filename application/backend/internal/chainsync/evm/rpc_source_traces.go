@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
@@ -93,6 +95,7 @@ type parityTrace struct {
 	} `json:"action"`
 	Error               string       `json:"error"`
 	TraceAddress        []uint64     `json:"traceAddress"`
+	BlockHash           common.Hash  `json:"blockHash"`
 	TransactionHash     *common.Hash `json:"transactionHash"`
 	TransactionPosition *uint64      `json:"transactionPosition"`
 }
@@ -123,13 +126,19 @@ const NoTraceCall = "the node answers no trace call (debug_traceBlockByNumber wi
 
 var ErrNoTraceMethod = errors.New(NoTraceCall + ": " + PlanAdvice)
 
-// Collected from real nodes on 2026-09-30, plus geth's path-scheme wording, which also says "not available".
+// Collected from real nodes on 2026-09-30 and 2026-12-26 and from the clients' sources; some say "not available", as
+// for a missing method.
 var missingStatePhrases = []string{
-	"missing trie node",        // geth hash scheme, bsc
-	"historical state",         // geth: "historical state not available in path scheme yet", "required historical state unavailable"
-	"is pruned",                // reth: "state at block #N is pruned"
-	"unknown state",            // drpc: "Unknown state. First available state is 1"
-	"archive requests require", // publicnode: "Archive requests require a personal token"
+	"missing trie node",          // geth hash scheme, bsc
+	"historical state",           // geth: "historical state not available in path scheme yet", "required historical state unavailable"
+	"state not available",        // geth from 1.17: "state not available: 0x..."
+	"is pruned",                  // reth: "state at block #N is pruned"
+	"pruned history unavailable", // reth, erigon, code 4444: "pruned history unavailable: requested N, earliest available M"
+	"due to pruning",             // erigon: "old data not available due to pruning"
+	"no state available",         // nethermind: "No state available for block N"
+	"world state unavailable",    // besu
+	"unknown state",              // drpc: "Unknown state. First available state is 1"
+	"archive requests require",   // publicnode: "Archive requests require a personal token"
 }
 
 func missingState(err error) bool {
@@ -165,26 +174,45 @@ func (s *RPCSource) blockInternalTransfers(
 	ctx context.Context, position uint64, block blockRead, receipts []*types.Receipt,
 ) (_ [][]InternalTransfer, _ traceMode, err error) {
 	mode := s.currentTraceMode()
+	background := httpclient.IsBackground(ctx)
+	var alone *aloneRead
+	if !background {
+		alone = s.aloneFor(ctx, position, block, receipts)
+	}
 	// No transactions, no internal transfers; some nodes hang tracing such a block.
 	if len(block.transactions) == 0 {
 		return nil, mode, nil
-	}
-	// Never traced again once passed: the transaction that wedged it may kill the node.
-	if transfers, passed, ok, err := s.passedTransfers(block, receipts); ok {
-		return transfers, passed, err
 	}
 	if held := s.traceBackoff.heldFor(block.hash, s.clock()); held != nil {
 		return nil, mode, held
 	}
 	// A prefetch's outcome is read again by the step, which alone decides what the block waits on.
-	if !httpclient.IsBackground(ctx) {
-		defer func() { s.traceBackoff.note(block.hash, err) }()
+	if !background {
+		defer func() { s.traceBackoff.note(block.hash, err, alone != nil) }()
 	} else if s.traceBackoff.unsettled() {
 		return nil, mode, errTraceLeftToTheStep
 	}
 	raw, ok := s.rpc.(RawRPC)
 	if !ok {
 		return nil, traceModeNone, s.withoutTraces()
+	}
+	// Between two rounds the block is asked whole: one good answer, of a pool's or of a node slow for a while, keeps all.
+	if alone != nil && s.clock().Before(alone.until) {
+		mode := alone.mode
+		transfers, err := s.traceBlock(ctx, raw, mode, position, block, receipts)
+		if err != nil {
+			return nil, mode, namedTraceError(alone.goesOn("asked again from " + alone.until.UTC().Format(time.RFC3339)))
+		}
+		return transfers, mode, nil
+	}
+	if alone != nil {
+		if err := s.traceAlone(ctx, raw, alone, position, block, receipts); err == nil {
+			transfers, err := s.readAlone(ctx, alone, position, block)
+			return transfers, alone.mode, err
+		} else if answerOf(err, "") == answerFailed {
+			return nil, mode, namedTraceError(err)
+		}
+		// The node traces no transaction this way: the block is asked whole again, in its other way if it has one.
 	}
 	switch mode {
 	case traceModeCallTracer, traceModeParity:
@@ -193,7 +221,7 @@ func (s *RPCSource) blockInternalTransfers(
 			return transfers, mode, namedTraceError(err)
 		}
 		// A switch renames stored transfers, so only once the node confirms the block before this one.
-		if !s.confirmedOnNode(ctx, position) {
+		if !s.confirmedOnNode(ctx, position, math.MaxInt64) {
 			return nil, mode, namedTraceError(fmt.Errorf("%w; kept until the node confirms block %d", err, position-1))
 		}
 	case traceModeNone:
@@ -221,6 +249,10 @@ func (s *RPCSource) detectTraces(
 			return transfers, mode, nil
 		}
 		if answerOf(err, mode.method()) == answerFailed {
+			// The node has this method and not the first: the block may hold what no node traces, and is read by this one.
+			if answerOf(errs[order[0]], order[0].method()) == answerMissing {
+				s.setTraceMode(from, mode)
+			}
 			return nil, from, namedTraceError(err)
 		}
 		errs[mode] = err
@@ -233,8 +265,9 @@ func (s *RPCSource) detectTraces(
 	return nil, traceModeNone, s.withoutTraces()
 }
 
-// Whether the node counts the block before position as confirmed under the network's policy.
-func (s *RPCSource) confirmedOnNode(ctx context.Context, position uint64) bool {
+// Whether the node counts the block before position as confirmed under the network's policy, or has enough blocks above
+// it, whichever comes first.
+func (s *RPCSource) confirmedOnNode(ctx context.Context, position, enough uint64) bool {
 	if position == 0 || s.confirmations == nil {
 		return false
 	}
@@ -247,7 +280,7 @@ func (s *RPCSource) confirmedOnNode(ctx context.Context, position uint64) bool {
 		return false
 	}
 	parent := position - 1
-	return heads.Observed.Position >= parent+confirmations-1
+	return heads.Observed.Position >= parent+min(confirmations-1, enough)
 }
 
 // A refusal that names no method decides nothing: the block is retried, never read without traces.
@@ -415,7 +448,7 @@ func callTracerTransfers(stream *httpclient.JSONStream, block blockRead, receipt
 		}
 		var txHash *common.Hash
 		var failure string
-		var found []InternalTransfer
+		var root callFrame
 		if err := traceObject(stream, func(key string) (err error) {
 			switch key {
 			case "txHash":
@@ -423,7 +456,7 @@ func callTracerTransfers(stream *httpclient.JSONStream, block blockRead, receipt
 			case "error":
 				return stream.Decode(&failure)
 			case "result":
-				found, err = callFrameTransfers(stream, &frames, nil)
+				root, err = readCallFrame(stream, &frames, nil)
 				return err
 			}
 			return stream.Skip()
@@ -436,9 +469,11 @@ func callTracerTransfers(stream *httpclient.JSONStream, block blockRead, receipt
 		if txHash != nil && *txHash != block.transactions[index].Hash {
 			return fmt.Errorf("trace %d is for transaction %s, block has %s", index, txHash.Hex(), block.transactions[index].Hash.Hex())
 		}
-		if receiptSucceeded(receipts[index]) {
-			transfers[index] = found
+		moved, err := root.moved(receipts[index])
+		if err != nil {
+			return fmt.Errorf("trace %d: %w", index, err)
 		}
+		transfers[index] = moved
 		index++
 		return nil
 	})
@@ -457,54 +492,78 @@ func traceObject(stream *httpclient.JSONStream, field func(key string) error) er
 	if err != nil || token == nil {
 		return err
 	}
+	if message, ok := token.(string); ok {
+		return &resultMessageError{message: message}
+	}
 	if token != json.Delim('{') {
 		return fmt.Errorf("want an object, got %v", token)
 	}
 	return stream.Fields(field)
 }
 
-// What one frame and its subtree moved, in call order; a frame that errored undoes its whole subtree. The root
-// (path nil) is the transaction, whose value is the observation's own.
-func callFrameTransfers(stream *httpclient.JSONStream, frames *traceCounter, path []uint64) ([]InternalTransfer, error) {
+type callFrame struct {
+	kind, from, failure string
+	// What it and its subtree moved, in call order; nothing when it errored, which undoes the whole subtree.
+	transfers []InternalTransfer
+}
+
+// The transaction's own frame: an answer that is none, or one that failed where the receipt says it succeeded, is a
+// failed trace and never a transaction that moved nothing.
+func (root callFrame) moved(receipt *types.Receipt) ([]InternalTransfer, error) {
+	switch {
+	case root.kind == "" || root.from == "":
+		return nil, errors.New("the answer is no call frame")
+	case !receiptSucceeded(receipt):
+		return nil, nil
+	case root.failure != "":
+		return nil, fmt.Errorf("the trace of a transaction that succeeded failed: %s", root.failure)
+	}
+	return root.transfers, nil
+}
+
+// The root's path is nil: it is the transaction, whose value is the observation's own.
+func readCallFrame(stream *httpclient.JSONStream, frames *traceCounter, path []uint64) (callFrame, error) {
 	if len(path) >= maximumCallDepth {
-		return nil, errors.New("call frames nested deeper than the EVM allows")
+		return callFrame{}, errors.New("call frames nested deeper than the EVM allows")
 	}
 	if err := frames.next(); err != nil {
-		return nil, err
+		return callFrame{}, err
 	}
-	var kind, from, to, failure string
+	var frame callFrame
+	var to string
 	var value *hexutil.Big
-	var moved []InternalTransfer
 	if err := traceObject(stream, func(key string) error {
 		switch key {
 		case "type":
-			return stream.Decode(&kind)
+			return stream.Decode(&frame.kind)
 		case "from":
-			return stream.Decode(&from)
+			return stream.Decode(&frame.from)
 		case "to":
 			return stream.Decode(&to)
 		case "value":
 			return stream.Decode(&value)
 		case "error":
-			return stream.Decode(&failure)
+			return stream.Decode(&frame.failure)
 		case "calls":
 			child := uint64(0)
 			return stream.Array(func() error {
-				childMoved, err := callFrameTransfers(stream, frames, append(slices.Clip(path), child))
+				called, err := readCallFrame(stream, frames, append(slices.Clip(path), child))
 				child++
-				moved = append(moved, childMoved...)
+				frame.transfers = append(frame.transfers, called.transfers...)
 				return err
 			})
 		}
 		return stream.Skip()
-	}); err != nil || failure != "" {
-		return nil, err
+	}); err != nil {
+		return callFrame{}, err
 	}
-	if transfer, ok := callTransfer(path != nil && (kind == "CALL" || kind == "SELFDESTRUCT"), from, to, value,
-		path); ok {
-		return append([]InternalTransfer{transfer}, moved...), nil
+	if frame.failure != "" {
+		frame.transfers = nil
+	} else if transfer, ok := callTransfer(path != nil && (frame.kind == "CALL" || frame.kind == "SELFDESTRUCT"),
+		frame.from, to, value, path); ok {
+		frame.transfers = append([]InternalTransfer{transfer}, frame.transfers...)
 	}
-	return moved, nil
+	return frame, nil
 }
 
 // Undone if it or an ancestor (traceAddress prefix) errored; block rewards carry no transaction. The list has no
@@ -551,8 +610,16 @@ func parityTraces(
 		if trace.TransactionPosition != nil && *trace.TransactionPosition != uint64(index) { //nolint:gosec // G115: a slice index
 			return fmt.Errorf("trace %d places transaction %s at %d, block has it at %d", i, hash.Hex(), *trace.TransactionPosition, index)
 		}
+		// By its hash alone a pool's backend on another fork answers what the transaction moved there.
+		if trace.BlockHash != block.hash && (only >= 0 || trace.BlockHash != (common.Hash{})) {
+			return fmt.Errorf("trace %d is of block %s, not of %s", i, trace.BlockHash.Hex(), block.hash.Hex())
+		}
 		if len(trace.TraceAddress) == 0 {
 			roots[index]++
+			root := callFrame{kind: trace.Type, from: trace.Action.From, failure: trace.Error}
+			if _, err := root.moved(receipts[index]); err != nil {
+				return fmt.Errorf("trace %d: %w", i, err)
+			}
 		}
 		if trace.Error != "" {
 			errored[hash] = append(errored[hash], trace.TraceAddress)

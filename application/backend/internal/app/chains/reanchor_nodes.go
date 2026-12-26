@@ -31,8 +31,8 @@ func endpointHost(raw string) string {
 	return host
 }
 
-// For reanchor and evm-untraceable-pass: the node a server in this mode reads and the operator's archive, both proven
-// to serve the network's chain ID.
+// For reanchor: the node a server in this mode reads and the operator's archive, both proven to serve the network's
+// chain ID.
 func ReanchorNodes(mode config.Mode) func(context.Context, uuid.UUID, string) (
 	*eth_client.EthereumClient, *eth_client.EthereumClient, error,
 ) {

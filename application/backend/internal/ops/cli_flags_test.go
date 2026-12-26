@@ -20,7 +20,7 @@ func usageCommands(t *testing.T) []string {
 		Usage, -1) {
 		commands = append(commands, match[1])
 	}
-	if len(commands) < 18 {
+	if len(commands) < 10 {
 		t.Fatalf("read %d commands from the usage text; its layout moved", len(commands))
 	}
 	return commands

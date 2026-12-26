@@ -35,9 +35,6 @@ func TestTheDoorsReadTheirNodeURLFromAFileWhenTheFlagIsLeftOut(t *testing.T) {
 		{"FIATLESS_ARCHIVE_URL", "https://archive.example", "has no live:evm:canonical:v1 checkpoint",
 			[]string{"reanchor", "-network", sepolia, "-anchor", "90", "-operator", "alice", "-reason",
 				"receipts pruned past the outage"}},
-		{"FIATLESS_ARCHIVE_URL", "https://archive.example", "has no live:evm:canonical:v1 checkpoint",
-			[]string{"evm-untraceable-pass", "-network", sepolia, "-operator", "alice", "-reason",
-				"the block's trace outlasts the node"}},
 	} {
 		file := filepath.Join(t.TempDir(), "node_url")
 		if err := os.WriteFile(file, []byte(door.url+"/v1/secret-provider-key\n"), 0o600); err != nil {

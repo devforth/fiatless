@@ -140,6 +140,9 @@ func TestAPinnedTraceMethodThatStopsAnsweringSwitchesOnceTheNodeConfirmsTheLastB
 		{"three confirmations", RPCSourceConfig{Confirmations: fixedCount(3)},
 			func(*rawFakeRPC) {}, // head 50: block 49 has two
 			func(rpc *rawFakeRPC) { moveHead(rpc, "latest", 51) }},
+		{"64 confirmations", RPCSourceConfig{Confirmations: fixedCount(64)},
+			func(rpc *rawFakeRPC) { moveHead(rpc, "latest", 111) },
+			func(rpc *rawFakeRPC) { moveHead(rpc, "latest", 112) }},
 	}
 	answers := map[string]error{
 		"missing": methodMissing("debug_traceBlockByNumber"),

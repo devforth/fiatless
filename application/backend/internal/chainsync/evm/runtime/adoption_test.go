@@ -47,25 +47,34 @@ func (n *fakeNode) exposeTransferBlock(
 	t *testing.T, position uint64, transaction *types.Transaction, receipt *types.Receipt,
 ) *types.Block {
 	t.Helper()
+	return n.exposeBlock(t, position, []*types.Transaction{transaction}, []*types.Receipt{receipt})
+}
+
+func (n *fakeNode) exposeBlock(
+	t *testing.T, position uint64, transactions []*types.Transaction, receipts []*types.Receipt,
+) *types.Block {
+	t.Helper()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	header := n.headers[strconv.FormatUint(position, 10)]
 	if header == nil {
 		t.Fatalf("fake node has no header at %d", position)
 	}
-	block := types.NewBlock(
-		header, &types.Body{Transactions: []*types.Transaction{transaction}},
-		[]*types.Receipt{receipt}, newListHasher())
-	receipt.BlockHash, receipt.BlockNumber, receipt.TransactionIndex = block.Hash(), new(big.Int).SetUint64(position), 0
-	for _, entry := range receipt.Logs {
-		entry.BlockHash, entry.BlockNumber, entry.TxHash = block.Hash(), position, transaction.Hash()
-	}
-	n.blocks[position] = block
-	n.headers[strconv.FormatUint(position, 10)] = block.Header()
+	block := types.NewBlock(header, &types.Body{Transactions: transactions}, receipts, newListHasher())
 	if n.receipts == nil {
 		n.receipts = make(map[common.Hash]*types.Receipt)
 	}
-	n.receipts[transaction.Hash()] = receipt
+	for index, receipt := range receipts {
+		receipt.BlockHash, receipt.BlockNumber = block.Hash(), new(big.Int).SetUint64(position)
+		receipt.TransactionIndex = uint(index)
+		for _, entry := range receipt.Logs {
+			entry.BlockHash, entry.BlockNumber, entry.TxHash = block.Hash(), position, transactions[index].Hash()
+			entry.TxIndex = uint(index)
+		}
+		n.receipts[transactions[index].Hash()] = receipt
+	}
+	n.blocks[position] = block
+	n.headers[strconv.FormatUint(position, 10)] = block.Header()
 	parent := block.Hash()
 	for later := position + 1; later <= n.blockNumber; later++ {
 		key := strconv.FormatUint(later, 10)

@@ -208,7 +208,7 @@ func realOperatorNames(t *testing.T) operatorNames {
 			t.Fatal(err)
 		}
 	}
-	if len(names.commands) < 20 || len(names.settings) < 50 || len(names.words) < 10000 {
+	if len(names.commands) < 10 || len(names.settings) < 50 || len(names.words) < 10000 {
 		t.Fatalf("read %d commands, %d settings and %d source words; an input moved", len(names.commands),
 			len(names.settings), len(names.words))
 	}

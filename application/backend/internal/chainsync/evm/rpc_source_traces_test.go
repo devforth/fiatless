@@ -43,6 +43,16 @@ func TestCallTracerAndParityTracesAgreeOnTheObservedBlock(t *testing.T) {
 		receipts[index] = &types.Receipt{Status: types.ReceiptStatusSuccessful}
 		position[*entry.TxHash] = index
 	}
+	reverted := 0
+	for _, trace := range traces {
+		if trace.TransactionHash != nil && len(trace.TraceAddress) == 0 && trace.Error != "" {
+			receipts[position[*trace.TransactionHash]].Status = types.ReceiptStatusFailed
+			reverted++
+		}
+	}
+	if reverted == 0 {
+		t.Fatal("no transaction of the block reverted")
+	}
 
 	fromCalls, err := callTracerTransfers(traceStream(t, callTracer), block, receipts)
 	if err != nil {
@@ -405,18 +415,63 @@ func TestTraceParsersRefuseTracesThatDoNotMatchTheBlock(t *testing.T) {
 	}
 }
 
-// Streamed, the parsers read what a whole-answer decode read: a null entry or frame moves nothing.
-func TestANullTraceEntryOrFrameMovesNothing(t *testing.T) {
+// Only a call frame says that a transaction moved nothing: any other answer of a node or a proxy, and a root that failed
+// where the receipt says it succeeded, is a failed trace.
+func TestAnAnswerThatIsNoCallFrameIsAFailedTrace(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
-	block := blockRead{transactions: []nodeTransaction{{Hash: fixture.tx.Hash()}}}
+	hash := fixture.tx.Hash().Hex()
+	block := blockRead{hash: common.HexToHash("0xb1"), transactions: []nodeTransaction{{Hash: fixture.tx.Hash()}}}
 	succeeded := []*types.Receipt{{Status: types.ReceiptStatusSuccessful}}
-	for name, answer := range map[string]string{
-		"a null entry": `[null]`,
-		"a null frame": `[{"txHash":"` + fixture.tx.Hash().Hex() + `","result":{"type":"CALL","calls":[null]}}]`,
+	reverted := []*types.Receipt{{Status: types.ReceiptStatusFailed}}
+	entry := func(result string) string { return `[{"txHash":"` + hash + `","result":` + result + `}]` }
+	root := func(action, more string) string {
+		return `[{"type":"call","action":{` + action + `},"traceAddress":[],"transactionHash":"` + hash + `"` + more + `}]`
+	}
+	const sent = `"callType":"call","from":"0x01","to":"0x02","value":"0x0"`
+	for name, scenario := range map[string]struct {
+		answer string
+		parse  func(*httpclient.JSONStream, blockRead, []*types.Receipt) ([][]InternalTransfer, error)
+		// The same answer for a transaction that reverted moved nothing.
+		revertedReads bool
+	}{
+		"a null entry":              {answer: `[null]`, parse: callTracerTransfers},
+		"an entry with no result":   {answer: `[{"txHash":"` + hash + `"}]`, parse: callTracerTransfers},
+		"null":                      {answer: entry(`null`), parse: callTracerTransfers},
+		"an empty object":           {answer: entry(`{}`), parse: callTracerTransfers},
+		"the struct logger's":       {answer: entry(`{"gas":21000,"failed":false,"returnValue":"","structLogs":[]}`), parse: callTracerTransfers},
+		"an error in the result":    {answer: entry(`{"error":"execution timeout"}`), parse: callTracerTransfers},
+		"a proxy's message":         {answer: entry(`{"message":"upgrade your plan"}`), parse: callTracerTransfers},
+		"a frame with no sender":    {answer: entry(`{"type":"CALL","to":"0x02"}`), parse: callTracerTransfers},
+		"a failed root":             {answer: entry(`{"type":"CALL","from":"0x01","error":"execution timeout"}`), parse: callTracerTransfers, revertedReads: true},
+		"a parity root of no type":  {answer: strings.Replace(root(sent, ""), `"type":"call",`, "", 1), parse: parityTransfers},
+		"a parity root of nobody":   {answer: root(`"callType":"call"`, ""), parse: parityTransfers},
+		"a failed parity root":      {answer: root(sent, `,"error":"out of gas"`), parse: parityTransfers, revertedReads: true},
+		"a parity answer of a fork": {answer: root(sent, `,"blockHash":"0x`+strings.Repeat("f0", 32)+`"`), parse: parityTransfers},
 	} {
-		got, err := callTracerTransfers(traceStream(t, []byte(answer)), block, succeeded)
-		if err != nil || len(got) != 1 || got[0] != nil {
-			t.Fatalf("%s = %#v, %v; want the transaction read with no transfers", name, got, err)
+		if got, err := scenario.parse(traceStream(t, []byte(scenario.answer)), block, succeeded); err == nil {
+			t.Errorf("%s reads as %#v", name, got)
+		}
+		if _, err := scenario.parse(traceStream(t, []byte(scenario.answer)), block, reverted); (err == nil) != scenario.revertedReads {
+			t.Errorf("%s, of a reverted transaction: %v", name, err)
+		}
+	}
+	// A frame below the root may be null, as a whole-answer decode read it, and the block's own hash is accepted.
+	for name, read := range map[string]func() ([][]InternalTransfer, error){
+		"a null call": func() ([][]InternalTransfer, error) {
+			return callTracerTransfers(traceStream(t, []byte(entry(`{"type":"CALL","from":"0x01","calls":[null]}`))), block, succeeded)
+		},
+		"the block's own": func() ([][]InternalTransfer, error) {
+			return parityTransfers(traceStream(t, []byte(root(sent, `,"blockHash":"`+block.hash.Hex()+`"`))), block, succeeded)
+		},
+	} {
+		if got, err := read(); err != nil || len(got) != 1 || got[0] != nil {
+			t.Errorf("%s = %#v, %v; want the transaction read with no transfers", name, got, err)
+		}
+	}
+	// Alone, by its hash, a transaction's traces must name the block: a pool's backend on a fork has it too.
+	for more, reads := range map[string]bool{"": false, `,"blockHash":"` + block.hash.Hex() + `"`: true} {
+		if _, err := parityTraces(traceStream(t, []byte(root(sent, more))), block, succeeded, 0); (err == nil) != reads {
+			t.Errorf("a transaction's own traces with %q: %v", more, err)
 		}
 	}
 }
@@ -429,19 +484,23 @@ func TestASelfDestructsBalanceIsCreditedToItsBeneficiary(t *testing.T) {
 	succeeded := []*types.Receipt{{Status: types.ReceiptStatusSuccessful}}
 	const caller, contract, wallet = "0x1111111111111111111111111111111111111111",
 		"0x2222222222222222222222222222222222222222", "0x3333333333333333333333333333333333333333"
-	want := []InternalTransfer{{TracePath: "0", From: contract, To: wallet, ValueAtomic: "42"}}
+	want := []InternalTransfer{{TracePath: "0_0", From: contract, To: wallet, ValueAtomic: "42"}}
 	for name, reverted := range map[string]bool{"a self-destruct": false, "under a reverted frame": true} {
 		failure := ""
 		if reverted {
 			failure = `,"error":"execution reverted"`
 		}
 		callTracer := `[{"txHash":"` + hash.Hex() + `","result":{"type":"CALL","from":"` + caller + `","to":"` +
-			contract + `","value":"0x0","calls":[{"type":"SELFDESTRUCT","from":"` + contract + `","to":"` + wallet +
-			`","value":"0x2a"}]` + failure + `}}]`
-		parity := `[{"type":"call","action":{"callType":"call","from":"` + caller + `","to":"` + contract +
-			`","value":"0x0"},"traceAddress":[],"transactionHash":"` + hash.Hex() + `","transactionPosition":0` +
-			failure + `},{"type":"suicide","action":{"address":"` + contract + `","refundAddress":"` + wallet +
-			`","balance":"0x2a"},"traceAddress":[0],"transactionHash":"` + hash.Hex() + `","transactionPosition":0}]`
+			contract + `","value":"0x0","calls":[{"type":"CALL","from":"` + contract + `","to":"` + contract +
+			`","value":"0x0","calls":[{"type":"SELFDESTRUCT","from":"` + contract + `","to":"` + wallet +
+			`","value":"0x2a"}]` + failure + `}]}}]`
+		call := func(address, failure string) string {
+			return `{"type":"call","action":{"callType":"call","from":"` + caller + `","to":"` + contract +
+				`","value":"0x0"},"traceAddress":` + address + `,"transactionHash":"` + hash.Hex() + `"` + failure + `}`
+		}
+		parity := `[` + call(`[]`, "") + `,` + call(`[0]`, failure) + `,{"type":"suicide","action":{"address":"` +
+			contract + `","refundAddress":"` + wallet + `","balance":"0x2a"},"traceAddress":[0,0],"transactionHash":"` +
+			hash.Hex() + `","transactionPosition":0}]`
 		fromCalls, err := callTracerTransfers(traceStream(t, []byte(callTracer)), block, succeeded)
 		if err != nil {
 			t.Fatal(err)

@@ -9,7 +9,6 @@ import (
 	"math/big"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
@@ -71,6 +70,11 @@ type RPCSourceConfig struct {
 	// The network's count policy, asked when it matters: the method changes only once the node confirms the last
 	// block read. Asked, not kept, so a console change applies without a restart.
 	Confirmations func(context.Context) (uint64, error)
+	// What a transaction moved when its block was read before a reorg took it: for a block that comes back and no longer
+	// traces.
+	StoredTransfers func(ctx context.Context, blockHash, txHash string) ([]InternalTransfer, error)
+	// Records that a block is read without some transactions' internal transfers; nil: only the log says so.
+	RecordUntraced func(ctx context.Context, position uint64, block string, transactions []string) error
 }
 
 type RPCSource struct {
@@ -93,8 +97,9 @@ type RPCSource struct {
 	blockReceiptsUnsupported bool
 	traceMode                traceMode
 
-	untraceable  atomic.Pointer[[]*UntraceablePass]
-	traceBackoff traceBackoff
+	traceBackoff    traceBackoff
+	storedTransfers func(ctx context.Context, blockHash, txHash string) ([]InternalTransfer, error)
+	recordUntraced  func(ctx context.Context, position uint64, block string, transactions []string) error
 }
 
 func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
@@ -125,6 +130,9 @@ func NewRPCSource(rpc RPC, config RPCSourceConfig) (*RPCSource, error) {
 		requireTraces:   config.RequireTraces,
 		confirmations:   config.Confirmations,
 		traceMode:       traceModeOf(config.TraceMethod),
+		traceBackoff:    traceBackoff{unanswered: true},
+		storedTransfers: config.StoredTransfers,
+		recordUntraced:  config.RecordUntraced,
 	}, nil
 }
 
