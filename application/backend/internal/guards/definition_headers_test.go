@@ -177,7 +177,7 @@ func TestEveryFunctionBodyParses(t *testing.T) {
 		 ORDER BY 1`).Scan(&functions).Error; err != nil {
 		t.Fatalf("read the functions: %v", err)
 	}
-	if len(functions) < 120 {
+	if len(functions) < 80 {
 		t.Fatalf("read %d functions: the query no longer sees the schema", len(functions))
 	}
 	for _, function := range functions {

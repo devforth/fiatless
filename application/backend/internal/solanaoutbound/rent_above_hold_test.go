@@ -64,7 +64,8 @@ func TestRentPastItsHoldSettlesOnlyAsChargedAndNamed(t *testing.T) {
 			  FROM chain_transactions AS spent, wallets AS wallet, chain_assets AS asset
 			 WHERE asset.blockchain_id = spent.blockchain_id AND asset.standard = 'native'`,
 			outbound.ErrRentOverrunUnnamed.Error()},
-		{"with no wallet of ours to name", `DELETE FROM wallets`, outbound.ErrRentOverrunUnnamed.Error()},
+		{"with no wallet of ours to name", `WITH gone AS (DELETE FROM wallets RETURNING id)
+			DELETE FROM wallet_movements WHERE wallet_id IN (SELECT id FROM gone)`, outbound.ErrRentOverrunUnnamed.Error()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			f := newSPLFixture(t)
