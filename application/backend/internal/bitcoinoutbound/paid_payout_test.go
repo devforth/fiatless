@@ -48,7 +48,7 @@ func (f *outboundFixture) paidBy(t *testing.T, txid string, inputs []consolidati
 		 WHERE blockchain_id = ? AND next_position < 100`, f.blockchainID)
 	f.drainConfirmations(t)
 	f.ingest(t)
-	if got := f.scalar(t, `SELECT COALESCE(public.bitcoin_payout_paid_by(?, ?), '-')`, f.withdrawalID,
+	if got := f.scalar(t, `SELECT COALESCE(public.bitcoin_payout_coin_spender(?, ?, TRUE), '-')`, f.withdrawalID,
 		f.blockchainID); got != txid {
 		t.Fatalf("the payout reads paid by %s, want %s", got, txid)
 	}
@@ -358,6 +358,28 @@ func TestTheSettlingDoorRefusesWithoutAPayingSpend(t *testing.T) {
 	}
 }
 
+// A spend whose outcome nobody recorded has no movement to read: it counts as one that did not pay the payout.
+func TestASpendWithNoMovementToReadDidNotPayThePayout(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.broadcastSigned(t, nonPalindromicTxID)
+	f.observeSpend(t, foreignSpend, []string{nonPalindromicTxID + ":0"})
+	testutil.WithTriggersDisabled(t, f.db, "chain_transactions", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE chain_transactions SET succeeded = NULL WHERE tx_hash = ?`, foreignSpend)
+	})
+	if got := f.scalar(t, `SELECT COALESCE(public.withdrawal_transfer_movement(?, id), '-') FROM chain_transactions
+		 WHERE tx_hash = ?`, f.withdrawalID, foreignSpend); got != "-" {
+		t.Fatalf("premise: the spend's movement reads %s, want none", got)
+	}
+	var refusal *ops.SpentPayoutRefusal
+	if _, err := f.settleSpent(t, true); !errors.As(err, &refusal) || refusal.Code != ops.SpenderNotProvenPaid {
+		t.Fatalf("settle-spent-payout = %v, want %s", err, ops.SpenderNotProvenPaid)
+	}
+	if failed, err := f.failSpent(t, true); err != nil || failed.SpentBy != foreignSpend || failed.ReleasedHolds != 2 {
+		t.Fatalf("fail-spent-payout = %+v, %v; want both holds back for the spend", failed, err)
+	}
+}
+
 // The schema's own fences: a hold goes back as paid only once its payout is confirmed on the paying spend, never as
 // coins spent elsewhere beside one, and a queued payout follows no other transaction onto the chain.
 func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
@@ -399,8 +421,8 @@ func TestTheSchemaConfirmsAPayoutOnlyOnTheSpendThatPaidIt(t *testing.T) {
 	both.spends = 6
 	both.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: second + ":0", address: both.treasury,
 		sats: 449_999}}, 0)
-	if got := both.scalar(t, `SELECT concat(bitcoin_payout_coin_spender(id, blockchain_id), '/',
-		bitcoin_payout_paid_by(id, blockchain_id)) FROM withdrawals WHERE id = ?`, both.withdrawalID); got !=
+	if got := both.scalar(t, `SELECT concat(bitcoin_payout_coin_spender(id, blockchain_id, FALSE), '/',
+		bitcoin_payout_coin_spender(id, blockchain_id, TRUE)) FROM withdrawals WHERE id = ?`, both.withdrawalID); got !=
 		foreignSpend+"/"+paidElsewhere {
 		t.Fatalf("the coins read spent by/paid by %s", got)
 	}

@@ -15,7 +15,7 @@ BEGIN
            AND spender.blockchain_id = withdrawal.blockchain_id
          WHERE withdrawal.id = NEW.withdrawal_id
            AND withdrawal.status = 'confirmed'
-           AND spender.tx_hash = public.bitcoin_payout_paid_by(withdrawal.id, withdrawal.blockchain_id)) THEN
+           AND spender.tx_hash = public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id, TRUE)) THEN
         RAISE EXCEPTION 'a payout hold is released as paid by another transaction only once the payout is confirmed on the confirmed transaction that spent its coins and paid its destination the amount'
             USING ERRCODE = '55000';
     END IF;

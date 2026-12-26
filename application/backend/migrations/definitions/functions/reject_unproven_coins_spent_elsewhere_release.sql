@@ -7,8 +7,8 @@ CREATE OR REPLACE FUNCTION public.reject_unproven_coins_spent_elsewhere_release(
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 BEGIN
-    IF public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id) IS NULL
-       OR public.bitcoin_payout_paid_by(NEW.withdrawal_id, NEW.blockchain_id) IS NOT NULL THEN
+    IF public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id, FALSE) IS NULL
+       OR public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id, TRUE) IS NOT NULL THEN
         RAISE EXCEPTION 'a payout hold is released for coins spent elsewhere only once a confirmed transaction that is none of its versions spent one of its coins, and none paid its destination the amount'
             USING ERRCODE = '55000';
     END IF;

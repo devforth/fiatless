@@ -111,8 +111,8 @@ func lockSpentPayout(tx *gorm.DB, withdrawalID uuid.UUID) (spentPayout, error) {
 		SELECT withdrawal.blockchain_id, withdrawal.status,
 		       (SELECT version.reservation_id FROM bitcoin_transaction_intents AS version
 		         WHERE version.withdrawal_id = withdrawal.id LIMIT 1) AS reservation_id,
-		       public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id) AS spent_by,
-		       public.bitcoin_payout_paid_by(withdrawal.id, withdrawal.blockchain_id) AS paid_by,
+		       public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id, FALSE) AS spent_by,
+		       public.bitcoin_payout_coin_spender(withdrawal.id, withdrawal.blockchain_id, TRUE) AS paid_by,
 		       COALESCE(withdrawal.lease_expires_at <= clock_timestamp(), FALSE) AS lease_lapsed,
 		       EXISTS (SELECT 1 FROM chain_runtime_identities AS runtime
 		                WHERE runtime.blockchain_id = withdrawal.blockchain_id AND runtime.namespace = 'bip122') AS bitcoin,

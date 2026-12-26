@@ -16,8 +16,8 @@ BEGIN
       FROM public.bitcoin_transaction_intents AS intent
      WHERE intent.reservation_id = NEW.id
      LIMIT 1;
-    IF FOUND AND public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id) IS NULL
-       AND public.bitcoin_payout_paid_by(NEW.withdrawal_id, NEW.blockchain_id) IS NULL THEN
+    IF FOUND AND public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id, FALSE) IS NULL
+       AND public.bitcoin_payout_coin_spender(NEW.withdrawal_id, NEW.blockchain_id, TRUE) IS NULL THEN
         RAISE EXCEPTION
             'bitcoin reservation % was signed by intent % and cannot be released; a signed Bitcoin transaction never expires, so the coins must be observed spent and the reservation consumed instead',
             NEW.id, signed_intent

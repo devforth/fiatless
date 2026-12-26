@@ -84,8 +84,11 @@ BEGIN
     END IF;
 
     -- Only its reconciliation case, or proof another transaction took the nonce, ends an EVM payout's live nonce.
-    IF OLD.status = 'signing' AND NEW.status IN ('queued', 'failed') AND
-       public.evm_payout_holds_a_live_nonce(OLD.id) THEN
+    IF OLD.status = 'signing' AND NEW.status IN ('queued', 'failed') AND EXISTS (
+        SELECT 1
+          FROM public.evm_nonce_allocations AS allocation
+         WHERE allocation.withdrawal_id = OLD.id
+           AND allocation.status IN ('allocated', 'signed', 'broadcast', 'reconciliation_required')) THEN
         RAISE EXCEPTION 'an EVM payout holding a live nonce cannot leave signing unsent: its reconciliation case ends it'
             USING ERRCODE = '23514';
     END IF;
@@ -139,7 +142,7 @@ BEGIN
         -- And over the confirmed transaction that spent its coins and paid its destination, which the spent-coins door
         -- confirms it on. With none the comparison is NULL, which would leave this whole test NULL and admit anything.
         (OLD.status = 'queued' AND NEW.status = 'broadcast' AND
-         COALESCE(NEW.tx_hash = public.bitcoin_payout_paid_by(OLD.id, OLD.blockchain_id), FALSE)) OR
+         COALESCE(NEW.tx_hash = public.bitcoin_payout_coin_spender(OLD.id, OLD.blockchain_id, TRUE), FALSE)) OR
         outcome_changed
     ) THEN
         RAISE EXCEPTION 'invalid withdrawal status transition % -> %', OLD.status, NEW.status

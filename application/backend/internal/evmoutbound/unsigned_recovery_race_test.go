@@ -223,24 +223,26 @@ func TestAnAllocationCommittingDuringTheUnsignedRecoveryKeepsItsPayoutSigning(t 
 	assertUnsignedRecoveryStatus(t, fixture, "signing", 0)
 }
 
+// Every way a signing payout can go back unsent.
+var unsentMoves = map[string]string{
+	"queued, its attempt back": `UPDATE withdrawals SET status = 'queued', attempt_count = attempt_count - 1,
+		next_attempt_at = clock_timestamp(), lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		last_error = 'unsigned_claim_lease_expired', last_error_at = clock_timestamp()
+		WHERE id = ? AND status = 'signing'`,
+	"queued": `UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(), lease_owner = NULL,
+		lease_acquired_at = NULL, lease_expires_at = NULL, last_error = 'unsigned_claim_lease_expired',
+		last_error_at = clock_timestamp() WHERE id = ? AND status = 'signing'`,
+	"failed": `UPDATE withdrawals SET status = 'failed', next_attempt_at = NULL, lease_owner = NULL,
+		lease_acquired_at = NULL, lease_expires_at = NULL, failure_code = 'attempts_exhausted',
+		failure_message = 'every delivery attempt was spent',
+		completed_at = clock_timestamp() WHERE id = ? AND status = 'signing'`,
+}
+
 // Refused whoever writes it; the same statement passes for a claim that allocated nothing.
 func TestAnEVMPayoutHoldingALiveNonceCannotLeaveSigningUnsent(t *testing.T) {
 	fixture := seedRecoveryPreparedFixture(t, recoveryTestLease)
 	signed := fixture.prepared.WithdrawalID
-	moves := map[string]string{
-		"queued, its attempt back": `UPDATE withdrawals SET status = 'queued', attempt_count = attempt_count - 1,
-			next_attempt_at = clock_timestamp(), lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			last_error = 'unsigned_claim_lease_expired', last_error_at = clock_timestamp()
-			WHERE id = ? AND status = 'signing'`,
-		"queued": `UPDATE withdrawals SET status = 'queued', next_attempt_at = clock_timestamp(), lease_owner = NULL,
-			lease_acquired_at = NULL, lease_expires_at = NULL, last_error = 'unsigned_claim_lease_expired',
-			last_error_at = clock_timestamp() WHERE id = ? AND status = 'signing'`,
-		"failed": `UPDATE withdrawals SET status = 'failed', next_attempt_at = NULL, lease_owner = NULL,
-			lease_acquired_at = NULL, lease_expires_at = NULL, failure_code = 'attempts_exhausted',
-			failure_message = 'every delivery attempt was spent',
-			completed_at = clock_timestamp() WHERE id = ? AND status = 'signing'`,
-	}
-	for status, move := range moves {
+	for status, move := range unsentMoves {
 		testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 			testutil.RequireRefusal(t, runtime.Exec(move, signed).Error, "23514",
 				"an EVM payout holding a live nonce cannot leave signing unsent", "signing -> "+status)
@@ -249,7 +251,7 @@ func TestAnEVMPayoutHoldingALiveNonceCannotLeaveSigningUnsent(t *testing.T) {
 	requirePayoutRows(t, fixture.db, signed, "after the refusals",
 		map[string]string{"payout.status": "signing", "nonce.status": "signed"})
 
-	for status, move := range moves {
+	for status, move := range unsentMoves {
 		// Claimed directly: the lane claims one payout per network at a time, and the signed one holds it.
 		unsigned := createPreparationWithdrawal(t, fixture.preparationFixture, fixture.nativeAssetID, "0.01")
 		testutil.MustExec(t, fixture.db, `
@@ -264,5 +266,31 @@ func TestAnEVMPayoutHoldingALiveNonceCannotLeaveSigningUnsent(t *testing.T) {
 				t.Fatalf("signing -> %s of a claim with no nonce: %d rows, %v", status, result.RowsAffected, result.Error)
 			}
 		})
+	}
+}
+
+// None of the nonce's four live states lets its payout go back unsent.
+func TestAnEVMPayoutCannotLeaveSigningUnsentInAnyLiveStateOfItsNonce(t *testing.T) {
+	fixture := seedUnsignedRecoveryFixture(t, 10, time.Minute)
+	withdrawalID := fixture.execution.Lease.WithdrawalID
+	allocationID := addNonceAllocation(t, fixture.storeFixture, fixture.execution.Lease)
+	for _, state := range []struct{ name, reach string }{
+		{name: "allocated"},
+		{name: "signed", reach: "status = 'signed', signed_at = clock_timestamp()"},
+		{name: "broadcast", reach: "status = 'broadcast', broadcast_at = clock_timestamp()"},
+		{name: "reconciliation_required", reach: "status = 'reconciliation_required'"},
+	} {
+		if state.reach != "" {
+			testutil.MustExec(t, fixture.db, "UPDATE evm_nonce_allocations SET "+state.reach+
+				", updated_at = clock_timestamp() WHERE id = ?", allocationID)
+		}
+		requirePayoutRows(t, fixture.db, withdrawalID, state.name, map[string]string{"nonce.status": state.name})
+		for status, move := range unsentMoves {
+			testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+				testutil.RequireRefusal(t, runtime.Exec(move, withdrawalID).Error, "23514",
+					"an EVM payout holding a live nonce cannot leave signing unsent",
+					"signing -> "+status+" on a nonce "+state.name)
+			})
+		}
 	}
 }

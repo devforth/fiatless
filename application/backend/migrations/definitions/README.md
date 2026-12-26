@@ -50,7 +50,7 @@ A function's name starts with what it does:
 | `hold_`, `purge_`, `rebind_` | an operator door or its gate: holds new work during a recovery, starts a network over, moves its treasury |
 
 A helper is named for the answer it returns (`withdrawal_transfer_movement`, `payout_held_by`, `posting_root`), and
-one family's rule lives in a function named after the family (`bitcoin_payout_paid_by`,
+one family's rule lives in a function named after the family (`bitcoin_payout_coin_spender`,
 `bitcoin_withdrawal_fee_sender_proved`), which shared code calls by name from one dispatch point (CONTRIBUTING.md,
 "Family rules in shared money code").
 
@@ -100,7 +100,7 @@ thousands of rows, and three planner behaviours made them slow without the setti
 - **Sequential scans off** (19 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
-- **`OFFSET 0` fences** (11 function bodies and 4 views). On stale statistics, a lookup joined to its network
+- **`OFFSET 0` fences** (12 function bodies and 4 views). On stale statistics, a lookup joined to its network
   picked an index that leads with the network and read every row of the network once per row looked up. The fence
   makes the subquery look up by its own key first.
 

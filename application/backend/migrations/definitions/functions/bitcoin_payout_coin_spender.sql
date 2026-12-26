@@ -1,8 +1,9 @@
--- Rule: names the transaction that spent a Bitcoin payout's reserved coins and is not one of its own versions nor
---   pays its destination its amount.
+-- Rule: names the confirmed transaction, not one of a Bitcoin payout's own versions, that spent its reserved coins and
+--   paid its destination its amount, or with paid false the one that did not.
 -- Mechanism: read only: a helper the payout's checks call.
--- Without it: a payout whose coins went to another spend could not be told from one still waiting.
-CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid) RETURNS text
+-- Without it: a payout another version paid could be paid again, and one whose coins went to another spend could not be
+--   told from one still waiting.
+CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) RETURNS text
     LANGUAGE sql STABLE
     SET search_path TO 'pg_catalog', 'public'
     AS $$
@@ -39,14 +40,19 @@ CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal
              FROM public.bitcoin_transaction_intents AS own
             WHERE own.withdrawal_id = checked_withdrawal_id
               AND own.txid = spender.tx_hash)
-       -- A version altered in flight keeps its outputs: one that pays the destination its amount is this payout.
-       AND public.withdrawal_transfer_movement(checked_withdrawal_id, spender.id) IS DISTINCT FROM 'paid';
+       -- A version altered in flight keeps its outputs: one that pays the destination its amount is this payout. One
+       -- with no movement to read did not pay.
+       AND COALESCE(public.withdrawal_transfer_movement(checked_withdrawal_id, spender.id) = 'paid', FALSE) = paid;
 $$;
 
-COMMENT ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid) IS
-    'Rule: names the transaction that spent a Bitcoin payout''s reserved coins and is not one of its own versions '
-    'nor pays its destination its amount. Mechanism: read only: a helper the payout''s checks call. Without it: a '
-    'payout whose coins went to another spend could not be told from one still waiting.';
+COMMENT ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) IS
+    'Rule: names the confirmed transaction, not one of a Bitcoin payout''s own versions, that spent its reserved '
+    'coins and paid its destination its amount, or with paid false the one that did not. Mechanism: read only: a '
+    'helper the payout''s checks call. Without it: a payout another version paid could be paid again, and one whose '
+    'coins went to another spend could not be told from one still waiting.';
 
-REVOKE ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid) TO fiatless_runtime;
+REVOKE ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) TO fiatless_runtime;
+
+-- The form without paid, which CREATE OR REPLACE leaves beside this one.
+DROP FUNCTION IF EXISTS public.bitcoin_payout_coin_spender(uuid, uuid);
