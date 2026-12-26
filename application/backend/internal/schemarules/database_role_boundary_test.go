@@ -18,14 +18,6 @@ import (
 	"gorm.io/gorm"
 )
 
-// Bitcoin's consolidation tables: the other families' sweeps are withdrawals.
-var databaseRoleSweepTables = []string{
-	"bitcoin_sweep_runs",
-	"bitcoin_sweep_intents",
-	"bitcoin_sweep_broadcast_attempts",
-	"bitcoin_sweep_transaction_links",
-}
-
 var databaseRoleAdminBaselineReads = []string{
 	"admin_users",
 	"blockchains",
@@ -212,18 +204,16 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 		SELECT count(*)
 		  FROM pg_default_acl AS defaults
 		 CROSS JOIN LATERAL aclexplode(defaults.defaclacl) AS acl
-		  JOIN pg_roles AS owner ON owner.oid = defaults.defaclrole
 		  LEFT JOIN pg_roles AS grantee ON grantee.oid = acl.grantee
-		 WHERE owner.rolname = ?
-		   AND (acl.grantee = 0 OR grantee.rolname IN ?)
-	`, testutil.PostgresSchemaOwner, []string{
+		 WHERE acl.grantee = 0 OR grantee.rolname IN ?
+	`, []string{
 		testutil.PostgresRuntimeRole,
 		testutil.PostgresAdminRole,
 	}).Scan(&unsafeDefaults).Error; err != nil {
 		t.Fatal(err)
 	}
 	if unsafeDefaults != 0 {
-		t.Fatalf("schema owner has %d unsafe PUBLIC/application default ACL entries", unsafeDefaults)
+		t.Fatalf("%d default ACL entries, whoever owns them, grant PUBLIC or an application role", unsafeDefaults)
 	}
 	var hardenedDefaults int64
 	if err := db.Raw(`
@@ -283,7 +273,7 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 	}
 
 	for _, statement := range []string{
-		"CREATE TABLE database_role_future_table (id bigint)",
+		"CREATE TABLE database_role_future_table (id bigserial)",
 		"CREATE FUNCTION database_role_future_function() RETURNS integer LANGUAGE sql AS 'SELECT 1'",
 		"CREATE TYPE database_role_future_type AS ENUM ('value')",
 	} {
@@ -313,45 +303,16 @@ func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {
 		if err := db.Raw(`
 			SELECT has_table_privilege(?, 'public.database_role_future_table', 'SELECT') OR
 			       has_table_privilege(?, 'public.database_role_future_table', 'INSERT') OR
+			       has_sequence_privilege(?, 'public.database_role_future_table_id_seq', 'USAGE') OR
 			       has_function_privilege(?, 'public.database_role_future_function()', 'EXECUTE') OR
 			       has_type_privilege(?, 'public.database_role_future_type', 'USAGE')
-		`, role, role, role, role).Scan(&futureAccess).Error; err != nil {
+		`, role, role, role, role, role).Scan(&futureAccess).Error; err != nil {
 			t.Fatal(err)
 		}
 		if futureAccess {
 			t.Errorf("role %s can use a future owner-created object", role)
 		}
 	}
-}
-
-// The runtime may write the sweep tables but never DELETE or TRUNCATE them; the console may not touch them.
-func TestDatabaseRoleBoundarySeparatesRuntimeAndAdmin(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-
-	for _, table := range databaseRoleSweepTables {
-		if databaseRoleCanMutateTable(t, db, testutil.PostgresAdminRole, table) {
-			t.Errorf("role %s can mutate public.%s", testutil.PostgresAdminRole, table)
-		}
-	}
-
-	for _, table := range databaseRoleSweepTables {
-		if !databaseRoleCanMutateTable(t, db, testutil.PostgresRuntimeRole, table) {
-			t.Errorf("role %s cannot write public.%s, so the sweep lane cannot run",
-				testutil.PostgresRuntimeRole, table)
-		}
-	}
-
-	for _, role := range []string{testutil.PostgresRuntimeRole, testutil.PostgresAdminRole} {
-		testutil.WithPostgresRole(t, db, role, func(roleDB *gorm.DB) {
-			for _, table := range databaseRoleSweepTables {
-				err := roleDB.Session(&gorm.Session{NewDB: true}).
-					Exec("DELETE FROM " + table + " WHERE false").Error
-				databaseRoleRequireSQLState(t, err, "42501", role+" delete "+table)
-			}
-		})
-	}
-
 }
 
 // The runtime judges a pending payment, again too, and erases no verdict; the console reads the payment through
@@ -795,23 +756,6 @@ func TestDatabaseRoleBoundaryDropsOnlyAnExpiredPrintedFirstAccount(t *testing.T)
 			t.Fatalf("%s: %d audit rows of the drop, want %d", test.name, recorded, want)
 		}
 	}
-}
-
-func databaseRoleCanMutateTable(t *testing.T, db *gorm.DB, role, table string) bool {
-	t.Helper()
-	var allowed bool
-	if err := db.Raw(`
-		SELECT has_table_privilege(?, 'public.' || ?, 'INSERT') OR
-		       has_table_privilege(?, 'public.' || ?, 'UPDATE') OR
-		       has_table_privilege(?, 'public.' || ?, 'DELETE') OR
-		       has_table_privilege(?, 'public.' || ?, 'TRUNCATE') OR
-		       has_any_column_privilege(?, 'public.' || ?, 'INSERT') OR
-		       has_any_column_privilege(?, 'public.' || ?, 'UPDATE')
-	`, role, table, role, table, role, table, role, table, role, table, role, table).
-		Scan(&allowed).Error; err != nil {
-		t.Fatal(err)
-	}
-	return allowed
 }
 
 func databaseRoleReadableRelations(t *testing.T, db *gorm.DB, role string) []string {

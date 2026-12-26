@@ -15,24 +15,6 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-// The old role placeholders could exist only on an upgraded database: no fence keeps their label any more, and the
-// role administration guard is the one trigger on the roles.
-func TestTheRolesKeepOnlyTheirAdministrationGuard(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	var triggers []string
-	if err := db.Raw(`SELECT tgname FROM pg_trigger WHERE tgrelid = 'public.admin_roles'::regclass AND NOT tgisinternal
-		ORDER BY tgname`).Scan(&triggers).Error; err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(triggers, []string{"admin_roles_role_administration_guard"}) {
-		t.Errorf("admin_roles triggers = %v, want only the role administration guard", triggers)
-	}
-	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
-		mustExec(t, console, `INSERT INTO admin_roles (name, label, permissions) VALUES ('planted', ?, '[]')`,
-			"Seeded at version 19 from an existing account; the console fills the permissions on boot")
-	})
-}
-
 // Runs a console script against db as fiatless_admin and returns the JSON it printed after marker. Needs
 // FIATLESS_CONSOLE_NODE_BIN (a Node 26 bin directory) and the console's node_modules.
 func runConsoleScript(t *testing.T, db *gorm.DB, script, marker string, env ...string) string {

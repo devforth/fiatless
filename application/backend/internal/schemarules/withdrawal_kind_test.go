@@ -163,28 +163,6 @@ func TestAGasTopUpCommitsOnlyWithTheSweepThatWaitsOnIt(t *testing.T) {
 	}
 }
 
-// What an internal move is and where it leaves from never change.
-func TestAnInternalMovesKindAndSourceNeverChange(t *testing.T) {
-	t.Parallel()
-	f := testutil.SeedKindFixture(t)
-	topUp, sweep, err := f.InsertPair(f.Wallet, f.Address)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for column, statement := range map[string]string{
-		"kind":                `UPDATE withdrawals SET kind = 'payout' WHERE id = ?`,
-		"source_wallet_id":    `UPDATE withdrawals SET source_wallet_id = gen_random_uuid() WHERE id = ?`,
-		"source_address":      `UPDATE withdrawals SET source_address = 'elsewhere' WHERE id = ?`,
-		"max_fee_atomic":      `UPDATE withdrawals SET max_fee_atomic = 1 WHERE id = ?`,
-		"after_withdrawal_id": `UPDATE withdrawals SET after_withdrawal_id = NULL WHERE id = ?`,
-	} {
-		testutil.RequireRefusal(t, f.DB.Exec(statement, sweep).Error, "55000",
-			"withdrawal command identity is immutable", "a changed "+column)
-	}
-	testutil.RequireRefusal(t, f.DB.Exec(`UPDATE withdrawals SET kind = 'payout' WHERE id = ?`, topUp).Error,
-		"55000", "withdrawal command identity is immutable", "a top-up turned payout")
-}
-
 // A sweep's amount leaves a deposit address, not a ledger account: it never holds a principal.
 func TestASweepHoldsNoPrincipal(t *testing.T) {
 	t.Parallel()

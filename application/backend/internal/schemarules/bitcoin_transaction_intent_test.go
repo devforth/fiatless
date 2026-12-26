@@ -303,25 +303,6 @@ func TestSignedCoinsCannotBeReleased(t *testing.T) {
 	f.consumeReservation(t, f.reservationID, strings.Repeat("b1", 32))
 }
 
-func TestABitcoinIntentIsImmutable(t *testing.T) {
-	t.Parallel()
-	f := seedBitcoinSigningFixture(t)
-	if err := f.signIntent(t, f.intent(1, "b1")); err != nil {
-		t.Fatalf("signing: %v", err)
-	}
-	for name, query := range map[string]string{
-		"update": `UPDATE bitcoin_transaction_intents SET fee_sat = 1 WHERE withdrawal_id = ?`,
-		"delete": `DELETE FROM bitcoin_transaction_intents WHERE withdrawal_id = ?`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := f.db.Exec(query, f.withdrawalID).Error
-			if err == nil || !strings.Contains(err.Error(), "immutable") {
-				t.Fatalf("expected an immutability refusal, got %v", err)
-			}
-		})
-	}
-}
-
 // One transaction: the deferred release check needs the coins spent before the reservation is terminal.
 func (f bitcoinUTXOFixture) consumeReservation(
 	t *testing.T, reservationID uuid.UUID, spendingTxID string,

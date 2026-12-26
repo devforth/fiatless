@@ -1,6 +1,7 @@
 package guards
 
 import (
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -10,30 +11,28 @@ import (
 	"gorm.io/gorm"
 )
 
-// The CHECKs that pin Bitcoin's hash spelling, each to internal/chainhash's pattern for it: every family stores its
-// own. What every family signs is signed_transaction_intents' to pin, one arm a protocol, read below.
-var chainhashPins = []struct {
-	protocol   chainhash.Protocol
-	constraint string
-}{
-	{chainhash.Bitcoin, "ck_bitcoin_transaction_intents_txid_format"},
-	{chainhash.Bitcoin, "ck_bitcoin_sweep_intents_txid_format"},
-	{chainhash.Bitcoin, "ck_bitcoin_sweep_transaction_links_tx_hash_format"},
-	{chainhash.Bitcoin, "ck_bitcoin_utxos_txid"},
-	{chainhash.Bitcoin, "ck_bitcoin_utxos_spent_txid"},
+// The CHECKs that pin Bitcoin's hash spelling, each in full to internal/chainhash's pattern for it: every family stores
+// its own. What every family signs is signed_transaction_intents' to pin, one arm a protocol, read below.
+var bitcoinHashChecks = map[string]string{
+	"ck_bitcoin_transaction_intents_txid_format":        `CHECK ((txid ~ '%s'::text))`,
+	"ck_bitcoin_sweep_intents_txid_format":              `CHECK ((txid ~ '%s'::text))`,
+	"ck_bitcoin_sweep_transaction_links_tx_hash_format": `CHECK ((tx_hash ~ '%s'::text))`,
+	// The zero hash is what a coinbase names as its input: no transaction has it.
+	"ck_bitcoin_utxos_txid":       `CHECK (((txid ~ '%s'::text) AND (txid <> repeat('0'::text, 64))))`,
+	"ck_bitcoin_utxos_spent_txid": `CHECK (((spent_by_txid IS NULL) OR (spent_by_txid ~ '%s'::text)))`,
 }
 
 func TestChainhashAdoptionIsExactlyWhatTheSchemaEnforces(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 
-	for _, pin := range chainhashPins {
-		declared, ok := chainhash.TransactionPattern(pin.protocol)
-		if !ok {
-			t.Fatalf("internal/chainhash no longer declares a pattern for %s", pin.protocol)
-		}
-		if enforced := constraintRegexes(t, db, pin.constraint); len(enforced) != 1 || enforced[0] != declared {
-			t.Errorf("%s enforces %v, want chainhash's %s spelling %q alone", pin.constraint, enforced, pin.protocol,
-				declared)
+	declared, ok := chainhash.TransactionPattern(chainhash.Bitcoin)
+	if !ok {
+		t.Fatal("internal/chainhash no longer declares a pattern for Bitcoin")
+	}
+	for constraint, definition := range bitcoinHashChecks {
+		want := fmt.Sprintf(definition, declared)
+		if enforced := constraintDefinition(t, db, constraint); enforced != want {
+			t.Errorf("%s is %s, want chainhash's spelling alone: %s", constraint, enforced, want)
 		}
 	}
 
@@ -67,14 +66,4 @@ func constraintDefinition(t *testing.T, db *gorm.DB, constraint string) string {
 		t.Fatalf("%s does not exist", constraint)
 	}
 	return definition
-}
-
-func constraintRegexes(t *testing.T, db *gorm.DB, constraint string) []string {
-	t.Helper()
-	var found []string
-	for _, match := range regexp.MustCompile(`'(\^[^']*\$)'`).
-		FindAllStringSubmatch(constraintDefinition(t, db, constraint), -1) {
-		found = append(found, match[1])
-	}
-	return found
 }

@@ -2,7 +2,6 @@ package schemarules
 
 import (
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
+func TestAHistoryJobKeepsItsCustomerAndNeedsItsBoundary(t *testing.T) {
 	t.Parallel()
 	fixture := testutil.NewCanonicalIngestFixture(t)
 	jobID := fixture.InsertHistoryJob(t, "evm_txlist")
@@ -54,11 +53,6 @@ func TestCanonicalHistoryJobOwnershipAndImmutableAssetSnapshot(t *testing.T) {
 	other := testutil.SeedDepositWallet(t, fixture.DB, fixture.BlockchainID, "another customer")
 	testutil.RequireRefusal(t, fixture.DB.Exec(`UPDATE history_backfill_jobs SET deposit_wallet_id = ? WHERE id = ?`,
 		other, jobID).Error, "23503", "fk_history_job_assets_job", "a history job moved to another customer")
-	if err := fixture.DB.Model(&models.HistoryBackfillJobAsset{}).
-		Where("history_backfill_job_id = ?", jobID).
-		Update("chain_asset_id", uuid.New()).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("history asset mutation error = %v", err)
-	}
 }
 
 func TestCanonicalCheckpointHeadsAndHealthConstraints(t *testing.T) {

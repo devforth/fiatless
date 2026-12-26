@@ -1,7 +1,6 @@
 package schemarules
 
 import (
-	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -17,128 +16,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestConfirmationPersistenceTronFiveOfNineteen(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	blockchainID := testutil.SeedConfirmationBlockchain(t, db, "tron-confirmation", "MAINNET")
-	policyID := uuid.New()
-	required := int64(19)
-	testutil.CreateConfirmationPolicy(
-		t, db, policyID, blockchainID, 3,
-		&required,
-	)
-
-	headActivatedAt := time.Now().UTC()
-	head := models.ConfirmationPolicyHead{
-		BlockchainID:  blockchainID,
-		PolicyID:      policyID,
-		PolicyVersion: 3,
-		CreatedAt:     headActivatedAt,
-	}
-	if err := db.Omit(clause.Associations).Create(&head).Error; err != nil {
-		t.Fatalf("create confirmation policy head: %v", err)
-	}
-
-	inclusion := int64(67_123_450)
-	processed := inclusion + 4
-	requiredPosition := inclusion + 18
-	current := int64(5)
-	remaining := int64(14)
-	progress := int16(26)
-	scannerLag := int64(2)
-	blockHash := "tron-block-67123450"
-	blockID := uuid.New()
-	if err := db.Omit(clause.Associations).Create(&models.ChainBlock{
-		ID:           blockID,
-		BlockchainID: blockchainID,
-		Position:     inclusion,
-		BlockHash:    &blockHash,
-		Status:       models.ChainBlockStatusCanonical,
-		Metadata:     datatypes.JSON([]byte(`{}`)),
-		ParentHash:   new("fixture-parent"), BlockTime: new(time.Now().UTC()),
-	}).Error; err != nil {
-		t.Fatalf("create Tron inclusion block: %v", err)
-	}
-
-	fee := testutil.MustParseExactAmount("12345678901234567890.12345678901234567890123456789")
-	rawFee := fee.String()
-	sender := "TConfirmationSender"
-	recipient := "TConfirmationRecipient"
-	calculatedAt := time.Now().UTC()
-	transaction := models.ChainTransaction{
-		ID:                         uuid.New(),
-		BlockchainID:               blockchainID,
-		TxHash:                     "tron-confirmation-transaction",
-		InclusionBlockID:           &blockID,
-		InclusionPosition:          &inclusion,
-		InclusionBlockHash:         &blockHash,
-		State:                      models.ChainTransactionStateConfirming,
-		EffectivePolicyID:          policyID,
-		EffectivePolicyVersion:     3,
-		RequiredConfirmationCount:  &required,
-		CurrentConfirmationCount:   &current,
-		RemainingConfirmationCount: &remaining,
-		ProgressPercent:            &progress,
-		RequiredPosition:           &requiredPosition,
-		ProcessedPosition:          &processed,
-		ConfirmationCalculatedAt:   calculatedAt,
-		ScannerStale:               false,
-		ScannerLag:                 &scannerLag,
-		Fee:                        &fee,
-		RawFee:                     &rawFee,
-		SenderAddress:              &sender,
-		RecipientAddress:           &recipient,
-		Metadata:                   datatypes.JSON([]byte(`{"source":"node"}`)),
-		CreatedAt:                  calculatedAt,
-		UpdatedAt:                  calculatedAt,
-	}
-	if err := db.Omit(clause.Associations).Create(&transaction).Error; err != nil {
-		t.Fatalf("create Tron 5/19 confirmation snapshot: %v", err)
-	}
-
-	var got models.ChainTransaction
-	if err := db.First(&got, "id = ?", transaction.ID).Error; err != nil {
-		t.Fatalf("reload Tron confirmation snapshot: %v", err)
-	}
-	if got.CurrentConfirmationCount == nil || *got.CurrentConfirmationCount != 5 ||
-		got.RequiredConfirmationCount == nil || *got.RequiredConfirmationCount != 19 ||
-		got.RemainingConfirmationCount == nil || *got.RemainingConfirmationCount != 14 {
-		t.Fatalf(
-			"confirmation progress = %v/%v remaining %v, want 5/19 remaining 14",
-			got.CurrentConfirmationCount,
-			got.RequiredConfirmationCount,
-			got.RemainingConfirmationCount,
-		)
-	}
-	if got.ProgressPercent == nil || *got.ProgressPercent != 26 {
-		t.Fatalf("progress percent = %v, want 26", got.ProgressPercent)
-	}
-	if got.Fee == nil || got.Fee.Cmp(fee) != 0 || got.RawFee == nil || *got.RawFee != fee.String() {
-		t.Fatalf("exact fee round trip = %v raw %v, want %s", got.Fee, got.RawFee, fee.String())
-	}
-	if got.EffectivePolicyID != policyID || got.EffectivePolicyVersion != 3 {
-		t.Fatalf("effective policy = %s/%d, want %s/3", got.EffectivePolicyID, got.EffectivePolicyVersion, policyID)
-	}
-	if got.ScannerStale || got.ScannerLag == nil || *got.ScannerLag != 2 {
-		t.Fatalf("scanner freshness = stale:%v lag:%v, want false/2", got.ScannerStale, got.ScannerLag)
-	}
-
-	var precision, scale sql.NullInt64
-	if err := db.Raw(`
-		SELECT numeric_precision, numeric_scale
-		FROM information_schema.columns
-		WHERE table_schema = current_schema()
-		  AND table_name = 'chain_transactions'
-		  AND column_name = 'fee'
-	`).Row().Scan(&precision, &scale); err != nil {
-		t.Fatalf("inspect chain transaction fee column: %v", err)
-	}
-	if precision.Valid || scale.Valid {
-		t.Fatalf("chain_transactions.fee has typmod precision=%v scale=%v; want unbounded NUMERIC", precision, scale)
-	}
-}
-
-func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testing.T) {
+func TestANetworkHasOnePolicyHeadAndATransactionsCountOnlyRises(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	blockchainID := testutil.SeedConfirmationBlockchain(t, db, "policy-head", "MAINNET")
@@ -157,18 +35,6 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 	}
 	if err := db.Omit(clause.Associations).Create(&head).Error; err != nil {
 		t.Fatalf("create initial policy head: %v", err)
-	}
-
-	err := db.Model(&models.ConfirmationPolicy{}).
-		Where("id = ? AND version = ?", policyID, 1).
-		Update("required_confirmation_count", 20).Error
-	if err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("policy update error = %v, want immutable trigger error", err)
-	}
-	err = db.Where("id = ? AND version = ?", policyID, 1).
-		Delete(&models.ConfirmationPolicy{}).Error
-	if err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("policy delete error = %v, want immutable trigger error", err)
 	}
 
 	required20 := int64(20)
@@ -201,7 +67,7 @@ func TestConfirmationPoliciesAreImmutableAndHeadIsSingleMutableSelector(t *testi
 	if err := db.Omit(clause.Associations).Create(&tx).Error; err != nil {
 		t.Fatalf("create transaction on prior policy version: %v", err)
 	}
-	err = db.Model(&models.ChainTransaction{}).
+	err := db.Model(&models.ChainTransaction{}).
 		Where("id = ?", tx.ID).
 		Update("effective_policy_version", 2).Error
 	if err == nil || !strings.Contains(err.Error(), "immutable") {

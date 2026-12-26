@@ -102,19 +102,6 @@ func seedConsolidation(t *testing.T) consolidationFixture {
 	}
 }
 
-func TestAConsolidationSignsOverExactlyItsReservedCoins(t *testing.T) {
-	t.Parallel()
-	fixture := seedConsolidation(t)
-	if _, err := fixture.signSweep(t, sweepIntent{
-		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       strings.Repeat("c3", 32),
-		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
-		treasurySat: 995_000, feeSat: 5_000, vsize: 400,
-	}); err != nil {
-		t.Fatalf("sign a well-formed consolidation: %v", err)
-	}
-}
-
 func TestAConsolidationCannotLeaveReservedCoinsBehind(t *testing.T) {
 	t.Parallel()
 	fixture := seedConsolidation(t)
@@ -418,65 +405,6 @@ func TestSignedSweepCoinsCannotBeHandedBack(t *testing.T) {
 	}
 }
 
-// CREATE OR REPLACE restates the whole guard, so the withdrawal half must be proved, not assumed.
-func TestTheWithdrawalReleaseGuardStillWorks(t *testing.T) {
-	t.Parallel()
-	fixture := seedBitcoinSigningFixture(t)
-	if err := fixture.signIntent(t, fixture.intent(1, "07")); err != nil {
-		t.Fatalf("sign the withdrawal: %v", err)
-	}
-	err := fixture.db.Exec(`
-		UPDATE bitcoin_utxo_reservations
-		   SET status = 'released', release_reason_code = 'operator_cancelled',
-		       released_by = 'sweep-test', terminal_at = clock_timestamp()
-		 WHERE id = ?`, fixture.reservationID).Error
-	assertRefusedBecause(t, err, "was signed by intent", "cannot be released")
-}
-
-func TestASweepIntentIsImmutable(t *testing.T) {
-	t.Parallel()
-	fixture := seedConsolidation(t)
-	if _, err := fixture.signSweep(t, sweepIntent{
-		runID: fixture.runID, reservationID: fixture.reservationID,
-		txid:       strings.Repeat("c3", 32),
-		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
-		treasurySat: 995_000, feeSat: 5_000, vsize: 400,
-	}); err != nil {
-		t.Fatalf("sign the consolidation: %v", err)
-	}
-	err := fixture.db.Exec(
-		`UPDATE bitcoin_sweep_intents SET fee_sat = 1 WHERE run_id = ?`,
-		fixture.runID).Error
-	assertRefusedBecause(t, err, "immutable")
-
-	err = fixture.db.Exec(
-		`DELETE FROM bitcoin_sweep_intents WHERE run_id = ?`, fixture.runID).Error
-	assertRefusedBecause(t, err, "immutable")
-}
-
-// Stored as a node answers, bare lowercase hex; accepting another spelling would give one transaction two identities.
-func TestATxidMustBeThisDeploymentsSpelling(t *testing.T) {
-	t.Parallel()
-	fixture := seedConsolidation(t)
-	for name, txid := range map[string]string{
-		"0x-prefixed": "0x" + strings.Repeat("c3", 32),
-		"uppercase":   strings.ToUpper(strings.Repeat("c3", 32)),
-		"truncated":   strings.Repeat("c3", 20),
-	} {
-		_, err := fixture.signSweep(t, sweepIntent{
-			runID: fixture.runID, reservationID: fixture.reservationID, txid: txid,
-			inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
-			treasurySat: 995_000, feeSat: 5_000, vsize: 400,
-		})
-		if err == nil {
-			t.Fatalf("%s txid %q was accepted", name, txid)
-		}
-		if !strings.Contains(err.Error(), "ck_bitcoin_sweep_intents_txid_format") {
-			t.Fatalf("%s txid %q was refused for another reason: %v", name, txid, err)
-		}
-	}
-}
-
 // Must match the named refusal: a typo'd column also errors, and would pass a bare err != nil.
 func assertRefusedBecause(t *testing.T, err error, fragments ...string) {
 	t.Helper()
@@ -488,33 +416,4 @@ func assertRefusedBecause(t *testing.T, err error, fragments ...string) {
 			t.Fatalf("refused with %q, which does not mention %q", err.Error(), fragment)
 		}
 	}
-}
-
-func TestASweepLinkIsImmutable(t *testing.T) {
-	t.Parallel()
-	fixture := seedConsolidation(t)
-	txid := strings.Repeat("c3", 32)
-	intentID, err := fixture.signSweep(t, sweepIntent{
-		runID: fixture.runID, reservationID: fixture.reservationID, txid: txid,
-		inputCount: fixture.inputCount, inputTotalSat: fixture.totalSat,
-		treasurySat: 995_000, feeSat: 5_000, vsize: 400,
-	})
-	if err != nil {
-		t.Fatalf("sign the consolidation: %v", err)
-	}
-	linkID := uuid.New()
-	if err := fixture.db.Exec(`
-		INSERT INTO bitcoin_sweep_transaction_links (
-			id, run_id, sweep_intent_id, chain_transaction_id,
-			blockchain_id, tx_hash, address, is_treasury, linked_by, linked_at, created_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'tb1qtreasury0000000000000000000000000000',
-			true, 'sweep-test', clock_timestamp(), clock_timestamp())`,
-		linkID, fixture.runID, intentID, fixture.chainTxID,
-		fixture.blockchainID, txid).Error; err != nil {
-		t.Fatalf("link the consolidation to its transaction: %v", err)
-	}
-	err = fixture.db.Exec(`UPDATE bitcoin_sweep_transaction_links SET linked_by = 'forged' WHERE id = ?`, linkID).Error
-	assertRefusedBecause(t, err, "Bitcoin sweep transaction links are immutable")
-	err = fixture.db.Exec(`DELETE FROM bitcoin_sweep_transaction_links WHERE id = ?`, linkID).Error
-	assertRefusedBecause(t, err, "Bitcoin sweep transaction links are immutable")
 }

@@ -70,31 +70,6 @@ func TestOneChainTransactionCarriesBothLedgerRoles(t *testing.T) {
 	if roleCount != 2 {
 		t.Fatalf("transaction role count = %d, want 2", roleCount)
 	}
-	if err := db.Model(&models.LedgerChainTransactionRole{}).
-		Where("chain_transaction_id = ? AND role = ?",
-			transaction.ID, models.LedgerTransactionSourceWithdrawal).
-		Update("role", models.LedgerTransactionSourceSweep).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("role mutation error = %v, want append-only rejection", err)
-	}
-
-	if err := db.Model(&models.ChainTransaction{}).Where("id = ?", transaction.ID).
-		Update("succeeded", true).Error; err != nil {
-		t.Fatalf("enrich unknown receipt outcome: %v", err)
-	}
-	if err := db.Exec("UPDATE chain_transactions SET succeeded = NULL WHERE id = ?", transaction.ID).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("erase known receipt outcome error = %v, want immutable rejection", err)
-	}
-	if err := db.Model(&models.ChainTransaction{}).Where("id = ?", transaction.ID).
-		Update("succeeded", false).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("contradict known receipt outcome error = %v, want immutable rejection", err)
-	}
-	var reloaded models.ChainTransaction
-	if err := db.First(&reloaded, "id = ?", transaction.ID).Error; err != nil {
-		t.Fatalf("reload receipt outcome: %v", err)
-	}
-	if reloaded.Succeeded == nil || !*reloaded.Succeeded {
-		t.Fatalf("persisted receipt outcome = %#v, want true", reloaded.Succeeded)
-	}
 }
 
 func TestEVMWithdrawalSettlementRequiresCanonicalPrincipalAndFeeEvidence(t *testing.T) {

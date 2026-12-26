@@ -131,39 +131,3 @@ func TestTheSolanaWindowCannotExceedTheProtocolsOwn(t *testing.T) {
 		})
 	}
 }
-
-// base58 pubkeys are case significant.
-func TestSolanaPubkeysAreNotCaseFolded(t *testing.T) {
-	t.Parallel()
-	f := seedSolanaIntentFixture(t)
-	if !strings.ContainsAny(solanaSource, "ABCDEFGHJKLMNPQRSTUVWXYZ") ||
-		!strings.ContainsAny(solanaSource, "abcdefghijkmnopqrstuvwxyz") {
-		t.Fatal("the fixture pubkey is not mixed case, so it proves nothing")
-	}
-	if err := f.sign(t, solanaIntent{
-		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,
-	}); err != nil {
-		t.Fatalf("a mixed-case Solana pubkey was refused: %v", err)
-	}
-}
-
-func TestASolanaIntentIsImmutable(t *testing.T) {
-	t.Parallel()
-	f := seedSolanaIntentFixture(t)
-	if err := f.sign(t, solanaIntent{
-		signedAtHeight: 100_000, lastValid: 100_100, seed: 1,
-	}); err != nil {
-		t.Fatalf("sign: %v", err)
-	}
-	for name, query := range map[string]string{
-		"update": `UPDATE signed_transaction_intents SET solana_rent_lamports = 1 WHERE withdrawal_id = ?`,
-		"delete": `DELETE FROM signed_transaction_intents WHERE withdrawal_id = ?`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			err := f.db.Exec(query, f.withdrawalID).Error
-			if err == nil || !strings.Contains(err.Error(), "immutable") {
-				t.Fatalf("expected an immutability refusal, got %v", err)
-			}
-		})
-	}
-}

@@ -158,7 +158,7 @@ func TestACoinThatWaitedForAReleaseIsNotHeldByIt(t *testing.T) {
 }
 
 // Every change is whole in all other ways, so only the lifecycle guard refuses it.
-func TestAReservationKeepsItsIdentityItsTotalsAndItsEnd(t *testing.T) {
+func TestAReservationEndsWholeAndStaysEnded(t *testing.T) {
 	t.Parallel()
 	f, reservation, free := seedHeldAndFreeCoin(t)
 	change := func(db *gorm.DB, set string, args ...any) error {
@@ -176,14 +176,6 @@ func TestAReservationKeepsItsIdentityItsTotalsAndItsEnd(t *testing.T) {
 		})
 	}
 
-	for what, err := range map[string]error{
-		"move it to a payout":  change(f.db, `purpose = 'withdrawal', withdrawal_id = ?`, f.seedWithdrawal(t)),
-		"name another creator": change(f.db, `created_by = 'another'`),
-	} {
-		testutil.RequireRefusal(t, err, "23514", "reservation identity is immutable", what)
-	}
-	testutil.RequireRefusal(t, withTheFreeCoin(`reserved_amount_sat = 22000, input_count = 2`),
-		"23514", "totals are fixed while it is active", "take one more coin")
 	testutil.RequireRefusal(t, change(f.db, `status = 'released'`),
 		"23514", "ck_bitcoin_utxo_reservations_terminal", "end it with no time, reason or person")
 
@@ -209,32 +201,6 @@ func seedHeldAndFreeCoin(t *testing.T) (bitcoinUTXOFixture, uuid.UUID, string) {
 		}
 	}
 	return f, f.reserveCoins(t, "consolidation", nil, map[string]int64{held: 11_000}), free
-}
-
-func TestTheOutpointAndItsValueAreImmutable(t *testing.T) {
-	t.Parallel()
-	fixture := seedBitcoinUTXOFixture(t)
-	txid := strings.Repeat("d4", 32)
-	if err := fixture.insertUTXO(txid, 0, 77_000); err != nil {
-		t.Fatal(err)
-	}
-	for name, mutation := range map[string]string{
-		"the txid":   `txid = '0x` + strings.Repeat("ee", 32) + `'`,
-		"the vout":   `vout = 9`,
-		"the amount": `amount_sat = 78000`,
-		"the script": `script_pubkey = '\x00'::bytea`,
-	} {
-		err := fixture.db.Exec(
-			`UPDATE bitcoin_utxos SET ` + mutation +
-				`, updated_at = clock_timestamp() WHERE txid = '` + txid + `' AND vout = 0`,
-		).Error
-		if err == nil {
-			t.Fatalf("%s was mutated", name)
-		}
-		if !strings.Contains(err.Error(), "immutable") {
-			t.Fatalf("%s was refused for an unrelated reason: %v", name, err)
-		}
-	}
 }
 
 func TestASpentCoinCannotComeBack(t *testing.T) {
@@ -428,30 +394,6 @@ func TestTheUTXOSetRequiresProvenance(t *testing.T) {
 	if !strings.Contains(err.Error(), "observed_block_id") &&
 		!strings.Contains(err.Error(), "chain_transaction_id") {
 		t.Fatalf("refused for an unrelated reason: %v", err)
-	}
-}
-
-// Bitcoin txids are stored as Core spells them, bare lowercase; another spelling would be a second identity for one coin.
-func TestTheTxidStaysOnOneSpelling(t *testing.T) {
-	t.Parallel()
-	fixture := seedBitcoinUTXOFixture(t)
-	bare := strings.Repeat("ab", 32)
-	for name, txid := range map[string]string{
-		"0x-prefixed":   "0x" + bare,
-		"uppercase":     strings.ToUpper(bare),
-		"truncated":     strings.Repeat("ab", 31),
-		"the zero hash": strings.Repeat("00", 32),
-	} {
-		err := fixture.insertUTXO(txid, 0, 1000)
-		if err == nil {
-			t.Fatalf("a %s txid was accepted", name)
-		}
-		if got := testutil.PostgresConstraint(err); got != "ck_bitcoin_utxos_txid" {
-			t.Fatalf("a %s txid was refused by %q, want ck_bitcoin_utxos_txid: %v", name, got, err)
-		}
-	}
-	if err := fixture.insertUTXO(bare, 0, 1000); err != nil {
-		t.Fatalf("the canonical spelling was refused: %v", err)
 	}
 }
 

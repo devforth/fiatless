@@ -11,68 +11,8 @@ import (
 // Why the api's role writes no kept total, whichever verb.
 const keptTotal = "a kept total; only its triggers write it, as the schema owner"
 
-// The only tables fiatless_runtime may not write; it is the application's sole identity. Tests run as
-// the schema owner, so a missing GRANT is invisible anywhere but here.
-var runtimeUnwritableTables = map[string]string{
-	"admin_users": "console credentials; fiatless_admin owns the console's own tables " +
-		"and no backend lane authenticates an operator",
-	"admin_roles": "what each console role may do; a role table the " +
-		"runtime can write is a privilege escalation with extra steps",
-	"admin_console_sessions": "who is signed in to the console; only the console ends a session",
-	"agent_sessions":         "the console assistant's conversations; console-owned",
-	"agent_turns":            "the console assistant's transcripts; console-owned",
-	"mcp_connections":        "the operators' own AI clients' credentials; console-owned",
-	"schema_migrations": "golang-migrate's own bookkeeping, written by the migrate " +
-		"container as fiatless_schema_owner before the application starts",
-	"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it, as its owner",
-	"retired_payout_references":      "a started-over network's payout references; only the start-over function writes them",
-	"chain_address_balances":         keptTotal,
-	"ledger_account_balances":        keptTotal,
-	"wallet_movements":               keptTotal,
-}
-
-func TestRuntimeCanWriteEveryTableItIsNotDeliberatelyKeptOutOf(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	var unwritable []string
-	if err := db.Raw(`
-		SELECT c.relname
-		  FROM pg_class AS c
-		  JOIN pg_namespace AS n ON n.oid = c.relnamespace AND n.nspname = 'public'
-		 WHERE c.relkind = 'r'
-		   AND NOT has_table_privilege('fiatless_runtime', c.oid, 'INSERT')
-		 ORDER BY 1
-	`).Scan(&unwritable).Error; err != nil {
-		t.Fatalf("read table privileges: %v", err)
-	}
-	if len(unwritable) == 0 {
-		t.Fatal("no table is withheld from fiatless_runtime at all, not even admin_users; " +
-			"the catalog dump is wrong or a blanket grant has been issued")
-	}
-
-	want := make([]string, 0, len(runtimeUnwritableTables))
-	for name := range runtimeUnwritableTables {
-		want = append(want, name)
-	}
-	sort.Strings(want)
-
-	if strings.Join(unwritable, ",") != strings.Join(want, ",") {
-		t.Errorf("tables fiatless_runtime cannot write = %v, want %v\n"+
-			"A table that JOINED this set will fail its lane closed at runtime with "+
-			"SQLSTATE 42501 while every test stays green (see the comment above). A "+
-			"table that LEFT it has been opened to the application's role; if that is "+
-			"intended, delete its entry and say why in the commit.",
-			unwritable, want)
-	}
-
-	for name, reason := range runtimeUnwritableTables {
-		if strings.TrimSpace(reason) == "" {
-			t.Errorf("%s is withheld from the runtime with no reason recorded", name)
-		}
-	}
-}
-
-// Per verb, the tables fiatless_runtime may not touch, each with the mechanism that withholds it.
+// Per verb, the tables fiatless_runtime may not touch, each with the mechanism that withholds it. Tests run as the schema
+// owner, so a missing GRANT shows only here.
 var runtimeWithheld = map[string]map[string]string{
 	"SELECT": {
 		"admin_console_sessions": "console sign-ins; fiatless_admin owns it",

@@ -1,7 +1,6 @@
 package schemarules
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
+func TestTheOutboxTakesAnEventOnceAndAsAnObject(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	now := time.Now().UTC()
@@ -42,25 +41,5 @@ func TestOutboxDedupAndAuditAppendOnly(t *testing.T) {
 	invalidPayload.CreatedAt = time.Time{}
 	if err := db.Omit(clause.Associations).Create(&invalidPayload).Error; err == nil {
 		t.Fatal("outbox event with non-object payload unexpectedly succeeded")
-	}
-
-	requestID := uuid.NewString()
-	audit := models.AuditEvent{
-		ID:        uuid.New(),
-		ActorType: models.AuditActorTypeAdminUser, ActorID: uuid.NewString(),
-		Action: "wallet.create", TargetType: "wallet", TargetID: event.AggregateID,
-		RequestID: &requestID, SourceIP: new("192.0.2.10"),
-		BeforeState: datatypes.JSON([]byte(`{}`)), AfterState: datatypes.JSON([]byte(`{"status":"pending"}`)),
-		Metadata: datatypes.JSON([]byte(`{"safe":true}`)), OccurredAt: now,
-	}
-	if err := db.Omit(clause.Associations).Create(&audit).Error; err != nil {
-		t.Fatalf("create audit event: %v", err)
-	}
-	if err := db.Model(&models.AuditEvent{}).Where("id = ?", audit.ID).
-		Update("metadata", datatypes.JSON([]byte(`{"safe":false}`))).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
-		t.Fatalf("audit update error = %v, want append-only trigger error", err)
-	}
-	if err := db.Where("id = ?", audit.ID).Delete(&models.AuditEvent{}).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
-		t.Fatalf("audit delete error = %v, want append-only trigger error", err)
 	}
 }

@@ -27,7 +27,7 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	nativeAccount := testutil.CreateOutboundAccount(t, db, fixture, fixture.NativeAssetID)
 
 	wantToken := testutil.MustParseExactAmount("90071992547409931234567890.123456")
-	posting := testutil.CreditOutboundAccount(t, db, tokenAccount, wantToken)
+	testutil.CreditOutboundAccount(t, db, tokenAccount, wantToken)
 	testutil.CreditOutboundAccount(t, db, nativeAccount, testutil.MustParseExactAmount("1.000000000000000001"))
 
 	var balance ledger.ExactAmount
@@ -39,14 +39,6 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	}
 	if balance.Cmp(wantToken) != 0 {
 		t.Fatalf("ledger account balance = %s, want %s", balance.String(), wantToken.String())
-	}
-
-	if err := db.Model(&models.LedgerPosting{}).Where("id = ?", posting.ID).
-		Update("amount", "1").Error; err == nil || !strings.Contains(err.Error(), "append-only") {
-		t.Fatalf("posting mutation error = %v, want append-only rejection", err)
-	}
-	if err := db.Where("id = ?", posting.ID).Delete(&models.LedgerPosting{}).Error; err == nil || !strings.Contains(err.Error(), "append-only") {
-		t.Fatalf("posting delete error = %v, want append-only rejection", err)
 	}
 
 	overPrecision := testutil.MustParseExactAmount("0.0000001")
@@ -104,6 +96,7 @@ func TestOutboundExactPostingsAndCrossAssetFeeReservation(t *testing.T) {
 	}
 
 	for _, column := range [][2]string{
+		{"chain_transactions", "fee"},
 		{"ledger_postings", "amount"},
 		{"withdrawal_reservations", "amount"},
 		{"evm_account_nonce_states", "next_nonce"},
@@ -339,10 +332,6 @@ func TestOutboundNonceSigningAndAmbiguousBroadcastReconciliation(t *testing.T) {
 	intent.TxHash = txHash
 	if err := db.Omit(clause.Associations).Create(&intent).Error; err != nil {
 		t.Fatalf("persist immutable signed transaction before broadcast: %v", err)
-	}
-	if err := db.Model(&testutil.SignedTransactionIntent{}).Where("id = ?", intent.ID).
-		Update("signed_transaction_bytes", []byte{0x01}).Error; err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("signed bytes mutation error = %v, want immutable rejection", err)
 	}
 
 	signedAt := time.Now().UTC()

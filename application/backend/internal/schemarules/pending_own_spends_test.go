@@ -2,12 +2,9 @@ package schemarules
 
 import (
 	"fmt"
-	"math/rand/v2"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -15,55 +12,22 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
-// customer_payments as it read before pending verdicts were stored, beside the shipped one as customer_payments_head.
-func createHeadPayments(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	text, err := os.ReadFile(filepath.Join("testdata", "customer_payments_c2c901609.sql"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, db, strings.ReplaceAll(string(text), "public.customer_payments ", "public.customer_payments_head "))
-}
-
-// Every row each view lists that the other does not, amounts compared as text too, as the console prints them.
-func requireHeadsPayments(t *testing.T, db *gorm.DB, when string) {
-	t.Helper()
-	for _, pair := range [][2]string{{"customer_payments", "customer_payments_head"},
-		{"customer_payments_head", "customer_payments"}} {
-		var extra []string
-		if err := db.Raw(`
-			SELECT row_to_json(listed)::text FROM (
-			    SELECT payment.*, payment.amount::text AS amount_text FROM ` + pair[0] + ` AS payment
-			    EXCEPT ALL
-			    SELECT payment.*, payment.amount::text FROM ` + pair[1] + ` AS payment) AS listed`).
-			Scan(&extra).Error; err != nil {
-			t.Fatalf("%s: compare %s with %s: %v", when, pair[0], pair[1], err)
-		}
-		for _, row := range extra {
-			t.Errorf("%s: %s lists a row %s does not: %s", when, pair[0], pair[1], row)
-		}
-	}
-}
-
-// A network for the verdicts: the treasury (index 0), customers A and B, a token, a hot wallet of ours and a
-// stranger.
+// A network for the verdicts: the treasury (index 0), a customer, a token, a hot wallet of ours and a stranger.
 type verdictNetwork struct {
 	*paymentFixture
-	namespace           string
-	token               uuid.UUID
-	customerB, hot      string
-	stranger, stranger2 string
-	nextIndex           int
+	namespace     string
+	token         uuid.UUID
+	hot, stranger string
+	nextIndex     int
 }
 
 func seedVerdictNetwork(t *testing.T, db *gorm.DB, namespace string) *verdictNetwork {
 	t.Helper()
-	addresses := map[string][5]string{
-		"tron": {"TVerdictTreasury00000000000000001", "TVerdictCustomerA0000000000000001", "TVerdictCustomerB0000000000000001",
+	addresses := map[string][4]string{
+		"tron": {"TVerdictTreasury00000000000000001", "TVerdictCustomerA0000000000000001",
 			"TVerdictHotWallet0000000000000001", "TVerdictStranger00000000000000001"},
 		"eip155": {"0xAbC0000000000000000000000000000000000a01", "0xDeF0000000000000000000000000000000000a02",
-			"0xBcD0000000000000000000000000000000000a03", "0xCdE0000000000000000000000000000000000a04",
-			"0x9990000000000000000000000000000000000a05"},
+			"0xCdE0000000000000000000000000000000000a04", "0x9990000000000000000000000000000000000a05"},
 	}[namespace]
 	reference := map[string]string{"tron": "2b6653dc", "eip155": "11155111"}[namespace]
 	var f *paymentFixture
@@ -72,8 +36,7 @@ func seedVerdictNetwork(t *testing.T, db *gorm.DB, namespace string) *verdictNet
 	} else {
 		f = seedPaymentFixtureOn(t, db, namespace, reference, addresses[0], addresses[1])
 	}
-	n := &verdictNetwork{paymentFixture: f, namespace: namespace, customerB: addresses[2], hot: addresses[3],
-		stranger: addresses[4], stranger2: addresses[4][:len(addresses[4])-1] + "9", nextIndex: 2}
+	n := &verdictNetwork{paymentFixture: f, namespace: namespace, hot: addresses[2], stranger: addresses[3], nextIndex: 2}
 	n.token = uuid.New()
 	standard := map[string]string{"tron": "tron_trc20", "eip155": "evm_erc20"}[namespace]
 	mustExec(t, f.db, `
@@ -82,12 +45,6 @@ func seedVerdictNetwork(t *testing.T, db *gorm.DB, namespace string) *verdictNet
 			state, deposit_enabled, verified_position
 		) SELECT ?, blockchain_id, coin_id, ?, ?, 'atomic_integer', 6, '{}', registered_revision, 'active', true, 1
 		    FROM chain_assets WHERE id = ?`, n.token, "verdict-token-"+n.token.String()[:8], standard, f.assetID)
-	other := n.wallet(t, n.customerB)
-	mustExec(t, f.db, `
-		INSERT INTO deposit_wallets (
-			id, blockchain_id, wallet_id, external_id, actual_address_type, address, status, requested_by
-		) VALUES (?, ?, ?, ?, 'default', ?, 'active', 'pending verdicts test')`,
-		other, f.blockchainID, other, "customer-b-"+other.String()[:8], n.customerB)
 	n.wallet(t, n.hot)
 	return n
 }
@@ -169,79 +126,87 @@ func judgePending(t *testing.T, db *gorm.DB, transactions ...uuid.UUID) {
 	mustExec(t, db, sqlfrag.JudgePendingOwnSpends, "{"+strings.Join(ids, ",")+"}")
 }
 
-// Shapes that tell an arm's rows apart: credits and debits of two assets to each customer, fees and spent coins, an
-// orphaned event, senders that are NULL, the treasury, a customer, a hot wallet, a stranger or (EVM) the treasury in
-// lower case, in every state, a confirmed one with its stored verdict and a reverted one with the opposite of its rule,
-// from the confirmation a reorg took back. With no pending one judged, a third and all, the view lists what the view
-// before pending verdicts listed, and a judged payment is read by its stored verdict alone.
-func TestCustomerPaymentsListWhatHeadsViewListed(t *testing.T) {
-	seed := time.Now().UnixNano()
-	t.Logf("seed %d", seed)
-	rng := rand.New(rand.NewPCG(uint64(seed), 7))
-	tron := seedVerdictNetwork(t, nil, "tron")
-	db := tron.db
-	evm := seedVerdictNetwork(t, db, "eip155")
-	createHeadPayments(t, db)
+// A judged payment is read by its kept verdict and one with none is judged as it is read: either way the view lists what
+// a stranger paid, and nothing one of our wallets sent or ended with less of. A pending payment's verdict alone decides
+// it; a reverted one's is from the confirmation a reorg took back and decides nothing.
+func TestThePaymentsViewAgreesWithTheVerdictsKeptForIt(t *testing.T) {
+	n := seedVerdictNetwork(t, nil, "eip155")
+	shapes := []struct {
+		sender, status string
+		moved          []verdictEffect // in an event of status, beside the customer's credit
+		unlisted       bool
+	}{
+		{sender: n.stranger},
+		{sender: strings.ToLower(n.walletAddress), unlisted: true},
+		// No sender, as on Bitcoin: a coin of ours it spends is enough, even with all of it back as change.
+		{status: "observed", unlisted: true, moved: []verdictEffect{{address: n.hot, amount: "-9", kind: "utxo_spent"}, {address: n.hot, amount: "9"}}},
+		{status: "observed", moved: []verdictEffect{{address: n.stranger, amount: "-9", kind: "utxo_spent"}}},
+		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.hot, amount: "-1", kind: "fee"}}, unlisted: true},
+		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.hot, amount: "-1", token: true}}},
+		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.hot, amount: "-1"}, {address: n.hot, amount: "1"}}},
+		{sender: n.stranger, status: "orphaned", moved: []verdictEffect{{address: n.hot, amount: "-1"}}},
+		// All of it left again: no payment.
+		{sender: n.stranger, status: "observed", moved: []verdictEffect{{address: n.depositAddress, amount: "-9"}}, unlisted: true},
+	}
 	var pending []uuid.UUID
-	for range 120 {
-		for _, n := range []*verdictNetwork{tron, evm} {
-			if id, state := n.randomPayment(t, rng); state == "detected" || state == "confirming" {
-				pending = append(pending, id)
+	var settled, strangers []string // the payments to list
+	for _, state := range []string{"detected", "confirming", "confirmed", "reverted"} {
+		for _, shape := range shapes {
+			payment := n.transaction(t, state, shape.sender)
+			n.event(t, payment, "observed", verdictEffect{address: n.depositAddress, amount: "9"})
+			if shape.moved != nil {
+				n.event(t, payment, shape.status, shape.moved...)
+			}
+			judged := state == "confirmed" || state == "reverted"
+			if judged {
+				mustExec(t, n.db, sqlfrag.JudgeOwnSpends("payment.id = ?"), payment)
+			} else {
+				pending = append(pending, payment)
+			}
+			if !shape.unlisted {
+				strangers = append(strangers, payment.String())
+				if judged {
+					settled = append(settled, payment.String())
+				}
 			}
 		}
 	}
-	requireHeadsPayments(t, db, "none judged")
-	judgePending(t, db, pending[:len(pending)/3]...)
-	requireHeadsPayments(t, db, "a third judged")
-	judgePending(t, db, pending...)
-	requireHeadsPayments(t, db, "all judged")
-
-	var listed, turned int64
-	const count = `SELECT count(*) FROM customer_payments WHERE state IN ('detected', 'confirming')`
-	if err := db.Raw(count).Row().Scan(&listed); err != nil || listed == 0 {
-		t.Fatalf("the view lists %d pending payments (%v), want some", listed, err)
-	}
-	mustExec(t, db, `UPDATE own_spend_verdicts SET sent_by_own_wallet = true WHERE chain_transaction_id IN (
-	                  SELECT id FROM chain_transactions WHERE state IN ('detected', 'confirming'))`)
-	if err := db.Raw(count).Row().Scan(&turned); err != nil || turned != 0 {
-		t.Errorf("with every pending verdict turned to ours, the view lists %d pending payments (%v), want none", turned, err)
-	}
-}
-
-// A payment in a random state from a random sender, crediting a customer, with random debits, fees and spends.
-func (n *verdictNetwork) randomPayment(t *testing.T, rng *rand.Rand) (uuid.UUID, string) {
-	t.Helper()
-	state := []string{"detected", "detected", "confirming", "confirmed", "reverted"}[rng.IntN(5)]
-	senders := []string{"", n.walletAddress, n.depositAddress, n.customerB, n.hot, n.stranger}
-	if n.namespace == "eip155" {
-		senders = append(senders, strings.ToLower(n.walletAddress))
-	}
-	transaction := n.transaction(t, state, senders[rng.IntN(len(senders))])
-	for range 1 + rng.IntN(2) {
-		effects := []verdictEffect{{address: n.randomAddress(rng, true), amount: fmt.Sprint(1 + rng.IntN(9)),
-			token: rng.IntN(3) == 0}}
-		if rng.IntN(2) == 0 {
-			kind := []string{"balance_delta", "fee", "utxo_spent"}[rng.IntN(3)]
-			effects = append(effects, verdictEffect{address: n.randomAddress(rng, false),
-				amount: fmt.Sprint(-1 - rng.IntN(9)), kind: kind, token: rng.IntN(3) == 0})
+	mustExec(t, n.db, `UPDATE own_spend_verdicts SET sent_by_own_wallet = NOT sent_by_own_wallet
+	                    WHERE chain_transaction_id IN (SELECT id FROM chain_transactions WHERE state = 'reverted')`)
+	requireListed := func(when string, want []string) {
+		t.Helper()
+		var listed []string
+		if err := n.db.Raw(`SELECT chain_transaction_id::text FROM customer_payments`).Scan(&listed).Error; err != nil {
+			t.Fatal(err)
 		}
-		status := []string{"observed", "canonical", "orphaned"}[rng.IntN(3)]
-		n.event(t, transaction, status, effects...)
+		slices.Sort(listed)
+		if slices.Sort(want); !slices.Equal(listed, want) {
+			t.Errorf("%s: the view lists %v, want %v", when, listed, want)
+		}
 	}
-	if state == "confirmed" || state == "reverted" {
-		mustExec(t, n.db, sqlfrag.JudgeOwnSpends("payment.id = ?"), transaction)
+	requireListed("no pending one judged", strangers)
+	// Each column it passes on is the one of the rows it reads.
+	mustExec(t, n.db, `UPDATE chain_events SET block_position = 100`)
+	var matched int
+	if err := n.db.Raw(`
+		SELECT count(*) FROM customer_payments AS listed
+		  JOIN chain_transactions AS payment ON payment.id = listed.chain_transaction_id
+		  JOIN wallet_movements AS movement ON movement.chain_transaction_id = payment.id AND movement.chain_asset_id = listed.chain_asset_id
+		   AND listed.id = movement.wallet_id || ':' || movement.chain_asset_id || ':' || payment.id
+		  JOIN chain_assets AS asset ON asset.id = movement.chain_asset_id JOIN coins AS coin ON coin.id = asset.coin_id
+		 WHERE (listed.tx_hash, listed.symbol, listed.amount, listed.state, listed.current_confirmation_count,
+		        listed.required_confirmation_count, listed.remaining_confirmation_count, listed.progress_percent,
+		        listed.scanner_stale, listed.sender_address, listed.event_time, listed.block_position, listed.confirmed_at)
+		       IS NOT DISTINCT FROM
+		       (payment.tx_hash, coin.symbol::text, movement.amount, payment.state, payment.current_confirmation_count,
+		        payment.required_confirmation_count, payment.remaining_confirmation_count, payment.progress_percent,
+		        payment.scanner_stale, payment.sender_address, movement.event_time, movement.block_position, payment.confirmed_at)`).
+		Row().Scan(&matched); err != nil || matched != len(strangers) {
+		t.Errorf("%d of %d listed payments show their transaction's and movement's values (%v)", matched, len(strangers), err)
 	}
-	if state == "reverted" {
-		mustExec(t, n.db, `UPDATE own_spend_verdicts SET sent_by_own_wallet = NOT sent_by_own_wallet
-		                    WHERE chain_transaction_id = ?`, transaction)
-	}
-	return transaction, state
-}
-
-// A customer for a credit; any address of ours or a stranger's for a debit.
-func (n *verdictNetwork) randomAddress(rng *rand.Rand, credit bool) string {
-	if credit {
-		return []string{n.depositAddress, n.customerB, n.depositAddress, n.customerB, n.stranger}[rng.IntN(5)]
-	}
-	return []string{n.walletAddress, n.depositAddress, n.customerB, n.hot, n.stranger, n.stranger2}[rng.IntN(6)]
+	judgePending(t, n.db, pending...)
+	requireListed("every pending one judged", strangers)
+	mustExec(t, n.db, `UPDATE own_spend_verdicts SET sent_by_own_wallet = true
+	                    WHERE chain_transaction_id IN (SELECT id FROM chain_transactions WHERE state IN ('detected', 'confirming'))`)
+	requireListed("every pending verdict turned to ours", settled)
 }

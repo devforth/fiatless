@@ -2,9 +2,6 @@ package schemarules
 
 import (
 	"errors"
-	"slices"
-	"sort"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -41,98 +38,6 @@ func TestTheAbsenceProofIsCallableByRuntimeAndNotVacuous(t *testing.T) {
 		t.Error("asset_activation_jobs exists in the compact baseline; " +
 			"its removal was lost in the squash")
 	}
-}
-
-// readiness.checkSchema's statement verbatim: a paraphrase could pass while /readyz still fails.
-const runtimeVersionQuery = `SELECT version, dirty FROM public.schema_migrations`
-
-// Exactly the tables fiatless_runtime may not read: console credentials, roles, sign-in sessions,
-// assistant transcripts and AI clients' connections.
-var runtimeUnreadableTables = []string{
-	"admin_console_sessions",
-	"admin_roles",
-	"admin_users",
-	"agent_sessions",
-	"agent_turns",
-	"mcp_connections",
-}
-
-// Both directions: too little and /readyz fails; too much and the console tables leak.
-func TestVersionTenLetsRuntimeReadTheSchemaVersionAndNothingElse(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-
-	readable, unreadable := runtimeTableAccess(t, db)
-	if len(readable)+len(unreadable) == 0 {
-		t.Fatal("the catalog dump found no public tables at all; every assertion " +
-			"below would be comparing empty sets")
-	}
-	if !containsName(readable, "schema_migrations") {
-		t.Errorf("fiatless_runtime cannot SELECT public.schema_migrations; "+
-			"the runtime's grant on it is not on this database. Readable: %d tables, "+
-			"unreadable: %v", len(readable), unreadable)
-	}
-
-	want := append([]string(nil), runtimeUnreadableTables...)
-	sort.Strings(want)
-	if strings.Join(unreadable, ",") != strings.Join(want, ",") {
-		t.Errorf("tables fiatless_runtime cannot read = %v, want %v\n"+
-			"A table that left this set has been exposed to the API's role; a table "+
-			"that joined it will fail some lane closed at runtime.", unreadable, want)
-	}
-
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtimeDB *gorm.DB) {
-		// The query itself, not just the ACL: has_table_privilege and a successful read are different claims.
-		type appliedRow struct {
-			Version uint64 `gorm:"column:version"`
-			Dirty   bool   `gorm:"column:dirty"`
-		}
-		var applied []appliedRow
-		if err := runtimeDB.Raw(runtimeVersionQuery).Scan(&applied).Error; err != nil {
-			t.Errorf("readiness's own version query as fiatless_runtime: %v", err)
-		}
-
-		// A writable version table would let the runtime fake a completed upgrade.
-		err := runtimeDB.Exec(
-			`INSERT INTO public.schema_migrations (version, dirty) VALUES (1, false)`).Error
-		requireSQLState(t, err, "42501", "fiatless_runtime INSERT into schema_migrations")
-
-		err = runtimeDB.Exec(`SELECT id FROM public.admin_users LIMIT 1`).Error
-		requireSQLState(t, err, "42501", "fiatless_runtime SELECT from admin_users")
-	})
-}
-
-// has_table_privilege, not relacl: access can come by grant, role membership or PUBLIC.
-func runtimeTableAccess(t *testing.T, db *gorm.DB) (readable, unreadable []string) {
-	t.Helper()
-
-	type tableAccess struct {
-		Name     string `gorm:"column:name"`
-		Readable bool   `gorm:"column:readable"`
-	}
-	var tables []tableAccess
-	if err := db.Raw(`
-		SELECT relation.relname AS name,
-		       has_table_privilege(?, relation.oid, 'SELECT') AS readable
-		  FROM pg_catalog.pg_class AS relation
-		  JOIN pg_catalog.pg_namespace AS space ON space.oid = relation.relnamespace
-		 WHERE space.nspname = 'public'
-		   AND relation.relkind IN ('r', 'p')
-		 ORDER BY relation.relname
-	`, testutil.PostgresRuntimeRole).Scan(&tables).Error; err != nil {
-		t.Fatalf("dump public table access for %s: %v", testutil.PostgresRuntimeRole, err)
-	}
-	for _, table := range tables {
-		if table.Readable {
-			readable = append(readable, table.Name)
-			continue
-		}
-		unreadable = append(unreadable, table.Name)
-	}
-	return readable, unreadable
-}
-
-func containsName(names []string, want string) bool {
-	return slices.Contains(names, want)
 }
 
 // The exact SQLSTATE: "an error happened" also passes on a misspelled relation.

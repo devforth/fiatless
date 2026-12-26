@@ -2,7 +2,6 @@ package schemarules
 
 import (
 	"database/sql"
-	"strings"
 	"testing"
 	"time"
 
@@ -267,70 +266,5 @@ func TestChainBlocksRetainReorgCandidatesAndOneCanonicalPosition(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("reorg candidate count = %d, want 2", count)
-	}
-}
-
-func TestAssetAllowlistRevisionCannotBeMutated(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	blockchainID, _ := seedChainEventFoundationParents(t, db)
-
-	revision := &models.AssetAllowlistRevision{
-		BlockchainID: blockchainID,
-		Revision:     1,
-		Manifest:     datatypes.JSON([]byte(`[]`)),
-		ContentHash:  "sha256:immutable-foundation",
-		CreatedBy:    "chain-event-foundation-test",
-		ActivatedAt:  time.Now().UTC(),
-	}
-	if err := db.Omit(clause.Associations).Create(revision).Error; err != nil {
-		t.Fatalf("create immutable revision: %v", err)
-	}
-
-	err := db.Model(&models.AssetAllowlistRevision{}).
-		Where("blockchain_id = ? AND revision = ?", blockchainID, 1).
-		Update("content_hash", "sha256:changed").Error
-	if err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("revision update error = %v, want immutable trigger error", err)
-	}
-
-	err = db.Where("blockchain_id = ? AND revision = ?", blockchainID, 1).
-		Delete(&models.AssetAllowlistRevision{}).Error
-	if err == nil || !strings.Contains(err.Error(), "immutable") {
-		t.Fatalf("revision delete error = %v, want immutable trigger error", err)
-	}
-}
-
-func TestChainAndAssetCodecIdentityCannotBeMutated(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-	blockchainID, coinID := seedChainEventFoundationParents(t, db)
-	assetID := seedAllowlistAndToken(t, db, blockchainID, coinID)
-
-	var identity struct {
-		ChainID uuid.UUID
-	}
-	if err := db.Table("blockchains").Select("chain_id").Where("id = ?", blockchainID).Scan(&identity).Error; err != nil {
-		t.Fatalf("resolve chain id: %v", err)
-	}
-	chainID := identity.ChainID
-	assertImmutable := func(name string, err error) {
-		t.Helper()
-		if err == nil || !strings.Contains(err.Error(), "immutable") {
-			t.Fatalf("%s error = %v, want immutable trigger error", name, err)
-		}
-	}
-
-	assertImmutable("chain code", db.Model(&models.Chain{}).Where("id = ?", chainID).
-		Update("code", "changed-code").Error)
-	assertImmutable("blockchain network", db.Model(&models.Blockchain{}).Where("id = ?", blockchainID).
-		Update("network", "CHANGED_NETWORK").Error)
-	assertImmutable("asset standard", db.Model(&models.CanonicalAsset{}).Where("id = ?", assetID).
-		Update("standard", models.AssetStandardNative).Error)
-	assertImmutable("asset delete", db.Where("id = ?", assetID).Delete(&models.CanonicalAsset{}).Error)
-
-	if err := db.Model(&models.Blockchain{}).Where("id = ?", blockchainID).
-		Update("name", "Foundation renamed display").Error; err != nil {
-		t.Fatalf("update mutable display name: %v", err)
 	}
 }

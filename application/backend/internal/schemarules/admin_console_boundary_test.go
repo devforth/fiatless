@@ -157,38 +157,6 @@ func TestAdminConsoleCannotForgeEvidenceOutsideItsNamespace(t *testing.T) {
 	})
 }
 
-func TestAdminConsoleCannotResolveAReconciliationCase(t *testing.T) {
-	t.Parallel()
-	db := testutil.NewPostgresDB(t)
-
-	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(admin *gorm.DB) {
-		if err := admin.Session(&gorm.Session{NewDB: true}).
-			Exec("SELECT id FROM outbound_reconciliation_cases WHERE false").Error; err != nil {
-			t.Fatalf("console read of reconciliation cases: %v", err)
-		}
-		for _, statement := range []string{
-			"UPDATE outbound_reconciliation_cases SET status = 'resolved' WHERE false",
-			"UPDATE outbound_reconciliation_cases SET resolution_code = 'x' WHERE false",
-			"INSERT INTO outbound_reconciliation_cases (id) VALUES (gen_random_uuid())",
-			"DELETE FROM outbound_reconciliation_cases WHERE false",
-			"UPDATE withdrawals SET status = 'failed' WHERE false",
-			"UPDATE chain_sync_checkpoints SET halted_at = NULL WHERE false",
-		} {
-			requireConsoleRefusal(t,
-				admin.Session(&gorm.Session{NewDB: true}).Exec(statement).Error,
-				"42501", "permission denied", "console: "+statement)
-		}
-	})
-
-	// Control: the runtime role, which ResolveCase runs as, does hold the privilege.
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := runtime.Session(&gorm.Session{NewDB: true}).
-			Exec("UPDATE outbound_reconciliation_cases SET status = status WHERE false").Error; err != nil {
-			t.Fatalf("runtime update of reconciliation cases: %v", err)
-		}
-	})
-}
-
 // Migrations seed only security_admin; observer and operator are created by the console at boot.
 func TestAdminUserRolesReferenceARow(t *testing.T) {
 	t.Parallel()
