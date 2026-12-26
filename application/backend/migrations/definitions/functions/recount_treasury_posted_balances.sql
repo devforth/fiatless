@@ -1,7 +1,7 @@
 -- Rule: rebuilds one network's treasury_posted_balances from its postings.
--- Mechanism: kept total: the recount the triggers above call. It runs with JIT off (definitions/README.md, Planner
---   settings).
--- Without it: a network whose treasury moved would keep the old totals.
+-- Mechanism: kept total: the recount the operator's repair calls. It runs with JIT off (definitions/README.md,
+--   Planner settings).
+-- Without it: a treasury total found wrong could not be rebuilt.
 CREATE OR REPLACE FUNCTION public.recount_treasury_posted_balances(network uuid) RETURNS void
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -19,7 +19,7 @@ $$;
 
 COMMENT ON FUNCTION public.recount_treasury_posted_balances(network uuid) IS
     'Rule: rebuilds one network''s treasury_posted_balances from its postings. Mechanism: kept total: the recount '
-    'the triggers above call. It runs with JIT off (definitions/README.md, Planner settings). Without it: a network'
-    ' whose treasury moved would keep the old totals.';
+    'the operator''s repair calls. It runs with JIT off (definitions/README.md, Planner settings). Without it: a '
+    'treasury total found wrong could not be rebuilt.';
 
 REVOKE ALL ON FUNCTION public.recount_treasury_posted_balances(network uuid) FROM PUBLIC;

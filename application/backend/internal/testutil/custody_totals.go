@@ -14,17 +14,10 @@ import (
 
 // Triggers that keep the custody totals: a test that turns a table's guards off keeps these on.
 var totalsTriggers = []string{
-	"chain_effects_count_address_balances", "chain_effects_uncount_address_balances",
-	"chain_effects_move_address_balance", "chain_events_count_address_balances",
+	"chain_effects_count_address_balances", "chain_events_count_address_balances",
 	"ledger_postings_treasury_balance", "deposit_gap_incidents_uncount_treasury",
-	"chain_signer_bindings_recount_treasury", "chain_signer_bindings_recount_moved_treasury",
-	"chain_runtime_identities_recount_treasury", "chain_runtime_identities_recount_moved_treasury",
 	// The kept movements.
-	"chain_effects_count_wallet_movements", "chain_effects_recount_deleted_wallet_movements",
-	"chain_effects_recount_moved_wallet_movement", "chain_events_recount_wallet_movements",
-	"wallets_count_wallet_movements", "wallets_forget_wallet_movements", "wallets_recount_moved_wallet_movements",
-	"wallet_meta_recount_wallet_movements",
-	"chain_runtime_identities_recount_wallet_movements", "chain_runtime_identities_recount_moved_wallet_movements",
+	"chain_effects_count_wallet_movements", "chain_events_recount_wallet_movements", "wallets_count_wallet_movements",
 }
 
 // Every table the checks below read, the kept totals first.

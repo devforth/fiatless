@@ -159,8 +159,6 @@ func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
 	f := seedLedgerFixture(t, "TCustodyTotalsTreasury0000000002")
 	const customer = "TCustodyTotalsCustomer0000000002"
 	mustExec(t, f.db, `ALTER TABLE ledger_postings DISABLE TRIGGER ledger_postings_reference_guard`)
-	// The api deletes neither: only a start-over does, as the owner.
-	mustExec(t, f.db, `GRANT DELETE ON chain_effects, wallets TO fiatless_runtime`)
 	wallet := uuid.New()
 	kept := func() (totals string) {
 		if err := f.db.Raw(`
@@ -180,7 +178,7 @@ func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
 	}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 		run := func(query string, args ...any) func() { return func() { mustExec(t, runtime, query, args...) } }
-		var event, effect, unposted uuid.UUID
+		var event, effect uuid.UUID
 		for _, step := range []struct {
 			name  string
 			write func()
@@ -201,22 +199,12 @@ func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
 				mustExec(t, runtime, `UPDATE chain_events SET status = 'orphaned', finality = 'provisional' WHERE id = ?`, event)
 			}, "0 3.25 -1.25 0"},
 			{"the payment included again", func() { f.confirm(t, runtime, event) }, "4.5 3.25 -1.25 4.5"},
-			{"an effect's amount corrected", func() {
-				mustExec(t, runtime, `UPDATE chain_effects SET amount = 5 WHERE id = ?`, effect)
-			}, "5 3.25 -1.25 5"},
-			{"another effect", func() {
-				_, unposted = f.movement(t, runtime, customer, "2", "canonical", "confirmed", 11)
-			}, "7 3.25 -1.25 7"},
-			{"that effect deleted", func() { mustExec(t, runtime, `DELETE FROM chain_effects WHERE id = ?`, unposted) },
-				"5 3.25 -1.25 5"},
-			{"the wallet moved away", run(`UPDATE wallets SET address = address || 'x' WHERE id = ?`, wallet),
-				"5 3.25 -1.25 -"},
-			{"the wallet moved back", run(`UPDATE wallets SET address = ? WHERE id = ?`, customer, wallet),
-				"5 3.25 -1.25 5"},
-			{"the wallet deleted", run(`DELETE FROM wallets WHERE id = ?`, wallet), "5 3.25 -1.25 -"},
-			{"another network and its treasury", func() {
-				seedBalanceNetwork(t, runtime, "tron", "0xcd8690dc", "TCustodyTotalsTreasury0000000003")
-			}, "5 3.25 -1.25 -"},
+			{"an effect's amount, which never changes", func() {
+				testutil.RequireRefusal(t, runtime.Exec(`UPDATE chain_effects SET amount = 5 WHERE id = ?`, effect).Error,
+					"55000", "a chain effect never changes; only its wallet is named later", "correct an effect")
+			}, "4.5 3.25 -1.25 4.5"},
+			{"another effect", func() { f.movement(t, runtime, customer, "2", "canonical", "confirmed", 11) },
+				"6.5 3.25 -1.25 6.5"},
 		} {
 			step.write()
 			if got := kept(); got != step.want {

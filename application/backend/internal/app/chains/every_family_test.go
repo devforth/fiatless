@@ -116,6 +116,41 @@ func TestEveryNetworkStartsAtItsCountAndKeepsAStoredOne(t *testing.T) {
 	}
 }
 
+// No trigger recounts a network's totals when its identity or its treasury arrives: its first start stores both, and
+// the treasury's wallet, before it runs a task, so no effect or posting is there to recount.
+func TestANewNetworkStoresItsIdentityAndTreasuryBeforeAnyMoney(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	seedBuiltinBindingNetworks(t, db)
+	stored := func() map[uuid.UUID]bool {
+		t.Helper()
+		var networks []uuid.UUID
+		if err := db.Raw(`
+			SELECT identity.blockchain_id FROM chain_runtime_identities AS identity
+			  JOIN chain_signer_bindings AS binding USING (blockchain_id)
+			  JOIN wallet_meta AS root USING (blockchain_id)
+			  JOIN wallets AS main ON main.meta_id = root.id AND main.derivation_index = 0
+			                      AND main.address = binding.main_address
+			 WHERE NOT EXISTS (SELECT 1 FROM chain_effects) AND NOT EXISTS (SELECT 1 FROM ledger_postings)`).
+			Scan(&networks).Error; err != nil {
+			t.Fatal(err)
+		}
+		held := map[uuid.UUID]bool{}
+		for _, network := range networks {
+			held[network] = true
+		}
+		return held
+	}
+	if early := stored(); len(early) != 0 {
+		t.Fatalf("before the first start %v hold an identity and a treasury", early)
+	}
+	composeEveryFamily(t, db)
+	want := map[uuid.UUID]bool{everySepolia: true, everyBSC: true, chainids.DeriveBlockchainID("evm-80002"): true,
+		everyTron: true, everySolana: true, everyXRPL: true, everyBitcoin: true}
+	if got := stored(); !maps.Equal(got, want) {
+		t.Fatalf("before any task ran %v hold an identity and a treasury, want %v", got, want)
+	}
+}
+
 // What each family schedules with every feature on, by name: a lane that is not here stopped being composed, and nothing
 // refuses to start without it. An extra task reads or pays beside a lane that already does.
 func TestEveryFamilySchedulesExactlyItsLanes(t *testing.T) {

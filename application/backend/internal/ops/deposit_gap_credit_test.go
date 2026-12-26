@@ -294,7 +294,7 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 		}, DepositGapChanged, false},
 		// Counted once it confirms: crediting the gap now would count it twice.
 		"a movement at the gap's block is still confirming": {func(t *testing.T, f *gapFixture) CreditDepositGapRequest {
-			f.recordDeposit(t, 5, "3", false)
+			f.recordMovement(t, 5, "3", false, f.native)
 			return f.request(t, f.incident, "3", "")
 		}, DepositGapChanged, false},
 		"the wallet's history is walked again": {func(t *testing.T, f *gapFixture) CreditDepositGapRequest {
@@ -564,11 +564,11 @@ func (f *gapFixture) openGapOnToken(t *testing.T) uuid.UUID {
 // A confirmed deposit of amount at the customer's address in the block at position, as ingestion records one.
 func (f *gapFixture) confirmedDeposit(t *testing.T, position int64, amount string) {
 	t.Helper()
-	f.recordDeposit(t, position, amount, true)
+	f.recordMovement(t, position, amount, true, f.native)
 }
 
-// As confirmedDeposit, or detected and still confirming.
-func (f *gapFixture) recordDeposit(t *testing.T, position int64, amount string, confirmed bool) {
+// As confirmedDeposit, or detected and still confirming, in the native asset or another.
+func (f *gapFixture) recordMovement(t *testing.T, position int64, amount string, confirmed bool, asset uuid.UUID) {
 	t.Helper()
 	txID, eventID := uuid.New(), uuid.New()
 	hash := "0x" + strings.ReplaceAll(uuid.NewString()+uuid.NewString(), "-", "")
@@ -602,7 +602,7 @@ func (f *gapFixture) recordDeposit(t *testing.T, position int64, amount string, 
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
 		) VALUES (?, ?, ?, 'to', 0, ?, lower(?), ?::numeric, ?, 'balance_delta')`,
-		uuid.New(), f.network, eventID, f.native, "0x2D23690a2960674D90E421DC123ed6FF022d5102", amount, amount)
+		uuid.New(), f.network, eventID, asset, "0x2D23690a2960674D90E421DC123ed6FF022d5102", amount, amount)
 }
 
 // Every movement at the customer's address names no wallet, so the ledger counts none.

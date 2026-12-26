@@ -427,6 +427,30 @@ func TestARebindRefusesWhileTheLedgerCountsMoneyOnTheNetwork(t *testing.T) {
 	}
 }
 
+// No trigger follows a wallet's address, so the re-bind itself rebuilds the main wallet's kept movements: the old
+// treasury's payment out goes, the new one's payment in comes.
+func TestARebindRecountsTheMainWalletsMovements(t *testing.T) {
+	f := newRebindFixture(t)
+	chain := recoveryFixture{db: f.db, network: f.network, native: f.asset, family: tronRecovery}
+	chain.landedFrom(t, tronTreasury, paidHash, reboundTreasury, "2.5", 0, 0)
+	requireMovement := func(when, want string) {
+		t.Helper()
+		var kept string
+		if err := f.db.Raw(`SELECT COALESCE(string_agg(trim_scale(amount)::text, ' '), '-') FROM wallet_movements
+			WHERE wallet_id = ?`, f.main).Scan(&kept).Error; err != nil || kept != want {
+			t.Fatalf("%s the main wallet moved %s (err %v), want %s", when, kept, err, want)
+		}
+	}
+	requireMovement("before", "-2.5")
+	f.consoleRow(t, rebindConsoleAction, f.network, startOverName, rebindReason, 0)
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if err := f.rebindDirectly(runtime, rebindReason); err != nil {
+			t.Fatal(err)
+		}
+	})
+	requireMovement("after", "2.5")
+}
+
 // The trigger keeps the binding immutable outside the door: an update needs this transaction's revision recording it.
 func TestTheTreasuryBindingChangesOnlyWithItsRevision(t *testing.T) {
 	f := newRebindFixture(t)

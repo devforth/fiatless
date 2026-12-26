@@ -115,7 +115,6 @@ type totalsNetwork struct {
 	blocks             map[int64]uuid.UUID
 	seq                int
 	countAt            int64
-	churns             int
 	gapCredited        bool
 	posted             []uuid.UUID
 	spelled            func(string) string
@@ -280,23 +279,12 @@ func (n *totalsNetwork) retimeEvents(t *testing.T, db *gorm.DB) {
 		n.rng.IntN(121)-60, n.network)
 }
 
-// A wallet of ours comes at the stranger's address, whose history it then holds from the history before, moves away and
-// back, and goes; then comes again, now over that history. It goes as the owner: only a start-over removes one.
-func (n *totalsNetwork) churnWallet(t *testing.T, db *gorm.DB) {
+// A wallet of ours comes, once, at the stranger's address, whose history it then holds.
+func (n *totalsNetwork) newWallet(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	n.churns++
-	switch n.churns % 4 {
-	case 1:
-		testutil.MustExec(t, db, `
-			INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
-			VALUES (?, ?, ?, 1000, 'm/0/1000', now(), now())`, uuid.New(), n.stranger, n.meta)
-	case 2, 3:
-		testutil.MustExec(t, db, `
-			UPDATE wallets SET address = CASE WHEN address = ? THEN ? ELSE ? END WHERE meta_id = ? AND derivation_index = 1000`,
-			n.stranger, n.stranger[:len(n.stranger)-1]+"9", n.stranger, n.meta)
-	default:
-		testutil.MustExec(t, n.db, `DELETE FROM wallets WHERE meta_id = ? AND derivation_index = 1000`, n.meta)
-	}
+	testutil.MustExec(t, db, `
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
+		VALUES (?, ?, ?, 1000, 'm/0/1000', now(), now()) ON CONFLICT DO NOTHING`, uuid.New(), n.stranger, n.meta)
 }
 
 // Posts an unposted effect as the ledger would: its sign is its direction.
@@ -456,35 +444,6 @@ func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 	n.posted = append(n.posted, posting)
 }
 
-// An effect a writer moved to another address, or one deleted, as the owner, before anything posted it.
-func (n *totalsNetwork) rewriteEffect(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	if n.rng.IntN(2) == 0 {
-		testutil.MustExec(t, db, `
-			UPDATE chain_effects SET address = ?, amount = amount * 2
-			 WHERE id = (SELECT id FROM chain_effects WHERE blockchain_id = ? ORDER BY random() LIMIT 1)`,
-			n.spelled(n.pick(n.ours...)), n.network)
-		return
-	}
-	testutil.MustExec(t, n.db, `
-		DELETE FROM chain_effects
-		 WHERE id = (SELECT effect.id FROM chain_effects AS effect
-		              WHERE effect.blockchain_id = ?
-		                AND NOT EXISTS (SELECT 1 FROM ledger_postings AS p WHERE p.chain_effect_id = effect.id)
-		              ORDER BY random() LIMIT 1)`, n.network)
-}
-
-// Moves the treasury to a deposit address of ours and back: its effects' postings change sides. As the owner: the door
-// that moves one refuses a network the ledger counts money on.
-func (n *totalsNetwork) moveTreasury(t *testing.T, _ *gorm.DB) {
-	t.Helper()
-	testutil.WithTriggersDisabled(t, n.db, "chain_signer_bindings", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			UPDATE chain_signer_bindings SET main_address = CASE WHEN main_address = ? THEN ? ELSE ? END
-			 WHERE blockchain_id = ?`, n.mainWallet, n.ours[0], n.mainWallet, n.network)
-	})
-}
-
 func (n *totalsNetwork) treasury(t *testing.T) string {
 	t.Helper()
 	target, err := loadTarget(n.db, n.network, n.native)
@@ -588,7 +547,7 @@ func runbookSQL(t *testing.T, marker string) string {
 // Every writer of effects, events and postings, in random order on two families' spellings, as the runtime writes
 // them: after each, every kept total is its history's sum, and each reader at each position (a custody reading's
 // balance, the treasury page's deposits and what the ledger took above its reading, the evaluation's count) agrees
-// with the history sum it replaced, through reorgs, re-anchors, reversals, a credited gap and a moved treasury.
+// with the history sum it replaced, through reorgs, re-anchors, reversals and a credited gap.
 func TestEveryCustodyReaderAgreesWithTheHistoryAfterEveryWriter(t *testing.T) {
 	for _, family := range []struct {
 		namespace, main, stranger string
@@ -609,10 +568,7 @@ func TestEveryCustodyReaderAgreesWithTheHistoryAfterEveryWriter(t *testing.T) {
 				{"events moving", n.moveEvents}, {"events moving", n.moveEvents},
 				{"an effect posted", n.postEffect}, {"an effect posted", n.postEffect},
 				{"a payout settled", n.settle}, {"an adjustment", n.adjust}, {"a reversal", n.reverse},
-				{"a gap credited", n.creditGap}, {"an effect rewritten", n.rewriteEffect},
-				{"the treasury moved", n.moveTreasury},
-				{"events retimed", n.retimeEvents}, {"a wallet came, moved or went", n.churnWallet},
-				{"a wallet came, moved or went", n.churnWallet},
+				{"a gap credited", n.creditGap}, {"events retimed", n.retimeEvents}, {"a wallet came", n.newWallet},
 			}
 			testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 				for step := range 70 {

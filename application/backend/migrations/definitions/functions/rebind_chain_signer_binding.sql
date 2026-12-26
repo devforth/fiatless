@@ -93,6 +93,9 @@ BEGIN
          WHERE id = root;
         UPDATE public.wallets AS main SET address = new_address, derivation_path = new_path
          WHERE main.meta_id = root AND main.derivation_index = 0;
+        -- No trigger follows a wallet's address: only this moves one.
+        PERFORM public.recount_wallet_movements_of_wallets(ARRAY(
+            SELECT main.id FROM public.wallets AS main WHERE main.meta_id = root AND main.derivation_index = 0));
     END IF;
     DELETE FROM public.treasury_custody WHERE blockchain_id = target_network;
     RETURN next_revision;

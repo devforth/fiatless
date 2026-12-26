@@ -63,6 +63,17 @@ COMMENT ON TRIGGER bitcoin_transaction_intents_immutable ON public.bitcoin_trans
     'running reject_mutation. Without it: evidence the gateway keeps, such as postings, intents and audit events, '
     'could be rewritten.';
 
+-- Rule: a chain effect never changes; only its wallet is named later.
+-- Mechanism: reject: BEFORE DELETE or UPDATE OF blockchain_id, event_id, chain_asset_id, address, amount, kind row
+--   trigger running reject_mutation.
+-- Without it: the kept balances and movements, which count an effect once as it is written, would miss the edit.
+CREATE OR REPLACE TRIGGER chain_effects_immutable BEFORE DELETE OR UPDATE OF blockchain_id, event_id, chain_asset_id, address, amount, kind ON public.chain_effects FOR EACH ROW EXECUTE FUNCTION public.reject_mutation('a chain effect never changes; only its wallet is named later');
+COMMENT ON TRIGGER chain_effects_immutable ON public.chain_effects IS
+    'Rule: a chain effect never changes; only its wallet is named later. Mechanism: reject: BEFORE DELETE or UPDATE'
+    ' OF blockchain_id, event_id, chain_asset_id, address, amount, kind row trigger running reject_mutation. '
+    'Without it: the kept balances and movements, which count an effect once as it is written, would miss the '
+    'edit.';
+
 -- Rule: chain runtime identities are immutable; insert an explicit binding before activation.
 -- Mechanism: reject: BEFORE DELETE or UPDATE row trigger running reject_mutation.
 -- Without it: evidence the gateway keeps, such as postings, intents and audit events, could be rewritten.

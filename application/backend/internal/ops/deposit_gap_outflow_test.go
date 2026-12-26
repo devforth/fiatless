@@ -55,7 +55,7 @@ func (f *gapFixture) alarmAbove(t *testing.T) uuid.UUID {
 // wallet, in the native asset or another; returns its hash.
 func (f *gapFixture) spendAt(t *testing.T, position int64, amount string, named bool, asset uuid.UUID) string {
 	t.Helper()
-	f.confirmedDeposit(t, position, amount)
+	f.recordMovement(t, position, amount, true, asset)
 	var spend struct {
 		Hash   string    `gorm:"column:tx_hash"`
 		Effect uuid.UUID `gorm:"column:id"`
@@ -65,14 +65,14 @@ func (f *gapFixture) spendAt(t *testing.T, position int64, amount string, named 
 		  JOIN chain_events AS event ON event.id = effect.event_id
 		  JOIN chain_transactions AS payment ON payment.id = event.chain_transaction_id
 		 WHERE event.block_position = ? AND effect.amount = ?::numeric AND effect.chain_asset_id = ?
-		 ORDER BY payment.created_at DESC, payment.id LIMIT 1`, position, amount, f.native).Scan(&spend).Error; err != nil ||
+		 ORDER BY payment.created_at DESC, payment.id LIMIT 1`, position, amount, asset).Scan(&spend).Error; err != nil ||
 		spend.Hash == "" {
 		t.Fatalf("find the spend at block %d: %v", position, err)
 	}
 	// The insert named every effect at the address; this decides what the spend names.
 	testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `UPDATE chain_effects SET chain_asset_id = ?, wallet_id = CASE WHEN ? THEN ?::uuid END
-			WHERE id = ?`, asset, named, f.deposit, spend.Effect)
+		testutil.MustExec(t, tx, `UPDATE chain_effects SET wallet_id = CASE WHEN ? THEN ?::uuid END WHERE id = ?`,
+			named, f.deposit, spend.Effect)
 	})
 	return spend.Hash
 }

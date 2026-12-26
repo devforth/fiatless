@@ -19,6 +19,7 @@ var immutableTables = map[string]string{
 	"bitcoin_sweep_intents":           "Bitcoin sweep intents are immutable",
 	"bitcoin_sweep_transaction_links": "Bitcoin sweep transaction links are immutable",
 	"bitcoin_transaction_intents":     "Bitcoin transaction intents are immutable",
+	"chain_effects":                   "a chain effect never changes; only its wallet is named later",
 	"chain_runtime_identities":        "chain runtime identities are immutable; insert an explicit binding before activation",
 	"confirmation_policies":           "confirmation policies are immutable; create a new version",
 	"evm_fee_policies":                "EVM fee policies are immutable; write the next revision",
@@ -26,6 +27,11 @@ var immutableTables = map[string]string{
 	"ledger_postings":                 "ledger postings are append-only",
 	"ledger_chain_transaction_roles":  "ledger transaction visibility links are immutable",
 	"signed_transaction_intents":      "signed transaction identity and bytes are immutable",
+}
+
+// The tables whose trigger watches some columns only: any other may still be written.
+var immutableColumns = map[string]string{
+	"chain_effects": "blockchain_id,event_id,chain_asset_id,address,amount,kind",
 }
 
 // The arm-coverage floor sees one arm for all of them, so each table's refusal is proved here: an UPDATE and a
@@ -37,13 +43,16 @@ func TestEveryImmutableTableRefusesItsWritesWithItsOwnText(t *testing.T) {
 		Table   string `gorm:"column:table_name"`
 		Trigger string `gorm:"column:trigger_name"`
 		Shaped  bool   `gorm:"column:shaped"`
+		Columns string `gorm:"column:columns"`
 		Message string `gorm:"column:message"`
 	}
 	// tgtype 27: BEFORE, FOR EACH ROW, on UPDATE and DELETE; one argument, NUL-terminated in tgargs.
 	if err := db.Raw(`
 		SELECT c.relname AS table_name, t.tgname AS trigger_name,
-		       t.tgtype = 27 AND t.tgnargs = 1 AND t.tgqual IS NULL AND t.tgattr::text = '' AND t.tgenabled = 'O'
-		           AS shaped,
+		       t.tgtype = 27 AND t.tgnargs = 1 AND t.tgqual IS NULL AND t.tgenabled = 'O' AS shaped,
+		       (SELECT COALESCE(string_agg(a.attname, ',' ORDER BY watched.place), '')
+		          FROM unnest(t.tgattr::int2[]) WITH ORDINALITY AS watched (attnum, place)
+		          JOIN pg_attribute AS a ON a.attrelid = t.tgrelid AND a.attnum = watched.attnum) AS columns,
 		       convert_from(substring(t.tgargs FROM 1 FOR octet_length(t.tgargs) - 1), 'UTF8') AS message
 		  FROM pg_trigger AS t
 		  JOIN pg_class AS c ON c.oid = t.tgrelid
@@ -58,6 +67,9 @@ func TestEveryImmutableTableRefusesItsWritesWithItsOwnText(t *testing.T) {
 			t.Errorf("%s's %s calls reject_mutation with %q (BEFORE ROW UPDATE OR DELETE: %t), want %q",
 				trigger.Table, trigger.Trigger, trigger.Message, trigger.Shaped, want)
 		}
+		if want := immutableColumns[trigger.Table]; trigger.Columns != want {
+			t.Errorf("%s's %s watches the columns %q, want %q", trigger.Table, trigger.Trigger, trigger.Columns, want)
+		}
 	}
 	for _, table := range slices.Sorted(maps.Keys(immutableTables)) {
 		if !seen[table] {
@@ -70,14 +82,14 @@ func TestEveryImmutableTableRefusesItsWritesWithItsOwnText(t *testing.T) {
 
 	for _, trigger := range wired {
 		t.Run(trigger.Table, func(t *testing.T) {
-			refuseEveryWrite(t, db, trigger.Table, trigger.Trigger, trigger.Message)
+			refuseEveryWrite(t, db, trigger.Table, trigger.Trigger, trigger.Message, trigger.Columns)
 		})
 	}
 }
 
 // A row of the table in a transaction rolled back after: the table's other triggers off and its CHECKs and foreign
 // keys dropped, so any row stands and only the trigger under test answers.
-func refuseEveryWrite(t *testing.T, db *gorm.DB, table, trigger, message string) {
+func refuseEveryWrite(t *testing.T, db *gorm.DB, table, trigger, message, watched string) {
 	t.Helper()
 	rolledBack := errors.New("rolled back")
 	err := db.Transaction(func(tx *gorm.DB) error {
@@ -112,10 +124,16 @@ func refuseEveryWrite(t *testing.T, db *gorm.DB, table, trigger, message string)
 		}
 		mustExec(t, tx, `INSERT INTO public.`+table+` (`+strings.Join(names, ", ")+`) VALUES (`+
 			strings.Join(values, ", ")+`)`)
-		for _, write := range []string{
-			`UPDATE public.` + table + ` SET ` + columns[0].Name + ` = ` + columns[0].Name,
-			`DELETE FROM public.` + table,
-		} {
+		if watched == "" {
+			watched = columns[0].Name
+		} else {
+			mustExec(t, tx, `UPDATE public.`+table+` SET wallet_id = gen_random_uuid()`)
+		}
+		writes := []string{`DELETE FROM public.` + table}
+		for column := range strings.SplitSeq(watched, ",") {
+			writes = append(writes, `UPDATE public.`+table+` SET `+column+` = `+column)
+		}
+		for _, write := range writes {
 			if err := tx.SavePoint("write").Error; err != nil {
 				return err
 			}

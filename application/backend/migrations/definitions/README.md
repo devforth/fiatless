@@ -43,9 +43,9 @@ A function's name starts with what it does:
 | `guard_` | checks a row's whole life in one function: its insert, its updates and its deletion |
 | `reject_` | refuses a kind of write outright |
 | `assert_` | checks rows together after the statement or at commit, as a deferred constraint trigger does |
-| `lock_`, `acquire_` | takes the lock that serializes the writers of one key |
+| `lock_` | takes the lock that serializes the writers of one key |
 | `allocate_`, `assign_`, `stamp_`, `name_`, `order_`, `append_` | writes a value the database owns: a nonce, a generation, a time, a link, an order, an event |
-| `count_`, `uncount_`, `recount_`, `post_`, `forget_`, `queue_` | keeps a total or a queue: adds, removes, rebuilds, or follows a change of what it sums |
+| `count_`, `uncount_`, `recount_`, `post_`, `queue_` | keeps a total or a queue: adds, removes, rebuilds, or follows a change of what it sums |
 | `notify_` | tells the console |
 | `hold_`, `purge_`, `rebind_` | an operator door or its gate: holds new work during a recovery, starts a network over, moves its treasury |
 
@@ -95,12 +95,12 @@ every write it follows is refused.
 Those triggers, and the readers that take kept rows by key, run inside the statements that write a block's
 thousands of rows, and three planner behaviours made them slow without the settings they carry:
 
-- **JIT off** (22 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
+- **JIT off** (14 functions). On a block's thousands of rows the planner compiled each statement's plan, on every
   statement, which cost more than the statement.
-- **Sequential scans off** (19 functions, each also with JIT off). A session keeps a statement's first plan. Made
+- **Sequential scans off** (12 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
-- **`OFFSET 0` fences** (12 function bodies and 4 views). On stale statistics, a lookup joined to its network
+- **`OFFSET 0` fences** (9 function bodies and 4 views). On stale statistics, a lookup joined to its network
   picked an index that leads with the network and read every row of the network once per row looked up. The fence
   makes the subquery look up by its own key first.
 
@@ -122,7 +122,7 @@ it. A function whose header says it runs with JIT or sequential scans off points
   (`bitcoin_utxos.reserved_by_reservation_id`, checked by `validate_bitcoin_utxo_reservation_network`), and a
   reservation that signed bytes is released only once they can no longer land
   (`reject_release_of_signed_bitcoin_reservation`). Merging them needs a withdrawal with many sources.
-- **Kept totals are kept by about 25 functions on 30 triggers.** A writer cannot skip them, and after every
+- **Kept totals are kept by about 17 functions on 17 triggers.** A writer cannot skip them, and after every
   database test the suite checks each kept total against the sum of its history (`testutil.CheckCustodyTotals`).
   Replacing the mechanism, rather than tuning its plans, is debt.
 - **A large function.** `protect_withdrawal_identity_and_lifecycle` (about 130 lines) holds every arm of one lifecycle.

@@ -81,7 +81,6 @@ var (
 	}
 
 	sharedSQLFamilyLiterals = map[string]int{
-		"acquire_address_lane_lock(uuid,text)":        5, // each account family's address rule, and the lock key's old name
 		"effect_address_spelling(text,text)":          1, // the console views' address spelling, kept in the movements
 		"name_requested_effect_at_insert()":           2,
 		"protect_withdrawal_identity_and_lifecycle()": 2,

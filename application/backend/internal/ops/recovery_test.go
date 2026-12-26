@@ -689,9 +689,9 @@ func TestRecordingAnOutflowNoTreasuryWalletRowNamesIsRefused(t *testing.T) {
 		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
 		t.Fatal(err)
 	}
-	sent := f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "2.5", 1100000, 0)
 	testutil.MustExec(t, f.db, `DELETE FROM wallets WHERE derivation_index = 0
 		AND meta_id IN (SELECT id FROM wallet_meta WHERE blockchain_id = ?)`, f.network)
+	sent := f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "2.5", 1100000, 0)
 	_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecordedOutflow, error) {
 		return RecordRecoveredOutflow(ctx, runtime, RecordRecoveredOutflowRequest{
 			BlockchainID: f.network, TxHash: otherHash, Operator: "alice", Reason: "a send by hand"})

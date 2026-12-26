@@ -125,7 +125,7 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapChanged},
 		"a movement at the alarm's block is still confirming": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			f.recordDeposit(t, 5, "1", false)
+			f.recordMovement(t, 5, "1", false, f.native)
 			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
 		}, DepositGapChanged},
 		"a spend at the address names no wallet": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {

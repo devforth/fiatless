@@ -1,6 +1,6 @@
 -- Rule: rebuilds the movements of the given wallets from the effects at their addresses.
--- Mechanism: kept total: the recount the wallet triggers call. It runs with JIT and sequential scans off
---   (definitions/README.md, Planner settings).
+-- Mechanism: kept total: the recount a new wallet, a treasury's re-bind and the operator's repair call. It runs with
+--   JIT and sequential scans off (definitions/README.md, Planner settings).
 -- Without it: a wallet's movement list would drift from the chain.
 CREATE OR REPLACE FUNCTION public.recount_wallet_movements_of_wallets(wallet_ids uuid[]) RETURNS void
     LANGUAGE plpgsql
@@ -39,7 +39,8 @@ $$;
 
 COMMENT ON FUNCTION public.recount_wallet_movements_of_wallets(wallet_ids uuid[]) IS
     'Rule: rebuilds the movements of the given wallets from the effects at their addresses. Mechanism: kept total: '
-    'the recount the wallet triggers call. It runs with JIT and sequential scans off (definitions/README.md, '
-    'Planner settings). Without it: a wallet''s movement list would drift from the chain.';
+    'the recount a new wallet, a treasury''s re-bind and the operator''s repair call. It runs with JIT and '
+    'sequential scans off (definitions/README.md, Planner settings). Without it: a wallet''s movement list would '
+    'drift from the chain.';
 
 REVOKE ALL ON FUNCTION public.recount_wallet_movements_of_wallets(wallet_ids uuid[]) FROM PUBLIC;

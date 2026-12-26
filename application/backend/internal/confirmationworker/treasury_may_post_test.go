@@ -26,7 +26,7 @@ func TestAskingWhetherATransactionTouchesTheTreasuryReadsThatTransactionAlone(t 
 				Row().Scan(&paid); err != nil {
 				t.Fatal(err)
 			}
-			ask := func(want bool) {
+			ask := func(paid uuid.UUID, want bool) {
 				t.Helper()
 				read := rowsRead(t, f.db, func(tx *gorm.DB) error {
 					touched, err := treasuryMayPost(tx, paid)
@@ -35,17 +35,17 @@ func TestAskingWhetherATransactionTouchesTheTreasuryReadsThatTransactionAlone(t 
 					}
 					return err
 				}, "chain_events", "chain_effects")
-				// Its event and its two effects, each an index entry and a row, and the entries an update left behind.
-				if read > 8 {
-					t.Errorf("one of %d transactions read %d event and effect rows, want its own 8 at most", earlier, read)
+				// Two events and three effects at most, each an index entry and a row.
+				if read > 10 {
+					t.Errorf("one of %d transactions read %d event and effect rows, want its own 10 at most", earlier, read)
 				}
 			}
-			ask(false)
+			ask(paid, false)
 			mustExec(t, f.db, `INSERT INTO treasury_funding_gates (blockchain_id, chain_asset_id, opened_position)
 				VALUES (?, ?, 1)`, f.blockchainID, f.native)
-			ask(true)
-			mustExec(t, f.db, `UPDATE chain_effects SET address = ? WHERE address = lower(?)`, f.customerA, f.treasury)
-			ask(false)
+			ask(paid, true)
+			ask(writeAsScanner(t, f.db, f.blockchainID, f.transferAt(t, "d3", 101, "0x"+strings.Repeat("e1", 32),
+				f.stranger, f.customerA, "21000000000000"), f.addressMode()), false)
 		})
 	}
 }

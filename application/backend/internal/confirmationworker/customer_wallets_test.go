@@ -467,6 +467,9 @@ func TestOnlyMoneyFromOutsideNamesACustomer(t *testing.T) {
 					testutil.MustExec(t, tx, `UPDATE chain_runtime_identities SET namespace = 'eip155' WHERE blockchain_id = ?`,
 						fixture.blockchainID)
 				})
+				// No trigger follows a namespace: the product never changes one.
+				testutil.MustExec(t, fixture.db, `
+					SELECT recount_wallet_movements_of_wallets(ARRAY(SELECT id FROM wallets))`)
 			}
 			linkTransactionToLedger(t, fixture)
 			var rest []namedCredit
