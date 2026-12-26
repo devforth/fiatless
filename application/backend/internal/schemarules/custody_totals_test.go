@@ -74,16 +74,17 @@ func (f *ledgerFixture) confirm(t *testing.T, db *gorm.DB, eventID uuid.UUID) {
 	mustExec(t, db, `UPDATE chain_events SET status = 'canonical', finality = 'confirmed' WHERE id = ?`, eventID)
 }
 
+// It says the treasury's of every effect: the database marks a posting by the effect's address, never by this word.
 func (f *ledgerFixture) postEffect(t *testing.T, db *gorm.DB, effectID uuid.UUID) {
 	t.Helper()
 	rawColumn, rawValue := f.rawAmount("abs(effect.amount)")
 	mustExec(t, db, `
 		INSERT INTO ledger_postings (
 			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount`+rawColumn+`, role,
-			source_type, chain_effect_id, created_by, effective_at)
+			source_type, at_treasury, chain_effect_id, created_by, effective_at)
 		SELECT gen_random_uuid(), ?, effect.blockchain_id, effect.chain_asset_id,
 		       CASE WHEN effect.amount > 0 THEN 'credit' ELSE 'debit' END, abs(effect.amount)`+rawValue+`,
-		       'chain_effect', 'chain_effect', effect.id, 'custody-totals-test', now()
+		       'chain_effect', 'chain_effect', true, effect.id, 'custody-totals-test', now()
 		  FROM chain_effects AS effect WHERE effect.id = ?`, f.nativeAccount, effectID)
 }
 
@@ -211,7 +212,7 @@ func TestTheRuntimeMovesEveryKeptTotal(t *testing.T) {
 	})
 }
 
-// The mark of a posting, and of its reversal and that one's reversal.
+// The mark of a posting, and of its reversal and that one's reversal, each written with the contrary mark.
 func (f *ledgerFixture) marksOf(t *testing.T, db *gorm.DB, id uuid.UUID) string {
 	t.Helper()
 	var marks []string
@@ -232,9 +233,10 @@ func (f *ledgerFixture) marksOf(t *testing.T, db *gorm.DB, id uuid.UUID) string 
 		mustExec(t, db, `
 			INSERT INTO ledger_postings (
 				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role, source_type,
-				audit_event_id, reverses_posting_id, created_by, effective_at)
+				at_treasury, audit_event_id, reverses_posting_id, created_by, effective_at)
 			SELECT ?, ledger_account_id, blockchain_id, chain_asset_id,
-			       CASE direction WHEN 'credit' THEN 'debit' ELSE 'credit' END, amount, 'reversal', 'reversal', ?, id,
+			       CASE direction WHEN 'credit' THEN 'debit' ELSE 'credit' END, amount, 'reversal', 'reversal',
+			       NOT at_treasury, ?, id,
 			       'custody-totals-test', now()
 			  FROM ledger_postings WHERE id = ?`, reversal, audit, id)
 		id = reversal
@@ -338,7 +340,7 @@ func TestBigEffectWritesAfterAOneRowStartStayLinear(t *testing.T) {
 	mustExec(t, f.db, `ANALYZE`)
 	f.movement(t, f.db, f.walletAddress, "1", "canonical", "confirmed", 2)
 	first, effect := f.movement(t, f.db, f.walletAddress, "1", "canonical", "confirmed", 3)
-	mustExec(t, f.db, `UPDATE chain_effects SET raw_amount = raw_amount WHERE id = ?`, effect)
+	mustExec(t, f.db, `UPDATE chain_effects SET wallet_id = wallet_id WHERE id = ?`, effect)
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_position, block_hash, chain_transaction_id, event_key, tx_id, event_kind, source,
@@ -369,7 +371,7 @@ func TestBigEffectWritesAfterAOneRowStartStayLinear(t *testing.T) {
 	if err := f.db.Transaction(func(tx *gorm.DB) error {
 		// About a second when paired by hash; comparing every pair takes half a minute.
 		mustExec(t, tx, `SET LOCAL statement_timeout = '10s'`)
-		return tx.Exec(`UPDATE chain_effects SET raw_amount = raw_amount WHERE effect_key = 'plan:0'`).Error
+		return tx.Exec(`UPDATE chain_effects SET wallet_id = wallet_id WHERE effect_key = 'plan:0'`).Error
 	}); err != nil {
 		t.Fatalf("an update of 20,000 effects after a one-row start: %v", err)
 	}

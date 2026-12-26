@@ -203,12 +203,14 @@ func (m *moveFixture) sign(t *testing.T, withdrawalID uuid.UUID, from string) (h
 // Raw amounts in atomic units, as decoders write them: a payout's or a move's transfer is read by them.
 func (m *moveFixture) atomic(t *testing.T, transactionID uuid.UUID) {
 	t.Helper()
-	mustExec(t, m.db, `
-		UPDATE chain_effects AS effect
-		   SET raw_amount = trim_scale(effect.amount * power(10::numeric, asset.decimals))::text
-		  FROM chain_events AS event, chain_assets AS asset
-		 WHERE event.id = effect.event_id AND event.chain_transaction_id = ? AND asset.id = effect.chain_asset_id`,
-		transactionID)
+	testutil.WithTriggersDisabled(t, m.db, "chain_effects", func(tx *gorm.DB) {
+		mustExec(t, tx, `
+			UPDATE chain_effects AS effect
+			   SET raw_amount = trim_scale(effect.amount * power(10::numeric, asset.decimals))::text
+			  FROM chain_events AS event, chain_assets AS asset
+			 WHERE event.id = effect.event_id AND event.chain_transaction_id = ? AND asset.id = effect.chain_asset_id`,
+			transactionID)
+	})
 }
 
 func (m *moveFixture) broadcast(t *testing.T, withdrawalID uuid.UUID, hash string) {

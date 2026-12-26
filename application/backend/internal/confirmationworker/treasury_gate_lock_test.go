@@ -82,7 +82,8 @@ func TestADueGateOpensWithinItsTurnsWhileSharedHoldersKeepTheKey(t *testing.T) {
 }
 
 // A Count holding the key exclusively: every turn leaves the gate closed with no error, the waiting one included,
-// and the gate opens on the first turn once the Count ends.
+// and the gate opens on the first turn once the Count ends. Only that one waits: a lane that waited on each turn would
+// confirm several times slower for as long as the key is held.
 func TestADueGateBehindACountLeavesItsTurnsWithoutAnError(t *testing.T) {
 	t.Parallel()
 	f := dueGate(t)
@@ -100,10 +101,13 @@ func TestADueGateBehindACountLeavesItsTurnsWithoutAnError(t *testing.T) {
 	})
 	<-counted
 	// Each turn in a run of the lane's length: one that waits for the Count to end fails with the run.
+	quickest := runtimeconfig.DefaultConfirmationTimeout
 	for turn := 1; turn <= 2*(gateTries+1); turn++ {
+		began := time.Now()
 		run, cancel := context.WithTimeout(t.Context(), runtimeconfig.DefaultConfirmationTimeout)
 		done, err := f.processor.openTreasuryGate(run, f.blockchainID)
 		cancel()
+		quickest = min(quickest, time.Since(began))
 		if err != nil || done {
 			close(ended)
 			count.Wait()
@@ -112,6 +116,9 @@ func TestADueGateBehindACountLeavesItsTurnsWithoutAnError(t *testing.T) {
 	}
 	close(ended)
 	count.Wait()
+	if quickest >= gateWait {
+		t.Fatalf("the quickest of the turns behind a Count took %s: each waited for the key", quickest)
+	}
 	if done, err := f.processor.openTreasuryGate(t.Context(), f.blockchainID); err != nil || !done {
 		t.Fatalf("the first turn after the Count: opened %t, %v", done, err)
 	}

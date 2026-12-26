@@ -41,6 +41,7 @@ func TestMain(m *testing.M) {
 type fakeRPC struct {
 	slot    uint64
 	genesis solanago.Hash
+	refusal error // of the genesis read
 	blocks  map[uint64]*solanarpc.GetBlockResult
 }
 
@@ -51,7 +52,7 @@ func (f *fakeRPC) GetLatestBlockhash(
 }
 
 func (f *fakeRPC) GetGenesisHash(context.Context) (solanago.Hash, error) {
-	return f.genesis, nil
+	return f.genesis, f.refusal
 }
 
 // Real published genesis hashes: the runtime verifies the node's genesis against the reference.
@@ -388,6 +389,15 @@ func TestRuntimeRefusesToComposeWithoutItsDatabase(t *testing.T) {
 	}
 	if bundle.Ready() || len(bundle.Tasks()) != 0 {
 		t.Fatal("a nil Solana bundle reported readiness or tasks")
+	}
+}
+
+// The reason a left-out chain is reported with is what tells an operator to top up the plan.
+func TestARefusedGenesisReadNamesWhatTheProviderSaid(t *testing.T) {
+	refusal := errors.New("429: Monthly capacity limit exceeded")
+	err := solanaruntime.VerifyGenesis(t.Context(), &fakeRPC{refusal: refusal}, solanaruntime.MainnetReference)
+	if !errors.Is(err, refusal) || !strings.Contains(err.Error(), refusal.Error()) {
+		t.Fatalf("a refused genesis read = %v, want the provider's own words in it", err)
 	}
 }
 

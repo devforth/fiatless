@@ -72,8 +72,8 @@ var guardedTables = map[string]struct {
 			verified_position = 7, verification = '{"source": "test"}', updated_at = now()`: ""},
 	},
 	"chain_effects": {
-		kept: map[string]string{"id blockchain_id event_id effect_key effect_index chain_asset_id address amount kind " +
-			"metadata": "55000 a chain effect never changes; only its wallet is named later"},
+		kept: map[string]string{"id blockchain_id event_id effect_key effect_index chain_asset_id address amount " +
+			"raw_amount kind metadata": "55000 a chain effect never changes; only its wallet is named later"},
 		deleted: "55000 a chain effect never changes; only its wallet is named later",
 		writes:  map[string]string{"wallet_id = gen_random_uuid()": ""},
 	},

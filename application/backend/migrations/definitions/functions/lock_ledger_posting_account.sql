@@ -1,7 +1,7 @@
 -- Rule: a posting's account belongs to its network and asset, its amount is exact in the asset's decimals, postings
 --   to one account are written one at a time, and each posting says whether it is the treasury's: a reversal as the
---   posting it reverses, a chain effect if it is at the network's bound treasury address, any other unless its
---   writer says no, as the credit of a deposit gap does.
+--   posting it reverses, a chain effect if it is at the network's bound treasury address, an operator's adjustment
+--   as its writer says, any other always.
 -- Mechanism: row lock on the ledger account, before the posting is inserted; then it stamps at_treasury. It runs with
 --   JIT and sequential scans off (definitions/README.md, Planner settings).
 -- Without it: two postings could each pass the balance check alone and together overdraw the account, or a
@@ -27,7 +27,8 @@ BEGIN
         NEW.chain_asset_id, NEW.blockchain_id, NEW.amount
     );
     -- The binding is read without a lock: rebind_chain_signer_binding moves it only while the network has no posting.
-    IF NEW.at_treasury IS NULL THEN
+    -- Only an operator's adjustment says its own side: the credit of a deposit gap is a customer's.
+    IF NEW.at_treasury IS NULL OR NEW.source_type <> 'operator_adjustment' THEN
         NEW.at_treasury := CASE
             WHEN NEW.reverses_posting_id IS NOT NULL THEN
                 (SELECT reversed.at_treasury FROM public.ledger_postings AS reversed
@@ -50,8 +51,8 @@ $$;
 COMMENT ON FUNCTION public.lock_ledger_posting_account() IS
     'Rule: a posting''s account belongs to its network and asset, its amount is exact in the asset''s decimals, '
     'postings to one account are written one at a time, and each posting says whether it is the treasury''s: a '
-    'reversal as the posting it reverses, a chain effect if it is at the network''s bound treasury address, any '
-    'other unless its writer says no, as the credit of a deposit gap does. Mechanism: row lock on the ledger '
+    'reversal as the posting it reverses, a chain effect if it is at the network''s bound treasury address, an '
+    'operator''s adjustment as its writer says, any other always. Mechanism: row lock on the ledger '
     'account, before the posting is inserted; then it stamps at_treasury. It runs with JIT and sequential scans off '
     '(definitions/README.md, Planner settings). Without it: two postings could each pass the balance check alone and '
     'together overdraw the account, or a customer''s deposit would count as the treasury''s money.';
@@ -61,8 +62,8 @@ GRANT ALL ON FUNCTION public.lock_ledger_posting_account() TO fiatless_runtime;
 
 -- Rule: a posting's account belongs to its network and asset, its amount is exact in the asset's decimals, postings
 --   to one account are written one at a time, and each posting says whether it is the treasury's: a reversal as the
---   posting it reverses, a chain effect if it is at the network's bound treasury address, any other unless its
---   writer says no, as the credit of a deposit gap does.
+--   posting it reverses, a chain effect if it is at the network's bound treasury address, an operator's adjustment
+--   as its writer says, any other always.
 -- Mechanism: row lock: BEFORE INSERT row trigger running lock_ledger_posting_account.
 -- Without it: two postings could each pass the balance check alone and together overdraw the account, or a
 --   customer's deposit would count as the treasury's money.
@@ -70,7 +71,7 @@ CREATE OR REPLACE TRIGGER ledger_postings_lock_account BEFORE INSERT ON public.l
 COMMENT ON TRIGGER ledger_postings_lock_account ON public.ledger_postings IS
     'Rule: a posting''s account belongs to its network and asset, its amount is exact in the asset''s decimals, '
     'postings to one account are written one at a time, and each posting says whether it is the treasury''s: a '
-    'reversal as the posting it reverses, a chain effect if it is at the network''s bound treasury address, any '
-    'other unless its writer says no, as the credit of a deposit gap does. Mechanism: row lock: BEFORE INSERT row '
+    'reversal as the posting it reverses, a chain effect if it is at the network''s bound treasury address, an '
+    'operator''s adjustment as its writer says, any other always. Mechanism: row lock: BEFORE INSERT row '
     'trigger running lock_ledger_posting_account. Without it: two postings could each pass the balance check alone '
     'and together overdraw the account, or a customer''s deposit would count as the treasury''s money.';

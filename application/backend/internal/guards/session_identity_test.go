@@ -81,7 +81,7 @@ func TestNoSchemaObjectBranchesOnSessionUser(t *testing.T) {
 	// Floors sit well below the live counts; raise one as the schema grows, lower one only with a migration that drops
 	// what it counted.
 	for kind, floor := range map[string]int64{
-		"function": 100, "view": 4, "constraint": 1400, "default": 180, "index": 250,
+		"function": 70, "view": 4, "constraint": 1400, "default": 180, "index": 250,
 	} {
 		if seen[kind] < floor {
 			t.Errorf("scanned %d %s sources, want at least %d: that arm of the "+

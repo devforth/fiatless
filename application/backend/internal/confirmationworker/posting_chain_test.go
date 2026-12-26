@@ -163,8 +163,8 @@ func TestAReversalChainThatCyclesIsRefused(t *testing.T) {
 		if err := tx.Exec(`
 			INSERT INTO ledger_postings (
 				id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
-				source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
-			VALUES (?, ?, ?, ?, 'debit', ?, 'reversal', 'reversal', ?, ?, 'posting-cycle', now(), now())`,
+				source_type, at_treasury, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
+			VALUES (?, ?, ?, ?, 'debit', ?, 'reversal', 'reversal', false, ?, ?, 'posting-cycle', now(), now())`,
 			looped, root.LedgerAccountID, root.BlockchainID, root.ChainAssetID, root.Amount.String(), audit,
 			looped).Error; err != nil {
 			return err

@@ -102,19 +102,6 @@ COMMENT ON TRIGGER chain_assets_never_deleted ON public.chain_assets IS
     'Rule: a chain asset is never deleted. Mechanism: reject: BEFORE DELETE row trigger running reject_mutation. '
     'Without it: postings and holds would lose their asset.';
 
--- Rule: a chain effect never changes; only its wallet is named later.
--- Mechanism: reject: BEFORE DELETE or UPDATE OF every column but wallet_id, raw_amount and created_at row trigger
---   running reject_mutation.
--- Without it: the kept balances and movements, which count an effect once as it is written, would miss the edit.
-CREATE OR REPLACE TRIGGER chain_effects_immutable
-    BEFORE DELETE OR UPDATE OF id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount,
-        kind, metadata ON public.chain_effects
-    FOR EACH ROW EXECUTE FUNCTION public.reject_mutation('a chain effect never changes; only its wallet is named later');
-COMMENT ON TRIGGER chain_effects_immutable ON public.chain_effects IS
-    'Rule: a chain effect never changes; only its wallet is named later. Mechanism: reject: BEFORE DELETE or UPDATE '
-    'OF every column but wallet_id, raw_amount and created_at row trigger running reject_mutation. Without it: the '
-    'kept balances and movements, which count an effect once as it is written, would miss the edit.';
-
 -- Rule: chain runtime identities are immutable; insert an explicit binding before activation.
 -- Mechanism: reject: BEFORE DELETE or UPDATE row trigger running reject_mutation.
 -- Without it: evidence the gateway keeps, such as postings, intents and audit events, could be rewritten.
@@ -138,6 +125,21 @@ COMMENT ON TRIGGER chain_transactions_receipt_outcome_guard ON public.chain_tran
     'Rule: a chain transaction''s known receipt outcome never changes, except as a reverted one lands again. '
     'Mechanism: reject: BEFORE UPDATE row trigger, when it changes otherwise, running reject_mutation. Without it: a '
     'failed payout could later read as successful, or the reverse.';
+
+-- Rule: a chain effect never changes; only its wallet is named later.
+-- Mechanism: reject: BEFORE DELETE or UPDATE OF every column but wallet_id and created_at row trigger running
+--   reject_mutation. It stands after chain_transactions' trigger, in the order the scanner locks the two tables.
+-- Without it: the kept balances and movements, which count an effect once as it is written, would miss the edit, and a
+--   payout's transfer, read by its raw amount, could be rewritten.
+CREATE OR REPLACE TRIGGER chain_effects_immutable
+    BEFORE DELETE OR UPDATE OF id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount,
+        raw_amount, kind, metadata ON public.chain_effects
+    FOR EACH ROW EXECUTE FUNCTION public.reject_mutation('a chain effect never changes; only its wallet is named later');
+COMMENT ON TRIGGER chain_effects_immutable ON public.chain_effects IS
+    'Rule: a chain effect never changes; only its wallet is named later. Mechanism: reject: BEFORE DELETE or UPDATE '
+    'OF every column but wallet_id and created_at row trigger running reject_mutation. Without it: the kept balances '
+    'and movements, which count an effect once as it is written, would miss the edit, and a payout''s transfer, read '
+    'by its raw amount, could be rewritten.';
 
 -- Rule: a chain keeps its id and code.
 -- Mechanism: reject: BEFORE UPDATE row trigger, when either changes, running reject_mutation.

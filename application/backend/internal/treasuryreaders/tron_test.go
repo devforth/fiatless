@@ -768,3 +768,11 @@ func TestTronRecordsNoBalanceTheNodeCannotGive(t *testing.T) {
 		f.requireCustody(t, f.native, 102, f.family.hash(102), "5")
 	}
 }
+
+// A free plan's run pays only a few balance reads, so a slower cycle would show the treasury as many times later.
+func TestTheCustodyReadersRunEveryMinute(t *testing.T) {
+	read := task("custody", nil)
+	if read.CycleDelay == nil || *read.CycleDelay != time.Minute || read.Timeout != time.Minute || !read.Optional {
+		t.Fatalf("a custody reader's task is %+v, want optional, every minute, for at most a minute", read)
+	}
+}

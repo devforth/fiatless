@@ -796,3 +796,11 @@ func TestEveryWalletDueAtOnceCostsACycleOnlyItsBudget(t *testing.T) {
 			len(view.reads), err)
 	}
 }
+
+// A free plan's run pays only a few balance reads, so a slower cycle would find a gap as many times later.
+func TestTheBalanceChecksRunEveryMinute(t *testing.T) {
+	task := Task(nil, uuid.New(), nil)
+	if task.CycleDelay == nil || *task.CycleDelay != time.Minute || task.Timeout != time.Minute || !task.Optional {
+		t.Fatalf("the balance checks' task is %+v, want optional, every minute, for at most a minute", task)
+	}
+}

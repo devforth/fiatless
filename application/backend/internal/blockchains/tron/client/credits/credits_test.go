@@ -369,3 +369,12 @@ func TestTheBalanceChecksCallsCostWhatTheTableNames(t *testing.T) {
 		}
 	}
 }
+
+// The balance checks run each minute between two reads of the head: their share pays both and a balance at least, or
+// beside a busy scanner a run would read nothing and a gap would stay unseen.
+func TestTheBalanceChecksShareOfAMinutePaysAReadBetweenTwoHeads(t *testing.T) {
+	run := 2*Cost(SolidifiedHeadMethod) + Cost("/protocol.WalletSolidity/TriggerConstantContract")
+	if minute := BalanceCheckCredits / (24 * 60); minute < run {
+		t.Fatalf("the balance checks' share is %d credits a minute, and a run of one read costs %d", minute, run)
+	}
+}
