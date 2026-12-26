@@ -105,11 +105,8 @@ test("Approve's code dialog names the amount, the asset and the destination; Rej
 test("Send anyway is drawn only beside the transfer that holds the payout, and only with its key", async () => {
   const queued = payout({ status: "queued", created_at: new Date().toISOString() });
   const keys = [SHOW, "custom:payouts.release_repeated"];
-  const details = async (setup: Parameters<typeof mountPage>[1]) => {
-    const page = await mountPage("pages/WithdrawalDetail.vue", setup);
-    await button(page, "Details")!.trigger("click");
-    return page;
-  };
+  // A stuck payout's Details open by themselves.
+  const details = (setup: Parameters<typeof mountPage>[1]) => mountPage("pages/WithdrawalDetail.vue", setup);
   assert.ok(
     drawn(await details({ keys, params: { id: ID }, adminForth: queued, routes: shortfall(HELD) }), "Send anyway"),
   );
@@ -129,6 +126,25 @@ test("Send anyway is drawn only beside the transfer that holds the payout, and o
   );
 });
 
+test("Send anyway names the button that ends the payout only to a viewer who has it", async () => {
+  for (const [more, said, unsaid] of [
+    [[END], /press “This transaction paid it” instead/, /custom:withdrawals\.end/],
+    [[], /ask someone who may end a stuck payout \(custom:withdrawals\.end\)/, /This transaction paid it/],
+  ] as const) {
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys: [SHOW, "custom:payouts.release_repeated", ...more],
+      params: { id: ID },
+      adminForth: payout({ status: "queued" }),
+      routes: shortfall(HELD),
+    });
+    await button(page, "Send anyway")!.trigger("click");
+    await settle();
+    assert.match(openDialog().text(), said);
+    assert.doesNotMatch(openDialog().text(), unsaid);
+    page.unmount();
+  }
+});
+
 test("Send anyway posts the reason to the payout's release route and shows a refusal in words", async () => {
   const page = await mountPage("pages/WithdrawalDetail.vue", {
     keys: [SHOW, "custom:payouts.release_repeated"],
@@ -136,7 +152,6 @@ test("Send anyway posts the reason to the payout's release route and shows a ref
     adminForth: payout({ status: "queued" }),
     routes: { ...shortfall(HELD), [`POST /withdrawals/${ID}/release`]: refusal("payout_not_held_by_an_outflow") },
   });
-  await button(page, "Details")!.trigger("click");
   await decide(page, "Send anyway", "the transfer paid refund-2290", { confirm: "Send payout" });
   assert.deepEqual(posted(), [
     { route: `POST /withdrawals/${ID}/release`, body: { reason: "the transfer paid refund-2290" } },
@@ -172,6 +187,13 @@ test("the two ends of a stuck payout are drawn for its state, and only with thei
     [{ status: "confirmed" }, [false, false]],
     [{ status: "confirmed", _undone: true }, [false, true]],
     [{ status: "confirmed", _undone: true, _payment_reorged: true }, [false, false]], // it may land again
+    // Its own transaction: only on EVM and Tron can the backend prove it dead. One that landed again as a failure ends.
+    [{ status: "confirmed", _undone: true, _off_chain: true, _chain_code: "ethereum" }, [false, true]],
+    [{ status: "confirmed", _undone: true, _off_chain: true, _chain_code: "tron" }, [false, true]],
+    [{ status: "confirmed", _undone: true, _off_chain: true, _chain_code: "bitcoin" }, [false, false]],
+    [{ status: "confirmed", _undone: true, _off_chain: true, _chain_code: "solana" }, [false, false]],
+    [{ status: "confirmed", _undone: true, _off_chain: true, _chain_code: "xrpl" }, [false, false]],
+    [{ status: "confirmed", _undone: true, _off_chain: false, _chain_code: "xrpl" }, [false, true]],
     [{ status: "failed" }, [false, false]],
   ] as const) {
     assert.deepEqual(await drawnFor([END], fields), offered, JSON.stringify(fields));
@@ -179,23 +201,72 @@ test("the two ends of a stuck payout are drawn for its state, and only with thei
   }
 });
 
-test("a stuck payout's page opens with its doors in sight; a new one's Details stay closed", async () => {
+test("a stuck payout's page opens its Details for every role; a new one's stay closed", async () => {
   const fresh = new Date().toISOString();
   for (const [fields, read, open] of [
     [{ status: "queued", created_at: fresh }, {}, "false"],
     [{ status: "confirmed", created_at: HOUR_AGO }, {}, "false"],
     [{ status: "queued", created_at: HOUR_AGO }, {}, "true"],
     [{ status: "queued", created_at: fresh }, { waiting_reason: "needs_operator" }, "true"],
+    [{ status: "broadcast", created_at: fresh }, { needs_operator: false }, "false"],
+    [{ status: "broadcast", created_at: fresh }, { needs_operator: true }, "true"],
+    [{ status: "confirming", created_at: fresh, last_error: "settlement_refused" }, {}, "true"],
     [{ status: "needs_approval", created_at: fresh }, HELD, "true"],
+    [{ status: "needs_approval", created_at: HOUR_AGO }, {}, "false"], // it waits for Approve or Reject
     [{ status: "confirmed", created_at: fresh, _undone: true }, {}, "true"],
   ] as const) {
+    for (const keys of [[SHOW, END], [SHOW]]) {
+      const page = await mountPage("pages/WithdrawalDetail.vue", {
+        keys,
+        params: { id: ID },
+        adminForth: payout(fields),
+        routes: shortfall(read),
+      });
+      assert.equal(button(page, "Details")!.attributes("aria-expanded"), open, JSON.stringify([keys, fields, read]));
+    }
+  }
+});
+
+test("a sent payout that waits for a person says so, and names whom to ask to a viewer who cannot end it", async () => {
+  const ask = /ask someone who may end a stuck payout \(custom:withdrawals\.end\)/;
+  const shown = async (keys: string[], fields: Record<string, unknown>, read: unknown) => {
     const page = await mountPage("pages/WithdrawalDetail.vue", {
-      keys: [SHOW, END],
+      keys: [SHOW, ...keys],
       params: { id: ID },
-      adminForth: payout(fields),
+      adminForth: payout({ created_at: new Date().toISOString(), ...fields }),
       routes: shortfall(read),
     });
-    assert.equal(button(page, "Details")!.attributes("aria-expanded"), open, JSON.stringify([fields, read]));
+    return page.text();
+  };
+  for (const keys of [[END], []]) {
+    const text = await shown(keys, { status: "broadcast" }, { needs_operator: true });
+    assert.match(text, /Sent\s*Waiting for an operator/);
+    assert.equal(ask.test(text), keys.length === 0, text);
+  }
+  assert.doesNotMatch(await shown([], { status: "broadcast" }, {}), ask, "a payout on its way asks for nobody");
+  assert.match(await shown([], { status: "confirmed", _undone: true }, {}), ask);
+  const reorged = { status: "confirmed", _undone: true, _off_chain: true, _chain_code: "bitcoin" };
+  for (const keys of [[END], []]) {
+    const text = await shown(keys, reorged, {});
+    assert.match(text, /If no block holds it, ask whoever owns the deployment's funds/);
+    assert.doesNotMatch(text, ask, "nobody can end it here");
+  }
+});
+
+test("beside a transfer that looks like the payout, its case is a link only for a viewer who may open it", async () => {
+  for (const [keys, linked] of [
+    [["custom:withdrawals.approve"], false],
+    [["custom:balances.read"], false],
+    [["custom:balances.read", "outbound_reconciliation_cases:list"], true],
+  ] as const) {
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys: [SHOW, ...keys],
+      params: { id: ID },
+      adminForth: payout({ status: "queued", created_at: HOUR_AGO }),
+      routes: shortfall(HELD),
+    });
+    assert.match(page.text(), /Looks paid by/);
+    assert.equal(page.text().includes("Its case"), linked, keys.join());
   }
 });
 
@@ -313,6 +384,8 @@ test("a set-aside payout links to its page, which ends it; a sweep has none and 
   assert.equal(sweep.html().includes("/resource/withdrawals/show/"), false, "a sweep links to a page it has not");
   await button(sweep, UNPAID)!.trigger("click");
   await settle();
+  assert.match(openDialog().text(), /End this sweep as not paid\?/);
+  assert.doesNotMatch(openDialog().text(), /payout|merchant/i);
   await openDialog().find('input[type="checkbox"]').setValue(true);
   await openDialog().find('input[type="text"]').setValue("the address keeps its coins");
   await openDialog().find("form").trigger("submit");

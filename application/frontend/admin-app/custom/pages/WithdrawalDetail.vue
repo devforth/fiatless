@@ -122,37 +122,32 @@
                 <span class="s-muted">Looks paid by</span>
                 <CopyValue :value="held.tx_hash" :shown="shortAddress(held.tx_hash)" what="transaction hash" />
                 <span class="s-muted">on {{ row.network }}</span>
-                <RouterLink to="/cases?tab=treasury" class="s-link">Its case</RouterLink>
+                <RouterLink v-if="opensItsCase" to="/cases?tab=treasury" class="s-link">Its case</RouterLink>
               </p>
-              <p v-if="paymentReorged" class="s-muted m-0 basis-full">{{ PAYMENT_REORGED }}</p>
-              <template v-if="mayEnd && (offersPaidBy || offersNotPaid)">
-                <p class="s-muted m-0 basis-full">
-                  {{ offersPaidBy ? "Stuck? Look on chain, then say what happened." : UNDONE }}
-                </p>
-                <PaidBy
-                  v-if="offersPaidBy"
-                  :withdrawal-id="String(record.id)"
-                  :facts="doorFacts"
-                  :held-by="heldHashes"
-                  @done="load"
-                  @refused="load"
-                />
-                <FailPayout
-                  v-if="offersNotPaid"
-                  :withdrawal-id="String(record.id)"
-                  :facts="doorFacts"
-                  :held-by="heldHashes"
-                  @done="load"
-                  @refused="load"
-                />
-              </template>
+              <p v-if="endNote" class="s-muted m-0 basis-full">{{ endNote }}</p>
+              <PaidBy
+                v-if="mayEnd && offersPaidBy"
+                :withdrawal-id="String(record.id)"
+                :facts="doorFacts"
+                :held-by="heldHashes"
+                @done="load"
+                @refused="load"
+              />
+              <FailPayout
+                v-if="mayEnd && offersNotPaid"
+                :withdrawal-id="String(record.id)"
+                :facts="doorFacts"
+                :held-by="heldHashes"
+                @done="load"
+                @refused="load"
+              />
               <ReasonDoor
                 v-if="record.status === 'queued' && heldBy.length && can(core.adminUser, RELEASE_PAYOUT_DOOR)"
                 label="Send anyway"
                 title="Send this payout?"
                 :path="`/withdrawals/${encodeURIComponent(String(record.id))}/release`"
                 :facts="doorFacts"
-                :note="RELEASE_NOTE"
+                :note="releaseNote"
                 confirm="Send payout"
                 done="Released: its lane sends it next"
                 @done="load"
@@ -178,7 +173,7 @@ import DocsText from "../components/DocsText.vue";
 import FailPayout from "../components/FailPayout.vue";
 import PaidBy from "../components/PaidBy.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
-import { END_PAYOUT_DOOR, RELEASE_PAYOUT_DOOR } from "../shared/consoleDoors";
+import { ASK_TO_END, END_PAYOUT_DOOR, RELEASE_PAYOUT_DOOR } from "../shared/consoleDoors";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
 import ProgressDots from "../components/ProgressDots.vue";
@@ -189,6 +184,7 @@ import { EXPLORER_TX_ANNOTATION, shortAddress } from "../shared/addressDisplay";
 import { formatAssetAmount } from "../shared/exactDecimal";
 import { APPROVE_PAYOUT_DOOR } from "../shared/payoutApproval";
 import { agoText } from "../shared/homeBalances";
+import { caseTabsFor } from "../lib/cases";
 import { setPageTitle } from "../lib/pageTitle";
 import { payoutDetails, payoutRow, referenceText } from "../lib/payoutList";
 import { ASK_TO_TOP_UP, type Shortfall } from "../shared/treasuryReceive";
@@ -207,17 +203,35 @@ const canReadDestination = computed(() => can(core.adminUser, "field:withdrawals
 const mayEnd = computed(() => can(core.adminUser, END_PAYOUT_DOOR));
 // Confirmed, then a reorg took its transaction or ran it again as a failure.
 const undone = computed(() => record.value?.status === "confirmed" && record.value._undone === true);
-const UNDONE = "A chain reorganisation undid this payout. If it cannot land again, end it as not paid.";
 // Confirmed on a transaction it did not sign, which a reorg took: nothing here ends it.
-const paymentReorged = computed(() => undone.value && record.value?._payment_reorged === true);
 const PAYMENT_REORGED =
   "A chain reorganisation took back the transaction that paid this payout, and it may land again. The payout stays " +
   "confirmed. Look the transaction up on an explorer and tell the merchant what the chain shows.";
+// Its own, on a network whose sends the backend never proves dead after a confirmation (fail_reorged_payout.go).
+const OWN_REORGED =
+  "A chain reorganisation took this payout's transaction off the chain, and it may land again. Look it up on an " +
+  "explorer that is not your node. If no block holds it, ask whoever owns the deployment's funds.";
+const noEnd = computed(() =>
+  !undone.value
+    ? ""
+    : record.value?._payment_reorged === true
+      ? PAYMENT_REORGED
+      : record.value?._off_chain === true && ["bitcoin", "solana", "xrpl"].includes(String(record.value._chain_code))
+        ? OWN_REORGED
+        : "",
+);
 const offersPaidBy = computed(() => !["confirmed", "failed"].includes(String(record.value?.status)));
 // A payout that waits for approval ends by Reject.
-const offersNotPaid = computed(() =>
-  undone.value ? !paymentReorged.value : offersPaidBy.value && !awaitsApproval.value,
-);
+const offersNotPaid = computed(() => (undone.value ? !noEnd.value : offersPaidBy.value && !awaitsApproval.value));
+// What the two ends are for, or whom to ask without their key.
+const endNote = computed(() => {
+  if (noEnd.value) return noEnd.value;
+  if (undone.value)
+    return `A chain reorganisation undid this payout. If it cannot land again, ${mayEnd.value ? "end it as not paid" : ASK_TO_END}.`;
+  return offersPaidBy.value && (mayEnd.value || stuck.value)
+    ? `Stuck? Look on chain, then ${mayEnd.value ? "say what happened" : ASK_TO_END}.`
+    : "";
+});
 // A payout the install's approval held: the backend refuses any other, and the key again.
 const mayApprove = computed(() => can(core.adminUser, APPROVE_PAYOUT_DOOR));
 const awaitsApproval = computed(() => record.value?.status === "needs_approval");
@@ -248,21 +262,28 @@ const waitingReason = ref<string | null>(null);
 // The transfers Fiatless knows that paid exactly this payout, as every door reads them.
 const heldBy = ref<{ incident_id: string; tx_hash: string }[]>([]);
 const heldHashes = computed(() => [...new Set(heldBy.value.map((held) => held.tx_hash))]);
+const opensItsCase = computed(() => caseTabsFor(core.adminUser).some((tab) => tab.id === "treasury"));
+// A case or a set-aside item of it waits for a person, whatever its status.
+const needsOperator = ref(false);
 // The backend's own bound (ops.PayoutOverdueAfter).
 const OVERDUE_MS = 60 * 60 * 1000;
 const stuck = computed(
   () =>
     undone.value ||
     (offersPaidBy.value &&
-      (heldBy.value.length > 0 ||
+      (needsOperator.value ||
+        heldBy.value.length > 0 ||
         waitingReason.value === "needs_operator" ||
-        now.value - Date.parse(String(record.value?.created_at)) >= OVERDUE_MS)),
+        record.value?.last_error === "settlement_refused" ||
+        (!awaitsApproval.value && now.value - Date.parse(String(record.value?.created_at)) >= OVERDUE_MS))),
 );
 // Waiting for an operator has other causes too, so the note says which payout this is for.
-const RELEASE_NOTE =
-  "Only for a payout a transfer made outside Fiatless seemed to pay: send it once you checked on chain that " +
-  "the transfer paid something else; if it paid this payout, press “This transaction paid it” instead. " +
-  "A wrong send pays twice.";
+const releaseNote = computed(
+  () =>
+    "Only for a payout a transfer made outside Fiatless seemed to pay: send it once you checked on chain that " +
+    "the transfer paid something else; if it paid this payout, " +
+    `${mayEnd.value ? "press “This transaction paid it” instead" : ASK_TO_END}. A wrong send pays twice.`,
+);
 const doorFacts = computed(() => [
   { k: "Payout", v: String(record.value?.id ?? "") },
   { k: "Amount", v: `${amount.value.exact} ${symbol.value}`.trim() },
@@ -274,7 +295,11 @@ const symbol = computed(() => (typeof record.value?._asset_symbol === "string" ?
 const row = computed(() =>
   payoutRow(record.value ?? {}, { canReadDestination: canReadDestination.value, now: now.value }),
 );
-const explained = computed(() => ({ ...(record.value ?? {}), _waiting_reason: waitingReason.value }));
+const explained = computed(() => ({
+  ...(record.value ?? {}),
+  _waiting_reason: waitingReason.value,
+  _needs_operator: needsOperator.value,
+}));
 const mark = computed(() => payoutMark(explained.value));
 const dots = computed(() => payoutDots(record.value ?? {}));
 const toOnTop = computed(() => typeof record.value?.tx_hash === "string" && record.value.tx_hash !== "");
@@ -321,24 +346,20 @@ const chainRecord = computed(() =>
 // A queued payout's shortfall, the transfers that seem to have paid a payout that has not ended, and the coin Top up
 // preselects; a failed read leaves the plain status line.
 async function readShortfall(payout: Row) {
-  if (payout.status === "failed" || (payout.status === "confirmed" && payout._undone !== true)) {
-    short.value = null;
-    waitingReason.value = null;
-    heldBy.value = [];
-    return;
+  let body: any = null;
+  if (payout.status !== "failed" && (payout.status !== "confirmed" || payout._undone === true)) {
+    try {
+      const reply = await consoleReply("GET", `/withdrawals/${encodeURIComponent(String(payout.id))}/shortfall`);
+      body = reply.ok ? reply.body : null;
+    } catch {
+      // Unread: the plain status line.
+    }
   }
-  try {
-    const reply = await consoleReply("GET", `/withdrawals/${encodeURIComponent(String(payout.id))}/shortfall`);
-    const body = reply.ok ? (reply.body as any) : null;
-    short.value = Array.isArray(body?.shortfalls) ? (body.shortfalls[0] ?? null) : null;
-    canTopUp.value = body?.can_top_up === true;
-    waitingReason.value = typeof body?.waiting_reason === "string" ? body.waiting_reason : null;
-    heldBy.value = Array.isArray(body?.held_by) ? body.held_by : [];
-  } catch {
-    short.value = null;
-    waitingReason.value = null;
-    heldBy.value = [];
-  }
+  short.value = Array.isArray(body?.shortfalls) ? (body.shortfalls[0] ?? null) : null;
+  canTopUp.value = body?.can_top_up === true;
+  waitingReason.value = typeof body?.waiting_reason === "string" ? body.waiting_reason : null;
+  needsOperator.value = body?.needs_operator === true;
+  heldBy.value = Array.isArray(body?.held_by) ? body.held_by : [];
   if (short.value && canTopUp.value && !coinId.value && can(core.adminUser, "custom:reference.read")) {
     try {
       const { assets } = await consoleCatalog(core.adminUser);
@@ -378,8 +399,8 @@ async function load() {
     record.value = result.data[0];
     error.value = "";
     await readShortfall(result.data[0]);
-    // A stuck payout's doors are in Details: they open once, and stay as the viewer leaves them.
-    if (!opened && mayEnd.value && stuck.value) {
+    // What a stuck payout waits for, and its doors, are in Details: they open once, and stay as the viewer leaves them.
+    if (!opened && stuck.value) {
       opened = true;
       more.value = true;
     }

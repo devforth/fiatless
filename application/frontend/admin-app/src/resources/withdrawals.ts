@@ -21,8 +21,8 @@ export const payoutsOnly: BeforeDataSourceRequestFunction = async ({ query }) =>
   return { ok: true };
 };
 
-// The block and the fee of each payout's transaction, whether a reorg took it or ran it again as a failure, and whether
-// the one a reorg took is not the payout's own: that one may land again.
+// The block and the fee of each payout's transaction, whether a reorg took it (off_chain) or ran it again as a failure
+// (undone is either), and whether the one a reorg took is not the payout's own: that one may land again.
 export const EVIDENCE_SQL = `
   SELECT w.id::text AS withdrawal_id,
          tx.inclusion_position::text AS block,
@@ -30,6 +30,7 @@ export const EVIDENCE_SQL = `
          tx.state = 'reverted' OR EXISTS (
              SELECT 1 FROM public.treasury_incidents AS incident
               WHERE incident.chain_transaction_id = tx.id AND incident.kind = 'confirmed_payout_failed') AS undone,
+         tx.state = 'reverted' AS off_chain,
          tx.state = 'reverted' AND NOT EXISTS (
              SELECT 1 FROM public.signed_transaction_intents AS signed
               WHERE signed.withdrawal_id = w.id AND signed.tx_hash = tx.tx_hash) AS payment_reorged
@@ -103,6 +104,7 @@ const annotate: AfterDataSourceResponseFunction = async ({ response, adminforth 
     row._block = found?.block ?? null;
     row._fee = found?.fee ?? null;
     row._undone = found?.undone === true;
+    row._off_chain = found?.off_chain === true;
     row._payment_reorged = found?.payment_reorged === true;
   }
   try {

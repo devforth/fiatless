@@ -332,6 +332,28 @@ test("every reason the merchant API gives a queued payout has plain words, and o
   assert.equal(withdrawalView({ status: "signing", _waiting_reason: "needs_operator" }).reason, "");
 });
 
+test("a sent payout a lane stopped on waits for an operator; one that landed short says what to look at", () => {
+  const waits = withdrawalView({ status: "broadcast", _needs_operator: true, last_error: "rpc: nonce too low" });
+  assert.equal(waits.reason, "Waiting for an operator");
+  assert.equal(waits.raw, "rpc: nonce too low", "the node's answer left Details");
+  for (const _needs_operator of [true, false]) {
+    const short = withdrawalView({ status: "confirming", last_error: "settlement_refused", _needs_operator });
+    assert.equal(short.reason, "Waiting for an operator");
+    assert.match(short.why, /landed, but the chain does not show the full amount at the destination/);
+    assert.doesNotMatch(short.why, /node answered/);
+  }
+  assert.equal(
+    withdrawalView({ status: "queued", _needs_operator: true, last_error: "treasury_funds_insufficient" }).reason,
+    "Waiting for an operator",
+    "the backend did not answer",
+  );
+  assert.equal(
+    withdrawalView({ status: "failed", _needs_operator: true }).reason,
+    "",
+    "an ended payout waits for nobody",
+  );
+});
+
 // Read live beside the payout: while an operator holds every send, that is why a queued one waits, whatever it recorded.
 test("a held send outranks every other reason a queued payout waits", () => {
   const held = withdrawalView({

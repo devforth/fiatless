@@ -98,7 +98,17 @@ const OWN_ADDRESS_SQL = `
    WHERE chain.id = $1
 `;
 
-export const PAYOUT_SQL = `SELECT blockchain_id, chain_asset_id, status FROM public.withdrawals WHERE id = $1 AND kind = 'payout'`;
+// needs_operator: a case of it waits for a person (caseKinds.ts outgoing), or a lane set it or its case aside (Home's).
+export const PAYOUT_SQL = `
+  SELECT payout.blockchain_id, payout.chain_asset_id, payout.status,
+         EXISTS (SELECT 1 FROM public.outbound_reconciliation_cases AS parked
+                  WHERE parked.withdrawal_id = payout.id AND parked.status IN ('operator_attention'))
+         OR EXISTS (SELECT 1 FROM public.lane_item_quarantine AS item
+                      LEFT JOIN public.outbound_reconciliation_cases AS own ON own.id = item.item_id
+                     WHERE item.quarantined_at IS NOT NULL
+                       AND payout.id IN (item.item_id, own.withdrawal_id)) AS needs_operator
+    FROM public.withdrawals AS payout
+   WHERE payout.id = $1 AND payout.kind = 'payout'`;
 
 // The transfers Fiatless knows that paid exactly this payout, as Send anyway, Reject and "It was not paid" read them.
 export const HELD_BY_SQL = `SELECT held.incident_id, held.tx_hash FROM public.payout_held_by($1) AS held`;
@@ -109,7 +119,8 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
 
   // A queued payout's own page says why it waits, as the merchant API reads it, and, as Home does, what its asset's
   // queue is short: unknown (null) without the balances key, and so is a reason the backend did not answer. Any payout's
-  // page names the transfers that seem to have paid it, to whoever reads balances or decides on them.
+  // page names the transfers that seem to have paid it, to whoever reads balances or decides on them, and says whether it
+  // waits for an operator, to every role.
   route(app, admin, {
     method: "get",
     path: "/withdrawals/:id/shortfall",
@@ -142,7 +153,13 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
             : (await readShortfalls(query)).filter(
                 (item) => item.network_id === payout.blockchain_id && item.asset_id === payout.chain_asset_id,
               );
-        res.json({ shortfalls, can_top_up: canTopUp, waiting_reason: waiting, held_by: heldBy });
+        res.json({
+          shortfalls,
+          can_top_up: canTopUp,
+          waiting_reason: waiting,
+          needs_operator: payout.needs_operator === true,
+          held_by: heldBy,
+        });
       } catch (error: unknown) {
         // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.
         console.error(`payout shortfall failed: ${reasonOf(error)}`);

@@ -10,6 +10,8 @@ export const CAPABILITY_DOOR = "custom:blockchains.configure";
 export const HOLD_SENDS_DOOR = "custom:payouts.hold";
 export const RELEASE_PAYOUT_DOOR = "custom:payouts.release_repeated";
 export const END_PAYOUT_DOOR = "custom:withdrawals.end";
+/** For a viewer without END_PAYOUT_DOOR, wherever a text names what its buttons do. */
+export const ASK_TO_END = `ask someone who may end a stuck payout (${END_PAYOUT_DOOR})`;
 
 type Body = Record<string, unknown>;
 const inputOf = (body: unknown) => (body && typeof body === "object" ? body : {}) as Body;
@@ -95,7 +97,8 @@ export type FailPayoutSubmission = {
 export function parseFailPayoutSubmission(withdrawalId: unknown, body: unknown): Validation<FailPayoutSubmission> {
   if (!isUuid(withdrawalId)) return { ok: false, error: "A payout id is required" };
   const input = inputOf(body);
-  if (input.checked_not_paid !== true) return { ok: false, error: "Check on chain that nothing paid this payout" };
+  if (input.checked_not_paid !== true)
+    return { ok: false, error: "Check on chain that the treasury did not pay this payout" };
   const notPaidBy = parseNotPaidBy(input.not_paid_by);
   if (!notPaidBy.ok) return notPaidBy;
   const reason = checkCountReason(input.reason);

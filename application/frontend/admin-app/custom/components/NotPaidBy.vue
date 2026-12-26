@@ -6,7 +6,7 @@
       {{
         can(core.adminUser, END_PAYOUT_DOOR)
           ? "press “This transaction paid it” instead."
-          : "do not go on: ask someone who may end a stuck payout (custom:withdrawals.end) to confirm it with this transaction."
+          : `do not go on: ${ASK_TO_END} to confirm it with this transaction.`
       }}
     </p>
     <label v-for="hash in heldBy" :key="hash" class="flex min-h-[44px] items-center gap-2.5">
@@ -22,7 +22,7 @@
 import { useCoreStore } from "@/stores/core";
 import { shortAddress } from "../shared/addressDisplay";
 import { can } from "../shared/can";
-import { END_PAYOUT_DOOR } from "../shared/consoleDoors";
+import { ASK_TO_END, END_PAYOUT_DOOR } from "../shared/consoleDoors";
 
 const core = useCoreStore();
 defineProps<{ heldBy: string[] }>();

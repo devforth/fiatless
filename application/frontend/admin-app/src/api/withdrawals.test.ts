@@ -6,6 +6,7 @@ import { route } from "./route.js";
 import { harness, quietly, session, type Fakes, type Row } from "./testHarness.js";
 import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
 import { QUEUED_SQL } from "./overview.js";
+import { CASE_KINDS } from "../../custom/shared/caseKinds.js";
 import { HELD_BY_SQL, PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
 import {
   notSpendableReason,
@@ -433,6 +434,7 @@ test("a queued payout's own read names what its asset's queue is short, and who 
     assert.deepEqual(answer.body, {
       can_top_up: canTopUp,
       waiting_reason: null,
+      needs_operator: false,
       held_by: [],
       shortfalls: [
         {
@@ -450,11 +452,11 @@ test("a queued payout's own read names what its asset's queue is short, and who 
   // A payout past the queue, or an asset the treasury can fund, is short of nothing.
   assert.deepEqual(
     (await shortfallOf(withdrawals({ query: shortOf("broadcast"), backend: treasuryOverview("1") }), merchant)).body,
-    { shortfalls: [], can_top_up: true, waiting_reason: null, held_by: [] },
+    { shortfalls: [], can_top_up: true, waiting_reason: null, needs_operator: false, held_by: [] },
   );
   assert.deepEqual(
     (await shortfallOf(withdrawals({ query: shortOf("queued"), backend: treasuryOverview("125.5") }), merchant)).body,
-    { shortfalls: [], can_top_up: true, waiting_reason: null, held_by: [] },
+    { shortfalls: [], can_top_up: true, waiting_reason: null, needs_operator: false, held_by: [] },
   );
 });
 
@@ -500,6 +502,16 @@ test("a queued payout's own read says why it waits, as getPayout answers it", as
   assert.deepEqual(sent.fetched, []);
 });
 
+test("a sent payout's own read says to every reader of payouts that it waits for an operator, by Cases' own rule", async () => {
+  const c = withdrawals({
+    query: () => [{ blockchain_id: NETWORK_ID, chain_asset_id: ASSET_ID, status: "broadcast", needs_operator: true }],
+  });
+  assert.equal((await shortfallOf(c, session(["withdrawals:show"]))).body.needs_operator, true);
+  const outgoing = CASE_KINDS.find((kind) => kind.id === "outgoing")!;
+  assert.ok(PAYOUT_SQL.includes(`public.${outgoing.table} `));
+  assert.ok(PAYOUT_SQL.includes(`status IN (${outgoing.waiting.map((status) => `'${status}'`).join(", ")})`));
+});
+
 test("the payout shortfall needs withdrawals:show, a payout id, and the balances key to read a balance", async () => {
   const c = withdrawals({ query: shortOf("queued"), backend: treasuryOverview("1") });
   const refused = await shortfallOf(
@@ -511,7 +523,13 @@ test("the payout shortfall needs withdrawals:show, a payout id, and the balances
   assert.deepEqual([c.queries, c.fetched], [[], []], "a refused read reached the database or the backend");
   // Unknown, not none: without the balances key the payable is not this session's to read; why it waits is.
   const blind = await shortfallOf(c, session(["withdrawals:show", "custom:treasury.receive"]));
-  assert.deepEqual(blind.body, { shortfalls: null, can_top_up: true, waiting_reason: null, held_by: null });
+  assert.deepEqual(blind.body, {
+    shortfalls: null,
+    can_top_up: true,
+    waiting_reason: null,
+    needs_operator: false,
+    held_by: null,
+  });
   assert.deepEqual(
     c.queries.map((query) => query.sql),
     [PAYOUT_SQL],

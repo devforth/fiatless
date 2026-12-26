@@ -132,24 +132,26 @@ func TestTheConsoleNamesAConfirmedPayoutAReorgUndid(t *testing.T) {
 	f := seedPaymentFixture(t, "tron", "2b6653dc", "TConsoleUndoneReadsTreasury000001",
 		"TConsoleUndoneReadsDeposit00000001")
 	payout := f.withdrawalOf(t, "payout", "confirmed", time.Hour, "")
-	expect := func(when string, undone, paymentReorged bool) {
+	expect := func(when string, undone, paymentReorged, offChain bool) {
 		t.Helper()
 		rows := caseRead(t, f.db, consoleSQL(t, "resources/withdrawals.ts", "EVIDENCE_SQL"), "{"+payout.String()+"}")
-		if len(rows) != 1 || rows[0]["undone"] != undone || rows[0]["payment_reorged"] != paymentReorged {
-			t.Errorf("%s: the evidence reads %v, want undone %v and payment_reorged %v", when, rows, undone, paymentReorged)
+		if len(rows) != 1 || rows[0]["undone"] != undone || rows[0]["payment_reorged"] != paymentReorged ||
+			rows[0]["off_chain"] != offChain {
+			t.Errorf("%s: the evidence reads %v, want undone %v, payment_reorged %v and off_chain %v", when, rows, undone,
+				paymentReorged, offChain)
 		}
 	}
-	expect("on the chain", false, false)
+	expect("on the chain", false, false, false)
 	mustExec(t, f.db, `
 		INSERT INTO treasury_incidents (id, blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
 		SELECT gen_random_uuid(), blockchain_id, chain_transaction_id, ?, chain_asset_id, 1, 'confirmed_payout_failed'
 		  FROM withdrawals WHERE id = ?`, f.walletID, payout)
-	expect("landed again as a failure", true, false)
+	expect("landed again as a failure", true, false, false)
 	reverted := f.effect(t, "reverted", "orphaned", "provisional", "balance_delta", "TConsoleUndoneReadsPayee00000001", "1").transactionID
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		mustExec(t, tx, `UPDATE withdrawals SET chain_transaction_id = ? WHERE id = ?`, reverted, payout)
 	})
-	expect("another's transaction off the chain", true, true)
+	expect("another's transaction off the chain", true, true, true)
 	testutil.WithTriggersDisabled(t, f.db, "chain_transactions", func(tx *gorm.DB) {
 		mustExec(t, tx, `UPDATE chain_transactions SET tx_hash = repeat('ab', 32) WHERE id = ?`, reverted)
 	})
@@ -163,7 +165,64 @@ func TestTheConsoleNamesAConfirmedPayoutAReorgUndid(t *testing.T) {
 			  FROM withdrawals AS payout JOIN chain_transactions AS landed ON landed.id = payout.chain_transaction_id
 			 WHERE payout.id = ?`, payout)
 	})
-	expect("its own transaction off the chain", true, false)
+	expect("its own transaction off the chain", true, false, true)
+}
+
+// A payout's page says it waits for an operator by Cases' and Home's own rule, at any age and status: a case of it that
+// asks for one, or an item a lane set aside, the payout or its case. The finished cases, kept for good, and what a lane
+// still counts are not read.
+func TestAPayoutsPageReadsWhetherItWaitsForAnOperator(t *testing.T) {
+	const closed = 2000
+	f := seedLiveFixture(t)
+	sql := consoleSQL(t, "api/withdrawals.ts", "PAYOUT_SQL")
+	expect := func(when string, payout uuid.UUID, want bool) {
+		t.Helper()
+		if rows := caseRead(t, f.db, sql, payout); len(rows) != 1 || rows[0]["needs_operator"] != want {
+			t.Errorf("%s: the page reads %v, want needs_operator %v", when, rows, want)
+		}
+	}
+	payout, neighbour := f.signingWithdrawal(t, "console-page-test"), f.signingWithdrawal(t, "console-page-test")
+	intent := f.signIntent(t, payout, "console-page-test", tronHash())
+	parked := uuid.New()
+	mustExec(t, f.db, `INSERT INTO outbound_reconciliation_cases (id, blockchain_id, withdrawal_id,
+		signed_transaction_intent_id, reason_code, created_by) VALUES (?, ?, ?, ?, 'unanswered', 'console-page-test')`,
+		parked, f.blockchainID, payout, intent)
+	setAside := func(lane string, item uuid.UUID, at string) {
+		mustExec(t, f.db, `INSERT INTO lane_item_quarantine (lane, item_id, blockchain_id, failure_code, consecutive_failures,
+			first_failed_at, quarantined_at) VALUES (?, ?, ?, 'refused', 5, now(), `+at+`)`, lane, item, f.blockchainID)
+	}
+	setAside("payout", payout, "NULL")
+	expect("a case the lane still works on, and failures it still counts", payout, false)
+	for lane, item := range map[string]uuid.UUID{"payout": payout, "reconciliation": parked} {
+		mustExec(t, f.db, `DELETE FROM lane_item_quarantine`)
+		setAside(lane, item, "now()")
+		expect("set aside by the "+lane+" lane", payout, true)
+		expect("beside one the "+lane+" lane set aside", neighbour, false)
+	}
+	mustExec(t, f.db, `DELETE FROM lane_item_quarantine`)
+	mustExec(t, f.db, `UPDATE outbound_reconciliation_cases SET status = 'operator_attention', next_attempt_at = NULL,
+		attention_reason_code = 'unanswered', attention_requested_at = clock_timestamp(), updated_at = clock_timestamp()
+		WHERE id = ?`, parked)
+	expect("a case that asks for an operator", payout, true)
+	expect("beside one that asks for an operator", neighbour, false)
+
+	testutil.WithTriggersDisabled(t, f.db, "outbound_reconciliation_cases", func(tx *gorm.DB) {
+		mustExec(t, tx, `
+			INSERT INTO outbound_reconciliation_cases (id, blockchain_id, withdrawal_id, signed_transaction_intent_id,
+			       generation, reason_code, status, next_attempt_at, resolution_code, resolution_actor_id, resolved_at, created_by)
+			SELECT gen_random_uuid(), ?, ?, ?, 1 + n, 'unanswered', 'resolved', NULL, 'landed', 'lane', now(), 'console-page-test'
+			  FROM generate_series(1, ?) AS n`, f.blockchainID, payout, intent, closed)
+	})
+	mustExec(t, f.db, `ANALYZE outbound_reconciliation_cases`)
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+		var plan string
+		if err := console.Raw(`EXPLAIN (ANALYZE, FORMAT JSON) `+gormPlaceholders(sql), neighbour).Row().Scan(&plan); err != nil {
+			t.Fatal(err)
+		}
+		if walked := rowsWalked(t, plan, "outbound_reconciliation_cases"); walked > 5 {
+			t.Errorf("a payout's page walked %d cases past %d finished ones:\n%s", walked, closed, plan)
+		}
+	})
 }
 
 // Sweeps finish beside payouts and are never pruned: Home's newest payouts and a network's money out stay one read of
@@ -213,7 +272,7 @@ func TestTheConsolesPayoutReadsWalkNoInternalMove(t *testing.T) {
 				if err := tx.Raw(`EXPLAIN (ANALYZE, FORMAT JSON) `+sql, bound...).Row().Scan(&plan); err != nil {
 					return err
 				}
-				if walked := withdrawalsWalked(t, plan); walked > budget {
+				if walked := rowsWalked(t, plan, "withdrawals"); walked > budget {
 					t.Errorf("%s walked %d withdrawals past %d internal moves, want its payouts alone:\n%s",
 						read.name, walked, moves, plan)
 				}
@@ -225,8 +284,8 @@ func TestTheConsolesPayoutReadsWalkNoInternalMove(t *testing.T) {
 	}
 }
 
-// Every withdrawals row a plan's nodes fetched, kept or filtered out, per loop.
-func withdrawalsWalked(t *testing.T, plan string) int64 {
+// Every row of table a plan's nodes fetched, kept or filtered out, per loop.
+func rowsWalked(t *testing.T, plan, table string) int64 {
 	t.Helper()
 	var nodes []map[string]any
 	if err := json.Unmarshal([]byte(plan), &nodes); err != nil || len(nodes) != 1 {
@@ -235,7 +294,7 @@ func withdrawalsWalked(t *testing.T, plan string) int64 {
 	var walked float64
 	var walk func(node map[string]any)
 	walk = func(node map[string]any) {
-		if node["Relation Name"] == "withdrawals" {
+		if node["Relation Name"] == table {
 			loops, _ := node["Actual Loops"].(float64)
 			for _, key := range []string{"Actual Rows", "Rows Removed by Filter", "Rows Removed by Index Recheck"} {
 				count, _ := node[key].(float64)

@@ -76,7 +76,7 @@ const FAILURES: Record<string, { reason: string; why: string; broadcast: boolean
   },
   failed_by_operator: {
     reason: "Not paid · ended by an operator",
-    why: "An operator ended this payout because nothing paid it. Nothing it signed can land; its amount and fee are available again.",
+    why: "An operator ended this payout because the treasury did not pay it. Nothing it signed can land; its amount and fee are available again.",
     // An earlier send may have gone out before the chain proved it absent.
     broadcast: true,
     chainProof: "No chain payment recorded",
@@ -271,6 +271,11 @@ const WAITING_REASONS: Record<string, { reason: string; why: string }> = {
 
 export const PAYOUT_WAITING_REASONS = Object.keys(WAITING_REASONS);
 
+const SETTLEMENT_REFUSED = {
+  reason: WAITING_REASONS.needs_operator.reason,
+  why: "Its transaction landed, but the chain does not show the full amount at the destination. Look on chain, then say in Details whether it paid.",
+};
+
 // Read live beside the payout (src/resources/withdrawals.ts): no lane sends anything while an operator holds every
 // send.
 const SENDS_HELD = {
@@ -296,11 +301,13 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
       ? SENDS_HELD
       : Object.hasOwn(WAITING_REASONS, answered)
         ? WAITING_REASONS[answered]
-        : record?._treasury_short === true && status === "queued"
-          ? WAITING.treasury_funds_insufficient
-          : Object.hasOwn(WAITING, lastError)
-            ? WAITING[lastError]
-            : undefined;
+        : record?._needs_operator === true && status === "queued"
+          ? WAITING_REASONS.needs_operator
+          : record?._treasury_short === true && status === "queued"
+            ? WAITING.treasury_funds_insufficient
+            : Object.hasOwn(WAITING, lastError)
+              ? WAITING[lastError]
+              : undefined;
 
   let chainProof = status === "failed" ? "No chain outcome recorded" : "";
   if (hash && status !== "confirmed" && status !== "confirming") {
@@ -328,6 +335,11 @@ export function withdrawalView(record: Record<string, unknown>): WithdrawalView 
   } else if (!reason && waiting && status === "queued") {
     reason = waiting.reason;
     why = waiting.why;
+  } else if (!reason && IN_FLIGHT.has(status) && lastError === "settlement_refused") {
+    ({ reason, why } = SETTLEMENT_REFUSED);
+  } else if (!reason && IN_FLIGHT.has(status) && record?._needs_operator === true) {
+    ({ reason, why } = WAITING_REASONS.needs_operator);
+    if (!waiting) raw = lastError;
   } else if (!reason && !waiting && IN_FLIGHT.has(status) && lastError) {
     reason = "An attempt recorded an error";
     why = nodeErrorWords(lastError) ?? "The network's node answered with an error.";
