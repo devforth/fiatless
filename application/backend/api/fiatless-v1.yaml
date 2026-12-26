@@ -971,6 +971,12 @@ paths:
         fails it with `rejected_by_operator` (`payout.failed`).
         `payout.needs_approval` tells you it waits.
 
+        After the operator restores the install's database, a payout not yet
+        sent goes back to `needs_approval`, and `approval_reason` says so. Its
+        events can then come as `payout.queued`, `payout.needs_approval`,
+        `payout.broadcast`: neither `payout.queued` nor `payout.needs_approval`
+        comes twice for one payout.
+
         The operator may end a stuck payout, once nothing it signed can land.
         If another transaction of the treasury paid it, the payout is
         `confirmed` with that transaction's `tx_hash`. If the treasury did not

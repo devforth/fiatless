@@ -97,7 +97,7 @@ While a payout is `queued`, `getPayout` names what holds it in `waiting_reason`,
 | `needs_operator` | The payout failed the same way several times, its last send waits for the operator's ruling, or a transaction sent outside Fiatless already paid this amount to this address. | The operator [confirms it](#a-stuck-payout-the-operator-ends) on that transaction, or returns it to the line, releases it or ends it. |
 | `retry_scheduled` | An attempt ended without paying. | The next attempt starts, shortly. When no attempt is left, the payout fails with `attempts_exhausted`. |
 
-While the operator recovers the gateway's database after a restore, a queued payout waits as `network_unavailable` until the recovery ends. Do not send it again meanwhile.
+While the operator recovers the gateway's database after a restore, a queued payout waits as `network_unavailable` until the recovery ends. Then a payout not yet sent goes back to `needs_approval`, and its `approval_reason` says that a backup was restored: tell the operator if you were already told that it was paid or failed. Do not send it again meanwhile.
 
 ## Follow a payout
 

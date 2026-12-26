@@ -336,65 +336,36 @@ func TestTheButtonRefusesATransactionThatDidNotPayThePayout(t *testing.T) {
 	}
 }
 
-// Two persons confirm two equal payouts on one transfer at once, by the button or by the recovery's match: the second
-// waits for the first, and is refused.
+// Two persons confirm two equal payouts on one transfer at once: the second waits for the first, and is refused.
 func TestTwoPersonsConfirmTwoPayoutsOnOneTransferOnce(t *testing.T) {
-	type door func(t *testing.T, f *recoveryFixture, payout uuid.UUID) func(db *gorm.DB) error
-	var button, match door = func(t *testing.T, f *recoveryFixture, payout uuid.UUID) func(db *gorm.DB) error {
-		request := paidByRequest(t, f.db, payout, paidHash)
-		return func(db *gorm.DB) error {
-			_, err := PayoutPaidBy(context.Background(), db, request)
-			return err
-		}
-	}, func(_ *testing.T, _ *recoveryFixture, payout uuid.UUID) func(db *gorm.DB) error {
-		return func(db *gorm.DB) error {
-			_, err := MatchRecoveredPayout(context.Background(), db, MatchRecoveredPayoutRequest{WithdrawalID: payout,
-				TxHash: paidHash, Operator: "bob", Reason: "the old database sent it"})
-			return err
+	f := newRecoveryFixture(t)
+	other := f.anotherPayout(t, "2.5", "queued")
+	f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	one, two := paidByRequest(t, f.db, f.payout, paidHash), paidByRequest(t, f.db, other, paidHash)
+
+	first := f.db.Begin()
+	t.Cleanup(func() { first.Rollback() })
+	if _, err := PayoutPaidBy(context.Background(), first, one); err != nil {
+		t.Fatalf("the first person: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := PayoutPaidBy(context.Background(), f.db, two)
+		done <- err
+	}()
+	for deadline := time.Now().Add(20 * time.Second); f.scalar(t, `SELECT count(*)::text FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`) != "1"; time.Sleep(5 * time.Millisecond) {
+		if len(done) > 0 || time.Now().After(deadline) {
+			t.Fatalf("the second person never waited for the first: %v", <-done)
 		}
 	}
-	for name, doors := range map[string]struct {
-		first, second door
-		refused       func(t *testing.T, err error)
-	}{
-		"the button twice": {button, button, func(t *testing.T, err error) { requireDoorRefusal(t, err, PaidByNotThis) }},
-		"the match first":  {match, button, func(t *testing.T, err error) { requireDoorRefusal(t, err, PaidByNotThis) }},
-		"the button first": {button, match, func(t *testing.T, err error) {
-			requireRecoveryRefusal(t, err, RecoveryTransferNotUnknown)
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newRecoveryFixture(t)
-			if _, err := BeginRecovery(context.Background(), f.db, BeginRecoveryRequest{
-				RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-				t.Fatal(err)
-			}
-			other := f.anotherPayout(t, "2.5", "queued")
-			f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
-			one, two := doors.first(t, f, f.payout), doors.second(t, f, other)
-
-			first := f.db.Begin()
-			t.Cleanup(func() { first.Rollback() })
-			if err := one(first); err != nil {
-				t.Fatalf("the first person: %v", err)
-			}
-			done := make(chan error, 1)
-			go func() { done <- two(f.db) }()
-			for deadline := time.Now().Add(20 * time.Second); f.scalar(t, `SELECT count(*)::text FROM pg_stat_activity
-				WHERE datname = current_database() AND wait_event_type = 'Lock'`) != "1"; time.Sleep(5 * time.Millisecond) {
-				if len(done) > 0 || time.Now().After(deadline) {
-					t.Fatalf("the second person never waited for the first: %v", <-done)
-				}
-			}
-			if err := first.Commit().Error; err != nil {
-				t.Fatal(err)
-			}
-			doors.refused(t, <-done)
-			if got := f.scalar(t, `SELECT string_agg(status, ',' ORDER BY status) FROM withdrawals WHERE id IN (?, ?)`,
-				f.payout, other) + " " + f.ledger(t); got != "confirmed,queued 96.4" {
-				t.Fatalf("the two payouts and the ledger are %s, want one confirmed and 96.4", got)
-			}
-		})
+	if err := first.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	requireDoorRefusal(t, <-done, PaidByNotThis)
+	if got := f.scalar(t, `SELECT string_agg(status, ',' ORDER BY status) FROM withdrawals WHERE id IN (?, ?)`,
+		f.payout, other) + " " + f.ledger(t); got != "confirmed,queued 96.4" {
+		t.Fatalf("the two payouts and the ledger are %s, want one confirmed and 96.4", got)
 	}
 }
 
@@ -452,24 +423,12 @@ func TestNeitherButtonActsOnAPayoutInFlight(t *testing.T) {
 // ends the payout it paid.
 func TestRejectRefusesAPayoutATransferRecordedInARecoveryPaid(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
 	payout := f.awaitingApproval(t, "3")
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(-time.Minute),
-		Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
+	f.begin(t)
 	f.landed(t, paidHash, recoveryDestination, "3", 1100000, 0)
-	if _, err := RecordRecoveredOutflow(ctx, f.db, RecordRecoveredOutflowRequest{BlockchainID: f.network, TxHash: paidHash,
-		Operator: "bob", Reason: "the old database sent it"}); err != nil {
-		t.Fatalf("record: %v", err)
-	}
 	f.scanned(t)
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{BlockchainID: f.network, Index: 3,
-		Operator: "bob", Reason: "nothing issued after the point"}); err != nil {
+	if _, err := f.accept(t); err != nil {
 		t.Fatal(err)
-	}
-	if _, _, err := AcceptRecovery(ctx, f.db, AcceptRecoveryRequest{Operator: "bob", Reason: "decided"}); err != nil {
-		t.Fatalf("accept: %v", err)
 	}
 	_, err := f.reject(t, payout)
 	requireDoorRefusal(t, err, FailPayoutPaidAfterThePoint)

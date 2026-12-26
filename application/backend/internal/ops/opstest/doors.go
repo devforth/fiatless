@@ -5,9 +5,11 @@ package opstest
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -46,6 +48,18 @@ func consoleDoor(t *testing.T, db *gorm.DB, action string, withdrawalID uuid.UUI
 		ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, db, action, "withdrawal", withdrawalID.String(), after)}
 }
 
+// Approve presses "Approve" on a payout that waits for one.
+func Approve(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID) {
+	t.Helper()
+	door := consoleDoor(t, db, "admin_console.withdrawals.approve", withdrawalID, map[string]any{"reason": reason})
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		if _, err := ops.DecidePayout(context.Background(), runtime, ops.PayoutDecisionRequest{WithdrawalID: withdrawalID,
+			Approve: true, Reason: reason, Operator: door.Operator, ConsoleAuditEventID: door.ConsoleAuditEventID}); err != nil {
+			t.Fatalf("approve the payout: %v", err)
+		}
+	})
+}
+
 // RequireRefusal fails the test unless the door refused with this code.
 func RequireRefusal(t *testing.T, err error, code, when string) {
 	t.Helper()
@@ -80,6 +94,38 @@ func Rule(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, outcome string) {
 	}
 	if err != nil || status != "broadcast" && status != "confirming" {
 		t.Fatalf("rule the payout %s: %q, %v; want it left to its lane", outcome, status, err)
+	}
+}
+
+// AcceptedAsPaid requires what recovery-accept leaves of a payout the lost database paid after the backup: its transfer
+// recorded, the payout waiting for a person, no claim even once approved, and the ledger of the lost database when a
+// person ends it on that transfer.
+func AcceptedAsPaid(t *testing.T, lost, db *gorm.DB, withdrawalID, paying uuid.UUID, claim func() error) {
+	t.Helper()
+	read := func(db *gorm.DB, query string, args ...any) string {
+		t.Helper()
+		var value string
+		if err := db.Raw(query, args...).Row().Scan(&value); err != nil {
+			t.Fatalf("read the payout: %v", err)
+		}
+		return value
+	}
+	if got := read(db, `SELECT payout.status || ' ' || (SELECT count(*) FROM treasury_incidents AS incident
+		WHERE incident.chain_transaction_id = ? AND incident.kind = 'outside_outflow')
+		FROM withdrawals AS payout WHERE payout.id = ?`, paying, withdrawalID); !strings.HasPrefix(got, "needs_approval ") ||
+		strings.HasSuffix(got, " 0") {
+		t.Fatalf("after recovery-accept the payout and its transfer's incidents are %s", got)
+	}
+	Approve(t, db, withdrawalID)
+	if err := claim(); !errors.Is(err, outbound.ErrNoWork) {
+		t.Fatalf("approved, the payout the lost database paid is claimed (%v): it would be sent again", err)
+	}
+	EndsOnATransferByHand(t, db, withdrawalID, paying, nil)
+	const ledger = `SELECT string_agg(held, ',' ORDER BY held) FROM (
+		SELECT chain_asset_id || ' ' || trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)) AS held
+		  FROM ledger_postings GROUP BY chain_asset_id) AS account`
+	if was, is := read(lost, ledger), read(db, ledger); was != is {
+		t.Fatalf("the restored ledger holds %s, the lost one %s, over the same chain", is, was)
 	}
 }
 

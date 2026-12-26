@@ -8,10 +8,12 @@ import (
 	"io"
 	"math"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 )
 
@@ -49,7 +51,6 @@ func lockSharedDepositCounters(tx *gorm.DB, blockchainID uuid.UUID) ([]depositCo
 const (
 	DepositIndexNoAddresses = "network_hands_out_no_addresses"
 	DepositIndexNotAbove    = "index_not_above_the_counter"
-	DepositIndexInRecovery  = "recovery_open"
 )
 
 // Why raise-deposit-index refused: Code is stable, Message names the cause and the next step.
@@ -79,7 +80,7 @@ type RaisedDepositIndex struct {
 type RaisedNetwork struct {
 	BlockchainID uuid.UUID
 	Name         string
-	From         int64
+	From, To     int64
 	AuditEventID uuid.UUID
 }
 
@@ -100,19 +101,6 @@ func RaiseDepositIndex(ctx context.Context, db *gorm.DB, request RaiseDepositInd
 	}
 	raised := RaisedDepositIndex{BlockchainID: request.BlockchainID, Index: request.Index}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Shared, as the recovery's own doors take it: a recovery opens before or after this, never during it.
-		if err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(` + recoveryLock + `)`).Error; err != nil {
-			return fmt.Errorf("serialize with the recovery: %w", err)
-		}
-		var held bool
-		if err := tx.Raw(`SELECT public.recovery_hold_open()`).Scan(&held).Error; err != nil {
-			return fmt.Errorf("read the recovery hold: %w", err)
-		}
-		if held {
-			return &DepositIndexRefusal{Code: DepositIndexInRecovery, Message: "a point-in-time recovery is open: " +
-				"set the index with recovery-index-floor, which raises the same networks and records the floor the " +
-				"accept needs"}
-		}
 		counters, highest, err := lockSharedDepositCounters(tx, request.BlockchainID)
 		if err != nil {
 			return err
@@ -126,26 +114,76 @@ func RaiseDepositIndex(ctx context.Context, db *gorm.DB, request RaiseDepositInd
 				"the network's seed has handed out index %d already, so its next address is above %d: nothing "+
 					"changed; give an -index above %d to raise it", highest, request.Index, highest)}
 		}
-		for _, counter := range counters {
-			audit, err := recordAuditTx(tx, auditEntry{
-				Operator: operator, Action: "deposit_index.raise", TargetType: "blockchain",
-				TargetID: counter.BlockchainID.String(), Before: map[string]any{"last_index": counter.LastIndex},
-				After: map[string]any{"last_index": request.Index}, Metadata: map[string]any{"reason": request.Reason},
-			})
-			if err != nil {
-				return err
-			}
-			if err := tx.Exec(`UPDATE wallet_meta SET last_index = ? WHERE blockchain_id = ? AND last_index < ?`,
-				request.Index, counter.BlockchainID, request.Index).Error; err != nil {
-				return fmt.Errorf("raise the deposit index: %w", err)
-			}
-			raised.Raised = append(raised.Raised, RaisedNetwork{BlockchainID: counter.BlockchainID,
-				Name: counter.Name, From: counter.LastIndex, AuditEventID: audit})
-		}
-		return nil
+		raised.Raised, err = raiseCounters(tx, counters, request.Index, operator, map[string]any{"reason": request.Reason})
+		return err
 	})
 	if err != nil {
 		return RaisedDepositIndex{}, err
+	}
+	return raised, nil
+}
+
+func raiseCounters(
+	tx *gorm.DB, counters []depositCounter, index int64, operator string, metadata map[string]any,
+) (raised []RaisedNetwork, err error) {
+	for _, counter := range counters {
+		audit, err := recordAuditTx(tx, auditEntry{
+			Operator: operator, Action: "deposit_index.raise", TargetType: "blockchain",
+			TargetID: counter.BlockchainID.String(), Before: map[string]any{"last_index": counter.LastIndex},
+			After: map[string]any{"last_index": index}, Metadata: metadata,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := tx.Exec(`UPDATE wallet_meta SET last_index = ? WHERE blockchain_id = ? AND last_index < ?`,
+			index, counter.BlockchainID, index).Error; err != nil {
+			return nil, fmt.Errorf("raise the deposit index: %w", err)
+		}
+		raised = append(raised, RaisedNetwork{BlockchainID: counter.BlockchainID, Name: counter.Name,
+			From: counter.LastIndex, To: index, AuditEventID: audit})
+	}
+	return raised, nil
+}
+
+// A lost database handed out fewer addresses than this since its backup, or the operator raises the index first.
+const restoredIndexJump = 1_000_000
+
+// It never moves: the seconds since it put every accept's line above the ones before, on whichever copy.
+var restoredIndexEpoch = time.Date(2026, time.December, 27, 0, 0, 0, 0, time.UTC)
+
+// Where the accept of a recovery puts a seed's counter. Below the line of its own moment it takes the line, which no
+// earlier accept of any copy reached; above it, a jump. The ceiling is the last index a path can hold.
+func restoredIndex(highest int64, now time.Time) int64 {
+	next := restoredIndexJump + int64(now.Sub(restoredIndexEpoch)/time.Second)
+	if highest >= next {
+		next = highest + restoredIndexJump
+	}
+	return min(next, math.MaxInt32)
+}
+
+// Every seed's counters past what a lost database handed out.
+func raiseRestoredIndexes(tx *gorm.DB, operator string, metadata map[string]any) (raised []RaisedNetwork, err error) {
+	now, err := dbclock.Wall(tx)
+	if err != nil {
+		return nil, err
+	}
+	var networks []uuid.UUID
+	if err := tx.Raw(`SELECT blockchain_id FROM wallet_meta ORDER BY blockchain_id`).Scan(&networks).Error; err != nil {
+		return nil, fmt.Errorf("read the networks that hand out deposit addresses: %w", err)
+	}
+	for _, network := range networks {
+		if slices.ContainsFunc(raised, func(done RaisedNetwork) bool { return done.BlockchainID == network }) {
+			continue
+		}
+		counters, highest, err := lockSharedDepositCounters(tx, network)
+		if err != nil {
+			return nil, err
+		}
+		shared, err := raiseCounters(tx, counters, restoredIndex(highest, now), operator, metadata)
+		if err != nil {
+			return nil, err
+		}
+		raised = append(raised, shared...)
 	}
 	return raised, nil
 }

@@ -148,23 +148,8 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Operator: operator, Reason: reason})
 			return err
 		},
-		"recovery-match-payout": func(operator, reason string) error {
-			_, err := MatchRecoveredPayout(ctx, db, MatchRecoveredPayoutRequest{WithdrawalID: id, TxHash: "0x01",
-				Operator: operator, Reason: reason})
-			return err
-		},
-		"recovery-record-outflow": func(operator, reason string) error {
-			_, err := RecordRecoveredOutflow(ctx, db, RecordRecoveredOutflowRequest{BlockchainID: id, TxHash: "0x01",
-				Operator: operator, Reason: reason})
-			return err
-		},
-		"recovery-index-floor": func(operator, reason string) error {
-			_, err := SetRecoveryIndexFloor(ctx, db, SetRecoveryIndexFloorRequest{BlockchainID: id, Index: 1,
-				Operator: operator, Reason: reason})
-			return err
-		},
 		"recovery-accept": func(operator, reason string) error {
-			_, _, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: operator, Reason: reason})
+			_, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: operator, Reason: reason})
 			return err
 		},
 		"reverse-gap-credit": func(operator, reason string) error {

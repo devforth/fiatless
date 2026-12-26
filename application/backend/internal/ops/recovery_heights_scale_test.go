@@ -39,7 +39,7 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 	}}, "recovery-test"); err != nil {
 		t.Fatal(err)
 	}
-	payout := seedQueuedPayout(t, db, network, provisioning.DeriveCanonicalAssetID(network, "native"), 2*time.Hour)
+	seedQueuedPayout(t, db, network, provisioning.DeriveCanonicalAssetID(network, "native"), 2*time.Hour)
 	begun, err := BeginRecovery(ctx, db, BeginRecoveryRequest{
 		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
 	if err != nil {
@@ -110,25 +110,18 @@ func TestTheSolanaHeightRuleReadsOnlyTheNewestBlocksOnAnyStatistics(t *testing.T
 		}
 		started := time.Now()
 		var blockers []string
-		var refusal *DoorRefusal
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			if blockers, err = recoveryBlockers(tx, begun.Hold); err != nil {
-				return err
-			}
-			refusal, err = failPayoutDuringRecovery(tx, payout, network)
+		if err := db.Transaction(func(tx *gorm.DB) (err error) {
+			blockers, _, err = recoveryWaits(tx, begun.Hold)
 			return err
 		}); err != nil {
 			t.Fatal(err)
 		}
 		if took := time.Since(started); took > budget {
-			t.Errorf("%s: the accept's and Fail payout's checks took %s, over %s", statistics.name, took, budget)
+			t.Errorf("%s: the accept's checks took %s, over %s", statistics.name, took, budget)
 		}
-		// 190 of the newest blocks are past the margin: the network counts read, by both doors.
+		// 190 of the newest blocks are past the margin: the network counts read.
 		if said := strings.Join(blockers, "\n"); strings.Contains(said, "the scanner of solana scale") {
 			t.Errorf("%s: the accept still waits for the scanner: %s", statistics.name, said)
-		}
-		if refusal != nil && strings.Contains(refusal.Message, "the scanner of solana scale") {
-			t.Errorf("%s: Fail payout still waits for the scanner: %s", statistics.name, refusal.Message)
 		}
 	}
 }

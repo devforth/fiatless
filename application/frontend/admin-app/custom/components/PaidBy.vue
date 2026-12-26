@@ -7,7 +7,7 @@
     :body="{ transaction }"
     :facts="facts"
     :unready="transaction.trim() === ''"
-    note="Fiatless checks it on chain: it must send exactly this amount from the treasury to this payout's address. The payout is then confirmed, and nothing is sent."
+    note="Fiatless checks it on chain: it must send exactly this amount from the treasury to this payout's address. The payout is then confirmed, and nothing is sent. If another payout has the same amount and address, ask the merchant which hash it has for each."
     confirm="It paid this payout"
     done="Done. The payout is confirmed, at once or in a few minutes."
     @done="emit('done')"

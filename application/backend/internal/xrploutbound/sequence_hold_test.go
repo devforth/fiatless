@@ -14,6 +14,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -101,6 +102,25 @@ func TestAPayoutWhoseSequenceTheTreasuryUsedUnseenIsHeldForAnOperator(t *testing
 				t.Fatalf("the payout is %s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+// Before: the send that used the sequence may have paid the held payout, so approved after a restore it was signed again.
+// The accept leaves the payout, its holds and its case to the person who ends it.
+func TestTheAcceptLeavesAHeldSequencesPayoutToItsPerson(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.park(t)
+	f.ingestThrough(t, closedAfter(1020))
+	if err := f.store.Recover(context.Background(), "recovery-1", []uuid.UUID{f.blockchainID}, 0,
+		treasuryAt(8, closedAfter(1020))); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	restored := f.restoredAt(t, testutil.Dump(t, f.db), f.now(t))
+	restored.accept(t)
+	if got := restored.heldState(t, f.withdrawalID); got !=
+		"queued - holds=2 cases=operator_attention:"+sequenceUsedUnseenCode {
+		t.Fatalf("after the accept the held payout is %s", got)
 	}
 }
 

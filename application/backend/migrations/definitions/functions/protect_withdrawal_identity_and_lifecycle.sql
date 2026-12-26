@@ -1,6 +1,6 @@
 -- Rule: a payout keeps its identity, moves only along its lifecycle, ends immutable but for a confirmed one a person
---   fails that did not pay, and returns from broadcast to the queue only on its family's proof that its signed bytes
---   can never land.
+--   fails that did not pay, and returns from broadcast to the queue, or to approval while a recovery is open, only on
+--   its family's proof that its signed bytes can never land.
 -- Mechanism: re-check only, before the update.
 -- Without it: a payout could be sent twice: requeued while its first transaction can still confirm.
 CREATE OR REPLACE FUNCTION public.protect_withdrawal_identity_and_lifecycle() RETURNS trigger
@@ -10,18 +10,34 @@ CREATE OR REPLACE FUNCTION public.protect_withdrawal_identity_and_lifecycle() RE
 DECLARE
     unchanged public.withdrawals;
     outcome_changed BOOLEAN := FALSE;
+    -- To approval, or there for a new reason: only the accept of a recovery does it.
+    sent_to_approval BOOLEAN := NEW.status = 'needs_approval' AND
+        (NEW.status, NEW.approval_reason) IS DISTINCT FROM (OLD.status, OLD.approval_reason);
 BEGIN
     IF (NEW.id, NEW.blockchain_id, NEW.chain_asset_id, NEW.kind, NEW.source_wallet_id, NEW.source_address,
         NEW.max_fee_atomic, NEW.after_withdrawal_id, NEW.amount, NEW.destination_type, NEW.destination_address,
-        NEW.destination_tag, NEW.fee_policy, NEW.requested_by, NEW.created_at, NEW.external_id, NEW.approval_reason,
+        NEW.destination_tag, NEW.fee_policy, NEW.requested_by, NEW.created_at, NEW.external_id,
         NEW.usd_value, NEW.new_destination)
        IS DISTINCT FROM
        (OLD.id, OLD.blockchain_id, OLD.chain_asset_id, OLD.kind, OLD.source_wallet_id, OLD.source_address,
         OLD.max_fee_atomic, OLD.after_withdrawal_id, OLD.amount, OLD.destination_type, OLD.destination_address,
-        OLD.destination_tag, OLD.fee_policy, OLD.requested_by, OLD.created_at, OLD.external_id, OLD.approval_reason,
-        OLD.usd_value, OLD.new_destination) THEN
+        OLD.destination_tag, OLD.fee_policy, OLD.requested_by, OLD.created_at, OLD.external_id,
+        OLD.usd_value, OLD.new_destination) OR
+       (NEW.approval_reason IS DISTINCT FROM OLD.approval_reason AND NOT sent_to_approval) THEN
         RAISE EXCEPTION 'withdrawal command identity is immutable'
             USING ERRCODE = '55000';
+    END IF;
+
+    -- A payout that signed on EVM or Bitcoin is never signed again, so approving it would do nothing.
+    IF sent_to_approval AND (public.recovery_hold_open() AND (
+           OLD.status = 'needs_approval' OR
+           (OLD.status IN ('queued', 'broadcast') OR
+            OLD.status = 'signing' AND OLD.lease_expires_at <= clock_timestamp()) AND
+           (public.signed_sends_are_provably_absent(OLD.id, OLD.blockchain_id) OR NOT EXISTS (
+                SELECT 1 FROM public.signed_transaction_intents AS signed WHERE signed.withdrawal_id = OLD.id))
+       )) IS NOT TRUE THEN
+        RAISE EXCEPTION 'only an open recovery sends a payout to approval, and only one whose claim ended and whose signed bytes can never land: % -> %', OLD.status, NEW.status
+            USING ERRCODE = '23514';
     END IF;
 
     -- A person fails a confirmed payout that did not pay: its transaction landed again as a failure, or a reorg took it
@@ -89,6 +105,7 @@ BEGIN
     END IF;
 
     IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
+        sent_to_approval OR
         -- An operator's approval queues a payout that waited for one; a rejection fails it.
         (OLD.status = 'needs_approval' AND NEW.status IN ('queued', 'failed')) OR
         (OLD.status = 'queued' AND NEW.status IN ('signing', 'failed')) OR

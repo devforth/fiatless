@@ -85,7 +85,7 @@ BEGIN
             WHEN 'solana' THEN fact.sender = fact.signer
             WHEN 'xrpl' THEN fact.sender = fact.signer
             WHEN 'bip122' THEN public.bitcoin_withdrawal_fee_sender_proved(
-                posting.withdrawal_id, posting.blockchain_id, fact.spend_id, fact.signer)
+                posting.withdrawal_id, posting.blockchain_id, fact.spend_id)
             END) IS NOT TRUE OR
            ((fact.status = 'confirmed' AND outcome) OR
             (fact.status = 'failed' AND fact.failure_code = 'protocol_execution_failed' AND NOT outcome)
@@ -102,7 +102,6 @@ BEGIN
             RAISE EXCEPTION 'rent settlement requires a confirmed successful withdrawal'
                 USING ERRCODE = '23514';
         END IF;
-        -- The landed intent funded the account, or, where a restore lost it, a recovery matched the payout to it.
         IF NOT EXISTS (
             SELECT 1
               FROM public.signed_transaction_intents AS funded
@@ -113,12 +112,6 @@ BEGIN
              WHERE funded.withdrawal_id = posting.withdrawal_id
                AND funded.blockchain_id = posting.blockchain_id
                AND funded.solana_rent_lamports > 0
-        ) AND NOT EXISTS (
-            SELECT 1
-              FROM public.recovery_outflow_decisions AS decision
-             WHERE decision.withdrawal_id = posting.withdrawal_id
-               AND decision.chain_transaction_id = fact.spend_id
-               AND decision.decision = 'payout'
         ) THEN
             RAISE EXCEPTION 'rent settlement requires the landed intent that funded the account'
                 USING ERRCODE = '23514';

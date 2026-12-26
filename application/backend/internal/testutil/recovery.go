@@ -85,6 +85,18 @@ func Dump(t *testing.T, db *gorm.DB) (restore func(t *testing.T) *gorm.DB) {
 	}
 }
 
+// TreasuryWallet records the network's treasury at index 0 of its seed, as the api's start does, its history read.
+func TreasuryWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
+	t.Helper()
+	MustExec(t, db, `INSERT INTO wallet_meta (id, blockchain_id, history_sync_status, history_sync_completed_at)
+		VALUES (gen_random_uuid(), ?, 'completed', now()) ON CONFLICT DO NOTHING`, networkID)
+	MustExec(t, db, `
+		INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
+		SELECT gen_random_uuid(), signer.main_address, meta.id, 0, 'm/test/0', now(), now()
+		  FROM chain_signer_bindings AS signer JOIN wallet_meta AS meta ON meta.blockchain_id = signer.blockchain_id
+		 WHERE signer.blockchain_id = ? ON CONFLICT DO NOTHING`, networkID)
+}
+
 // Replay writes into to what from's scanner holds of transaction txHash on the network, its block, row, events and
 // effects, as to's scanner writes them when it reads that block again: confirmed as in from, at its first generation.
 func Replay(t *testing.T, from, to *gorm.DB, blockchainID uuid.UUID, txHash string) uuid.UUID {

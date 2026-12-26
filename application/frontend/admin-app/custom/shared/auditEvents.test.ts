@@ -132,6 +132,7 @@ const BACKEND_ACTIONS = [
   "withdrawal.confirmed_on_the_transaction_that_paid_it",
   "withdrawal.nonce_gap_fill_requested",
   "withdrawal.recovery_matched",
+  "withdrawal.sent_to_approval",
   "withdrawal.repeated_payout_released",
   "withdrawal.settlement_ruled",
   "withdrawal.attempts_exhausted",

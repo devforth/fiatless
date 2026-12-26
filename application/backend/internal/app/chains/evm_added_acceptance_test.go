@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -106,7 +107,7 @@ func (n *evmLedgerNode) mine() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	header := &types.Header{UncleHash: types.EmptyUncleHash, TxHash: types.EmptyTxsHash, ReceiptHash: types.EmptyReceiptsHash,
-		Difficulty: new(big.Int), Number: big.NewInt(int64(len(n.blocks))), GasLimit: 30_000_000, Time: 1_700_000_000,
+		Difficulty: new(big.Int), Number: big.NewInt(int64(len(n.blocks))), GasLimit: 30_000_000, Time: uint64(time.Now().Unix()),
 		Extra: []byte{}, BaseFee: big.NewInt(evmNodeBaseFee)}
 	if len(n.blocks) > 0 {
 		header.ParentHash = n.blocks[len(n.blocks)-1].header.Hash()

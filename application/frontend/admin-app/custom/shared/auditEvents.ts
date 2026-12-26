@@ -173,6 +173,7 @@ const LABELS: Record<string, string> = {
   "withdrawal.confirmed_on_the_transaction_that_paid_it": "Confirmed a payout",
   "withdrawal.nonce_gap_fill_requested": "Requested a nonce fill",
   "withdrawal.recovery_matched": "Matched a payout in recovery",
+  "withdrawal.sent_to_approval": "Sent a payout to approval",
   "withdrawal.repeated_payout_released": "Released a repeated payout",
   "payout_sends.held": "Held payout sends",
   "payout_sends.released": "Released payout sends",

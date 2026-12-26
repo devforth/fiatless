@@ -33,7 +33,6 @@ const (
 	FailPayoutAwaitsApproval    = "payout_awaits_approval"
 	FailPayoutPaidAfterThePoint = "transfer_pays_this_payout"
 	FailPayoutPaidByItsCoins    = "its_coins_paid_this_payout"
-	FailPayoutRecoveryUnsettled = "recovery_not_settled"
 )
 
 type FailPayoutRefusal = DoorRefusal
@@ -74,7 +73,7 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 	request.NotPaidBy = append([]string{}, request.NotPaidBy...) // never null in the audit rows
 	var failed FailedPayout
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Before the payout's row, as the match door: a recovery begun or accepted beside this one waits, or it waits.
+		// Before the payout's row: a recovery begun or accepted beside this one waits, or it waits.
 		if err := tx.Exec(`SELECT pg_advisory_xact_lock_shared(` + recoveryLock + `)`).Error; err != nil {
 			return fmt.Errorf("serialize with the recovery: %w", err)
 		}
@@ -94,6 +93,15 @@ func FailPayout(ctx context.Context, db *gorm.DB, request FailPayoutRequest) (Fa
 }
 
 func failUnpaidPayout(tx *gorm.DB, request FailPayoutRequest, person string) (FailedPayout, error) {
+	// The old database may have paid it: the accept lists its transfers and sends the payout to approval.
+	var recovering bool
+	if err := tx.Raw(`SELECT public.recovery_hold_open()`).Scan(&recovering).Error; err != nil {
+		return FailedPayout{}, fmt.Errorf("read the recovery hold: %w", err)
+	}
+	if recovering {
+		return FailedPayout{}, &DoorRefusal{Code: PayoutApprovalWhileRecover, Message: "A database restore is not finished: " +
+			"the old database may have paid this payout. End it after an operator runs recovery-accept."}
+	}
 	payout, err := lockStuckPayout(tx, request.WithdrawalID)
 	if err != nil {
 		return FailedPayout{}, err
@@ -136,11 +144,6 @@ func failUnpaidPayout(tx *gorm.DB, request FailPayoutRequest, person string) (Fa
 		return FailedPayout{}, &DoorRefusal{Code: FailPayoutInItsLane, Message: fmt.Sprintf("Fiatless may still pay this "+
 			"payout by itself. Wait until it sets the payout aside, or until the payout waits in the queue and is %d "+
 			"minutes old.", int(PayoutOverdueAfter.Minutes()))}
-	}
-	if refusal, err := failPayoutDuringRecovery(tx, payout.ID, payout.BlockchainID); err != nil {
-		return FailedPayout{}, err
-	} else if refusal != nil {
-		return FailedPayout{}, refusal
 	}
 	proof["blockchain_id"] = payout.BlockchainID.String()
 	proof["not_paid_by"], proof["queued_since"] = request.NotPaidBy, payout.CreatedAt.UTC()

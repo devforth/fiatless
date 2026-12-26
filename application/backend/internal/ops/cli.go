@@ -50,8 +50,8 @@ Operator actions (each records an audit_events row):
                and on every network that derives from the same seed and path
                (EVM networks on one seed), whose addresses at an index are one
                address: for a seed that handed out addresses before this
-               install. It only raises. During a point-in-time recovery use
-               recovery-index-floor.
+               install, or a lost database that handed out more than
+               recovery-status shows. It only raises.
                -network <uuid>      network id
                -index <n>           the highest index handed out or used on
                                     the seed
@@ -108,71 +108,43 @@ the deposit addresses handed out after its point; the chain does not.
                Declare a restore before the api serves: payouts, sweeps and
                new deposit addresses wait until recovery-accept. The api opens
                one by itself when the database's cluster changed. Each restore
-               has its own: one found open is closed as superseded, and the
-               index floors are entered again.
+               has its own: one found open is closed as superseded.
                -recovery-point <time>
                                     the point restored to, RFC 3339
                -operator <name>     who is accountable
                -reason <text>       which restore, and why
 
   recovery-status
-               Show the open recovery: the treasury transfers the restored
-               database did not know, the payouts it would send again, the
-               deposit index floors, and what keeps it open.
-
-  recovery-match-payout
-               Settle a restored queued payout on the transfer that paid it
-               after the point: it holds, posts and confirms as its lane would
-               have, and is never sent again. Every network; refused unless
-               the transfer pays its asset, amount and destination from the
-               treasury and moved from it exactly that, its fee and any rent
-               (on Bitcoin, spending the treasury's coins alone).
-               -withdrawal <uuid>   the restored queued payout
-               -tx <hash>           the transfer that paid it
-               -operator <name>     who is accountable
-               -reason <text>       what you checked
-
-  recovery-record-outflow
-               Record a transfer the restored database did not know that paid
-               no restored payout (a payout requested after the point, a gas
-               top-up, a send by hand) as a treasury incident.
-               -network <uuid>      network id
-               -tx <hash>           the transfer
-               -pays-no-restored-payout
-                                    you checked it paid none of the restored
-                                    payouts it pays exactly
-               -operator <name>     who is accountable
-               -reason <text>       what it was
-
-  recovery-index-floor
-               Hand out the network's next deposit address above this index,
-               and on every network that derives from the same seed and path,
-               so no address issued after the point is issued again.
-               -network <uuid>      network id
-               -index <n>           the highest index handed out before the
-                                    failure: the old database, the logs'
-                                    "deposit address issued" lines, or your
-                                    merchants' records
-               -operator <name>     who is accountable
-               -reason <text>       where the number comes from
+               Show the open recovery: what recovery-accept will do (the
+               treasury transfers it records, the payouts it sends to approval,
+               the deposit indexes it sets), and what it still waits for.
 
   recovery-accept
-               Close the recovery once every scanner has read the blocks of
-               the first 5 minutes after it opened (and on Solana 183 blocks,
-               on XRPL 21 ledgers, made after them), every unknown transfer is
-               decided, every network has a floor, the Bitcoin payout lane
-               has read its node's mempool, at a block the scanner holds, on
-               each active network with any payout and on each it has read
+               Close the recovery: record every treasury transfer the restored
+               database did not know as an outflow, send every payout not yet
+               sent to approval, and move the deposit indexes past what the old
+               database handed out. Refused, changing nothing, until every
+               scanner has read the blocks of the first 5 minutes after it
+               opened (and on Solana 183 blocks, on XRPL 21 ledgers, made after
+               them), every unknown transfer is confirmed, the Bitcoin payout
+               lane has read its node's mempool, at a block the scanner holds,
+               on each active network with any payout and on each it has read
                before, and the EVM payout lane has checked the treasury nonce
                of each EVM network with a payout not yet sent, and sees no
                treasury transaction pending that has not landed, and each EVM
                treasury's stated nonce is below one this database signed or a
-               confirmed block shows taken.
+               confirmed block shows taken. Refused too while such a transfer
+               pays exactly a payout marked failed: it names the payout.
                -old-evm-nonce <network id>=<n>
-                                    the highest nonce the network's treasury
-                                    used on the old instance or an explorer,
-                                    or none if it never sent; once per EVM
-                                    network with a treasury
+                                    the highest nonce of a transaction the
+                                    old instance sent from the network's
+                                    treasury, as an explorer or the old
+                                    database shows it (one only signed does not
+                                    count), or none if it never sent; once per
+                                    EVM network with a treasury
+               -paid-failed-payout <uuid>
+                                    a payout marked failed that a transfer
+                                    paid, once its merchant knows; repeatable
                -operator <name>     who is accountable
                -reason <text>       what you checked
 
@@ -264,12 +236,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 			return err
 		}
 		return PrintRecoveryStatus(ctx, db, output)
-	case "recovery-match-payout":
-		return runRecoveryMatchPayout(ctx, db, output, args[1:])
-	case "recovery-record-outflow":
-		return runRecoveryRecordOutflow(ctx, db, output, args[1:])
-	case "recovery-index-floor":
-		return runRecoveryIndexFloor(ctx, db, output, args[1:])
 	case "recovery-accept":
 		return runRecoveryAccept(ctx, db, output, args[1:])
 	case "reanchor":

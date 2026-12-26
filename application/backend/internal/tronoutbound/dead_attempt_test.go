@@ -2,11 +2,14 @@ package tronoutbound
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	api "github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	core "github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -210,5 +213,74 @@ func TestADeadWorkersAttemptIsClosedWhenItsPayoutRunsOutOfAttempts(t *testing.T)
 	}
 	if got := f.attemptOutcomes(t); got != "ambiguous:send_outcome_unrecorded" {
 		t.Fatalf("the dead worker's attempt = %s, want closed as unrecorded", got)
+	}
+}
+
+// The backup caught a worker between its signature and the send. The accept waits out what it signed; then the payout
+// waits for a person with nothing held, and the approved payout is signed and sent once more.
+func TestTheAcceptWaitsOutADeadWorkersSendAndTheApprovedPayoutIsSentOnce(t *testing.T) {
+	f := newAdoptionFixture(t)
+	ctx := context.Background()
+	execution, err := f.store.Claim(ctx, "tron-worker-that-dies", f.networks(), 3*time.Second)
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	prepared, err := f.store.PrepareSignedTransaction(ctx, execution.Lease, f.signer, SigningRequest{
+		Reference: ReferenceBlock{Number: 1, ID: make([]byte, 32)}, ExpirationAfter: 8 * time.Second,
+		MaximumFeeSun: big.NewInt(treasuryMaximumFeeSun), FeeLimitSun: treasuryFeeLimitSun, ProviderID: "tron-node",
+	})
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	testutil.OpenRecoveryHold(t, f.db)
+	testutil.RecoveryPastItsMargin(t, f.db)
+	testutil.TreasuryWallet(t, f.db, f.blockchainID)
+	accept := func() (err error) {
+		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			_, err = ops.AcceptRecovery(ctx, runtime, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
+		})
+		return err
+	}
+	// The scanner past the recovery's first minutes and the dead worker's lease over, the send may still land.
+	f.ingestBlockAt(t, prepared.Expiration.Add(-time.Second))
+	f.waitForClock(t, time.Now().Add(4*time.Second))
+	var refusal *ops.RecoveryRefusal
+	if err := accept(); !errors.As(err, &refusal) || refusal.Code != ops.RecoveryNotSettled ||
+		!strings.Contains(refusal.Message, "signed a transaction that may still land") {
+		t.Fatalf("the accept while the send may land: %v", err)
+	}
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		err = runtime.Exec(`UPDATE withdrawals SET status = 'needs_approval', approval_reason = 'a restore',
+			next_attempt_at = NULL, lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+			updated_at = clock_timestamp() WHERE id = ?`, f.withdrawalID).Error
+	})
+	if testutil.PostgresCode(err) != "23514" || !strings.Contains(err.Error(), "signed bytes can never land") {
+		t.Fatalf("the schema sent a payout whose send may land to approval: %v", err)
+	}
+	f.passTheWindow(t)
+	if err := accept(); err != nil {
+		t.Fatalf("the accept once the send expired: %v", err)
+	}
+	if got, want := f.text(t, deadAttemptPayout, f.withdrawalID),
+		"needs_approval - - attempts=1/11 intents=1 started=0 holds=0"; got != want {
+		t.Fatalf("after the accept = %q, want %q", got, want)
+	}
+	sends := 0
+	for _, want := range []string{"needs_approval - - attempts=1/11 intents=1 started=0 holds=0",
+		"broadcast - - attempts=2/11 intents=2 started=0 holds=2"} {
+		f.asRuntime(t, sendCountingNode{sends: &sends}, func(store *Store, _ *Worker) {
+			if err := f.shortWindowWorker(t, store, sendCountingNode{sends: &sends}, "tron-outbound").ProcessNext(ctx); err != nil {
+				t.Fatalf("the lane's cycle: %v", err)
+			}
+		})
+		if got := f.text(t, deadAttemptPayout, f.withdrawalID); got != want {
+			t.Fatalf("after the lane's cycle = %q, want %q", got, want)
+		}
+		if sends == 0 {
+			opstest.Approve(t, f.db, f.withdrawalID)
+		}
+	}
+	if sends != 1 {
+		t.Fatalf("the payout was sent %d times, want once", sends)
 	}
 }

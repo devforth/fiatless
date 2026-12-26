@@ -9,8 +9,8 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// After a restore a transfer the restored database never signed may be a payout recovery-match-payout settles: the
-// treasury branch posts nothing while the recovery is open, so the ledger takes it once, either way.
+// After a restore a person may still end a payout on a transfer the restored database never signed: the treasury branch
+// posts nothing while the recovery is open, so the ledger takes it once, either way.
 func TestTheTreasuryBranchPostsNothingWhileARecoveryIsOpen(t *testing.T) {
 	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)

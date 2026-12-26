@@ -636,7 +636,7 @@ func TestTheSchemaKeepsAHeldPayoutHeld(t *testing.T) {
 		UPDATE withdrawals SET status = 'queued', next_attempt_at = now() WHERE id = ?`,
 		"only an approval queues a payout that waits for one", id)
 	refused("a new reason", `UPDATE withdrawals SET approval_reason = 'another' WHERE id = ?`,
-		"withdrawal command identity is immutable", id)
+		"only an open recovery sends a payout to approval", id)
 	refused("an approval that stays held", `
 		UPDATE withdrawals SET approved_by = 'someone', approved_at = now() WHERE id = ?`,
 		"a payout's approval record is set once", id)

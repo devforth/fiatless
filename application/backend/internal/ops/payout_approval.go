@@ -58,7 +58,7 @@ type PayoutDecision struct {
 }
 
 // Approving queues a payout that waits for approval, and the person stays on it as approved_by; rejecting fails it with
-// rejected_by_operator. It never signed, so nothing holds or can land. Refused while a recovery is open: the restored
+// rejected_by_operator. Nothing it signed can land, and it holds nothing. Refused while a recovery is open: the restored
 // database may not show an approval the lost one made.
 func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionRequest) (PayoutDecision, error) {
 	reason, operator := strings.TrimSpace(request.Reason), strings.TrimSpace(request.Operator)

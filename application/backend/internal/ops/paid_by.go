@@ -89,7 +89,7 @@ type payingTransaction struct {
 const hashAsGiven = `tx_hash IN (?, lower(?), upper(?))`
 
 // Locks the transaction a person says paid the payout, before the payout is read: of two persons who end two payouts on
-// one transfer, here or by recovery-match-payout, the second then sees the first one's. Empty for an unknown one.
+// one transfer the second then sees the first one's. Empty for an unknown one.
 func lockPayingTransaction(tx *gorm.DB, withdrawalID uuid.UUID, txHash string) (payingTransaction, error) {
 	var paying payingTransaction
 	if err := tx.Raw(`

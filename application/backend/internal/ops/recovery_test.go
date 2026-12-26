@@ -13,7 +13,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
-	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
@@ -271,6 +270,57 @@ func (f *recoveryFixture) scannedThrough(t *testing.T, after string) {
 		       node_heads_observed_at = clock_timestamp()`)
 }
 
+// recovery-begin after a restore to a minute ago.
+func (f *recoveryFixture) begin(t *testing.T) RecoveryHold {
+	t.Helper()
+	begun, err := asRuntime(t, f.db, func(runtime *gorm.DB) (BegunRecovery, error) {
+		return BeginRecovery(context.Background(), runtime, BeginRecoveryRequest{
+			RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return begun.Hold
+}
+
+func (f *recoveryFixture) accept(t *testing.T, request ...AcceptRecoveryRequest) (AcceptedRecovery, error) {
+	t.Helper()
+	asked := AcceptRecoveryRequest{}
+	if len(request) > 0 {
+		asked = request[0]
+	}
+	asked.Operator, asked.Reason = "alice", "read recovery-status"
+	return asRuntime(t, f.db, func(runtime *gorm.DB) (AcceptedRecovery, error) {
+		return AcceptRecovery(context.Background(), runtime, asked)
+	})
+}
+
+func (f *recoveryFixture) status(t *testing.T) string {
+	t.Helper()
+	out, err := cliAs(t, f.db, "recovery-status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func requireSaid(t *testing.T, said string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(said, want) {
+			t.Errorf("no %q in:\n%s", want, said)
+		}
+	}
+}
+
+func (f *recoveryFixture) approve(t *testing.T, payout uuid.UUID) error {
+	t.Helper()
+	_, err := decideAsRuntime(t, f.db, PayoutDecisionRequest{WithdrawalID: payout, Approve: true,
+		Reason: approvalDecisionReason, Operator: "operator:console", ConsoleAuditEventID: approvalConsoleRow(t, f.db,
+			approvePayoutConsoleAction, payout.String(), map[string]any{"reason": approvalDecisionReason}, 0)})
+	return err
+}
+
 func (f *recoveryFixture) claim(t *testing.T) (outbound.Lease, error) {
 	t.Helper()
 	return f.lane.Claim(context.Background(), "recovery-test-lane", []uuid.UUID{f.network}, time.Minute,
@@ -312,11 +362,10 @@ const (
 	otherHash = "bb22000000000000000000000000000000000000000000000000000000000002"
 )
 
-// Before: a restored database queued a payout its old self had already paid, and the lane paid it again. Now a
-// restore holds every claim; recovery-match-payout settles the payout on the transfer that paid it, once.
-func TestARestoredPayoutTheChainShowsPaidIsSettledOnItsTransferAndNeverSentAgain(t *testing.T) {
+// Before: a restored database queued a payout its old self had already paid, and the lane paid it again. A restore holds
+// every claim; the accept records the transfer and sends the payout to approval, where the transfer still holds it.
+func TestARestoredPayoutTheChainShowsPaidWaitsForItsMerchantAndIsNeverSentAgain(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	f.restore(t)
 
@@ -326,13 +375,10 @@ func TestARestoredPayoutTheChainShowsPaidIsSettledOnItsTransferAndNeverSentAgain
 			lease.WithdrawalID, err)
 	}
 	hold, err := asRuntime(t, f.db, func(runtime *gorm.DB) (*RecoveryHold, error) {
-		return GuardDatabaseIdentity(ctx, runtime)
+		return GuardDatabaseIdentity(context.Background(), runtime)
 	})
 	if err != nil || hold == nil || hold.Cause != RecoveryCauseIdentityChanged || hold.OpenedBy != "fiatless:startup" {
 		t.Fatalf("the startup guard opened %+v (%v), want a hold for the changed database", hold, err)
-	}
-	if got := f.scalar(t, `SELECT public.recovery_hold_open()::text`); got != "true" {
-		t.Fatalf("recovery_hold_open() = %s with the hold open", got)
 	}
 	if _, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the lane claimed the restored payout while the recovery is open: %v", err)
@@ -345,86 +391,48 @@ func TestARestoredPayoutTheChainShowsPaidIsSettledOnItsTransferAndNeverSentAgain
 		       last_attempt_at = clock_timestamp()
 		 WHERE id = ?`, f.payout).Error, "withdrawals")
 
-	var status strings.Builder
-	if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{paidHash, "moved -3.6 trx", "pays restored payout " + f.payout.String(),
-		"recovery-match-payout -withdrawal " + f.payout.String() + " -tx " + paidHash, "no floor yet",
-		"has not yet read the blocks of the first 5 minutes after the recovery opened"} {
-		if !strings.Contains(status.String(), want) {
-			t.Errorf("recovery-status lacks %q:\n%s", want, status.String())
-		}
-	}
-	_, err = asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-		accepted, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "too early"})
-		return accepted, err
-	})
-	refusal := requireRecoveryRefusal(t, err, RecoveryNotSettled)
-	for _, want := range []string{"has not yet read the blocks", "1 treasury transfer(s)", "no deposit index floor"} {
-		if !strings.Contains(refusal.Message, want) {
-			t.Errorf("the accept refusal lacks %q: %s", want, refusal.Message)
-		}
-	}
+	const early = "has not yet read the blocks of the first 5 minutes after the recovery opened"
+	requireSaid(t, f.status(t), paidHash, "moved -3.6 trx", "Payouts recovery-accept sends to approval:\n  "+
+		"reconciliation resolution test  "+f.payout.String()+"  queued  2.5 trx", early,
+		"if this database was restored after that time, run recovery-begin")
+	_, err = f.accept(t)
+	requireSaid(t, requireRecoveryRefusal(t, err, RecoveryNotSettled).Message, early)
 
-	matched, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "the old database shows it sent",
-		})
-	})
-	if err != nil || matched.TransactionID != transfer || matched.TxHash != paidHash {
-		t.Fatalf("match = %+v, %v", matched, err)
-	}
-	if got := f.scalar(t, `
-		SELECT w.status || ' ' || w.tx_hash || ' ' || (w.chain_transaction_id = ?)::text || ' ' ||
-		       (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		          FROM ledger_postings AS p WHERE p.withdrawal_id = w.id) || ' ' ||
-		       (SELECT string_agg(r.purpose || '=' || r.status, ',' ORDER BY r.purpose)
-		          FROM withdrawal_reservations AS r WHERE r.withdrawal_id = w.id) || ' ' ||
-		       (SELECT string_agg(e.event_type, ',' ORDER BY e.occurred_at)
-		          FROM outbox_events AS e WHERE e.aggregate_id = w.id::text)
-		  FROM withdrawals AS w WHERE w.id = ?`, transfer, f.payout); got !=
-		"confirmed "+paidHash+" true network_fee=1.1,principal=2.5 network_fee=consumed,principal=consumed "+
-			"payout.queued,payout.broadcast,payout.confirming,payout.confirmed" {
-		t.Fatalf("the matched payout is %s", got)
-	}
-	if got := f.scalar(t, `SELECT decision || ' ' || withdrawal_id FROM recovery_outflow_decisions
-		WHERE chain_transaction_id = ?`, transfer); got != "payout "+f.payout.String() {
-		t.Fatalf("the decision is %s", got)
-	}
-	if got := f.scalar(t, `SELECT actor_type || ' ' || actor_id FROM audit_events WHERE id = ?`,
-		matched.AuditEventID); got != "admin_user cli:alice" {
-		t.Fatalf("the match was audited as %s", got)
-	}
-	// Decided once: a second match of either is refused.
-	_, err = MatchRecoveredPayout(ctx, f.db, MatchRecoveredPayoutRequest{
-		WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "again"})
-	requireRecoveryRefusal(t, err, RecoveryPayoutNotQueued)
-
-	floor, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryIndexFloor, error) {
-		return SetRecoveryIndexFloor(ctx, runtime, SetRecoveryIndexFloorRequest{
-			BlockchainID: f.network, Index: 9, Operator: "alice", Reason: "the logs show index 9 issued"})
-	})
-	if err != nil || floor.RestoredLastIndex != 3 || floor.IndexFloor != 9 {
-		t.Fatalf("floor = %+v, %v", floor, err)
-	}
 	f.scanned(t)
-	accepted, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-		accepted, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
-		return accepted, err
-	})
-	if err != nil || accepted.ID != hold.ID {
+	requireSaid(t, f.status(t), "nothing holds it: recovery-accept")
+	before := f.ledger(t)
+	accepted, err := f.accept(t)
+	if err != nil || accepted.Hold.ID != hold.ID {
 		t.Fatalf("accept = %+v, %v", accepted, err)
 	}
-	if got := f.scalar(t, `SELECT public.recovery_hold_open()::text`); got != "false" {
-		t.Fatalf("recovery_hold_open() = %s after the accept", got)
+	if got := f.scalar(t, `
+		SELECT public.recovery_hold_open() || ' ' || w.status || ' ' || w.approval_reason || ' ' ||
+		       (SELECT string_agg(e.event_type || ':' || COALESCE(e.payload ->> 'approval_reason', '-'), ','
+		                          ORDER BY e.occurred_at)
+		          FROM outbox_events AS e WHERE e.aggregate_id = w.id::text) || ' ' ||
+		       (SELECT string_agg(incident.kind || ' ' || trim_scale(incident.amount), ',')
+		          FROM treasury_incidents AS incident WHERE incident.chain_transaction_id = ?)
+		  FROM withdrawals AS w WHERE w.id = ?`, transfer, f.payout); got != "false needs_approval "+
+		restoredPayoutReason+" payout.queued:-,payout.needs_approval:"+restoredPayoutReason+" outside_outflow -3.6" {
+		t.Fatalf("after the accept: %s", got)
+	}
+	if got := f.scalar(t, `SELECT string_agg(action || ' ' || actor_id, ',' ORDER BY action) FROM audit_events
+		WHERE metadata ->> 'recovery_id' = ?`, hold.ID); got != "deposit_index.raise cli:alice,"+
+		"treasury.recovery_outflow_recorded cli:alice,withdrawal.sent_to_approval cli:alice" {
+		t.Fatalf("the accept audited %s", got)
+	}
+	// Approved in haste it still waits: the transfer pays it exactly.
+	if err := f.approve(t, f.payout); err != nil {
+		t.Fatal(err)
 	}
 	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
-		t.Fatalf("the lane claimed %s after the accept: the matched payout would be sent again", lease.WithdrawalID)
+		t.Fatalf("the lane claimed %s: the restored payout would be paid twice", lease.WithdrawalID)
 	}
-	index, err := repositories.NewRepositories(f.db).WalletMeta.IncrementLastIndex(ctx, f.network, f.family.treasury)
-	if err != nil || index != 10 {
-		t.Fatalf("the next deposit index is %d (%v), want 10: above the floor", index, err)
+	if paid, err := paidByAsRuntime(t, f.db, f.payout, paidHash); err != nil || paid.Status != "confirmed" {
+		t.Fatalf("end it on the transfer: %+v, %v", paid, err)
+	}
+	if after := f.ledger(t); before != "100" || after != "96.4" {
+		t.Fatalf("the ledger went from %s to %s, want what the one transfer took", before, after)
 	}
 }
 
@@ -554,7 +562,7 @@ func TestOpeningARecoveryClearsTheRestoredLanesFailureStreaks(t *testing.T) {
 	}
 }
 
-// Run twice by mistake too: its output names the recovery it closed and what to enter again.
+// Run twice by mistake too: its output names the recovery it closed.
 func TestRecoveryBeginClosesTheRecoveryItFindsOpen(t *testing.T) {
 	f := newRecoveryFixture(t)
 	ctx := context.Background()
@@ -586,10 +594,6 @@ func TestRecoveryBeginClosesTheRecoveryItFindsOpen(t *testing.T) {
 		first.OpenReason != "restored from the 09:00 recovery point" || strings.Contains(output, "Closed recovery") {
 		t.Fatalf("begin = %+v:\n%s", first, output)
 	}
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{BlockchainID: f.network, Index: 9,
-		Operator: "bob", Reason: "the log"}); err != nil {
-		t.Fatal(err)
-	}
 	before := first
 	for _, declared := range []time.Time{point.Add(time.Minute), point.Add(-time.Minute)} {
 		again, output := begin(declared)
@@ -600,21 +604,8 @@ func TestRecoveryBeginClosesTheRecoveryItFindsOpen(t *testing.T) {
 		if again.ID == before.ID || !again.RestoredThrough.Equal(want) {
 			t.Fatalf("begin at %s = %+v, want a new hold back to %s", declared, again, want)
 		}
-		for _, said := range []string{"Closed recovery " + before.ID.String(), "recovery-index-floor on every network",
-			"reaching back to " + stamp(want)} {
-			if !strings.Contains(output, said) {
-				t.Fatalf("begin run again does not say %q:\n%s", said, output)
-			}
-		}
-		var status strings.Builder
-		if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-			t.Fatal(err)
-		}
-		for _, said := range []string{"it found recovery " + before.ID.String(), "no deposit index floor is set"} {
-			if !strings.Contains(status.String(), said) {
-				t.Fatalf("recovery-status does not say %q:\n%s", said, status.String())
-			}
-		}
+		requireSaid(t, output, "Closed recovery "+before.ID.String(), "reaching back to "+stamp(want))
+		requireSaid(t, f.status(t), "it found recovery "+before.ID.String())
 		before = again
 	}
 	if got := f.scalar(t, `SELECT count(*) || ' of ' || (SELECT count(*) FROM recovery_holds) FROM recovery_holds
@@ -628,41 +619,15 @@ func TestRecoveryBeginClosesTheRecoveryItFindsOpen(t *testing.T) {
 	}
 }
 
-// Before: a backup taken during an open recovery, scanned and floored, brought it back as finished: the accept passed
-// before the scanner had read one block since the restore, and the lane took the payout the lost database had paid.
+// Before: a backup taken during an open recovery, scanned, brought it back as finished: the accept passed before the
+// scanner had read one block since the restore, and the lane took the payout the lost database had paid.
 func TestABackupTakenDuringARecoveryWaitsForEveryScannerAgain(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	begin := func(db *gorm.DB) BegunRecovery {
-		t.Helper()
-		begun, err := asRuntime(t, db, func(runtime *gorm.DB) (BegunRecovery, error) {
-			return BeginRecovery(ctx, runtime, BeginRecoveryRequest{
-				RecoveryPoint: time.Now(), Operator: "bob", Reason: "restored"})
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return begun
-	}
-	accept := func(db *gorm.DB) error {
-		_, err := asRuntime(t, db, func(runtime *gorm.DB) (RecoveryHold, error) {
-			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "checked"})
-			return hold, err
-		})
-		return err
-	}
-	first := begin(f.db)
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{BlockchainID: f.network, Index: 3,
-		Operator: "alice", Reason: "the log"}); err != nil {
-		t.Fatal(err)
-	}
+	first := f.begin(t)
 	f.scanned(t)
 	restore := testutil.Dump(t, f.db)
-	if err := accept(f.db); err != nil {
+	if _, err := f.accept(t); err != nil {
 		t.Fatalf("accept the first recovery: %v", err)
-	}
-	if lease, err := f.claim(t); err != nil || lease.WithdrawalID != f.payout {
-		t.Fatalf("the lost database's lane took %+v, %v; want the payout", lease, err)
 	}
 
 	restored := *f
@@ -672,365 +637,418 @@ func TestABackupTakenDuringARecoveryWaitsForEveryScannerAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored.lane = lane
-	if second := begin(restored.db); second.Superseded == nil || second.Superseded.ID != first.Hold.ID {
-		t.Fatalf("recovery-begin on the backup closed %+v, want the backup's own %s", second.Superseded, first.Hold.ID)
+	if second := restored.begin(t); second.ID == first.ID || !strings.Contains(second.OpenReason, first.ID.String()) {
+		t.Fatalf("recovery-begin on the backup opened %+v, want one that closes the backup's own %s", second, first.ID)
 	}
-	refusal := requireRecoveryRefusal(t, accept(restored.db), RecoveryNotSettled)
-	for _, want := range []string{"has not yet read the blocks of the first 5 minutes", "no deposit index floor"} {
-		if !strings.Contains(refusal.Message, want) {
-			t.Errorf("the accept refusal lacks %q: %s", want, refusal.Message)
-		}
-	}
+	_, err = restored.accept(t)
+	requireSaid(t, requireRecoveryRefusal(t, err, RecoveryNotSettled).Message,
+		"has not yet read the blocks of the first 5 minutes")
 	if lease, err := restored.claim(t); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the restored lane took %s, which the lost database had paid (%v)", lease.WithdrawalID, err)
 	}
 }
 
 // Before: a standby promoted while the api ran, or a restore nobody declared, brought back a recovery with every step
-// done: the accept closed it and recorded the new cluster, so nothing ever held what the lost database had paid. Fail
-// payout trusted the same steps, and the lost primary's send could pay the payout after it.
+// done: the accept closed it and recorded the new cluster, so nothing ever held what the lost database had paid.
 func TestARecoveryOpenedOnAnotherClusterIsNotAccepted(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
 	const elsewhere = "this recovery was opened on another cluster: run recovery-begin"
-	begin := func() {
-		t.Helper()
-		if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now(), Operator: "bob",
-			Reason: "restored"}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{BlockchainID: f.network, Index: 3,
-			Operator: "bob", Reason: "the log"}); err != nil {
-			t.Fatal(err)
-		}
-		f.scanned(t)
-	}
-	accept := func() error {
-		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "checked"})
-			return hold, err
-		})
-		return err
-	}
-	status := func() string {
-		t.Helper()
-		var status strings.Builder
-		if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-			t.Fatal(err)
-		}
-		return status.String()
-	}
 	overdue := f.overduePayout(t)
-	begin()
+	f.begin(t)
+	f.scanned(t)
 	f.restore(t)
 	_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, overdue))
-	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "restart the api or run recovery-begin")
-	if refusal := requireRecoveryRefusal(t, accept(), RecoveryNotSettled); !strings.HasSuffix(refusal.Message,
+	requireDoorRefusal(t, err, PayoutApprovalWhileRecover)
+	_, err = f.accept(t)
+	if refusal := requireRecoveryRefusal(t, err, RecoveryNotSettled); !strings.HasSuffix(refusal.Message,
 		"stays open:\n  - "+elsewhere) {
 		t.Fatalf("on another cluster the accept says %q, want that alone", refusal.Message)
 	}
-	if said := status(); !strings.Contains(said, "Before recovery-accept:\n  - "+elsewhere) {
-		t.Fatalf("recovery-status does not name the other cluster:\n%s", said)
-	}
+	requireSaid(t, f.status(t), "Before recovery-accept:\n  - "+elsewhere)
 	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the lane took %s, which the lost database had paid (%v)", lease.WithdrawalID, err)
 	}
-	begin()
-	if said := status(); !strings.Contains(said, "nothing holds it: recovery-accept") {
-		t.Fatalf("with its own recovery begun and settled, recovery-status says:\n%s", said)
-	}
+	f.begin(t)
+	f.scanned(t)
+	requireSaid(t, f.status(t), "nothing holds it: recovery-accept")
 	// An identity nobody can read proves no other cluster.
 	f.restore(t)
 	testutil.MustExec(t, f.db, `
 		CREATE OR REPLACE FUNCTION public.database_identity_now(OUT system_identifier text, OUT timeline bigint)
 		    LANGUAGE sql AS $$ SELECT NULL::text, NULL::bigint $$`)
-	if err := accept(); err != nil {
+	if _, err := f.accept(t); err != nil {
 		t.Fatalf("accept on an unreadable identity: %v", err)
 	}
 }
 
-func TestTheRecoveryDoorsRefuseWhatTheyCannotProve(t *testing.T) {
+// Nothing is recorded that the network has not confirmed, and nothing is written at all until everything can be: a
+// treasury no wallets row holds has no incident to raise, so the accept refuses by name.
+func TestTheAcceptRecordsConfirmedTransfersOrNothing(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	match := func(payout uuid.UUID, txHash string) error {
-		_, err := MatchRecoveredPayout(ctx, f.db, MatchRecoveredPayoutRequest{
-			WithdrawalID: payout, TxHash: txHash, Operator: "alice", Reason: "checked"})
-		return err
+	written := func() string {
+		return f.scalar(t, `SELECT (SELECT count(*) FROM treasury_incidents) || '/' || (SELECT count(*) FROM audit_events
+			WHERE metadata ? 'recovery_id') || '/' || (SELECT last_index FROM wallet_meta) || '/' ||
+			(SELECT status FROM withdrawals)`)
 	}
-	requireRecoveryRefusal(t, match(f.payout, paidHash), RecoveryNotOpen)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	requireRecoveryRefusal(t, match(f.payout, paidHash), RecoveryTransferNotFound)
-	f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "2.5", 1100000, 0)
-	requireRecoveryRefusal(t, match(f.payout, otherHash), RecoveryPayoutNotPaid)
-	old := "cc33000000000000000000000000000000000000000000000000000000000003"
-	f.landed(t, old, recoveryDestination, "2.5", 1100000, 2*time.Hour)
-	requireRecoveryRefusal(t, match(f.payout, old), RecoveryTransferNotUnknown)
-	pending := "dd44000000000000000000000000000000000000000000000000000000000004"
+	_, err := f.accept(t)
+	requireRecoveryRefusal(t, err, RecoveryNotOpen)
+	f.begin(t)
+	pending := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	testutil.MustExec(t, f.db, `UPDATE chain_transactions SET state = 'detected', current_confirmation_count = 0,
 		remaining_confirmation_count = required_confirmation_count, progress_percent = 0, confirmed_at = NULL
-		WHERE id = ?`, f.landed(t, pending, recoveryDestination, "2.5", 1100000, 0))
-	requireRecoveryRefusal(t, match(f.payout, pending), RecoveryTransferPending)
-
-	xrpl := xrplNetwork(t, f.db)
-	foreign := uuid.New()
-	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
-		                         destination_type, destination_address, fee_policy, status, requested_by, external_id)
-		VALUES (?, ?, ?, 1, 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
-		        'queued', 'recovery-test', gen_random_uuid()::text)`, foreign, xrpl, nativeAssetID(t, f.db, xrpl))
-
-	paid := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
-	// Every family is matched, each on its own network: a Tron transfer pays no XRPL payout.
-	requireRecoveryRefusal(t, match(foreign, paidHash), RecoveryTransferNotFound)
-	_, err := RecordRecoveredOutflow(ctx, f.db, RecordRecoveredOutflowRequest{
-		BlockchainID: f.network, TxHash: paidHash, Operator: "alice", Reason: "a payout requested after the point"})
-	if refusal := requireRecoveryRefusal(t, err, RecoveryTransferPaysPayout); !strings.Contains(
-		refusal.Message, f.payout.String()) {
-		t.Fatalf("the refusal names no payout: %s", refusal.Message)
-	}
-	recorded, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecordedOutflow, error) {
-		return RecordRecoveredOutflow(ctx, runtime, RecordRecoveredOutflowRequest{
-			BlockchainID: f.network, TxHash: paidHash, PaysNoRestoredPayout: true, Operator: "alice",
-			Reason: "the merchant's later request with the same destination"})
-	})
-	if err != nil || recorded.TransactionID != paid || len(recorded.Moved) != 1 ||
-		!strings.HasPrefix(recorded.Moved[0], "-3.6 trx-") {
-		t.Fatalf("record = %+v, %v", recorded, err)
-	}
-	if got := f.scalar(t, `
-		SELECT COALESCE(string_agg(incident.kind || ' ' || trim_scale(incident.amount)::text, ','), 'none')
-		  FROM treasury_incidents AS incident WHERE incident.chain_transaction_id = ?`, paid); got !=
-		"outside_outflow -3.6" {
-		t.Fatalf("the incidents are %s", got)
-	}
-	requireRecoveryRefusal(t, match(f.payout, paidHash), RecoveryTransferNotUnknown)
-
-	testutil.MustExec(t, f.db, `UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
-		failure_message = 'test', next_attempt_at = NULL, completed_at = now()
-		WHERE id = ?`, f.payout)
-	requireRecoveryRefusal(t, match(f.payout, otherHash), RecoveryPayoutNotQueued)
-
-	floor := func(network uuid.UUID, index int64) error {
-		_, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-			BlockchainID: network, Index: index, Operator: "alice", Reason: "the logs"})
-		return err
-	}
-	requireRecoveryRefusal(t, floor(f.network, 2), RecoveryFloorBelow)
-	requireRecoveryRefusal(t, floor(xrpl, 5), RecoveryNoDepositAddresses)
-	if err := floor(f.network, 3); err != nil {
-		t.Fatalf("a floor at what the database issued (nothing after the point): %v", err)
-	}
-	if err := floor(f.network, 20); err != nil {
-		t.Fatal(err)
-	}
-	requireRecoveryRefusal(t, floor(f.network, 19), RecoveryFloorBelow)
-	if got := f.scalar(t, `SELECT restored_last_index || '/' || index_floor || '/' ||
-		(SELECT last_index FROM wallet_meta WHERE blockchain_id = ?) FROM recovery_index_floors`, f.network); got !=
-		"3/20/20" {
-		t.Fatalf("the floor is %s", got)
-	}
-
-	// Past the opening but inside the send windows: a transfer the old database signed may land yet.
-	f.scannedThrough(t, "4 minutes 59 seconds")
-	_, _, err = AcceptRecovery(ctx, f.db, AcceptRecoveryRequest{Operator: "alice", Reason: "done"})
-	if refusal := requireRecoveryRefusal(t, err, RecoveryNotSettled); !strings.Contains(
-		refusal.Message, "has not yet read the blocks") {
-		t.Fatalf("the accept refusal lets a scanner inside the send windows pass: %s", refusal.Message)
-	}
+		WHERE id = ?`, pending)
 	f.scanned(t)
-	_, _, err = AcceptRecovery(ctx, f.db, AcceptRecoveryRequest{Operator: "alice", Reason: "done"})
-	refusal := requireRecoveryRefusal(t, err, RecoveryNotSettled)
-	if !strings.Contains(refusal.Message, "treasury transfer(s)") {
-		t.Errorf("the accept refusal does not name the undecided transfers: %s", refusal.Message)
+	const waits = "treasury transfer " + paidHash + " on reconciliation resolution test, which the restored database did " +
+		"not know, is not confirmed yet"
+	requireSaid(t, f.status(t), "  - "+waits)
+	_, err = f.accept(t)
+	if refusal := requireRecoveryRefusal(t, err, RecoveryNotSettled); !strings.Contains(refusal.Message, waits) ||
+		strings.Contains(refusal.Message, "has not yet read the blocks") {
+		t.Fatalf("the accept over an unconfirmed transfer: %s", refusal.Message)
 	}
-	if strings.Contains(refusal.Message, "has not yet read the blocks") || strings.Contains(refusal.Message, "floor") {
-		t.Errorf("the accept refusal names what is done: %s", refusal.Message)
+	testutil.MustExec(t, f.db, `UPDATE chain_transactions SET state = 'confirmed', confirmed_at = now(),
+		current_confirmation_count = required_confirmation_count, remaining_confirmation_count = 0, progress_percent = 100
+		WHERE id = ?`, pending)
+	var treasury []map[string]any
+	if err := f.db.Raw(`DELETE FROM wallets WHERE derivation_index = 0 RETURNING id, address, meta_id, derivation_path`).
+		Scan(&treasury).Error; err != nil || len(treasury) != 1 {
+		t.Fatalf("premise: the treasury's row is %v, %v", treasury, err)
+	}
+	_, err = f.accept(t)
+	requireSaid(t, requireRecoveryRefusal(t, err, RecoveryTreasuryUnrecorded).Message, paidHash, f.network.String(),
+		"recreate the api with the network configured")
+	if got := written(); got != "0/0/3/queued" {
+		t.Fatalf("the refused accept wrote %s", got)
+	}
+	testutil.MustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+		VALUES (?, ?, ?, 0, ?)`, treasury[0]["id"], treasury[0]["address"], treasury[0]["meta_id"],
+		treasury[0]["derivation_path"])
+	if _, err := f.accept(t); err != nil {
+		t.Fatal(err)
+	}
+	if got := written(); !strings.HasPrefix(got, "1/3/") || !strings.HasSuffix(got, "/needs_approval") {
+		t.Fatalf("the accept wrote %s", got)
 	}
 }
 
-// With no wallets row holding the treasury no incident can be raised, so recovery-record-outflow refuses by name
-// and records nothing, its decision and audit row included: the transfer stays undecided and keeps the recovery open.
-func TestRecordingAnOutflowNoTreasuryWalletRowNamesIsRefused(t *testing.T) {
+// One transaction: whichever of its writes fails, the recovery stays open and nothing is changed.
+func TestAnAcceptThatFailsAnywhereWritesNothing(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+	f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	f.begin(t)
+	f.scanned(t)
+	state := func() string {
+		return f.scalar(t, `SELECT (SELECT count(*) FROM treasury_incidents) || '/' || (SELECT count(*) FROM audit_events) ||
+			'/' || (SELECT last_index FROM wallet_meta) || '/' || (SELECT status FROM withdrawals) || '/' ||
+			(SELECT count(*) FROM outbox_events) || '/' || (SELECT count(*) FROM recovery_holds WHERE accepted_at IS NULL)`)
+	}
+	testutil.MustExec(t, f.db, `CREATE FUNCTION public.fail_the_accept() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN RAISE EXCEPTION 'this write fails'; END $$`)
+	before := state()
+	for _, write := range []string{"INSERT ON treasury_incidents", "UPDATE ON withdrawals", "UPDATE ON wallet_meta",
+		"UPDATE ON recovery_holds", "INSERT OR UPDATE ON database_identities"} {
+		testutil.MustExec(t, f.db, `CREATE TRIGGER fail_the_accept BEFORE `+write+
+			` FOR EACH ROW EXECUTE FUNCTION public.fail_the_accept()`)
+		if _, err := f.accept(t); err == nil || !strings.Contains(err.Error(), "this write fails") {
+			t.Fatalf("the accept with a failing %s = %v", write, err)
+		}
+		if after := state(); after != before {
+			t.Errorf("a failed %s left %s, want %s", write, after, before)
+		}
+		testutil.MustExec(t, f.db, `DROP TRIGGER fail_the_accept ON `+write[strings.LastIndex(write, " ")+1:])
+	}
+	if _, err := f.accept(t); err != nil {
 		t.Fatal(err)
-	}
-	testutil.MustExec(t, f.db, `DELETE FROM wallets WHERE derivation_index = 0
-		AND meta_id IN (SELECT id FROM wallet_meta WHERE blockchain_id = ?)`, f.network)
-	sent := f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "2.5", 1100000, 0)
-	_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecordedOutflow, error) {
-		return RecordRecoveredOutflow(ctx, runtime, RecordRecoveredOutflowRequest{
-			BlockchainID: f.network, TxHash: otherHash, Operator: "alice", Reason: "a send by hand"})
-	})
-	refusal := requireRecoveryRefusal(t, err, RecoveryTreasuryUnrecorded)
-	if !strings.Contains(refusal.Message, otherHash) || !strings.Contains(refusal.Message, f.network.String()) ||
-		!strings.Contains(refusal.Message, "recreate the api with the network configured") {
-		t.Fatalf("the refusal names neither the transaction, the network nor the next step: %s", refusal.Message)
-	}
-	if got := f.scalar(t, `
-		SELECT (SELECT count(*) FROM recovery_outflow_decisions WHERE chain_transaction_id = ?) || '/' ||
-		       (SELECT count(*) FROM audit_events WHERE action = 'treasury.recovery_outflow_recorded')`, sent); got != "0/0" {
-		t.Fatalf("decisions/audit rows = %s, want nothing recorded", got)
 	}
 }
 
-// A free transfer (Tron's staked bandwidth) charged no fee: the principal alone posts.
-func TestAFreeTransferSettlesThePrincipalAlone(t *testing.T) {
+// A transfer an earlier recovery, or the treasury branch, raised keeps its incident and the person's answer; the accept
+// adds only the assets it does not name.
+func TestTheAcceptLeavesAnIncidentAPersonMayHaveAnswered(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+	f.begin(t)
+	f.scanned(t)
+	answered := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	incident := f.incident(t, answered, "outside_outflow")
+	if err := f.acknowledge(t, incident, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := MatchRecoveredPayout(ctx, f.db, MatchRecoveredPayoutRequest{
-		WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "checked"}); err != nil {
+	if _, err := f.accept(t); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.scalar(t, `
-		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',')
-		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id) || ' ' ||
-		       (SELECT string_agg(r.purpose || '=' || r.status, ',') FROM withdrawal_reservations AS r
-		         WHERE r.withdrawal_id = w.id)
-		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed principal=2.5 principal=consumed" {
-		t.Fatalf("the free payout settled as %s", got)
+	if got := f.scalar(t, `SELECT string_agg(id || ' ' || paid_no_payout, ',') FROM treasury_incidents
+		WHERE chain_transaction_id = ?`, answered); got != incident.String()+" true" {
+		t.Fatalf("the incidents of an answered transfer are %s", got)
 	}
 }
 
-// A recovery declared after the api had read and posted the transfer as the treasury's own movement: settling the
-// payout on it would post the money twice.
-func TestAPayoutIsNotSettledOnATransferTheLedgerPosted(t *testing.T) {
+// The backup held an incident for one asset a transaction moved: the accept raises the one for its other asset, which
+// holds an equal payout of it.
+func TestTheAcceptRecordsTheOtherAssetOfATransactionWithAnIncident(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	coin, token := uuid.New(), uuid.New()
+	testutil.MustExec(t, f.db, `INSERT INTO coins (id, code, name, symbol) VALUES (?, 'recovery-token', 'Token', 'TKN')`, coin)
 	testutil.MustExec(t, f.db, `
-		INSERT INTO ledger_postings (
-			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
-			source_type, chain_effect_id, created_by, effective_at, created_at)
-		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'debit', 2.5,
-		       'chain_effect', 'chain_effect', effect.id, 'recovery-test', now(), now()
-		  FROM chain_effects AS effect
-		  JOIN chain_events AS event ON event.id = effect.event_id
-		  JOIN ledger_accounts AS account
-		    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
-		 WHERE event.chain_transaction_id = ? AND effect.address = ? AND effect.kind = 'balance_delta'`,
-		transfer, recoveryTreasury)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := MatchRecoveredPayout(ctx, f.db, MatchRecoveredPayoutRequest{
-		WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "checked"})
-	requireRecoveryRefusal(t, err, RecoveryTransferPosted)
-	if got := f.scalar(t, `SELECT status || '/' || attempt_count || '/' ||
-		(SELECT count(*) FROM recovery_outflow_decisions) FROM withdrawals WHERE id = ?`, f.payout); got != "queued/0/0" {
-		t.Fatalf("the refused match left the payout %s", got)
-	}
-}
-
-// Before: a payout to one of our own customer addresses was refused as posted twice once the confirmation had posted
-// that address's credit, which it does beside any settlement, and the recovery stayed open for an engineer.
-func TestAPayoutToOurOwnCustomerAddressIsMatchedThoughItsCreditPosted(t *testing.T) {
-	f := newRecoveryFixture(t)
-	ctx := context.Background()
+		INSERT INTO chain_assets (id, blockchain_id, asset_key, standard, amount_model, decimals, identity,
+			registered_revision, coin_id, state, reason_code)
+		VALUES (?, ?, 'tron_trc20:TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs', 'tron_trc20', 'atomic_integer', 6,
+		        '{"contract_address":"TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs"}', 1, ?, 'pending_validation', 'test')`,
+		token, f.network, coin)
+	f.begin(t)
+	f.scanned(t)
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO ledger_postings (
-			id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
-			source_type, chain_effect_id, created_by, effective_at, created_at)
-		SELECT gen_random_uuid(), account.id, effect.blockchain_id, effect.chain_asset_id, 'credit', 2.5,
-		       'chain_effect', 'chain_effect', effect.id, 'recovery-test', now(), now()
-		  FROM chain_effects AS effect
-		  JOIN chain_events AS event ON event.id = effect.event_id
-		  JOIN ledger_accounts AS account
-		    ON account.blockchain_id = effect.blockchain_id AND account.chain_asset_id = effect.chain_asset_id
-		 WHERE event.chain_transaction_id = ? AND effect.address = ? AND effect.kind = 'balance_delta'`,
-		transfer, recoveryDestination)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+	f.incident(t, transfer, "outside_outflow")
+	onToken := *f
+	onToken.native = token
+	onToken.inTheSameTransaction(t, transfer, "tron_trc20_transfer", f.family.treasury, recoveryDestination, "4")
+	if _, err := f.accept(t); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "checked"})
-	}); err != nil {
-		t.Fatalf("match a payout whose customer credit posted: %v", err)
-	}
-	if got := f.scalar(t, `
-		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id)
-		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=1.1,principal=2.5" {
-		t.Fatalf("the payout settled as %s", got)
+	if got := f.scalar(t, `SELECT string_agg(amount || ' ' || (chain_asset_id = ?), ',' ORDER BY amount DESC)
+		FROM treasury_incidents WHERE chain_transaction_id = ?`, token, transfer); got != "-2.5 false,-4 true" {
+		t.Fatalf("the incidents of the transaction are %s", got)
 	}
 }
 
-// An EVM payout to a forwarding contract: the destination sends the ether on within the same transaction, which the
-// traces show as its debit. Only spent coins that were not the treasury's make a payment by hand; this is the payout.
-func TestAnEVMPayoutToAForwarderIsMatchedThoughTheDestinationSentItOn(t *testing.T) {
-	f := newRecoveryFixtureOn(t, evmRecovery)
-	ctx := context.Background()
-	paid, destination := evmHash("forwarded"), strings.ToLower(evmRecovery.destination)
-	transfer := f.landed(t, paid, destination, "2.5", 21_000_000_000_000, 0)
+// Another movement of f.native in the transaction's block and row.
+func (f *recoveryFixture) inTheSameTransaction(t *testing.T, transaction uuid.UUID, kind, from, to, amount string) {
+	t.Helper()
 	var block uuid.UUID
-	if err := f.db.Raw(`SELECT inclusion_block_id FROM chain_transactions WHERE id = ?`, transfer).Row().
-		Scan(&block); err != nil {
+	var hash string
+	if err := f.db.Raw(`SELECT inclusion_block_id, inclusion_block_hash FROM chain_transactions WHERE id = ?`,
+		transaction).Row().Scan(&block, &hash); err != nil {
 		t.Fatal(err)
 	}
-	f.event(t, transfer, block, "recovery-block-"+paid, "evm:"+paid+":native:internal:0", "evm_native_transfer",
-		map[string]string{"from:" + destination: "-2.5", "to:0x" + strings.Repeat("4f", 20): "2.5"}, "balance_delta")
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: f.payout, TxHash: paid, Operator: "alice", Reason: "checked"})
-	}); err != nil {
-		t.Fatalf("match a payout its destination forwarded: %v", err)
-	}
-	if got := f.scalar(t, `
-		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id)
-		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=0.000021,principal=2.5" {
-		t.Fatalf("the forwarded EVM payout settled as %s", got)
+	f.event(t, transaction, block, hash, f.family.prefix+":"+hash+":log:1", kind,
+		map[string]string{"from:" + from: "-" + amount, "to:" + to: amount}, "balance_delta")
+}
+
+// Before: a payout the old database paid but the restored one marked failed had been given back by its merchant, and
+// nothing said the customer had it twice. The accept stops at it, writes nothing, and goes on once the operator names it.
+func TestTheAcceptStopsAtATransferThatPaidAPayoutMarkedFailed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// Opened by the api, whose reach is its last start: a failure before the opening may be the old database's own.
+		byTheApi  bool
+		failedAgo string
+		more      string
+		stops     bool
+	}{
+		{"failed during a declared recovery's reach", false, "30 seconds", "", true},
+		{"failed before a declared recovery's reach", false, "2 hours", "", false},
+		{"the api opened it, failed since", true, "0 seconds", "", true},
+		{"the api opened it, failed before", true, "1 hour", "", false},
+		{"the api opened it, failed before, and a person began it again", true, "1 hour", "begun again", false},
+		{"a person said it paid no payout", false, "30 seconds", "answered", false},
+		{"the backup held its incident, which nobody answered", false, "30 seconds", "incident", true},
+		{"another paid that amount to it in a treasury's transaction", false, "30 seconds", "not the treasury's", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRecoveryFixture(t)
+			failed := f.overduePayout(t)
+			fail := func() {
+				testutil.MustExec(t, f.db, `
+					UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
+					       next_attempt_at = NULL, completed_at = clock_timestamp() - ?::interval, updated_at = now()
+					 WHERE id = ?`, tc.failedAgo, failed)
+			}
+			if tc.byTheApi {
+				f.restore(t)
+				testutil.MustExec(t, f.db, `UPDATE database_identities SET recorded_at = now() - interval '2 hours'`)
+				if tc.failedAgo != "0 seconds" {
+					fail()
+				}
+				if hold, err := GuardDatabaseIdentity(context.Background(), f.db); err != nil || hold == nil {
+					t.Fatalf("the guard opened %+v (%v)", hold, err)
+				}
+				if tc.more == "begun again" {
+					f.begin(t)
+				}
+			} else {
+				f.begin(t)
+			}
+			f.scanned(t)
+			if !tc.byTheApi || tc.failedAgo == "0 seconds" {
+				fail()
+			}
+			incidents := "0"
+			switch tc.more {
+			case "not the treasury's":
+				const another = "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy"
+				transfer := f.landed(t, paidHash, another, "3", 1100000, 0)
+				f.inTheSameTransaction(t, transfer, "tron_native_transfer", another, f.family.destination, "1")
+			case "answered", "incident":
+				incidents = "1"
+				incident := f.incident(t, f.landed(t, paidHash, f.family.destination, "1", 1100000, 0), "outside_outflow")
+				if tc.more == "answered" {
+					if err := f.acknowledge(t, incident, true); err != nil {
+						t.Fatal(err)
+					}
+				}
+			default:
+				f.landed(t, paidHash, f.family.destination, "1", 1100000, 0)
+			}
+			external := f.scalar(t, `SELECT external_id FROM withdrawals WHERE id = ?`, failed)
+			named := "payout " + failed.String() + " (external_id " + external + ") is marked failed (failed_by_operator at "
+			if status := f.status(t); strings.Contains(status, named) != tc.stops {
+				t.Fatalf("recovery-status names the failed payout = %v, want %v:\n%s", !tc.stops, tc.stops, status)
+			}
+			if !tc.stops {
+				if _, err := f.accept(t); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			_, err := f.accept(t, AcceptRecoveryRequest{PaidFailedPayouts: []uuid.UUID{f.payout}})
+			requireSaid(t, requireRecoveryRefusal(t, err, RecoveryFailedPayoutPaid).Message, named, "transfer "+paidHash,
+				"-paid-failed-payout "+failed.String())
+			if got := f.scalar(t, `SELECT count(*) || ' ' || (SELECT status FROM withdrawals WHERE id = ?)
+				FROM treasury_incidents`, f.payout); got != incidents+" queued" {
+				t.Fatalf("the stopped accept wrote %s", got)
+			}
+			out, err := cliAs(t, f.db, "recovery-accept", "-operator", "alice", "-reason", "its merchant knows",
+				"-paid-failed-payout", failed.String())
+			if err != nil {
+				t.Fatalf("accept naming the payout: %v\n%s", err, out)
+			}
+			requireSaid(t, out, "tell its merchant: "+named)
+			if got := f.scalar(t, `SELECT metadata ->> 'paid_failed_payouts' FROM audit_events
+				WHERE action = 'recovery.accepted'`); got != `["`+failed.String()+`"]` {
+				t.Fatalf("the accept's audit row names %s", got)
+			}
+		})
 	}
 }
 
-// A transfer that paid the payout and something more from the treasury is not the payout's alone: settling the payout
-// on it would leave the books above custody, so the door refuses by name and records nothing.
-func TestATransferThatMovedMoreThanThePayoutIsNotMatched(t *testing.T) {
+// Every payout that was not sent waits for a person after a restore, whatever the old database had done to it; one a
+// lane still works on, or that signed something that may land, holds the accept until time ends that.
+func TestTheAcceptSendsEveryUnsentPayoutToApproval(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address,
-		                           amount, raw_amount, kind)
-		SELECT gen_random_uuid(), event.blockchain_id, event.id, 'from:second', 9, ?, ?, -1, '-1000000', 'balance_delta'
-		  FROM chain_events AS event WHERE event.chain_transaction_id = ? AND event.event_kind = 'tron_native_transfer'`,
-		f.native, recoveryTreasury, transfer)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+	queued := f.payout
+	limited, approved := f.awaitingApproval(t, "3"), f.awaitingApproval(t, "4")
+	if err := f.approve(t, approved); err != nil {
 		t.Fatal(err)
 	}
-	_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "checked"})
+	spent := f.spentPayout(t)
+	// Claimed when the backup was taken; its worker died with the old database.
+	claimed, err := f.claim(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := f.begin(t)
+	f.scanned(t)
+	const working = "1 payout(s) on reconciliation resolution test signed a transaction that may still land, or are " +
+		"still being sent"
+	requireSaid(t, f.status(t), working)
+	_, err = f.accept(t)
+	requireSaid(t, requireRecoveryRefusal(t, err, RecoveryNotSettled).Message, working)
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET lease_acquired_at = clock_timestamp() - interval '2 minutes',
+			lease_expires_at = clock_timestamp() - interval '1 minute' WHERE id = ?`, claimed.WithdrawalID)
 	})
-	refusal := requireRecoveryRefusal(t, err, RecoveryTransferNotExact)
-	for _, want := range []string{paidHash, "moved -4.6 trx", "recovery-record-outflow -pays-no-restored-payout"} {
-		if !strings.Contains(refusal.Message, want) {
-			t.Errorf("the refusal lacks %q: %s", want, refusal.Message)
+	accepted, err := f.accept(t)
+	if err != nil || len(accepted.Plan.Payouts) != 4 {
+		t.Fatalf("accept sent %d payouts to approval, %v; want 4", len(accepted.Plan.Payouts), err)
+	}
+	if got := f.scalar(t, `SELECT string_agg(DISTINCT status || ' ' || approval_reason || ' ' ||
+		(approved_by IS NULL AND approved_at IS NULL AND lease_owner IS NULL AND next_attempt_at IS NULL)::text, ',')
+		FROM withdrawals`); got != "needs_approval "+restoredPayoutReason+" true" {
+		t.Fatalf("the payouts are %s", got)
+	}
+	if got := f.scalar(t, `SELECT before_state ->> 'status' || ' ' || (before_state ->> 'approval_reason') || ' ' ||
+		(before_state ->> 'approved_by') FROM audit_events WHERE action = 'withdrawal.sent_to_approval'
+		AND target_id = ? AND metadata ->> 'recovery_id' = ?`, approved, hold.ID); got !=
+		"queued over the limit owner@example.test" {
+		t.Fatalf("the audit row of the approved payout keeps %s", got)
+	}
+	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
+		t.Fatalf("the lane claimed %s with no person's word", lease.WithdrawalID)
+	}
+	// The approval from before the restore queues nothing; a new one does, with attempts to spend.
+	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		err = runtime.Exec(`UPDATE withdrawals SET status = 'queued', approved_by = 'owner@example.test',
+			approved_at = clock_timestamp(), next_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
+			WHERE id = ?`, approved).Error
+	})
+	if err == nil || !strings.Contains(err.Error(), "only an approval queues a payout that waits for one") {
+		t.Fatalf("the old approval queued the payout again: %v", err)
+	}
+	for _, payout := range []uuid.UUID{spent, approved, queued, limited} {
+		if err := f.approve(t, payout); err != nil {
+			t.Fatal(err)
+		}
+		if lease, err := f.claim(t); err != nil || lease.WithdrawalID != payout {
+			t.Fatalf("approved, %s is not claimed: %+v, %v", payout, lease, err)
 		}
 	}
-	if got := f.scalar(t, `SELECT status || '/' || attempt_count || '/' ||
-		(SELECT count(*) FROM recovery_outflow_decisions) || '/' ||
-		(SELECT count(*) FROM withdrawal_reservations) FROM withdrawals WHERE id = ?`, f.payout); got != "queued/0/0/0" {
-		t.Fatalf("the refused match left %s", got)
+}
+
+// The schema's half of the move to approval: only while a recovery is open, and never for a claim that still runs.
+func TestOnlyAnOpenRecoverySendsAPayoutToApproval(t *testing.T) {
+	f := newRecoveryFixture(t)
+	waiting := f.awaitingApproval(t, "3")
+	send := func(payout uuid.UUID) error {
+		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (struct{}, error) {
+			return struct{}{}, runtime.Exec(`UPDATE withdrawals SET status = 'needs_approval', approval_reason = 'again',
+				next_attempt_at = NULL, lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+				updated_at = clock_timestamp() WHERE id = ?`, payout).Error
+		})
+		return err
+	}
+	refused := func(payout uuid.UUID, state string) {
+		t.Helper()
+		if err := send(payout); testutil.PostgresCode(err) != "23514" ||
+			!strings.Contains(err.Error(), "only an open recovery sends a payout to approval") {
+			t.Fatalf("%s: %v, want the refusal", state, err)
+		}
+	}
+	refused(f.payout, "a queued payout with no recovery")
+	refused(waiting, "another reason with no recovery")
+	if _, err := f.claim(t); err != nil {
+		t.Fatal(err)
+	}
+	f.begin(t)
+	refused(f.payout, "a payout its lane works on")
+	if err := send(waiting); err != nil {
+		t.Fatalf("a new reason during the recovery: %v", err)
+	}
+	if err := f.db.Exec(`UPDATE withdrawals SET approval_reason = 'again' WHERE id = ?`, f.payout).Error; err == nil ||
+		!strings.Contains(err.Error(), "withdrawal command identity is immutable") {
+		t.Fatalf("a reason on a payout that waits for no approval: %v, want the refusal", err)
+	}
+}
+
+// A payout another session ends while the accept starts: the accept waits for it and reads it ended.
+func TestTheAcceptReadsThePayoutsUnderTheirLocks(t *testing.T) {
+	f := newRecoveryFixture(t)
+	waiting := f.awaitingApproval(t, "3")
+	f.begin(t)
+	f.scanned(t)
+	ending := f.db.Begin()
+	t.Cleanup(func() { ending.Rollback() })
+	testutil.MustExec(t, ending, `UPDATE withdrawals SET status = 'failed', failure_code = 'rejected_by_operator',
+		failure_message = 'a test', completed_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = ?`, waiting)
+	type outcome struct {
+		accepted AcceptedRecovery
+		err      error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		accepted, err := AcceptRecovery(context.Background(), f.db, AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
+		done <- outcome{accepted, err}
+	}()
+	for deadline := time.Now().Add(20 * time.Second); f.scalar(t, `SELECT count(*)::text FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock'`) == "0"; time.Sleep(5 * time.Millisecond) {
+		if len(done) > 0 || time.Now().After(deadline) {
+			t.Fatalf("the accept never waited for the payout being ended: %+v", <-done)
+		}
+	}
+	if err := ending.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got.err != nil || len(got.accepted.Plan.Payouts) != 1 {
+		t.Fatalf("the accept beside a payout being ended: %d payouts, %v; want the other one", len(got.accepted.Plan.Payouts),
+			got.err)
 	}
 }
 
@@ -1039,97 +1057,68 @@ func evmHash(seed string) string {
 	return "0x" + hex.EncodeToString(sum[:])
 }
 
-// An Ethereum payout the old database paid settles the same way, whatever the spelling of its hash and addresses. An
-// EVM send never expires, so while a restored payout there is not yet sent the accept waits for the payout lane's
-// checked treasury nonce: one whose every attempt is spent too, since the reaper fails it as unsent after the accept.
+// An EVM send never expires, so while a restored payout there is not yet sent the accept waits for the payout lane's
+// checked treasury nonce: one whose every attempt is spent or that waits for approval too.
 // A send another node's mempool still holds passed that clean reading, and a new send at the next nonce could
-// land beside it. The accept takes the highest nonce each EVM treasury used on the old instance and waits until the
+// land beside it. The accept takes the highest nonce each EVM treasury sent on the old instance and waits until the
 // nonces are known taken past it; a network with no EVM treasury needs no statement.
 func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
-	f := newRecoveryFixtureOn(t, evmRecovery)
-	ctx := context.Background()
-	paid := evmHash("paid")
-	transfer := f.landed(t, paid, strings.ToLower(evmRecovery.destination), "2.5", 21_000_000_000_000, 0)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount,
-		                         destination_type, destination_address, fee_policy, status, requested_by,
-		                         attempt_count, max_attempts, external_id)
-		VALUES (?, ?, ?, 1, 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
-		uuid.New(), f.network, f.native, evmRecovery.destination)
-	// An EVM network without a treasury.
-	seedEVMRecoveryNetwork(t, f.db, "no treasury", "17000")
-	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	matched, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: f.payout, TxHash: "0x" + strings.ToUpper(paid[2:]), Operator: "alice", Reason: "checked"})
-	})
-	if err != nil || matched.TransactionID != transfer {
-		t.Fatalf("match = %+v, %v", matched, err)
-	}
-	if got := f.scalar(t, `
-		SELECT w.status || ' ' || (SELECT string_agg(p.role || '=' || trim_scale(p.amount)::text, ',' ORDER BY p.role)
-		                             FROM ledger_postings AS p WHERE p.withdrawal_id = w.id)
-		  FROM withdrawals AS w WHERE w.id = ?`, f.payout); got != "confirmed network_fee=0.000021,principal=2.5" {
-		t.Fatalf("the matched EVM payout is %s", got)
-	}
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
-	f.scanned(t)
-	five := uint64(5)
-	accept := func(stated map[uuid.UUID]*uint64) error {
-		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{
-				Operator: "alice", Reason: "done", OldEVMNonces: stated})
-			return hold, err
-		})
-		return err
-	}
-	if refusal := requireRecoveryRefusal(t, accept(map[uuid.UUID]*uint64{f.network: &five}), RecoveryNotSettled); !strings.Contains(
-		refusal.Message, "the EVM payout lane has not yet checked the treasury nonce on recovery test") {
-		t.Fatalf("the accept passes with no checked EVM treasury nonce: %s", refusal.Message)
-	}
-	// As the payout lane records it once the nonce it would sign at is checked.
-	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
-		begun.Hold.ID, f.network)
-	unstated := "no -old-evm-nonce " + f.network.String() + "=<n> states the highest nonce the recovery test treasury"
-	if refusal := requireRecoveryRefusal(t, accept(nil), RecoveryOldSendsUnstated); !strings.Contains(
-		refusal.Message, unstated) || strings.Contains(refusal.Message, "no treasury") {
-		t.Fatalf("the accept without a statement: %s", refusal.Message)
-	}
-	stranger := uuid.New()
-	if refusal := requireRecoveryRefusal(t, accept(map[uuid.UUID]*uint64{f.network: &five, stranger: nil}),
-		RecoveryOldSendsUnstated); !strings.Contains(refusal.Message, "-old-evm-nonce names "+stranger.String()+
-		", which holds no EVM treasury") {
-		t.Fatalf("a statement for a network with no EVM treasury: %s", refusal.Message)
-	}
-	// Nonce 5 used elsewhere: refused while the nonces are known taken below 5, and below 5 still at an answer of 5.
-	for _, answered := range []int64{0, 5} {
-		if answered > 0 {
-			f.nonceAnswered(t, answered)
+	for _, waiting := range []string{"spent", "needs approval"} {
+		t.Run(waiting, func(t *testing.T) {
+			f := newRecoveryFixtureOn(t, evmRecovery)
+			f.landed(t, evmHash("paid"), strings.ToLower(evmRecovery.destination), "7", 21_000_000_000_000, 0)
+			if waiting == "spent" {
+				f.spentPayout(t)
+			} else {
+				f.awaitingApproval(t, "3")
+			}
+			f.end(t, f.payout)
+			// An EVM network without a treasury.
+			seedEVMRecoveryNetwork(t, f.db, "no treasury", "17000")
+			hold := f.begin(t)
 			f.scanned(t)
-		}
-		if refusal := requireRecoveryRefusal(t, accept(map[uuid.UUID]*uint64{f.network: &five}),
-			RecoveryOldSendsUnstated); !strings.Contains(refusal.Message, fmt.Sprintf(
-			"the recovery test treasury's nonces below %d alone are this database's own or proven taken, so "+
-				"nonce 5", answered)) {
-			t.Fatalf("the accept with the nonces taken below %d: %s", answered, refusal.Message)
-		}
-	}
-	f.nonceAnswered(t, 6)
-	f.scanned(t)
-	if out, err := cliAs(t, f.db, "recovery-accept", "-old-evm-nonce", f.network.String()+"=5", "-operator", "alice",
-		"-reason", "done"); err != nil {
-		t.Fatalf("accept with nonce 5 taken: %v\n%s", err, out)
-	}
-	if got := f.scalar(t, `SELECT metadata -> 'old_evm_nonces' ->> ? FROM audit_events WHERE action = 'recovery.accepted'`,
-		f.network.String()); got != "5" {
-		t.Fatalf("the accept's audit row records the statement %q, want 5", got)
+			five := uint64(5)
+			refused := func(stated map[uuid.UUID]*uint64, code string, wants ...string) string {
+				t.Helper()
+				_, err := f.accept(t, AcceptRecoveryRequest{OldEVMNonces: stated})
+				refusal := requireRecoveryRefusal(t, err, code)
+				requireSaid(t, refusal.Message, wants...)
+				return refusal.Message
+			}
+			refused(map[uuid.UUID]*uint64{f.network: &five}, RecoveryNotSettled,
+				"the EVM payout lane has not yet checked the treasury nonce on recovery test")
+			// As the payout lane records it once the nonce it would sign at is checked.
+			testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
+				hold.ID, f.network)
+			if said := refused(nil, RecoveryOldSendsUnstated, "no -old-evm-nonce "+f.network.String()+
+				"=<n> states the highest nonce of a transaction the old instance sent from the recovery test treasury",
+				"one only signed does not count"); strings.Contains(said, "no treasury") {
+				t.Fatalf("the accept asks for a network with no EVM treasury: %s", said)
+			}
+			stranger := uuid.New()
+			refused(map[uuid.UUID]*uint64{f.network: &five, stranger: nil}, RecoveryOldSendsUnstated,
+				"-old-evm-nonce names "+stranger.String()+", which holds no EVM treasury")
+			// Nonce 5 sent there: refused while the nonces are known taken below 5, and below 5 still at an answer of 5.
+			for _, answered := range []int64{0, 5} {
+				if answered > 0 {
+					f.nonceAnswered(t, answered)
+					f.scanned(t)
+				}
+				refused(map[uuid.UUID]*uint64{f.network: &five}, RecoveryOldSendsUnstated, fmt.Sprintf(
+					"the recovery test treasury's nonces below %d alone are this database's own or proven taken, so "+
+						"nonce 5", answered))
+			}
+			f.nonceAnswered(t, 6)
+			f.scanned(t)
+			if out, err := cliAs(t, f.db, "recovery-accept", "-old-evm-nonce", f.network.String()+"=5", "-operator", "alice",
+				"-reason", "done"); err != nil {
+				t.Fatalf("accept with nonce 5 taken: %v\n%s", err, out)
+			}
+			if got := f.scalar(t, `SELECT metadata -> 'old_evm_nonces' ->> ? FROM audit_events WHERE action = 'recovery.accepted'`,
+				f.network.String()); got != "5" {
+				t.Fatalf("the accept's audit row records the statement %q, want 5", got)
+			}
+		})
 	}
 }
 
@@ -1137,19 +1126,10 @@ func TestAnEVMRecoveryWaitsForTheTreasuryNonceCheck(t *testing.T) {
 // below the cursor needs no answer from the chain.
 func TestTheRestoredCursorCountsTheNoncesBelowItTaken(t *testing.T) {
 	f := newRecoveryFixtureOn(t, evmRecovery)
-	ctx := context.Background()
-	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
+	hold := f.begin(t)
 	f.scanned(t)
 	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
-		begun.Hold.ID, f.network)
+		hold.ID, f.network)
 	// The restored database signed through nonce 5 (the guard of the fixture's chain code steps aside).
 	testutil.WithTriggersDisabled(t, f.db, "evm_account_nonce_states", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
@@ -1157,17 +1137,11 @@ func TestTheRestoredCursorCountsTheNoncesBelowItTaken(t *testing.T) {
 			VALUES (gen_random_uuid(), ?, ?, 6)`, f.network, strings.ToLower(evmRecovery.treasury))
 	})
 	accept := func(nonce uint64) error {
-		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{
-				Operator: "alice", Reason: "done", OldEVMNonces: map[uuid.UUID]*uint64{f.network: &nonce}})
-			return hold, err
-		})
+		_, err := f.accept(t, AcceptRecoveryRequest{OldEVMNonces: map[uuid.UUID]*uint64{f.network: &nonce}})
 		return err
 	}
-	if refusal := requireRecoveryRefusal(t, accept(6), RecoveryOldSendsUnstated); !strings.Contains(refusal.Message,
-		"nonces below 6 alone are this database's own or proven taken, so nonce 6") {
-		t.Fatalf("the accept with nonce 6 stated: %s", refusal.Message)
-	}
+	requireSaid(t, requireRecoveryRefusal(t, accept(6), RecoveryOldSendsUnstated).Message,
+		"nonces below 6 alone are this database's own or proven taken, so nonce 6")
 	if err := accept(5); err != nil {
 		t.Fatalf("the accept with the old instance's highest nonce below the cursor: %v", err)
 	}
@@ -1197,54 +1171,38 @@ func TestTheOldEVMNonceFlagTakesANetworkAndANonceOrNone(t *testing.T) {
 	}
 }
 
-// Its last attempt was claimed before the point and paid after it, so the restored database sees every attempt spent and
-// nothing signed. While the recovery is open nothing fails it as unsent, and the door settles it on that transfer.
-func TestAPayoutWhoseLastAttemptPaidAfterThePointSettlesOnItsTransfer(t *testing.T) {
+// Its last attempt was claimed before the point and may have paid after it, so the restored database sees every attempt
+// spent and nothing signed: nothing fails it as unsent while the recovery is open, and then a person decides it.
+func TestNoSpentPayoutIsFailedAsUnsentDuringARecoveryOrAfterIt(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	spent := uuid.New()
-	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, destination_type,
-			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts, external_id
-		) VALUES (?, ?, ?, 4, 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
-		spent, f.network, f.native, recoveryDestination)
-	transfer := f.landed(t, paidHash, recoveryDestination, "4", 1100000, 0)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
+	spent := f.spentPayout(t)
 	reaper, err := withdrawalreaper.NewStore(f.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if failed, err := reaper.FailExhausted(ctx, []uuid.UUID{f.network}, 10); err != nil || failed != 0 {
-		t.Fatalf("the reaper failed %d payouts during the recovery (%v): the merchant would read one the chain "+
-			"shows paid as never sent", failed, err)
+	reaped := func(state string) {
+		t.Helper()
+		if failed, err := reaper.FailExhausted(context.Background(), []uuid.UUID{f.network}, 10); err != nil || failed != 0 {
+			t.Fatalf("the reaper failed %d payouts %s (%v): the merchant would read one the old database may have paid "+
+				"as never sent", failed, state, err)
+		}
 	}
-	matched, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: spent, TxHash: paidHash, Operator: "alice", Reason: "its last attempt paid it"})
-	})
-	if err != nil || matched.TransactionID != transfer {
-		t.Fatalf("match = %+v, %v", matched, err)
+	f.begin(t)
+	reaped("during the recovery")
+	f.scanned(t)
+	if _, err := f.accept(t); err != nil {
+		t.Fatal(err)
 	}
-	if got := f.scalar(t, `SELECT status || ' ' || attempt_count || '/' || max_attempts FROM withdrawals WHERE id = ?`,
-		spent); got != "confirmed 4/4" {
-		t.Fatalf("the spent payout is %s, want confirmed by the door's own claim", got)
+	reaped("after it")
+	if got := f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, spent); got != "needs_approval" {
+		t.Fatalf("the spent payout is %s", got)
 	}
 }
 
-// The schema's half: no exhausted exit fails a payout while a recovery is open; Fail payout still does.
+// The schema's half: no exhausted exit fails a payout while a recovery is open; a transaction that failed on chain does.
 func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 	f := newRecoveryFixture(t)
-	spent := uuid.New()
-	testutil.MustExec(t, f.db, `
-		INSERT INTO withdrawals (
-			id, blockchain_id, chain_asset_id, amount, destination_type,
-			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts, external_id
-		) VALUES (?, ?, ?, 4, 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
-		spent, f.network, f.native, recoveryDestination)
+	spent := f.spentPayout(t)
 	fence, err := strconv.ParseInt(f.scalar(t, `SELECT lease_fencing_token::text FROM withdrawals WHERE id = ?`,
 		spent), 10, 64)
 	if err != nil {
@@ -1267,28 +1225,13 @@ func TestTheSchemaFailsNoPayoutAsExhaustedWhileARecoveryIsOpen(t *testing.T) {
 		return err
 	}
 	accept := testutil.OpenRecoveryHold(t, f.db)
-	var status strings.Builder
-	if err := PrintRecoveryStatus(context.Background(), f.db, &status); err != nil {
-		t.Fatal(err)
-	}
-	for id, marked := range map[uuid.UUID]bool{spent: true, f.payout: false} {
-		var listed []string
-		for line := range strings.SplitSeq(status.String(), "\n") {
-			if strings.Contains(line, "  "+id.String()+"  ") {
-				listed = append(listed, line)
-			}
-		}
-		if len(listed) != 1 || strings.HasSuffix(listed[0], "(every attempt spent: never claimed again)") != marked {
-			t.Errorf("recovery-status lists payout %s as %q, want it once, marked spent: %v", id, listed, marked)
-		}
-	}
 	var pgErr *pgconn.PgError
 	if err := failAs(spent, outbound.AttemptsExhaustedCode); !errors.As(err, &pgErr) || pgErr.Code != "55000" ||
 		!strings.Contains(pgErr.Message, "keeps its last attempt while a point-in-time recovery is open") {
 		t.Fatalf("failing it as attempts_exhausted during the recovery: %v, want the hold's refusal", err)
 	}
 	if err := failAs(f.payout, "failed_by_operator"); err != nil {
-		t.Fatalf("Fail payout's failure during the recovery: %v", err)
+		t.Fatalf("another failure during the recovery: %v", err)
 	}
 	accept()
 	if err := failAs(spent, outbound.AttemptsExhaustedCode); err != nil {
@@ -1337,9 +1280,9 @@ const (
 // Set by race_detector_test.go.
 var raceDetector bool
 
-// Attacker-chosen dust: a million transfers read since the point, each paying one of ours from a stranger. Every door
-// of the recovery reads them all inside a minute and a half on statistics from before the dust, on none and on fresh
-// ones; then recovery-record-outflow decides the one treasury transfer among them and recovery-accept closes it.
+// Attacker-chosen dust: a million transfers read since the point, each paying one of ours from a stranger. Both doors
+// that read them do so inside a minute and a half on statistics from before the dust, on none and on fresh ones; then
+// recovery-accept records the one treasury transfer among them.
 func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	testutil.Budget(t)
 	// One goroutine: the race detector would find nothing and only slow its seeding.
@@ -1351,11 +1294,8 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 	const transfers, batch, bound = 1_000_000, 250_000, 90 * time.Second
 	f := newRecoveryFixture(t)
 	ctx := context.Background()
-	payout := seedQueuedPayout(t, f.db, f.network, f.native, 2*time.Hour)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
+	seedQueuedPayout(t, f.db, f.network, f.native, 2*time.Hour)
+	f.begin(t)
 	f.scanned(t)
 	// Ten thousand deposit addresses, the dust's among them: recovery-status reads them for each spend it lists.
 	testutil.MustExec(t, f.db, `
@@ -1369,6 +1309,13 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 		    actual_address_type, address, status, requested_by)
 		SELECT made.id, ?, made.id, 'scale-' || made.address, 'default', made.address, 'active', 'recovery scale test'
 		  FROM made`, recoveryDestination, f.network, f.network)
+	// 500 unknown transfers beside 2,000 payouts marked failed since the point, none paid by them: asked of every pair,
+	// the owner's stop takes minutes. Before the ANALYZE, which drops the plans their single inserts leave cached.
+	const others = 500
+	f.position = 50 // the dust's block
+	for n := range others {
+		f.landed(t, fmt.Sprintf("%064x", 0x7000+n), recoveryDestination, "8", 1100000, 0)
+	}
 	// Statistics from before the dust: the fixture analyzed, nothing since.
 	testutil.MustExec(t, f.db, `ANALYZE`)
 	block := uuid.New()
@@ -1408,8 +1355,24 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 			                    ('to:' || ?::text, 1, ?::text, 0.000001, '1')) AS side (key, index, address, amount, raw)`,
 			f.network, f.native, from, to, recoveryDestination, recoveryDestination)
 	}
-	// Among them, one treasury transfer the restored database did not know.
-	f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "7", 1100000, 0)
+	testutil.MustExec(t, f.db, `
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type, destination_address, fee_policy,
+		    status, requested_by, external_id, failure_code, failure_message, completed_at, next_attempt_at)
+		SELECT gen_random_uuid(), ?, ?, 6, 'address', ?, 'normal', 'failed', 'recovery-test', gen_random_uuid()::text,
+		       'failed_by_operator', 'failed', clock_timestamp(), NULL FROM generate_series(1, 2000)`,
+		f.network, f.native, recoveryDestination)
+	// Among them, one treasury transfer the restored database did not know, not confirmed yet.
+	treasurys := f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "7", 1100000, 0)
+	setState := func(state string) {
+		t.Helper()
+		testutil.MustExec(t, f.db, `UPDATE chain_transactions SET state = ?::text,
+			confirmed_at = CASE ?::text WHEN 'confirmed' THEN now() END,
+			current_confirmation_count = CASE ?::text WHEN 'confirmed' THEN required_confirmation_count ELSE 0 END,
+			remaining_confirmation_count = CASE ?::text WHEN 'confirmed' THEN 0 ELSE required_confirmation_count END,
+			progress_percent = CASE ?::text WHEN 'confirmed' THEN 100 ELSE 0 END WHERE id = ?`, state, state, state, state,
+			state, treasurys)
+	}
+	setState("detected")
 	const absent = `
 		SELECT (SELECT count(pg_clear_relation_stats('public', relname::text)) FROM pg_class
 		         WHERE relnamespace = 'public'::regnamespace
@@ -1432,23 +1395,9 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 		}
 		return err
 	}
-	check := func(want string) {
-		t.Helper()
-		var refusal *DoorRefusal
-		err := timed("Fail payout's recovery check", func(cut context.Context) error {
-			return f.db.WithContext(cut).Transaction(func(tx *gorm.DB) error {
-				var err error
-				refusal, err = failPayoutDuringRecovery(tx, payout, f.network)
-				return err
-			})
-		})
-		if err != nil || (refusal == nil) != (want == "") || refusal != nil && refusal.Code != want {
-			t.Errorf("Fail payout's recovery check: %+v, %v, want %q", refusal, err, want)
-		}
-	}
 	accept := func() error {
 		return timed("recovery-accept", func(cut context.Context) error {
-			_, _, err := AcceptRecovery(cut, f.db, AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
+			_, err := AcceptRecovery(cut, f.db, AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
 			return err
 		})
 	}
@@ -1460,190 +1409,86 @@ func TestTheRecoveryDoorsFitAMillionTransfersOnAnyStatistics(t *testing.T) {
 		if statistics.sql != "" {
 			testutil.MustExec(t, f.db, statistics.sql)
 		}
-		check(FailPayoutRecoveryUnsettled)
 		var status strings.Builder
 		if err := timed("recovery-status", func(cut context.Context) error {
 			return PrintRecoveryStatus(cut, f.db, &status)
 		}); err != nil || !strings.Contains(status.String(), otherHash) {
 			t.Errorf("recovery-status: %v\n%s", err, status.String())
 		}
-		if err := accept(); !strings.Contains(fmt.Sprint(err), "1 treasury transfer(s)") {
-			t.Errorf("the accept: %v, want a refusal naming the one undecided transfer", err)
+		if err := accept(); !strings.Contains(fmt.Sprint(err), "treasury transfer "+otherHash) {
+			t.Errorf("the accept: %v, want a refusal naming the one unconfirmed transfer", err)
 		}
 		if t.Failed() {
 			// Each further state would wait out every cut door again.
 			t.FailNow()
 		}
 	}
-	// The way out, on no statistics: the transfer decided, the floor set, the recovery accepted.
+	// The way out, on no statistics: the transfer confirmed.
 	testutil.MustExec(t, f.db, absent)
-	if err := timed("recovery-record-outflow", func(cut context.Context) error {
-		_, err := RecordRecoveredOutflow(cut, f.db, RecordRecoveredOutflowRequest{BlockchainID: f.network,
-			TxHash: otherHash, Operator: "alice", Reason: "a send by hand"})
-		return err
-	}); err != nil {
-		t.Fatalf("record: %v", err)
-	}
-	check("")
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
+	setState("confirmed")
 	if err := accept(); err != nil {
-		t.Fatalf("the accept with every transfer decided: %v", err)
+		t.Fatalf("the accept with every transfer confirmed: %v", err)
+	}
+	if got := f.scalar(t, `SELECT count(*) || ' ' || bool_or(chain_transaction_id = ?) FROM treasury_incidents`,
+		treasurys); got != fmt.Sprint(others+1, " true") {
+		t.Fatalf("the accept recorded %s", got)
 	}
 }
 
-// Before: during a recovery Fail payout failed a restored payout the old database had paid after the point; the match
-// door then refused it, recovery-record-outflow recorded the paying transfer with no warning, and the merchant had the
-// amount back. Now Fail payout waits until the recovery shows the payout unpaid and names the match when it was paid,
-// and a transfer that surfaces after such a failure is recorded only on the operator's word.
-func TestFailPayoutWaitsUntilTheRecoveryShowsTheOldDatabaseDidNotPayIt(t *testing.T) {
+// Before: during a recovery Fail payout failed a restored payout the old database had paid after the point, and the
+// merchant had the amount back. No payout of any kind is failed until the accept: the question comes before every other.
+func TestFailPayoutWaitsForTheAcceptWhateverThePayout(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	overdue := func(amount string) uuid.UUID {
-		id := uuid.New()
-		testutil.MustExec(t, f.db, `
-			INSERT INTO withdrawals (
-				id, blockchain_id, chain_asset_id, amount, destination_type,
-				destination_address, fee_policy, status, requested_by, created_at, external_id
-			) VALUES (?, ?, ?, ?::numeric, 'address', ?, 'normal', 'queued', 'recovery-test',
-			          now() - interval '2 hours', gen_random_uuid()::text)`, id, f.network, f.native, amount, recoveryDestination)
-		return id
+	ended, waiting := f.anotherPayout(t, "4", "queued"), f.awaitingApproval(t, "3")
+	f.end(t, ended)
+	overdue := f.overduePayout(t)
+	paid := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
+	if _, err := paidByAsRuntime(t, f.db, f.payout, paidHash); err != nil {
+		t.Fatal(err)
 	}
-	paid, unpaid, earlier, between := overdue("1.5"), overdue("4"), overdue("5"), overdue("6")
+	f.reorgOut(t, paid)
 	fail := func(id uuid.UUID) error {
 		_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, id))
 		return err
 	}
-	record := func(txHash string, attested bool) error {
-		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecordedOutflow, error) {
-			return RecordRecoveredOutflow(ctx, runtime, RecordRecoveredOutflowRequest{BlockchainID: f.network,
-				TxHash: txHash, PaysNoRestoredPayout: attested, Operator: "alice", Reason: "a send by hand"})
-		})
-		return err
-	}
-	// Failed by the old database before the point.
-	if err := fail(earlier); err != nil {
-		t.Fatal(err)
-	}
-
 	f.restore(t)
-	refusedFailPayout(t, fail(unpaid), FailPayoutRecoveryUnsettled, "restart the api or run recovery-begin")
-	// Failed on the changed database before the recovery opened, by a door that does not ask.
-	testutil.MustExec(t, f.db, `
-		UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
-		       next_attempt_at = NULL, completed_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ?`, between)
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (*RecoveryHold, error) {
-		return GuardDatabaseIdentity(ctx, runtime)
-	}); err != nil {
+	requireDoorRefusal(t, fail(overdue), PayoutApprovalWhileRecover)
+	if _, err := GuardDatabaseIdentity(context.Background(), f.db); err != nil {
 		t.Fatal(err)
 	}
-	premise := func() {
-		t.Helper()
-		if got := f.scalar(t, `
-			SELECT (earlier.completed_at < hold.restored_through AND hold.restored_through <= later.completed_at
-			        AND later.completed_at < hold.opened_at)::text
-			  FROM recovery_holds AS hold, withdrawals AS earlier, withdrawals AS later
-			 WHERE earlier.id = ? AND later.id = ?`, earlier, between); got != "true" {
-			t.Fatalf("premise: one payout failed before the recovery's reach, one inside it before it opened: %s", got)
-		}
-	}
-	premise()
-	refusedFailPayout(t, fail(unpaid), FailPayoutRecoveryUnsettled,
-		"the scanner of reconciliation resolution test (live:tron:canonical:v1) has not yet read")
-	// What the old database sent after the point: a send by hand first, then the payment of a restored payout.
-	f.landed(t, otherHash, "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", "7", 1100000, 0)
-	f.landed(t, paidHash, recoveryDestination, "1.5", 1100000, 0)
-	f.landed(t, earlierHash, recoveryDestination, "5", 1100000, 0)
-	f.landed(t, betweenHash, recoveryDestination, "6", 1100000, 0)
-	matchIt := "recovery-match-payout -withdrawal " + paid.String() + " -tx " + paidHash
-	refusedFailPayout(t, fail(paid), FailPayoutPaidAfterThePoint, matchIt)
-	// Opened past its first minutes by the database clock, what failed around it moving with it.
-	testutil.MustExec(t, f.db, `UPDATE recovery_holds SET opened_at = opened_at - interval '`+recoveryReadMargin+
-		` 1 second', restored_through = restored_through - interval '`+recoveryReadMargin+` 1 second'`)
-	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `UPDATE withdrawals SET completed_at = completed_at - interval '`+recoveryReadMargin+
-			` 1 second' WHERE id IN (?, ?)`, earlier, between)
-	})
-	premise()
 	f.scanned(t)
-	refusedFailPayout(t, fail(paid), FailPayoutPaidAfterThePoint, matchIt)
-	refusedFailPayout(t, fail(unpaid), FailPayoutRecoveryUnsettled, otherHash, "decide it as recovery-status lists it")
-	for _, id := range []uuid.UUID{paid, unpaid} {
-		if got := payoutAfterDoor(t, f.db, id); got != "queued/-/false events=0 audits=0 case=none" {
-			t.Fatalf("a refused Fail payout left payout %s %s", id, got)
+	for state, id := range map[string]uuid.UUID{"overdue": overdue, "ended": ended, "waiting": waiting,
+		"confirmed, its transaction taken by a reorg": f.payout} {
+		var refusal *DoorRefusal
+		if err := fail(id); !errors.As(err, &refusal) || refusal.Code != PayoutApprovalWhileRecover {
+			t.Errorf("a payout %s: Fail payout = %v, want %s", state, err, PayoutApprovalWhileRecover)
 		}
 	}
-
-	// Step 1, then step 2: the transfers decided, the payout no transfer paid fails.
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: paid, TxHash: paidHash, Operator: "alice", Reason: "the old database sent it"})
-	}); err != nil {
-		t.Fatalf("match: %v", err)
-	}
-	if err := record(otherHash, false); err != nil {
-		t.Fatalf("record the send by hand: %v", err)
-	}
-	// It pays exactly a payout failed before the point the recovery reaches back to: nothing to vouch for.
-	if err := record(earlierHash, false); err != nil {
-		t.Fatalf("record a transfer paying a payout failed before the recovery: %v", err)
-	}
-	// One failed inside that reach is named, though it failed before the recovery opened.
-	if refusal := requireRecoveryRefusal(t, record(betweenHash, false), RecoveryTransferPaysPayout); !strings.Contains(
-		refusal.Message, "payout "+between.String()+" (failed_by_operator at ") {
-		t.Fatalf("the refusal does not name the payout failed inside the recovery's reach: %s", refusal.Message)
-	}
-	if err := record(betweenHash, true); err != nil {
-		t.Fatalf("record on the operator's word: %v", err)
-	}
-	if err := fail(unpaid); err != nil {
-		t.Fatalf("Fail payout once every transfer is decided: %v", err)
-	}
-	if got := payoutAfterDoor(t, f.db, unpaid); got != "failed/failed_by_operator/true events=1 audits=1 case=none" {
-		t.Fatalf("the unpaid payout is %s", got)
-	}
-
-	// A transfer the scanner reads only now pays the payout failed during the recovery.
-	f.landed(t, lateHash, recoveryDestination, "4", 1100000, 0)
-	var status strings.Builder
-	if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"pays payout " + unpaid.String() + " exactly, which failed (failed_by_operator at ",
-		"recovery-record-outflow -network " + f.network.String() + " -tx " + lateHash + " -pays-no-restored-payout"} {
-		if !strings.Contains(status.String(), want) {
-			t.Errorf("recovery-status lacks %q:\n%s", want, status.String())
-		}
-	}
-	if strings.Contains(status.String(), "recovery-match-payout -withdrawal "+unpaid.String()) {
-		t.Errorf("recovery-status offers a match the door refuses:\n%s", status.String())
-	}
-	err := record(lateHash, false)
-	if refusal := requireRecoveryRefusal(t, err, RecoveryTransferPaysPayout); !strings.Contains(refusal.Message,
-		"payout "+unpaid.String()+" (failed_by_operator at ") ||
-		!strings.Contains(refusal.Message, "which failed after the point this recovery reaches back to") {
-		t.Fatalf("the refusal does not name the failed payout: %s", refusal.Message)
-	}
-	if err := record(lateHash, true); err != nil {
-		t.Fatalf("record on the operator's word: %v", err)
+	if got := payoutAfterDoor(t, f.db, overdue); got != "queued/-/false events=0 audits=0 case=none" {
+		t.Fatalf("a refused Fail payout left the payout %s", got)
 	}
 }
 
-func refusedFailPayout(t *testing.T, err error, code string, wants ...string) {
+// A queued payout of 4 whose every attempt is spent, nothing signed.
+func (f *recoveryFixture) spentPayout(t *testing.T) uuid.UUID {
 	t.Helper()
-	var refusal *DoorRefusal
-	if !errors.As(err, &refusal) || refusal.Code != code {
-		t.Fatalf("Fail payout = %v, want the %s refusal", err, code)
-	}
-	for _, want := range wants {
-		if !strings.Contains(refusal.Message, want) {
-			t.Fatalf("the %s refusal lacks %q: %s", code, want, refusal.Message)
-		}
-	}
+	id := uuid.New()
+	testutil.MustExec(t, f.db, `
+		INSERT INTO withdrawals (
+			id, blockchain_id, chain_asset_id, amount, destination_type,
+			destination_address, fee_policy, status, requested_by, attempt_count, max_attempts, external_id
+		) VALUES (?, ?, ?, 4, 'address', ?, 'normal', 'queued', 'recovery-test', 3, 3, gen_random_uuid()::text)`,
+		id, f.network, f.native, f.family.destination)
+	return id
+}
+
+// Failed for good, as by a person.
+func (f *recoveryFixture) end(t *testing.T, payout uuid.UUID) {
+	t.Helper()
+	testutil.MustExec(t, f.db, `
+		UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
+		       next_attempt_at = NULL, completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ?`, payout)
 }
 
 // An overdue queued payout of 1 of the network's native coin to its destination.
@@ -1659,69 +1504,16 @@ func (f *recoveryFixture) overduePayout(t *testing.T) uuid.UUID {
 	return id
 }
 
-// An EVM or Bitcoin send never expires, and one the old database left in a mempool is listed only once it lands: as
-// the accept does, Fail payout waits for the payout lane's reading that none is pending.
-func TestFailPayoutWaitsForThePayoutLanesReadingWhereSendsNeverExpire(t *testing.T) {
-	f := newRecoveryFixtureOn(t, evmRecovery)
-	payout := f.overduePayout(t)
-	begun, err := BeginRecovery(context.Background(), f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.scanned(t)
-	_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
-	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "may still wait in a mempool",
-		"the EVM payout lane has not yet checked the treasury nonce on recovery test")
-	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
-		begun.Hold.ID, f.network)
-	if _, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout)); err != nil {
-		t.Fatalf("Fail payout once the payout lane read no send pending: %v", err)
-	}
-}
-
 func (f *recoveryFixture) blockers(t *testing.T, hold RecoveryHold) string {
 	t.Helper()
-	var blockers []string
-	if err := f.db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		blockers, err = recoveryBlockers(tx, hold)
+	var plan recoveryPlan
+	if err := f.db.Transaction(func(tx *gorm.DB) (err error) {
+		plan, err = planRecovery(tx, hold)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(blockers, "\n")
-}
-
-// A clean reading, then a tick that sees a treasury transaction pending, as a load-balanced provider answers: the accept
-// waits on that drift, so Fail payout waits too, or the old database's send could pay a payout failed meanwhile.
-func TestFailPayoutWaitsForATreasuryTransactionSeenPendingAfterTheLanesReading(t *testing.T) {
-	f := newRecoveryFixtureOn(t, evmRecovery)
-	payout := f.overduePayout(t)
-	begun, err := BeginRecovery(context.Background(), f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.scanned(t)
-	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
-		begun.Hold.ID, f.network)
-	testutil.MustExec(t, f.db, `
-		INSERT INTO evm_treasury_nonce_drifts (blockchain_id, address, pending_nonce, next_nonce)
-		VALUES (?, ?, 8, 7)`, f.network, strings.ToLower(f.family.treasury))
-	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers, "recovery test: pending 8, next 7") {
-		t.Fatalf("the accept does not wait on the drift: %s", blockers)
-	}
-	_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
-	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "pending 8, next 7; TreasuryNonceDrift")
-	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
-		t.Fatalf("a refused Fail payout left the payout %s", got)
-	}
-	// The lane's next clean tick deletes the drift and keeps its reading.
-	testutil.MustExec(t, f.db, `DELETE FROM evm_treasury_nonce_drifts WHERE blockchain_id = ?`, f.network)
-	if _, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout)); err != nil {
-		t.Fatalf("Fail payout once the payout lane reads no send pending: %v", err)
-	}
+	return strings.Join(plan.Waits, "\n")
 }
 
 // As the EVM payout lane keeps a node's answer: the treasury's nonce at the scanner's newest block, which it has read.
@@ -1753,135 +1545,78 @@ func (f *recoveryFixture) drifted(t *testing.T, pending, next int64) {
 }
 
 // The old database's send of the network's last restored payout lands with its nonce not yet buried, so each tick of
-// the lane records a drift, with the answer at the confirmed block that shows that nonce taken. Matched, the landed
-// send explains the drift: it does not hold the accept until it sinks.
-func TestADriftLeftOnceTheLastPayoutIsMatchedDoesNotHoldTheAccept(t *testing.T) {
+// the lane records a drift, with the answer at the confirmed block that shows that nonce taken. The landed send explains
+// the drift: it does not hold the accept until it sinks.
+func TestADriftALandedSendExplainsDoesNotHoldTheAccept(t *testing.T) {
 	f := newRecoveryFixtureOn(t, evmRecovery)
-	ctx := context.Background()
-	paid := evmHash("paid")
-	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.landed(t, paid, strings.ToLower(evmRecovery.destination), "2.5", 21_000_000_000_000, 0)
+	hold := f.begin(t)
+	f.landed(t, evmHash("paid"), strings.ToLower(evmRecovery.destination), "2.5", 21_000_000_000_000, 0)
 	f.drifted(t, 8, 7)
 	f.nonceAnswered(t, 8)
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
+	testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`, hold.ID,
+		f.network)
 	f.scanned(t)
-	if blockers := f.blockers(t, begun.Hold); strings.Contains(blockers, "pending 8, next 7") ||
-		!strings.Contains(blockers, "1 treasury transfer(s) on recovery test") {
-		t.Fatalf("the landed send is not what the accept waits on: %s", blockers)
-	}
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: f.payout, TxHash: paid, Operator: "alice", Reason: "the old database sent it"})
-	}); err != nil {
-		t.Fatalf("match: %v", err)
-	}
-	// T took nonce 7, the old database's highest.
+	// It took nonce 7, the old database's highest.
 	seven := uint64(7)
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-		hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "matched",
-			OldEVMNonces: map[uuid.UUID]*uint64{f.network: &seven}})
-		return hold, err
-	}); err != nil {
-		t.Fatalf("the accept with the last payout matched: %v", err)
+	if _, err := f.accept(t, AcceptRecoveryRequest{OldEVMNonces: map[uuid.UUID]*uint64{f.network: &seven}}); err != nil {
+		t.Fatalf("the accept with the landed send listed: %v", err)
 	}
 }
 
 // Before: the old database's send T paid the restored payout and its send X, of a payout requested after the point, was
-// still pending (pending 9, next 7). Once T was matched no payout waited, so the drift held nothing: the accept passed,
-// X landed unlisted, and the merchant's request again was paid twice once X's nonce sank. Now a drift no landed send
-// explains holds the accept and Fail payout until it lands, where it is decided, or the nodes drop it.
-func TestADriftNoLandedSendExplainsHoldsTheAcceptThoughThePayoutIsMatched(t *testing.T) {
-	for _, outcome := range []string{"it lands", "the nodes drop it"} {
-		t.Run(outcome, func(t *testing.T) {
+// still pending (pending 9, next 7). The accept passed, X landed unlisted, and the merchant's request again was paid
+// twice once X's nonce sank. Now a drift no landed send explains holds the accept until it lands, where it is recorded,
+// or the nodes drop it.
+func TestADriftNoLandedSendExplainsHoldsTheAccept(t *testing.T) {
+	for _, lands := range []bool{true, false} {
+		t.Run(map[bool]string{true: "it lands", false: "the nodes drop it"}[lands], func(t *testing.T) {
 			f := newRecoveryFixtureOn(t, evmRecovery)
-			ctx := context.Background()
 			paid, later := evmHash("r29m-paid"), evmHash("r29m-requested-after-the-point")
-			begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-				RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			hold := f.begin(t)
 			// T at nonce 7 landed; X at nonce 8 waits in a mempool.
 			f.landed(t, paid, strings.ToLower(evmRecovery.destination), "2.5", 21_000_000_000_000, 0)
 			f.drifted(t, 9, 7)
 			f.nonceAnswered(t, 8)
-			if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-				BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-				t.Fatal(err)
-			}
 			f.scanned(t)
-			if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-				return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-					WithdrawalID: f.payout, TxHash: paid, Operator: "alice", Reason: "the old database sent it"})
-			}); err != nil {
-				t.Fatalf("match: %v", err)
+			if _, err := paidByAsRuntime(t, f.db, f.payout, paid); err != nil {
+				t.Fatalf("end the payout T paid: %v", err)
 			}
 			// No payout waits on the network now, as in the reviewer's run.
 			pending := "still pending (recovery test: pending 9, next 7; TreasuryNonceDrift)"
-			if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers, pending) {
-				t.Fatalf("the accept does not wait on a send no landed one explains: %s", blockers)
-			}
-			var status strings.Builder
-			if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil || !strings.Contains(status.String(), pending) {
-				t.Fatalf("recovery-status does not name the drift (%v):\n%s", err, status.String())
-			}
+			requireSaid(t, f.status(t), pending)
 			// X took nonce 8, the old database's highest.
 			eight := uint64(8)
-			accept := func() error {
-				_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-					hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "done",
-						OldEVMNonces: map[uuid.UUID]*uint64{f.network: &eight}})
-					return hold, err
-				})
-				return err
-			}
-			if refusal := requireRecoveryRefusal(t, accept(), RecoveryNotSettled); !strings.Contains(
-				refusal.Message, pending) {
-				t.Fatalf("the accept refuses without naming the drift: %s", refusal.Message)
-			}
-			// X may pay any payout of the network, one restored as overdue too.
-			overdue := f.overduePayout(t)
-			_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, overdue))
-			refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "pending 9, next 7; TreasuryNonceDrift")
-			if outcome == "it lands" {
+			stated := AcceptRecoveryRequest{OldEVMNonces: map[uuid.UUID]*uint64{f.network: &eight}}
+			_, err := f.accept(t, stated)
+			requireSaid(t, requireRecoveryRefusal(t, err, RecoveryNotSettled).Message, pending)
+			if lands {
 				f.landed(t, later, "0x00000000000000000000000000000000000beef1", "1", 21_000_000_000_000, 0)
 				f.nonceAnswered(t, 9)
 				f.scanned(t)
-				if blockers := f.blockers(t, begun.Hold); strings.Contains(blockers, "pending 9, next 7") ||
-					!strings.Contains(blockers, "1 treasury transfer(s) on recovery test") {
-					t.Fatalf("landed, X is not listed for a decision in place of the drift: %s", blockers)
-				}
-				if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecordedOutflow, error) {
-					return RecordRecoveredOutflow(ctx, runtime, RecordRecoveredOutflowRequest{BlockchainID: f.network,
-						TxHash: later, Operator: "alice", Reason: "a payout requested after the point"})
-				}); err != nil {
-					t.Fatalf("record X: %v", err)
+				if status := f.status(t); strings.Contains(status, "pending 9, next 7") || !strings.Contains(status, later) {
+					t.Fatalf("landed, X is not listed in place of the drift:\n%s", status)
 				}
 			} else {
 				f.drifted(t, 8, 7)
 			}
 			// The lane's clean reading, once the nonce it adopts has sunk.
 			testutil.MustExec(t, f.db, `INSERT INTO recovery_send_readings (hold_id, blockchain_id) VALUES (?, ?)`,
-				begun.Hold.ID, f.network)
-			if outcome != "it lands" {
+				hold.ID, f.network)
+			if !lands {
 				// Dropped by the nodes this one reads, X's bytes may still wait in another's mempool.
-				if refusal := requireRecoveryRefusal(t, accept(), RecoveryOldSendsUnstated); !strings.Contains(
-					refusal.Message, "so nonce 8, stated used elsewhere, may still land") {
-					t.Fatalf("the accept with nonce 8 not known taken: %s", refusal.Message)
-				}
+				_, err := f.accept(t, stated)
+				requireSaid(t, requireRecoveryRefusal(t, err, RecoveryOldSendsUnstated).Message,
+					"so nonce 8, stated sent, may still land")
 				// The operator spends nonce 8 by hand, as the restore runbook says.
 				f.nonceAnswered(t, 9)
 			}
-			if err := accept(); err != nil {
-				t.Fatalf("the accept once X %s: %v", map[bool]string{true: "is decided", false: "dropped"}[outcome ==
-					"it lands"], err)
+			if _, err := f.accept(t, stated); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.scalar(t, `SELECT count(*)::text FROM treasury_incidents AS incident JOIN chain_transactions AS sent
+				ON sent.id = incident.chain_transaction_id WHERE sent.tx_hash = ?`, later); got != map[bool]string{
+				true: "1", false: "0"}[lands] {
+				t.Fatalf("the accept recorded X %s times", got)
 			}
 		})
 	}
@@ -1926,69 +1661,19 @@ func TestOnlyAnAnswerStillCanonicalAndNotRetiredExplainsADrift(t *testing.T) {
 	holds(true, "a lower answer retired it")
 }
 
-// Before: recovery-match-payout failed with the reservation guard's raw SQLSTATE 55000 while the payout's scanner was a
-// moment outside its confirmation count, which read like a transfer the door cannot match. Now it refuses by name and
-// writes nothing, and the same command settles the payout once the scanner is current.
-func TestTheMatchDoorNamesAScannerOutsideItsCountAndSettlesOnTheRetry(t *testing.T) {
-	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	match := func() error {
-		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-			return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-				WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "the old database sent it"})
-		})
-		return err
-	}
-	written := `
-		SELECT w.status || ' holds=' || (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = w.id) ||
-		       ' decisions=' || (SELECT count(*) FROM recovery_outflow_decisions WHERE withdrawal_id = w.id) ||
-		       ' audits=' || (SELECT count(*) FROM audit_events WHERE target_id = w.id::text)
-		  FROM withdrawals AS w WHERE w.id = ?`
-	stop := testutil.FallBehindAtReservation(t, f.db)
-	if refusal := requireRecoveryRefusal(t, match(), RecoveryScannerNotCurrent); !strings.Contains(refusal.Message,
-		"nothing was written: run this command again in a few seconds") {
-		t.Fatalf("the refusal does not say to retry: %s", refusal.Message)
-	}
-	if got := f.scalar(t, written, f.payout); got != "queued holds=0 decisions=0 audits=0" {
-		t.Fatalf("the refused match left the payout %s", got)
-	}
-	stop()
-	if err := match(); err != nil {
-		t.Fatalf("the same match once the scanner is current: %v", err)
-	}
-	if got := f.scalar(t, written, f.payout); !strings.HasPrefix(got, "confirmed ") ||
-		!strings.HasSuffix(got, " decisions=1 audits=1") {
-		t.Fatalf("the retried match left the payout %s", got)
-	}
-}
-
 // A family switched off during the recovery, or off at its point while the old instance ran it after: turned on after
 // the accept, its lane would pay a payout the old database paid. While one there is not final, the accept waits for a
-// scanner of its network, whatever the family's state.
+// scanner of its network, whatever the family's state; one that waits for approval too.
 func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFinal(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
+	hold := f.begin(t)
 	testutil.MustExec(t, f.db, `UPDATE chains SET is_active = FALSE
 		WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`, f.network)
-	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers,
-		"the scanner of reconciliation resolution test (live:tron:canonical:v1) has not yet read") ||
-		!strings.Contains(blockers, "its family is off") {
-		t.Fatalf("the accept leaves out the scanner of a family switched off: %s", blockers)
-	}
+	const behind = "the scanner of reconciliation resolution test (live:tron:canonical:v1) has not yet read"
+	requireSaid(t, f.blockers(t, hold), behind, "its family is off")
+	waiting := f.awaitingApproval(t, "3")
+	f.end(t, f.payout)
+	requireSaid(t, f.blockers(t, hold), behind, "its family is off")
 	// No live scanner at all where a payout is not final: nothing shows the network read.
 	xrpl := xrplNetwork(t, f.db)
 	unscanned := uuid.New()
@@ -1998,27 +1683,11 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 		VALUES (?, ?, ?, 1, 'address', 'rf1BiGeXwwQoi8Z2ueFYTEXSwuJYfV2Jpn', 'normal',
 		        'queued', 'recovery-test', gen_random_uuid()::text)`, unscanned, xrpl, nativeAssetID(t, f.db, xrpl))
 	testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, xrpl)
-	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers,
-		"no scanner reads XRPL recovery test, which holds a payout not yet final") {
-		t.Fatalf("the accept passes a network nothing scans: %s", blockers)
-	}
-	f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (MatchedPayout, error) {
-		return MatchRecoveredPayout(ctx, runtime, MatchRecoveredPayoutRequest{
-			WithdrawalID: f.payout, TxHash: paidHash, Operator: "alice", Reason: "the old database sent it"})
-	}); err != nil {
-		t.Fatalf("match: %v", err)
-	}
-	testutil.MustExec(t, f.db, `
-		UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
-		       next_attempt_at = NULL, completed_at = clock_timestamp(),
-		       updated_at = clock_timestamp()
-		 WHERE id = ?`, unscanned)
+	requireSaid(t, f.blockers(t, hold), "no scanner reads XRPL recovery test, which holds a payout not yet final")
+	f.end(t, waiting)
+	f.end(t, unscanned)
 	// Nothing left to pay on either: a family off, or a network with no scanner, holds nothing.
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-		hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
-		return hold, err
-	}); err != nil {
+	if _, err := f.accept(t); err != nil {
 		t.Fatalf("the accept with nothing left to pay on the family switched off: %v", err)
 	}
 }
@@ -2027,26 +1696,13 @@ func TestTheAcceptWaitsForTheScannerOfAFamilySwitchedOffWhileAPayoutThereIsNotFi
 // first 5 minutes alone, as a payout's send does.
 func TestATronAcceptWaitsOnlyThePayoutsMargin(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	begun, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
+	f.begin(t)
 	f.scannedThrough(t, "4 minutes 59 seconds")
-	if blockers := f.blockers(t, begun.Hold); !strings.Contains(blockers, "has not yet read the blocks of the first 5 "+
-		"minutes") {
-		t.Fatalf("the accept before the scanner read the first 5 minutes: %s", blockers)
-	}
+	_, err := f.accept(t)
+	requireSaid(t, requireRecoveryRefusal(t, err, RecoveryNotSettled).Message,
+		"has not yet read the blocks of the first 5 minutes")
 	f.scannedThrough(t, "5 minutes 1 second")
-	if _, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-		hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
-		return hold, err
-	}); err != nil {
+	if _, err := f.accept(t); err != nil {
 		t.Fatalf("the Tron accept once its scanner read the first 5 minutes, its family on: %v", err)
 	}
 }
@@ -2055,15 +1711,7 @@ func TestATronAcceptWaitsOnlyThePayoutsMargin(t *testing.T) {
 // database clock too, naming the scanner it waits on.
 func TestTheAcceptWaitsTheFirstMinutesByTheDatabaseClockToo(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
+	f.begin(t)
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_blocks SET block_time = (SELECT opened_at FROM recovery_holds WHERE accepted_at IS NULL)
 		                                     + interval '10 minutes'
@@ -2071,87 +1719,12 @@ func TestTheAcceptWaitsTheFirstMinutesByTheDatabaseClockToo(t *testing.T) {
 	testutil.MustExec(t, f.db, `
 		UPDATE chain_sync_checkpoints SET last_successful_scan_at = clock_timestamp(),
 		       node_heads_observed_at = clock_timestamp()`)
-	accept := func() error {
-		_, err := asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryHold, error) {
-			hold, _, err := AcceptRecovery(ctx, runtime, AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
-			return hold, err
-		})
-		return err
-	}
-	if refusal := requireRecoveryRefusal(t, accept(), RecoveryNotSettled); !strings.Contains(refusal.Message,
-		"(live:tron:canonical:v1) has not yet read the blocks of the first 5 minutes") {
-		t.Fatalf("the accept at once after the opening names no scanner behind: %s", refusal.Message)
-	}
+	_, err := f.accept(t)
+	requireSaid(t, requireRecoveryRefusal(t, err, RecoveryNotSettled).Message,
+		"(live:tron:canonical:v1) has not yet read the blocks of the first 5 minutes")
 	f.scanned(t)
-	if err := accept(); err != nil {
+	if _, err := f.accept(t); err != nil {
 		t.Fatalf("the accept once the first minutes passed by the database clock: %v", err)
-	}
-}
-
-// A recovery the api opened reaches back to its last start, before the point restored to: a payout that failed before
-// it opened may be the old database's own failure, which nothing pays, so the operator dates it. On a declared recovery
-// any failure in its reach was made here, unless it closed one the api opened and took over its reach.
-func TestAPayoutFailedBeforeTheApiOpenedTheRecoveryIsLeftForTheOperatorToDate(t *testing.T) {
-	for _, opened := range []string{"api", "recovery-begin", "api, then recovery-begin"} {
-		declared := opened == "recovery-begin"
-		f := newRecoveryFixture(t)
-		ctx := context.Background()
-		failed := f.overduePayout(t)
-		// Failed an hour ago: by the old database before the point, or here after it.
-		testutil.MustExec(t, f.db, `
-			UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'a test',
-			       next_attempt_at = NULL, completed_at = now() - interval '1 hour',
-			       updated_at = now()
-			 WHERE id = ?`, failed)
-		if !declared {
-			f.restore(t)
-			testutil.MustExec(t, f.db, `UPDATE database_identities SET recorded_at = now() - interval '2 hours'`)
-			if hold, err := GuardDatabaseIdentity(ctx, f.db); err != nil || hold == nil {
-				t.Fatalf("the guard opened %+v (%v)", hold, err)
-			}
-		}
-		if opened != "api" {
-			if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(-90 * time.Minute),
-				Operator: "bob", Reason: "restored"}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		f.landed(t, paidHash, f.family.destination, "1", 1100000, 0)
-		var status strings.Builder
-		if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-			t.Fatal(err)
-		}
-		_, err := RecordRecoveredOutflow(ctx, f.db, RecordRecoveredOutflowRequest{
-			BlockchainID: f.network, TxHash: paidHash, Operator: "alice", Reason: "a merchant's request again"})
-		refusal := requireRecoveryRefusal(t, err, RecoveryTransferPaysPayout)
-		for _, said := range []string{status.String(), refusal.Message} {
-			if dated := strings.Contains(said, "if before, the old database failed it"); dated == declared ||
-				!strings.Contains(said, failed.String()) {
-				t.Errorf("opened by %s: the failure inside the reach is named %s:\n%s", opened,
-					map[bool]string{true: "for the operator to date", false: "as paid twice"}[dated], said)
-			}
-		}
-	}
-}
-
-// Its family switched off, or no live scanner at all: nothing shows the old database did not pay the payout.
-func TestFailPayoutWaitsForAScannerThatDoesNotRun(t *testing.T) {
-	f := newRecoveryFixture(t)
-	payout := f.overduePayout(t)
-	if _, err := BeginRecovery(context.Background(), f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	testutil.MustExec(t, f.db, `UPDATE chains SET is_active = FALSE
-		WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`, f.network)
-	_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
-	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "has not yet read the blocks of the first 5 minutes")
-	testutil.MustExec(t, f.db, `DELETE FROM chain_sync_checkpoints WHERE blockchain_id = ?`, f.network)
-	_, err = failPayoutAsRuntime(t, f.db, failRequest(t, f.db, payout))
-	refusedFailPayout(t, err, FailPayoutRecoveryUnsettled, "the scanner of reconciliation resolution test has not yet",
-		"or does not run here")
-	if got := payoutAfterDoor(t, f.db, payout); got != "queued/-/false events=0 audits=0 case=none" {
-		t.Fatalf("a refused Fail payout left the payout %s", got)
 	}
 }
 
@@ -2186,7 +1759,7 @@ func TestFailPayoutWaitsForARecoveryBegunBesideIt(t *testing.T) {
 	if err := begin.Commit().Error; err != nil {
 		t.Fatal(err)
 	}
-	refusedFailPayout(t, <-done, FailPayoutRecoveryUnsettled, "has not yet read the blocks of the first 5 minutes")
+	requireDoorRefusal(t, <-done, PayoutApprovalWhileRecover)
 }
 
 // Before: the only payout switch also closed the request door, so a planned backup had no state where payouts queue
@@ -2227,14 +1800,7 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 	}
 	// A backup taken under the hold restores with it: the recovery's accept and recovery-status name it, and payouts
 	// still wait for the release.
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := SetRecoveryIndexFloor(ctx, f.db, SetRecoveryIndexFloorRequest{
-		BlockchainID: f.network, Index: 3, Operator: "alice", Reason: "nothing issued after the point"}); err != nil {
-		t.Fatal(err)
-	}
+	f.begin(t)
 	f.scanned(t)
 	terminal := func(args ...string) string {
 		out, err := asRuntime(t, f.db, func(runtime *gorm.DB) (string, error) {
@@ -2256,6 +1822,9 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 		!strings.Contains(out, "No recovery is open; sweeps and deposit addresses run.") {
 		t.Fatalf("recovery-status after the accept:\n%s", out)
 	}
+	if err := f.approve(t, f.payout); err != nil {
+		t.Fatal(err)
+	}
 	if lease, err := f.claim(t); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the lane claimed %s after the accept while payout sends are held: %v", lease.WithdrawalID, err)
 	}
@@ -2276,25 +1845,18 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 
 func TestRecoveryStatusNamesWhomATransferWithNoOneRecipientPaid(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
 	testutil.MustExec(t, f.db, `UPDATE chain_transactions SET recipient_address = NULL WHERE id = ?`, transfer)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	var status strings.Builder
-	if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-		t.Fatal(err)
-	}
+	f.begin(t)
+	status := f.status(t)
 	listed := ""
-	for line := range strings.SplitSeq(status.String(), "\n") {
+	for line := range strings.SplitSeq(status, "\n") {
 		if strings.Contains(line, paidHash) && strings.Contains(line, " moved ") {
 			listed = line
 		}
 	}
 	if !strings.HasSuffix(listed, " to "+recoveryDestination) {
-		t.Fatalf("recovery-status does not name whom the transfer paid: %q\n%s", listed, status.String())
+		t.Fatalf("recovery-status does not name whom the transfer paid: %q\n%s", listed, status)
 	}
 }
 
@@ -2302,7 +1864,6 @@ func TestRecoveryStatusNamesWhomATransferWithNoOneRecipientPaid(t *testing.T) {
 // point, a sweep into the treasury, or a transfer between other addresses.
 func TestRecoveryListsOnlyTheTreasuryDebitsTheRestoredDatabaseDidNotKnow(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
 	// Signed before the point, so the restored database holds its intent.
 	lease, err := f.claim(t)
 	if err != nil || lease.WithdrawalID != f.payout {
@@ -2321,16 +1882,10 @@ func TestRecoveryListsOnlyTheTreasuryDebitsTheRestoredDatabaseDidNotKnow(t *test
 	f.landedFrom(t, deposit, sweptHash, recoveryTreasury, "7", 1100000, 0)
 	f.landedFrom(t, deposit, othersHash, recoveryDestination, "1", 1100000, 0)
 	f.landed(t, paidHash, deposit, "3", 1100000, 0)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	var status strings.Builder
-	if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-		t.Fatal(err)
-	}
-	listed := status.String()[strings.Index(status.String(), "did not know:"):strings.Index(status.String(),
-		"Payouts not yet sent")]
+	f.begin(t)
+	status := f.status(t)
+	listed := status[strings.Index(status, "did not know ("):strings.Index(status,
+		"Payouts recovery-accept sends")]
 	if !strings.Contains(listed, paidHash) {
 		t.Fatalf("the unknown treasury debit is not listed:\n%s", listed)
 	}
@@ -2339,18 +1894,12 @@ func TestRecoveryListsOnlyTheTreasuryDebitsTheRestoredDatabaseDidNotKnow(t *test
 			t.Errorf("%s is listed as a transfer the restored database did not know:\n%s", hash, listed)
 		}
 	}
-	_, _, err = AcceptRecovery(ctx, f.db, AcceptRecoveryRequest{Operator: "alice", Reason: "too early"})
-	if refusal := requireRecoveryRefusal(t, err, RecoveryNotSettled); !strings.Contains(
-		refusal.Message, "1 treasury transfer(s)") {
-		t.Fatalf("the accept refusal counts another number of unknown transfers: %s", refusal.Message)
-	}
 }
 
 // recovery-status names a deposit address's spend no sweep of ours signed: a sweep is a withdrawal, and its intent
 // names its transaction as a payout's does.
 func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T) {
 	f := newRecoveryFixture(t)
-	ctx := context.Background()
 	const deposit, oursHash, theirsHash = "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy", sweptHash, othersHash
 	wallet := uuid.New()
 	testutil.MustExec(t, f.db, `
@@ -2384,17 +1933,11 @@ func TestRecoveryStatusNamesOnlyTheDepositSpendsNoSweepOfOursSigned(t *testing.T
 	})
 	f.landedFrom(t, deposit, oursHash, recoveryTreasury, "7", 1100000, 0)
 	f.landedFrom(t, deposit, theirsHash, recoveryDestination, "1", 1100000, 0)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	var status strings.Builder
-	if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-		t.Fatal(err)
-	}
-	_, listed, found := strings.Cut(status.String(), "Deposit addresses spent by a transaction no sweep here names")
+	f.begin(t)
+	status := f.status(t)
+	_, listed, found := strings.Cut(status, "Deposit addresses spent by a transaction no sweep here names")
 	if !found || !strings.Contains(listed, theirsHash) {
-		t.Fatalf("the deposit address's spend no sweep of ours signed is not named:\n%s", status.String())
+		t.Fatalf("the deposit address's spend no sweep of ours signed is not named:\n%s", status)
 	}
 	if strings.Contains(listed, oursHash) {
 		t.Fatalf("the sweep's own transaction is named as one no sweep here names:\n%s", listed)

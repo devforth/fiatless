@@ -167,6 +167,8 @@ func (n *xrplLedgerNode) answer(method string, params map[string]any) map[string
 	case "server_state":
 		return map[string]any{"status": "success", "state": map[string]any{"load_base": 256, "load_factor": 256,
 			"validated_ledger": map[string]any{"base_fee": 10, "reserve_base": xrplNodeBaseReserve, "reserve_inc": 200_000}}}
+	case "simulate":
+		return map[string]any{"status": "success", "engine_result": "tesSUCCESS"}
 	case "submit":
 		code, hash := n.submit(params["tx_blob"].(string))
 		if code != "tesSUCCESS" {

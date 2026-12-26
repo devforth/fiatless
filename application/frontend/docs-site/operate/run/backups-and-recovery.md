@@ -94,92 +94,66 @@ back held: after its recovery is accepted, switch **Hold sends** off.
    ```
 
    For a dump, that is the time the dump started, not the time its file was finished. Until `recovery-accept`, no payout,
-   sweep or new customer address goes out. Scanning, crediting and the API run. Nothing checked for an earlier restore
-   counts for this one ([A backup taken during a recovery](#backup-taken-during-a-recovery)).
-5. **Start the api, with its payout lanes on** as before. The recovery holds their sends, but they must run to look for
-   the old database's pending ones. Each scanner reads every block since the recovery point, so later deposits are
-   credited again. If its node no longer serves those blocks, `/readyz` names the network: give it a node that does.
-6. **Reconcile, then accept,** as the next sections say.
+   sweep or new customer address goes out. Scanning, crediting and the API run.
+5. **Start the api with every network the lost database ran, and its payout lanes on.** The recovery holds their sends,
+   but they must run to look for the old database's pending ones. Each scanner reads every block since the recovery point,
+   so later deposits are credited again. If its node no longer serves those blocks, `/readyz` names the network: give it a
+   node that does.
+6. **Accept the recovery,** as [Recovering after a restore](#recovering-after-a-restore) says.
 
 ### What a recovery point loses {#what-a-recovery-point-loses}
 
 What happened after the recovery point is still on chain, but not in the database:
 
 - **Payouts** sent after it are queued again, or unknown. Without a recovery they would be paid a second time.
-- **Customer addresses** issued after it would be issued again, to other customers. What is paid to them is held by the
-  seed and credited to nobody: find whose they were in the old instance or your merchants' records.
+- **Customer addresses** issued after it would be issued again, to other customers. The accept skips them. What is still
+  paid to them is held by the seed and credited to nobody: find whose they were in the old instance or your merchants'
+  records.
 - **Webhooks** for work done after it come again, some under new event ids.
 
 ### Recovering after a restore {#recovering-after-a-restore}
 
-`fiatless recovery-status`, which takes no flags, lists what the restored database did not know and prints the command
-for each step. Run it and the commands below with the newest image, and give each command below
-`-operator <you> -reason "<what you checked>"`. A refusal names its cause and the next step.
+Run each command with the newest image, and leave no api of an older release running.
 
-1. **Decide each treasury transfer the restored database did not know,** once its network confirms it:
-   - **It paid a restored payout.** `recovery-match-payout -withdrawal <uuid> -tx <hash>` settles the payout on it, and
-     nothing sends it again.
-   - **It was something else:** a payout requested after the point, a gas top-up, a send by hand.
-     `recovery-record-outflow -network <uuid> -tx <hash>` records it as a treasury incident. Add
-     `-pays-no-restored-payout` only when you checked that it did not pay the payout status names.
-2. **Check the payouts not yet sent here.** They go out once the recovery is accepted. Compare each with the old instance
-   or the merchant, Bitcoin ones above all: a node can miss a transaction that another one still holds. End one that must
-   not go out with **It was not paid** on its page, an hour after its request at the earliest. The page refuses while the old
-   database may have paid it, so leave no api of an older release running: it may not know that check.
-3. **Set a floor for customer addresses on every network:** `recovery-index-floor -network <uuid> -index <n>`, where `n`
-   is the highest index handed out before the failure. Read it in the old instance's `wallet_meta.last_index`, in the
-   api's `deposit address issued` log lines, or in your merchants' records. EVM networks on one seed share one count: a
-   floor on one is the floor of all, so take the highest of them.
-4. **Accept.** `recovery-accept` refuses, naming what is left, until steps 1 to 3 are done and
-   [no old send can still land](#what-recovery-accept-waits-for). For each EVM network with a treasury add
-   `-old-evm-nonce <network id>=<n>`: the highest nonce the treasury used, as the old instance or an explorer shows it, or
-   `none` if it never sent. Before you accept, list the EVM and Bitcoin networks whose payout lane has not yet looked for
-   a pending send, and run the lanes until none is listed:
+1. **Look: `fiatless recovery-status`.** It takes no flags. It lists the treasury transfers the restored database did not
+   know, the payouts that will wait for approval, the index new customer addresses start above, and what the accept still
+   [waits for](#what-recovery-accept-waits-for). Run it again until nothing is left to wait for. Then check three things:
+   - **Customer addresses.** Does a `deposit address issued` line since the backup, in the log of any api, show a higher
+     index than the one listed? Then run `raise-deposit-index` with that index first.
+   - **Bitcoin.** Look at the treasury address it prints on an explorer. Is an outgoing transaction there unconfirmed, or
+     not in the list? Wait until the list shows it as confirmed.
+   - **`GET /api/v1/networks`** lists every network that ran before.
+2. **Accept: `fiatless recovery-accept`.** For each EVM network with a treasury, give the highest nonce of a transaction
+   the old instance sent, as an explorer or the old database shows it, or `none` if it never sent. One only signed does
+   not count:
 
-   ```sql
-   SELECT network.name, runtime.namespace
-     FROM recovery_holds AS hold
-     JOIN chain_runtime_identities AS runtime ON runtime.namespace IN ('eip155', 'bip122')
-     JOIN blockchains AS network ON network.id = runtime.blockchain_id
-     JOIN chains AS family ON family.id = network.chain_id AND family.is_active
-    WHERE hold.accepted_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM recovery_send_readings AS reading
-                       WHERE reading.hold_id = hold.id AND reading.blockchain_id = network.id
-                         AND (runtime.namespace = 'eip155' OR EXISTS (
-                              SELECT 1 FROM chain_blocks AS block
-                               WHERE block.blockchain_id = network.id AND block.position = reading.tip_position
-                                 AND block.block_hash = reading.tip_hash AND block.status = 'canonical')))
-      AND NOT EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift
-                       WHERE drift.blockchain_id = network.id AND drift.observed_at > hold.opened_at)
-    ORDER BY 1;
+   ```sh
+   fiatless recovery-accept -operator alice -reason "every list read, explorers checked" \
+     -old-evm-nonce 7c0e8f0a-0000-4000-8000-000000000001=412
    ```
 
-5. **Tell your merchants** that a recovery happened, and from which time:
-   - some events come again, a matched payout's under new event ids: go by the payout's id and status;
-   - a payment made after that time has a new `transaction_id` and the same `tx_hash`;
-   - a payout they requested after it is not in this database. They may request it again only after the accept, and only
-     when you found no incident for it: one you recorded in step 1 was paid.
+   In one step it records every unknown transfer as a treasury incident, sends every unsent payout to approval, one
+   approved before the backup too, and moves the address counters on. Then payouts, sweeps and new addresses run again. A refusal names its cause and changes
+   nothing.
+3. **Decide each payout that waits for approval,** on its page in the console. Ask the merchant first what it was told
+   about the payout after the backup:
+   - **Nothing, or that it was queued:** press **Approve**. If a transfer the accept recorded paid exactly this amount to
+     this address, the payout is held and not sent: press **This transaction paid it**.
+   - **It was paid:** press **This transaction paid it**, with the hash the merchant has.
+   - **It failed:** press **Reject**, never **Approve**. The merchant has given the money back.
 
-### Accepting a recovery {#accepting-a-recovery}
+Then tell your merchants that a recovery happened, and from which time:
 
-`/readyz` alone does not prove a recovery. It is done when all of these hold:
+- some events come again, a payout's under new event ids: go by the payout's id and status;
+- a payment made after that time has a new `transaction_id` and the same `tx_hash`;
+- a payout they requested after it is not in this database. They may request it again once you accepted: if the old
+  database paid it, the new one is held, and you see the transfer beside it.
 
-1. `GET /api/v1/networks` lists every network that ran before.
-2. Each scanner advances. Run this twice, a few minutes apart; every `last_successful_scan_at` must move:
+The recovery is done when `recovery-status` says that no recovery is open, `/readyz` answers `ready`, and
+[DepositGapsOpen](../alerts/deposits.md#depositgapsopen) names no gap that the restore added.
 
-   ```sql
-   SELECT b.name, b.network, c.stream, c.last_successful_scan_at, c.halted_at
-     FROM chain_sync_checkpoints c
-     JOIN blockchains b ON b.id = c.blockchain_id
-     JOIN chains f ON f.id = b.chain_id
-    WHERE f.is_active
-    ORDER BY 1, 2, 3;
-   ```
-
-3. [DepositGapsOpen](../alerts/deposits.md#depositgapsopen) names no gap that the restore added, and each treasury's
-   balance on the console matches the chain.
-4. `recovery-accept` succeeded, and `recovery-status` says that no recovery is open.
-5. `/readyz` answers `ready`.
+From then on restore only a copy made from the database now in use, or an older copy of the lost one. A newer copy of the
+lost one knows nothing of what this one sent.
 
 ## The one image's database {#the-one-images-database}
 
@@ -297,11 +271,14 @@ A send of the old database may still land. The accept waits until none can, by t
 
 | Network | It waits until |
 | --- | --- |
-| Every one | Its scanner has read the first 5 minutes of blocks after the recovery opened |
+| Every one | Its scanner has read the first 5 minutes of blocks after the recovery opened, and each transfer the restored database did not know is confirmed |
 | Solana, XRPL | Also 183 blocks, or 21 ledgers, made after those minutes |
 | EVM, with a payout still to send | The payout lane has seen that no send of the old database is pending. Keep `EVM_OUTBOUND_ENABLED` on |
 | Bitcoin, with any payout, sent or not, or once its payout lane has read the mempool | The payout lane has seen the same in its node's mempool, at a block the scanner here has read too, and every transaction it saw there is in such a block. Keep `BITCOIN_OUTBOUND_ENABLED` on |
-| EVM, with a pending treasury transaction ([TreasuryNonceDrift](../alerts/payouts.md#treasurynoncedrift)) | It landed and you decided it in step 1, or the nodes dropped it |
+| EVM, with a pending treasury transaction ([TreasuryNonceDrift](../alerts/payouts.md#treasurynoncedrift)) | It landed, or the nodes dropped it |
+
+A queued Tron, Solana or XRPL payout whose earlier send could still land holds the accept too, for minutes, until that
+send expires.
 
 Switch no chain family off and retire no network meanwhile. A network that holds an unfinished payout must run until its
 scanner has caught up. If a recovery command runs for minutes, run
@@ -319,9 +296,9 @@ it has one. It asks at every cycle while the recovery is open.
   for one until it confirms. A node that crashed, was replaced or keeps no mempool shows none, so nothing here waits for
   it. `recovery-status` prints the address.
 - **`recovery-status` names a transaction.** The old database sent it, for a payout this one may not hold. The accept
-  waits until it confirms, also when the node shows it no more: decide it then in step 1. One with a fee too low for
-  today can wait two weeks, until the nodes drop it, and every network's payouts wait with it. When no node or explorer
-  has it any more, run `recovery-begin` again: it starts the readings over.
+  waits until it confirms, also when the node shows it no more. If its network does not run here, run it until its scanner
+  has read that block. One with a fee too low for today can wait two weeks, until the nodes drop it, and every network's
+  payouts wait with it. When no node or explorer has it any more, run `recovery-begin` again: it starts the readings over.
 - **The node does not answer.** The log says so with the node's error: fix or replace the node. One that just restarted
   is still loading its saved mempool, and its answers count once it has.
 - **`recovery-status` names the treasury's history walk.** A running walk ends by itself. For a failed one, fix the cause
@@ -334,39 +311,64 @@ opens a new one. Run twice by mistake, `recovery-begin` does the same.
 
 - **What you see.** `recovery-begin` prints `Closed recovery` with its id and the time it was opened. In
   `recovery-status` the new one's reason ends with the same.
-- **What stays.** Each transfer you matched or recorded stays decided. The new recovery reaches back to the earlier point
-  of the two, so status may list transfers from before this restore.
-- **What you enter again.** The floor on every network, as in step 3: the highest index handed out before this failure.
-  The number you set during the closed recovery is too low if addresses went out after it.
+- **What stays.** The new recovery reaches back to the earlier point of the two, so status may list transfers from before
+  this restore. A payout you ended with **This transaction paid it** stays ended if the backup holds that. On another
+  database cluster the accept still waits for the old database's Bitcoin transactions the closed recovery had seen.
+- **What you look up.** On the same cluster `recovery-begin` forgets those transactions and prints them. Look each up on an
+  explorer, and do not accept while one is unconfirmed.
 - **What starts again by itself.** The first 5 minutes of blocks on every scanner, and the payout lanes' checks.
 
 Does `recovery-status` show a recovery that was open since before this restore? Then this restore has none yet: run
-`recovery-begin`. The same holds after a failover while the api kept running. `recovery-accept`
-(`this recovery was opened on another cluster`) and **It was not paid** refuse until then, unless the database hides which
-cluster it is.
+`recovery-begin`. The same holds after a failover while the api kept running. `recovery-accept` refuses until then
+(`this recovery was opened on another cluster`), unless the database hides which cluster it is.
 
-### When a transfer does not match its payout {#match-refusals}
+### A transfer paid a payout marked failed {#paid-failed-payout}
 
-- **It moved more than the payout,** or on Bitcoin spent coins that are not the treasury's: someone paid it by hand.
-  Record it with `recovery-record-outflow -pays-no-restored-payout`, tell the merchant it was paid, then press **It was
-  not paid** on the payout's page.
-- **A Bitcoin payout still holds its own send.** Its lane settles it when that lands. When another confirmed transaction
-  spent its coin and paid it, press **This transaction paid it** on its page
-  ([A stuck payout](../alerts/payouts.md#stuck-payout)).
-- **`transfer_already_posted`:** the recovery was declared too late. Keep it open, do not fail the payout, and call an
-  engineer.
-- **It pays a payout that has failed.** If the payout failed after the point you restored to, it was paid twice: keep the
-  recovery open and call an engineer. If it failed before, the transfer paid another one: record it with
-  `-pays-no-restored-payout`.
+The accept refuses, and names the payout, its `external_id` and the transfer. The old database told the merchant that the
+payout failed, but a transaction paid it: the customer may have got the money twice. Tell the merchant, then accept with
+`-paid-failed-payout <payout id>`, once for each payout it names.
+
+### Two equal payouts, one transfer {#two-equal-payouts}
+
+Two payouts of the same amount to the same address both look like the one transfer. Ask the merchant which hash it has for
+each. Press **This transaction paid it** on the one the transfer paid, and **Send anyway** on the other once it is
+approved.
+
+### The transfer paid another amount {#paid-by-hand}
+
+Someone paid the payout by hand, with more than its amount, or on Bitcoin from other coins than the treasury's. **This
+transaction paid it** refuses it. Tell the merchant first that it was paid, then press **Reject**.
+
+### A payout that may still land {#payout-may-still-land}
+
+On EVM and Bitcoin a signed payout stays as it is after the accept: its lane sends the same transaction again, so it pays
+once. When another transaction took its nonce or its coins, end it as [a stuck payout](../alerts/payouts.md#stuck-payout).
+
+### The old EVM nonces are lost {#old-evm-nonces-lost}
+
+Look the treasury address up on an explorer that shows pending transactions too, and state the nonce of its last outgoing
+one. If that one has not landed, the accept waits for it.
+
+### Customer addresses after the accept {#restored-addresses}
+
+The accept moves each seed's address counter on, past every index a lost database can have used. It does not know how many
+were issued after the backup:
+
+- **More than 1,000,000 since the backup.** Run `raise-deposit-index` with the highest index first, before the accept.
+- **The same copy restored a second time.** If more than one address a second was issued in between, run
+  `raise-deposit-index` first too, with the highest index from the logs.
+- **A wallet of your own on the same seed** looks for customer addresses only a little past the last one it found. Tell it
+  to look further: `recovery-accept` prints the index they now start above.
+- **A network of the lost database that first runs here after the accept** may start at the seed's first address. Run
+  `raise-deposit-index` for it before its first customer.
 
 After the accept, an old sweep that status listed is credited to the treasury by itself where the treasury is counted;
-elsewhere press **Count** on Home. A payout matched to a transfer that a deep reorg later removes is not sent again: the
-alert [OutboundReconciliationNeedsAnOperator](../alerts/payouts.md#payoutoffchain) pages, and you treat it as an
-incident.
+elsewhere press **Count** on Home.
 
 ### Recoveries the api opens by itself {#recoveries-the-api-opens}
 
 The api opens a recovery when it starts on another database cluster than before: a promoted standby, a move by dump and
-restore, some major upgrades. If nothing was lost, set each floor to the network's current index and accept. A snapshot of
+restore, some major upgrades. If nothing was lost, the lists are empty but for the payouts not yet sent: accept, and
+approve those. A snapshot of
 the disk, a storage clone or a copied data directory looks like the same cluster, and opens none: there only
 `recovery-begin` protects you.

@@ -245,10 +245,9 @@ func TestRecoveryStatusNamesTheTreasurysWalkOnlyWhereTheAcceptWaitsForTheReading
 		}
 		f.ingest(t)
 		f.pastTheRecoveryWindow(t)
-		// The floor's line keeps the list of what the accept waits for non-empty.
 		if status := f.recoveryStatus(t); strings.Contains(status, historyOwed) ||
 			strings.Contains(status, "look at the treasury address "+f.treasury) == off ||
-			!strings.Contains(status, "Before recovery-accept:\n  - no deposit index floor is set on Bitcoin outbound test") {
+			!strings.Contains(status, "nothing holds it: recovery-accept") {
 			t.Fatalf("family off %v: recovery-status names a wait for the reading:\n%s", off, status)
 		}
 	}

@@ -685,7 +685,7 @@ func (f tronReorgFixture) confirmAt(t *testing.T, position int64) {
 // settles with no fee posting at all.
 func TestATronPayoutReincludedAtAnotherFeeChargesThatFee(t *testing.T) {
 	t.Parallel()
-	const matched = "settled by recovery-match-payout on a transaction the restored database never signed, then dearer"
+	const matched = "settled by an earlier release's recovery on a transaction the restored database never signed, then dearer"
 	for _, test := range []struct {
 		name         string
 		first, again int64

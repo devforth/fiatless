@@ -55,7 +55,7 @@ watch(open, (value) => {
 const note = computed(() => {
   if (!asks.value) return "";
   if (answer.value === "no") {
-    return "A payout this transfer pays exactly is sent. Answer no only once you checked on chain that it paid something else.";
+    return "A payout this transfer pays exactly is sent. Answer no only once you checked on chain that it paid something else. After a restore, a payout requested since the backup is not shown here: ask the merchants for this hash first, and answer “Not sure” until then.";
   }
   return `A payout this transfer pays exactly keeps waiting, so it is not paid twice. Check what it paid, then end or send the payout on its page.${
     mayAnswerNo.value ? "" : " Only a role that may send such a payout can answer no."

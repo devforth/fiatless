@@ -218,8 +218,7 @@ func (w *Worker) readRecoveryMempool(ctx context.Context) {
 				"cycle reads it again", "blockchain_id", network, "error", err)
 		case spender != "":
 			applog.L().Warn("a transaction the restored database did not sign spends a treasury coin in the Bitcoin "+
-				"node's mempool, so the recovery stays open until it confirms: then decide it as recovery-status "+
-				"lists it", "blockchain_id", network, "txid", spender)
+				"node's mempool, so the recovery stays open until it confirms", "blockchain_id", network, "txid", spender)
 		}
 	}
 }

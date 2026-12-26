@@ -59,7 +59,7 @@ func (s *Store) FailExhausted(
 		        AND candidate.status = 'queued'
 		        AND candidate.attempt_count >= candidate.max_attempts
 		        AND candidate.next_attempt_at <= clock_timestamp()
-		        -- During a recovery it may have paid after the restore's point: recovery-match-payout decides first.
+		        -- During a recovery it may have paid after the restore's point: the accept sends it to approval.
 		        AND `+sqlfrag.NoRecoveryHold+`
 		        AND NOT EXISTS (
 		                SELECT 1

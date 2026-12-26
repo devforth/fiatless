@@ -727,8 +727,8 @@ paths:
         - `paying_transaction_reorged`: it was confirmed on a transaction it did
           not sign, and a chain reorganisation took that one back. It may land
           again, so the payout stays confirmed.
-        - `recovery_not_settled`: a point-in-time recovery is open and does not
-          show yet that the old database did not pay the payout.
+        - `recovery_open`: a restored database's recovery is open. Accept it
+          first (`fiatless recovery-accept`).
 
         A confirmed payout is ended here only where a chain reorganisation
         undid it: its transaction landed again and failed, or it is proven dead

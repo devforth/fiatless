@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -104,6 +105,7 @@ func TestABackupTakenDuringARecoveryReadsTheMempoolAgain(t *testing.T) {
 	if err := f.accept(t); err != nil {
 		t.Fatalf("accept the first recovery: %v", err)
 	}
+	opstest.Approve(t, f.db, f.withdrawalID)
 	old := f.sendPayout(t)
 
 	restored := f.restoredFrom(t, restore(t))
@@ -156,13 +158,6 @@ func TestAnOldTransactionTheNodeLostHoldsTheRecovery(t *testing.T) {
 				testutil.Replay(t, f.db, restored.db, f.blockchainID, old.TxID)
 				restored.ingest(t)
 				restored.pastTheRecoveryWindow(t)
-				if err := restored.runtime(t, func(runtime *gorm.DB) error {
-					_, err := ops.MatchRecoveredPayout(context.Background(), runtime, ops.MatchRecoveredPayoutRequest{
-						WithdrawalID: f.withdrawalID, TxHash: old.TxID, Operator: "alice", Reason: "the old log shows it"})
-					return err
-				}); err != nil {
-					t.Fatalf("match: %v", err)
-				}
 			}
 			if err := restored.accept(t); err != nil {
 				t.Fatalf("accept: %v", err)
@@ -209,21 +204,12 @@ func TestAMempoolReadingCountsOnlyOnceTheScannerHasReadItsTip(t *testing.T) {
 	}
 	restored.requireAcceptWaitsForTheMempool(t, "with the old transaction in a block the scanner has not read")
 
-	// The scanner reads it: the transfer is listed, and decided, with the reading that now counts.
+	// The scanner reads it: the transfer is listed, and recorded, with the reading that now counts.
 	testutil.Replay(t, f.db, restored.db, f.blockchainID, old.TxID)
 	restored.ingest(t)
 	restored.pastTheRecoveryWindow(t)
-	var refusal *ops.RecoveryRefusal
-	if err := restored.accept(t); !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "are undecided") ||
-		strings.Contains(refusal.Message, "mempool") {
-		t.Fatalf("with the block read: accept = %v, want the listed transfer alone", err)
-	}
-	if err := restored.runtime(t, func(runtime *gorm.DB) error {
-		_, err := ops.MatchRecoveredPayout(context.Background(), runtime, ops.MatchRecoveredPayoutRequest{
-			WithdrawalID: f.withdrawalID, TxHash: old.TxID, Operator: "alice", Reason: "the old log shows it"})
-		return err
-	}); err != nil {
-		t.Fatalf("match: %v", err)
+	if status := restored.recoveryStatus(t); !strings.Contains(status, old.TxID) {
+		t.Fatalf("with the block read, recovery-status does not list the transfer:\n%s", status)
 	}
 	if err := restored.accept(t); err != nil {
 		t.Fatalf("accept: %v", err)
@@ -270,9 +256,9 @@ func TestAMempoolReadingEndsWithTheBlockItWasTakenAt(t *testing.T) {
 	}
 	restored.cycle(t, node)
 	var refusal *ops.RecoveryRefusal
-	if err := restored.accept(t); !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "are undecided") ||
+	if err := restored.accept(t); !errors.As(err, &refusal) || !strings.Contains(refusal.Message, "is not confirmed yet") ||
 		strings.Contains(refusal.Message, "mempool") {
-		t.Fatalf("premise: accept = %v, want the listed transfer alone", err)
+		t.Fatalf("premise: accept = %v, want the unconfirmed transfer alone", err)
 	}
 
 	// The scanner rewinds the block and reads its replacement before the lane's next cycle.
@@ -446,5 +432,95 @@ func TestAReadingKeepsItsPlaceOnlyWhenItRanOutOfTime(t *testing.T) {
 					err, from, want)
 			}
 		}
+	}
+}
+
+func (f *outboundFixture) cli(t *testing.T, args ...string) string {
+	t.Helper()
+	var out strings.Builder
+	if err := f.runtime(t, func(runtime *gorm.DB) error {
+		return ops.Run(context.Background(), runtime, ops.Dependencies{}, &out, args)
+	}); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, out.String())
+	}
+	return out.String()
+}
+
+// Before: the lane saw the old transaction and the node lost it; a failover or a second restore then replaced the
+// recovery that waited for it, the accept passed and the lane paid again. The recovery on another cluster takes over
+// what the first one saw; begun again on the same cluster, by a person's word, it names what it no longer waits for.
+func TestARecoveryOnAnotherClusterStillWaitsForWhatTheFirstOneSaw(t *testing.T) {
+	t.Parallel()
+	for _, how := range []string{"the api starts after a failover", "recovery-begin after a failover",
+		"a backup taken during the recovery"} {
+		t.Run(how, func(t *testing.T) {
+			f := newRestoreFixture(t)
+			testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+				mustExec(t, tx, `UPDATE withdrawals SET created_at = now() - interval '3 hours' WHERE id = ?`, f.withdrawalID)
+			})
+			restore := testutil.Dump(t, f.db)
+			old := f.sendPayout(t)
+			restored := f.restoredFrom(t, restore(t))
+			settle := func(node Node) {
+				restored.ingest(t)
+				restored.pastTheRecoveryWindow(t)
+				restored.cycle(t, node)
+			}
+			node := &mempoolNode{outcome: SendAccepted, spenders: map[string]string{oldCoin + ":0": old.TxID}}
+			settle(node)
+			restored.requireAcceptWaitsForTheMempool(t, "seen", old.TxID)
+			node.spenders = nil
+
+			another := func() { mustExec(t, restored.db, `UPDATE database_identities SET timeline = timeline + 1`) }
+			begin := []string{"recovery-begin", "-recovery-point", time.Now().Add(-time.Minute).UTC().Format(time.RFC3339),
+				"-operator", "bob", "-reason", "status said so"}
+			switch how {
+			case "the api starts after a failover":
+				another()
+				if err := restored.runtime(t, func(runtime *gorm.DB) error {
+					hold, err := ops.GuardDatabaseIdentity(context.Background(), runtime)
+					if err == nil && (hold == nil || hold.Cause != ops.RecoveryCauseIdentityChanged) {
+						return fmt.Errorf("the guard answered %+v", hold)
+					}
+					return err
+				}); err != nil {
+					t.Fatal(err)
+				}
+			case "recovery-begin after a failover":
+				another()
+				if out := restored.cli(t, begin...); strings.Contains(out, old.TxID) {
+					t.Fatalf("recovery-begin on another cluster names %s as forgotten:\n%s", old.TxID, out)
+				}
+			case "a backup taken during the recovery":
+				restored = restored.on(t, testutil.Dump(t, restored.db)(t))
+				another()
+				restored.cli(t, begin...)
+			}
+			restored.requireAcceptWaitsForTheMempool(t, "before a reading of its own", old.TxID)
+			settle(node)
+			restored.requireAcceptWaitsForTheMempool(t, "after a clean reading of its own", old.TxID)
+			_, err := opstest.Fail(t, restored.db, f.withdrawalID)
+			opstest.RequireRefusal(t, err, ops.PayoutApprovalWhileRecover, "Fail payout")
+			// Switched off, nothing here reads its block: the status says what ends the wait.
+			mustExec(t, restored.db, `UPDATE chains SET is_active = FALSE`)
+			if status := restored.recoveryStatus(t); !strings.Contains(status, "The network does not run here: run it "+
+				"until its scanner has read the block that holds the transaction") {
+				t.Fatalf("recovery-status with the family off:\n%s", status)
+			}
+			mustExec(t, restored.db, `UPDATE chains SET is_active = TRUE`)
+
+			out := restored.cli(t, begin...)
+			if !strings.Contains(out, "The closed recovery waited for these transactions") || !strings.Contains(out,
+				"Bitcoin outbound test "+old.TxID) {
+				t.Fatalf("recovery-begin on the same cluster does not name %s:\n%s", old.TxID, out)
+			}
+			settle(node)
+			if err := restored.accept(t); err != nil {
+				t.Fatalf("accept, begun again by a person: %v", err)
+			}
+			if node.calls != 0 {
+				t.Fatalf("the restored lane sent %d times", node.calls)
+			}
+		})
 	}
 }

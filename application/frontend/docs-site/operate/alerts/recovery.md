@@ -17,9 +17,8 @@ deposit address goes out on any network; scanning, crediting and the API run.
 Nothing clears it by itself.
 
 `fiatless recovery-status` shows what the restored database did not know and
-the command for each step. Follow [Recovering after a
-restore](../run/backups-and-recovery.md#recovering-after-a-restore), then
-[Accepting a recovery](../run/backups-and-recovery.md#accepting-a-recovery).
+what the accept still waits for. Follow [Recovering after a
+restore](../run/backups-and-recovery.md#recovering-after-a-restore).
 
 ## TreasuryBindingHalted {#treasurybindinghalted}
 

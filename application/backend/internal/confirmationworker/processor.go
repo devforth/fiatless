@@ -787,7 +787,7 @@ func ownedEffectsQuery(events string) string {
 }
 
 // Alias payout was settled on a transaction it did not sign: the ledger has that transaction's treasury movements and
-// no settlement posting (recovery-match-payout posts one).
+// no settlement posting (an earlier release's recovery posted one).
 const paidByAnother = `(payout.kind = 'payout'
 	AND NOT EXISTS (SELECT 1 FROM signed_transaction_intents AS own
 	                 WHERE own.withdrawal_id = payout.id AND own.tx_hash = payout.tx_hash)

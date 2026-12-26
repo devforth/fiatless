@@ -16,28 +16,27 @@ import (
 	"gorm.io/gorm"
 )
 
-// Before: no door settled an XRPL payout the old database paid after the restore point; the recovery stayed open with
-// every network held, and the restored lane paid it again at the account's next sequence once accepted. Now it settles
-// on the validated transfer as the lane did.
-func TestARestoredXRPLPayoutSettlesOnTheTransferThatPaidIt(t *testing.T) {
+// Before: the restored lane paid a payout the old database had paid after the restore point again, at the account's next
+// sequence. Now the accept records its transfer, and the payout waits for a person who ends it on that transfer.
+func TestARestoredXRPLPayoutIsNeverSentAgainAndEndsOnTheTransferThatPaidIt(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	ctx := context.Background()
 	point := f.now(t)
 	restore := testutil.Dump(t, f.db)
 
-	prepared, settled := f.payAtSequence7(t, f.claim(t))
+	prepared := f.payAtSequence7(t, f.claim(t))
 
 	restored := f.restoredAt(t, restore, point)
-	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
+	paying := testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
 	if _, err := restored.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
 		t.Fatalf("the restored lane claimed during the recovery: %v", err)
 	}
-	restored.matchAndAccept(t, prepared.TxHash, settled)
+	restored.acceptAsPaid(t, f, paying)
 }
 
-// A last attempt claimed before the point and paid after it is requeued while held, not failed, so it is matched.
-func TestARestoredXRPLPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.T) {
+// A last attempt claimed before the point and paid after it is requeued while held, not failed.
+func TestARestoredXRPLPayoutPaidOnItsLastAttemptIsNotFailed(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp() WHERE id = ?`,
@@ -49,7 +48,7 @@ func TestARestoredXRPLPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.T)
 	point := f.now(t)
 	restore := testutil.Dump(t, f.db)
 
-	prepared, settled := f.payAtSequence7(t, execution)
+	prepared := f.payAtSequence7(t, execution)
 
 	restored := f.restoredAt(t, restore, point)
 	restored.awaitLeaseExpiry(t)
@@ -62,70 +61,25 @@ func TestARestoredXRPLPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.T)
 		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID); got != "queued - 1/1 holds=0" {
 		t.Fatalf("during the recovery the stranded last attempt is %s, want queued - 1/1 holds=0", got)
 	}
-	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
-	restored.matchAndAccept(t, prepared.TxHash, settled)
-}
-
-// Before: during the recovery an operator's Fail payout failed this payout, which the old database had paid on its last
-// attempt after the point; the match door then refused it, and the books stayed above custody by the payout and its fee.
-// Now Fail payout names the match, and the payout settles as the old database settled it.
-func TestFailPayoutDuringARecoveryNamesTheMatchOfAPayoutTheOldDatabasePaid(t *testing.T) {
-	f := newFixture(t)
-	ctx := context.Background()
-	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = 1, updated_at = clock_timestamp() WHERE id = ?`,
-		f.withdrawalID)
-	execution, err := f.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, crashLease)
-	if err != nil {
-		t.Fatalf("claim: %v", err)
-	}
-	point := f.now(t)
-	restore := testutil.Dump(t, f.db)
-
-	prepared, settled := f.payAtSequence7(t, execution)
-
-	restored := f.restoredAt(t, restore, point)
-	restored.awaitLeaseExpiry(t)
-	if err := restored.recover(t); err != nil {
-		t.Fatalf("recover the stranded last attempt during the recovery: %v", err)
-	}
-	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
-	// Requested over Fail payout's hour ago; created_at is immutable, so its guard steps aside for the test.
-	mustExec(t, restored.db, `ALTER TABLE withdrawals DISABLE TRIGGER withdrawals_identity_lifecycle_guard`)
-	mustExec(t, restored.db, `UPDATE withdrawals SET created_at = created_at - interval '2 hours' WHERE id = ?`,
-		f.withdrawalID)
-	mustExec(t, restored.db, `ALTER TABLE withdrawals ENABLE TRIGGER withdrawals_identity_lifecycle_guard`)
-	// Even when the person says the transfer paid something else: during the recovery only its decision counts.
-	_, err = opstest.Fail(t, restored.db, f.withdrawalID, prepared.TxHash)
-	var refusal *ops.DoorRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.FailPayoutPaidAfterThePoint || !strings.Contains(
-		refusal.Message, "recovery-match-payout -withdrawal "+f.withdrawalID.String()+" -tx "+prepared.TxHash) {
-		t.Fatalf("Fail payout of a payout the old database paid = %v, want %s naming its match", err,
-			ops.FailPayoutPaidAfterThePoint)
-	}
-	restored.matchAndAccept(t, prepared.TxHash, settled)
-	posted := `SELECT trim_scale(sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END))::text
-		FROM ledger_postings WHERE chain_asset_id = ?`
-	if old, now := f.scalar(t, posted, f.assetID), restored.scalar(t, posted, f.assetID); old != now {
-		t.Fatalf("the ledger's posted XRP is %s here, %s in the old database, over the same chain", now, old)
-	}
+	restored.acceptAsPaid(t, f, testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash))
 }
 
 // Before: with the XRPL family switched off during the recovery, recovery-accept left its scanner out and passed before
 // it read the old database's transfer, and once the family was on again the restored lane signed the payout again at
-// sequence 8. Now the accept waits for that scanner while the payout is not final, and the match settles it.
+// sequence 8. Now the accept waits for that scanner while the payout is not final.
 func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffDuringTheRecovery(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	point := f.now(t)
 	restore := testutil.Dump(t, f.db)
 
-	prepared, settled := f.payAtSequence7(t, f.claim(t))
+	prepared := f.payAtSequence7(t, f.claim(t))
 
 	restored := f.restoredAt(t, restore, point)
 	family := `UPDATE chains SET is_active = ? WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`
 	mustExec(t, restored.db, family, false, f.blockchainID)
 	err := restored.asDoor(t, func(db *gorm.DB) error {
-		_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
+		_, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
 		return err
 	})
 	var refusal *ops.RecoveryRefusal
@@ -134,8 +88,7 @@ func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffDuringTheRecovery(t
 		t.Fatalf("the accept with the XRPL family off and its scanner behind = %v, want it to wait for that scanner", err)
 	}
 	mustExec(t, restored.db, family, true, f.blockchainID)
-	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
-	restored.matchAndAccept(t, prepared.TxHash, settled)
+	restored.acceptAsPaid(t, f, testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash))
 }
 
 // Not final at the point, claimed or sent: an expired send proven absent goes back to the queue and is paid again.
@@ -164,7 +117,7 @@ func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffWhileItsPayoutIsInF
 		mustExec(t, restored.db, `UPDATE chains SET is_active = false
 			WHERE id = (SELECT chain_id FROM blockchains WHERE id = ?)`, f.blockchainID)
 		err := restored.asDoor(t, func(db *gorm.DB) error {
-			_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
+			_, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "decided"})
 			return err
 		})
 		var refusal *ops.RecoveryRefusal
@@ -173,6 +126,23 @@ func TestTheAcceptWaitsForTheScannerOfAnXRPLFamilySwitchedOffWhileItsPayoutIsInF
 			t.Errorf("the accept with a %s payout on the XRPL family switched off = %v, want it to wait for its "+
 				"scanner", want, err)
 		}
+	}
+}
+
+// The backup holds a payout whose own transaction landed, not settled yet: it does not hold the accept, and its lane
+// settles it.
+func TestTheAcceptLeavesAnXRPLPayoutItsOwnTransactionPaidToItsLane(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	prepared := f.broadcastAccepted(t)
+	f.observeInclusion(t, prepared.TxHash, prepared.FeeDrops)
+	restored := f.restoredAt(t, testutil.Dump(t, f.db), f.now(t))
+	restored.accept(t)
+	if err := restored.store.SettleNext(context.Background(), "settler-1"); err != nil {
+		t.Fatalf("settle the restored payout: %v", err)
+	}
+	if got := restored.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID); got != "confirmed" {
+		t.Fatalf("the payout its own transaction paid is %s", got)
 	}
 }
 
@@ -186,7 +156,7 @@ func (f *fixture) now(t *testing.T) time.Time {
 }
 
 // The old database signs the claim at sequence 7, the ledger validates it and its lane settles it.
-func (f *fixture) payAtSequence7(t *testing.T, execution *Execution) (PreparedTransaction, string) {
+func (f *fixture) payAtSequence7(t *testing.T, execution *Execution) PreparedTransaction {
 	t.Helper()
 	ctx := context.Background()
 	prepared, err := f.store.PrepareSignedTransaction(ctx, execution.Lease, f.signer, f.request(7, 1000))
@@ -225,7 +195,7 @@ func (f *fixture) payAtSequence7(t *testing.T, execution *Execution) (PreparedTr
 		"postings=network_fee:0.000012,principal:12.5 events=payout.confirmed" {
 		t.Fatalf("premise: the old database settled %s", settled)
 	}
-	return prepared, settled
+	return prepared
 }
 
 // The restored database, with a recovery begun at the point.
@@ -254,32 +224,25 @@ func (f *fixture) asDoor(t *testing.T, door func(*gorm.DB) error) error {
 	return err
 }
 
-// The match door settles it as the old database did; once accepted the lane never sends it again.
-func (f *fixture) matchAndAccept(t *testing.T, txHash, settled string) {
+// The accept, every scanner past the recovery's margin.
+func (f *fixture) accept(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
-	if err := f.asDoor(t, func(db *gorm.DB) error {
-		_, err := ops.MatchRecoveredPayout(ctx, db, ops.MatchRecoveredPayoutRequest{
-			WithdrawalID: f.withdrawalID, TxHash: txHash, Operator: "alice",
-			Reason: "the old database's log shows sequence 7 sent it"})
-		return err
-	}); err != nil {
-		t.Fatalf("match: %v", err)
-	}
-	if got := f.scalar(t, settledPayout, f.withdrawalID); got != settled {
-		t.Fatalf("the restored database settled %s, the old one %s", got, settled)
-	}
 	f.scannedAfterTheMargin(t, 21)
+	testutil.TreasuryWallet(t, f.db, f.blockchainID)
 	if err := f.asDoor(t, func(db *gorm.DB) error {
-		_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
+		_, err := ops.AcceptRecovery(context.Background(), db,
+			ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
 		return err
 	}); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
-	if execution, err := f.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
-		t.Fatalf("after the accept the lane claimed %v (%v): the payout would be sent again", execution, err)
-	}
-	if got := f.scalar(t, settledPayout, f.withdrawalID); got != settled {
-		t.Fatalf("after the accept the payout is %s, want %s", got, settled)
-	}
+}
+
+func (f *fixture) acceptAsPaid(t *testing.T, lost *fixture, paying uuid.UUID) {
+	t.Helper()
+	f.accept(t)
+	opstest.AcceptedAsPaid(t, lost.db, f.db, f.withdrawalID, paying, func() error {
+		_, err := f.store.Claim(context.Background(), "worker-1", []uuid.UUID{f.blockchainID}, time.Minute)
+		return err
+	})
 }

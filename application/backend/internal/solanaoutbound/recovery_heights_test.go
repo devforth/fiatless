@@ -76,7 +76,7 @@ func TestTheAcceptCountsOnlyBlocksTheDatabaseStoredAfterTheFirstMinutes(t *testi
 	testutil.MoveCheckpoint(t, restored.db, restored.blockchainID, "live:solana:canonical:v1", tip)
 	accept := func() error {
 		return restored.runtime(t, func(runtime *gorm.DB) error {
-			_, _, err := ops.AcceptRecovery(ctx, runtime, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
+			_, err := ops.AcceptRecovery(ctx, runtime, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
 			return err
 		})
 	}
@@ -115,7 +115,7 @@ func TestTheAcceptWaitsForTheBlocksASolanaSendLivesNotItsMinutes(t *testing.T) {
 	restored := f.restoredAt(t, restore, point)
 	accept := func() error {
 		return restored.runtime(t, func(runtime *gorm.DB) error {
-			_, _, err := ops.AcceptRecovery(ctx, runtime, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
+			_, err := ops.AcceptRecovery(ctx, runtime, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
 			return err
 		})
 	}

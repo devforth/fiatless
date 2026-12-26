@@ -61,12 +61,10 @@ var runtimeWithheld = map[string]map[string]string{
 		"withdrawal_settlement_rulings": "an operator's ruling is evidence; a stuck payout's two buttons insert it and nothing edits it",
 		"evm_nonce_gap_fills": "an operator's fill request is evidence; the payout lane updates only its status " +
 			"and signed bytes, by column grant",
-		// The recovery doors append; by column grant only a hold's closing, a floor and a reading's tip and hashes.
-		"recovery_holds":             "a recovery is evidence; the doors close it by column grant",
-		"recovery_index_floors":      "a floor is evidence; recovery-index-floor raises it by column grant",
-		"recovery_outflow_decisions": "an operator's decision is evidence; the recovery doors insert it and nothing edits it",
-		"recovery_send_readings":     "a reading is evidence; its payout lane inserts it; Bitcoin's replaces the tip and adds hashes by column grant",
-		"outbox_events":              "an event is what a merchant is told; the publisher updates only published_at, by column grant",
+		// The recovery doors append; by column grant only a hold's closing and a reading's tip and hashes.
+		"recovery_holds":         "a recovery is evidence; the doors close it by column grant",
+		"recovery_send_readings": "a reading is evidence; its payout lane inserts it; Bitcoin's replaces the tip and adds hashes by column grant",
+		"outbox_events":          "an event is what a merchant is told; the publisher updates only published_at, by column grant",
 		// The Hold sends door inserts the hold and deletes it on release; both are audited.
 		"payout_send_holds": "a hold is set and released whole; nothing edits it",
 		// The Send anyway door appends an operator's release beside its audit row.
@@ -116,8 +114,7 @@ func deleteWithheld() map[string]string {
 		"treasury_funding_gates", "treasury_funding_refusals", "treasury_incidents",
 		"webhook_endpoints", "xrpl_account_reserves",
 		"withdrawal_settlement_rulings",
-		"database_identities", "recovery_holds", "recovery_index_floors", "recovery_outflow_decisions",
-		"recovery_send_readings", "repeated_payout_releases", "unreadable_transactions",
+		"database_identities", "recovery_holds", "recovery_send_readings", "repeated_payout_releases", "unreadable_transactions",
 	} {
 		withheld[table] = evidence
 	}

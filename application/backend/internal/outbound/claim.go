@@ -156,7 +156,7 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 		}
 		if network.Recovery {
 			applog.L().Info("a payout waits for the open recovery; recovery-status names what it waits for and "+
-				"recovery-accept ends it (https://fiatless.devforth.io/operate/run/backups-and-recovery#accepting-a-recovery)",
+				"recovery-accept ends it (https://fiatless.devforth.io/operate/run/backups-and-recovery#recovering-after-a-restore)",
 				"lane", s.lane.Name, "network_id", network.BlockchainID)
 		}
 		if network.Sends {

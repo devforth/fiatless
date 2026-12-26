@@ -45,7 +45,7 @@ var (
 		"internal/models/chain_events.go":               5,
 		"internal/ops/fail_reorged_payout.go":           1, // the reorg door takes Tron's proof alone
 		"internal/ops/reanchor.go":                      1,
-		"internal/ops/recovery.go":                      6, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2), the coin check
+		"internal/ops/recovery.go":                      5, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2)
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
 		"internal/sqlfrag/sqlfrag.go":                   1,

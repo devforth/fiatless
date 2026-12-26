@@ -2,9 +2,7 @@ package core_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,9 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// Before: a backup taken during an open recovery brought its floors back, recovery-accept passed on them, and the
-// addresses handed out since went to other customers.
-func TestABackupTakenDuringARecoveryAsksForItsFloorsAgain(t *testing.T) {
+// Before: a restored database handed out again the addresses the lost one had given to other customers. Whichever copies
+// are restored in whichever order, the accept moves the counter past what every database before it can have given out.
+func TestNoAddressIsHandedOutTwiceWhicheverCopiesAreRestored(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db := testutil.NewPostgresDB(t)
 	network := seedBlockchains(t, db, 1)[0]
@@ -30,59 +29,57 @@ func TestABackupTakenDuringARecoveryAsksForItsFloorsAgain(t *testing.T) {
 		}
 		return fmt.Sprintf("deposit-%d-%s", index, network)
 	}
-	begin := func(db *gorm.DB) {
-		t.Helper()
-		if _, err := ops.BeginRecovery(ctx, db, ops.BeginRecoveryRequest{
-			RecoveryPoint: time.Now(), Operator: "bob", Reason: "a restore"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	floor := func(db *gorm.DB, index int64) {
-		t.Helper()
-		if _, err := ops.SetRecoveryIndexFloor(ctx, db, ops.SetRecoveryIndexFloorRequest{
-			BlockchainID: network, Index: index, Operator: "alice", Reason: "the log"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	accept := func(db *gorm.DB) error {
-		_, _, err := ops.AcceptRecovery(ctx, db, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "checked"})
-		return err
-	}
-	issue := func(db *gorm.DB) string {
+	given := map[string]string{}
+	issue := func(database string, db *gorm.DB, addresses int) {
 		t.Helper()
 		manager := newManager(repositories.NewRepositories(db), network, derive)
 		if err := manager.Init(); err != nil {
 			t.Fatal(err)
 		}
-		wallet, err := createWallet(db, manager, uuid.New())
-		if err != nil {
+		for range addresses {
+			wallet, err := createWallet(db, manager, uuid.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if before, twice := given[wallet.address]; twice {
+				t.Fatalf("%s handed out %s, which %s gave another customer", database, wallet.address, before)
+			}
+			given[wallet.address] = database
+		}
+	}
+	restore := func(copied func(*testing.T) *gorm.DB) *gorm.DB {
+		t.Helper()
+		restored := copied(t)
+		if _, err := ops.BeginRecovery(ctx, restored, ops.BeginRecoveryRequest{
+			RecoveryPoint: time.Now(), Operator: "bob", Reason: "a restore"}); err != nil {
 			t.Fatal(err)
 		}
-		return wallet.address
+		if _, err := createWallet(restored, newManager(repositories.NewRepositories(restored), network, derive),
+			uuid.New()); err == nil {
+			t.Fatal("an address was handed out during the recovery")
+		}
+		if _, err := ops.AcceptRecovery(ctx, restored, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"}); err != nil {
+			t.Fatal(err)
+		}
+		return restored
 	}
-	issue(db)
-	begin(db)
-	floor(db, 1)
-	restore := testutil.Dump(t, db)
-	if err := accept(db); err != nil {
-		t.Fatalf("accept the first recovery: %v", err)
-	}
-	given := []string{issue(db), issue(db)}
+	// More seconds between two accepts, which stand minutes apart, than addresses: the counter's line follows the clock.
+	pause := func() { time.Sleep(2100 * time.Millisecond) }
 
-	restored := restore(t)
-	begin(restored)
-	var refusal *ops.RecoveryRefusal
-	if err := accept(restored); !errors.As(err, &refusal) ||
-		!strings.Contains(refusal.Message, "no deposit index floor is set") {
-		t.Fatalf("accept = %v, want the refusal for a floor of this recovery", err)
-	}
-	// The same index as before the restore, then the one the lost database reached.
-	floor(restored, 1)
-	floor(restored, 3)
-	if err := accept(restored); err != nil {
-		t.Fatalf("accept with its own floor: %v", err)
-	}
-	if next := issue(restored); next == given[0] || next == given[1] {
-		t.Fatalf("the restored database handed out %s again", next)
+	issue("the lost database", db, 0)
+	older := testutil.Dump(t, db)
+	issue("the lost database", db, 3)
+	first := restore(older)
+	issue("the older copy", first, 1)
+	newer := testutil.Dump(t, first)
+	issue("the older copy", first, 1)
+	pause()
+	issue("the older copy again", restore(older), 1)
+	pause()
+	issue("the newer copy after the older", restore(newer), 1)
+	pause()
+	issue("the older copy after the newer", restore(older), 1)
+	if len(given) != 8 {
+		t.Fatalf("%d addresses handed out, want 8", len(given))
 	}
 }

@@ -282,7 +282,9 @@ const releaseNote = computed(
   () =>
     "Only for a payout a transfer made outside Fiatless seemed to pay: send it once you checked on chain that " +
     "the transfer paid something else; if it paid this payout, " +
-    `${mayEnd.value ? "press “This transaction paid it” instead" : ASK_TO_END}. A wrong send pays twice.`,
+    `${mayEnd.value ? "press “This transaction paid it” instead" : ASK_TO_END}. ` +
+    "If another payout has the same amount and address, ask the merchant which hash it has for each. " +
+    "A wrong send pays twice.",
 );
 const doorFacts = computed(() => [
   { k: "Payout", v: String(record.value?.id ?? "") },

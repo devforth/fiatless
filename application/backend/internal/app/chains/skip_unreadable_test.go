@@ -686,10 +686,6 @@ func (a *skipAcceptance) beginRecovery(t *testing.T) {
 		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "op", Reason: "restore"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ops.SetRecoveryIndexFloor(t.Context(), a.db, ops.SetRecoveryIndexFloorRequest{
-		BlockchainID: a.network, Index: 50, Operator: "op", Reason: "floor"}); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // As if the recovery were opened ten minutes ago.
@@ -701,7 +697,7 @@ func (a *skipAcceptance) passRecoveryPoint(t *testing.T) {
 
 func acceptRecovery(t *testing.T, db *gorm.DB) error {
 	t.Helper()
-	_, _, err := ops.AcceptRecovery(t.Context(), db, ops.AcceptRecoveryRequest{Operator: "op", Reason: "done"})
+	_, err := ops.AcceptRecovery(t.Context(), db, ops.AcceptRecoveryRequest{Operator: "op", Reason: "done"})
 	return err
 }
 

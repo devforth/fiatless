@@ -132,7 +132,7 @@ func TestARecoveryTakesOnlyACheckedTreasuryNonce(t *testing.T) {
 }
 
 // Its last attempt was claimed before the point and may have paid after it: while a recovery is open the expired claim
-// goes back to the queue for recovery-match-payout instead of failing as unsent; once it is accepted the reaper fails it.
+// goes back to the queue instead of failing as unsent; the accept sends it to approval, else the reaper fails it.
 func TestAnExhaustedUnsignedClaimWaitsForTheRecovery(t *testing.T) {
 	t.Parallel()
 	fixture := seedUnsignedRecoveryFixture(t, 1, unsignedRecoveryTestLease)

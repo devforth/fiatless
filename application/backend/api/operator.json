@@ -52,7 +52,7 @@
           },
           {
             "name": "raise-deposit-index",
-            "description": "Hand out the network's next deposit address above this index, and on every network that derives from the same seed and path (EVM networks on one seed), whose addresses at an index are one address: for a seed that handed out addresses before this install. It only raises. During a point-in-time recovery use recovery-index-floor.",
+            "description": "Hand out the network's next deposit address above this index, and on every network that derives from the same seed and path (EVM networks on one seed), whose addresses at an index are one address: for a seed that handed out addresses before this install, or a lost database that handed out more than recovery-status shows. It only raises.",
             "flags": [
               {
                 "flag": "-network <uuid>",
@@ -135,7 +135,7 @@
         "commands": [
           {
             "name": "recovery-begin",
-            "description": "Declare a restore before the api serves: payouts, sweeps and new deposit addresses wait until recovery-accept. The api opens one by itself when the database's cluster changed. Each restore has its own: one found open is closed as superseded, and the index floors are entered again.",
+            "description": "Declare a restore before the api serves: payouts, sweeps and new deposit addresses wait until recovery-accept. The api opens one by itself when the database's cluster changed. Each restore has its own: one found open is closed as superseded.",
             "flags": [
               {
                 "flag": "-recovery-point <time>",
@@ -153,86 +153,20 @@
           },
           {
             "name": "recovery-status",
-            "description": "Show the open recovery: the treasury transfers the restored database did not know, the payouts it would send again, the deposit index floors, and what keeps it open.",
+            "description": "Show the open recovery: what recovery-accept will do (the treasury transfers it records, the payouts it sends to approval, the deposit indexes it sets), and what it still waits for.",
             "flags": []
           },
           {
-            "name": "recovery-match-payout",
-            "description": "Settle a restored queued payout on the transfer that paid it after the point: it holds, posts and confirms as its lane would have, and is never sent again. Every network; refused unless the transfer pays its asset, amount and destination from the treasury and moved from it exactly that, its fee and any rent (on Bitcoin, spending the treasury's coins alone).",
-            "flags": [
-              {
-                "flag": "-withdrawal <uuid>",
-                "meaning": "the restored queued payout"
-              },
-              {
-                "flag": "-tx <hash>",
-                "meaning": "the transfer that paid it"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "what you checked"
-              }
-            ]
-          },
-          {
-            "name": "recovery-record-outflow",
-            "description": "Record a transfer the restored database did not know that paid no restored payout (a payout requested after the point, a gas top-up, a send by hand) as a treasury incident.",
-            "flags": [
-              {
-                "flag": "-network <uuid>",
-                "meaning": "network id"
-              },
-              {
-                "flag": "-tx <hash>",
-                "meaning": "the transfer"
-              },
-              {
-                "flag": "-pays-no-restored-payout",
-                "meaning": "you checked it paid none of the restored payouts it pays exactly"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "what it was"
-              }
-            ]
-          },
-          {
-            "name": "recovery-index-floor",
-            "description": "Hand out the network's next deposit address above this index, and on every network that derives from the same seed and path, so no address issued after the point is issued again.",
-            "flags": [
-              {
-                "flag": "-network <uuid>",
-                "meaning": "network id"
-              },
-              {
-                "flag": "-index <n>",
-                "meaning": "the highest index handed out before the failure: the old database, the logs' \"deposit address issued\" lines, or your merchants' records"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "where the number comes from"
-              }
-            ]
-          },
-          {
             "name": "recovery-accept",
-            "description": "Close the recovery once every scanner has read the blocks of the first 5 minutes after it opened (and on Solana 183 blocks, on XRPL 21 ledgers, made after them), every unknown transfer is decided, every network has a floor, the Bitcoin payout lane has read its node's mempool, at a block the scanner holds, on each active network with any payout and on each it has read before, and the EVM payout lane has checked the treasury nonce of each EVM network with a payout not yet sent, and sees no treasury transaction pending that has not landed, and each EVM treasury's stated nonce is below one this database signed or a confirmed block shows taken.",
+            "description": "Close the recovery: record every treasury transfer the restored database did not know as an outflow, send every payout not yet sent to approval, and move the deposit indexes past what the old database handed out. Refused, changing nothing, until every scanner has read the blocks of the first 5 minutes after it opened (and on Solana 183 blocks, on XRPL 21 ledgers, made after them), every unknown transfer is confirmed, the Bitcoin payout lane has read its node's mempool, at a block the scanner holds, on each active network with any payout and on each it has read before, and the EVM payout lane has checked the treasury nonce of each EVM network with a payout not yet sent, and sees no treasury transaction pending that has not landed, and each EVM treasury's stated nonce is below one this database signed or a confirmed block shows taken. Refused too while such a transfer pays exactly a payout marked failed: it names the payout.",
             "flags": [
               {
                 "flag": "-old-evm-nonce <network id>=<n>",
-                "meaning": "the highest nonce the network's treasury used on the old instance or an explorer, or none if it never sent; once per EVM network with a treasury"
+                "meaning": "the highest nonce of a transaction the old instance sent from the network's treasury, as an explorer or the old database shows it (one only signed does not count), or none if it never sent; once per EVM network with a treasury"
+              },
+              {
+                "flag": "-paid-failed-payout <uuid>",
+                "meaning": "a payout marked failed that a transfer paid, once its merchant knows; repeatable"
               },
               {
                 "flag": "-operator <name>",

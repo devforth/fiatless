@@ -132,7 +132,7 @@ points here.
 - **Kept totals are kept by about 14 functions on 15 triggers.** A writer cannot skip them, and after every
   database test the suite checks each kept total against the sum of its history (`testutil.CheckCustodyTotals`).
   Replacing the mechanism, rather than tuning its plans, is debt.
-- **A large function.** `protect_withdrawal_identity_and_lifecycle` (about 130 lines) holds every arm of one lifecycle.
+- **A large function.** `protect_withdrawal_identity_and_lifecycle` (about 160 lines) holds every arm of one lifecycle.
   The ledger posting guard was split by source and role behind `validate_ledger_posting_reference`; this one was not.
 - **Re-check-only rules.** A header whose mechanism is `re-check only` names a rule that two concurrent writers can
   both pass. Each such rule relies on a lock, a unique index or the lane's lease elsewhere, or on the race being

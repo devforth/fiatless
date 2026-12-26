@@ -3,12 +3,14 @@ package bitcoinoutbound
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -86,8 +88,9 @@ func (f *outboundFixture) pastTheRecoveryWindow(t *testing.T) {
 
 func (f *outboundFixture) accept(t *testing.T) error {
 	t.Helper()
+	testutil.TreasuryWallet(t, f.db, f.blockchainID)
 	return f.runtime(t, func(runtime *gorm.DB) error {
-		_, _, err := ops.AcceptRecovery(context.Background(), runtime, ops.AcceptRecoveryRequest{
+		_, err := ops.AcceptRecovery(context.Background(), runtime, ops.AcceptRecoveryRequest{
 			Operator: "alice", Reason: "every transfer decided"})
 		return err
 	})
@@ -98,10 +101,10 @@ const payoutPostings = `
 	                                      FROM ledger_postings AS p WHERE p.withdrawal_id = w.id), '-')
 	  FROM withdrawals AS w WHERE w.id = ?`
 
-// Before: a payout the old database paid after the restore point was queued again in the restored one, and no door
-// settled a Bitcoin payout on its transfer; accepting with that transfer still in the mempool let the lane pay it again
-// over other coins. Now the restored database settles it as the lane did and waits for the mempool's reading.
-func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain(t *testing.T) {
+// Before: a payout the old database paid after the restore point was queued again in the restored one, and an accept with
+// that transfer still in the mempool let the lane pay it again over other coins. Now the accept waits for the mempool's
+// reading, records the transfer, and the payout waits for a person who ends it on that transfer.
+func TestARestoredBitcoinPayoutIsNeverSentAgainAndEndsOnTheTransferThatPaidIt(t *testing.T) {
 	t.Parallel()
 	for _, inFlight := range []bool{false, true} {
 		t.Run(map[bool]string{false: "confirmed before the accept", true: "in the mempool at the accept"}[inFlight],
@@ -161,16 +164,16 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 					node.spenders = map[string]string{coinTxID + ":0": prepared.TxID}
 				}
 				worker := restored.worker(t, node, &stubFees{rate: 10})
-				var readings string
+				var paying uuid.UUID
 				if !inFlight {
-					testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxID)
+					paying = testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxID)
 				}
 				restored.ingest(t)
 				restored.pastTheRecoveryWindow(t)
 				if err := worker.ProcessNext(ctx); err != nil {
 					t.Fatalf("a cycle during the recovery: %v", err)
 				}
-				readings = restored.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`)
+				readings := restored.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`)
 				if node.calls != 0 || restored.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`,
 					f.withdrawalID) != "queued" {
 					t.Fatalf("the lane sent %d times during the recovery", node.calls)
@@ -186,33 +189,15 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 						t.Fatalf("accept with the old database's transaction in the mempool = %v", err)
 					}
 					// It confirms; the mempool lets it go.
-					testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxID)
+					paying = testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxID)
 					restored.ingest(t)
 					restored.pastTheRecoveryWindow(t)
 					node.spenders = nil
+					if err := worker.ProcessNext(ctx); err != nil {
+						t.Fatalf("a cycle once it confirmed: %v", err)
+					}
 				}
 
-				var status strings.Builder
-				if err := ops.PrintRecoveryStatus(ctx, restored.db, &status); err != nil {
-					t.Fatal(err)
-				}
-				if want := "recovery-match-payout -withdrawal " + f.withdrawalID.String() + " -tx " + prepared.TxID; !strings.Contains(status.String(), want) {
-					t.Fatalf("recovery-status does not offer %q:\n%s", want, status.String())
-				}
-				if err := restored.runtime(t, func(runtime *gorm.DB) error {
-					_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
-						WithdrawalID: f.withdrawalID, TxHash: prepared.TxID, Operator: "alice",
-						Reason: "the old database's log shows it sent"})
-					return err
-				}); err != nil {
-					t.Fatalf("match: %v", err)
-				}
-				if got := restored.scalar(t, payoutPostings, f.withdrawalID); got != settled {
-					t.Fatalf("the restored database settled %s, the old one %s", got, settled)
-				}
-				if err := worker.ProcessNext(ctx); err != nil {
-					t.Fatalf("a cycle after the match: %v", err)
-				}
 				// Read once the old database's transaction left the mempool, or at the first cycle when it never was.
 				if got := restored.scalar(t, `SELECT count(tip_hash)::text FROM recovery_send_readings`); got != "1" ||
 					!inFlight && readings != "1" {
@@ -221,15 +206,17 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 				if err := restored.accept(t); err != nil {
 					t.Fatalf("accept: %v", err)
 				}
-				for range 2 {
-					if err := worker.ProcessNext(ctx); err != nil {
-						t.Fatalf("a cycle after the accept: %v", err)
+				opstest.AcceptedAsPaid(t, f.db, restored.db, f.withdrawalID, paying, func() error {
+					for range 2 {
+						if err := worker.ProcessNext(ctx); err != nil {
+							return err
+						}
 					}
-				}
-				if node.calls != 0 || restored.scalar(t, payoutPostings, f.withdrawalID) != settled {
-					t.Fatalf("after the accept the lane sent %d times and the payout is %s", node.calls,
-						restored.scalar(t, payoutPostings, f.withdrawalID))
-				}
+					if node.calls != 0 {
+						return fmt.Errorf("the lane sent %d times", node.calls)
+					}
+					return outbound.ErrNoWork
+				})
 				if got := restored.scalar(t, `SELECT status || ' ' || spent_by_txid FROM bitcoin_utxos WHERE txid = ?`,
 					coinTxID); got != "spent "+prepared.TxID {
 					t.Fatalf("the paid coin is %s in the restored database", got)
@@ -241,155 +228,49 @@ func TestARestoredBitcoinPayoutSettlesOnTheTransferThatPaidItAndIsNeverSentAgain
 	}
 }
 
-// A payout queued between sends still holds money for versions of its own that may land: the match door leaves it to
-// its lane and the payout's own page, and changes nothing.
-func TestTheMatchDoorRefusesABitcoinPayoutQueuedBetweenSends(t *testing.T) {
+// A payout signed here never expires, so its lane sends its own bytes again: the accept leaves it to its lane with its
+// coins and holds, records an equal transfer beside it, and the payout ends on that one only by a person.
+func TestTheAcceptLeavesASignedBitcoinPayoutToItsLane(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
-	ctx := context.Background()
-	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	f.fund(t, strings.Repeat("ab", 32), 0, 900_000)
+	equal := strings.Repeat("cd", 32)
+	f.fund(t, equal, 1, 600_000)
+	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
+		WHERE blockchain_id = ?`, f.blockchainID)
 	f.signAndLoseTheAnswer(t)
 	const state = `
 		SELECT w.status || ' ' || w.attempt_count || ' ' ||
 		       (SELECT string_agg(purpose || ':' || status, ',' ORDER BY purpose)
 		          FROM withdrawal_reservations WHERE withdrawal_id = w.id) || ' ' ||
-		       (SELECT count(*) FROM recovery_outflow_decisions)
+		       (SELECT count(*) FROM bitcoin_utxos WHERE status = 'reserved')
 		  FROM withdrawals AS w WHERE w.id = ?`
 	before := f.scalar(t, state, f.withdrawalID)
-	if before != "queued 1 network_fee:active,principal:active 0" {
+	if before != "queued 1 network_fee:active,principal:active 1" {
 		t.Fatalf("premise: the payout is %s, want queued between sends with its holds", before)
 	}
-	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
+	f.beginRecovery(t)
+	var free string
+	if err := f.db.Raw(`SELECT txid || ':' || vout FROM bitcoin_utxos WHERE status = 'available'`).Row().Scan(&free); err != nil {
 		t.Fatal(err)
 	}
-	err := f.runtime(t, func(runtime *gorm.DB) error {
-		_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
-			WithdrawalID: f.withdrawalID, TxHash: strings.Repeat("9e", 32), Operator: "alice", Reason: "checked"})
-		return err
-	})
-	var refusal *ops.RecoveryRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryPayoutHolds ||
-		!strings.Contains(refusal.Message, "This transaction paid it") {
-		t.Fatalf("match of a payout queued between sends = %v, want %s naming the button", err,
-			ops.RecoveryPayoutHolds)
+	coin := consolidationCoin{outpoint: free, address: f.treasury, sats: 600_000}
+	if strings.HasPrefix(free, "ab") {
+		coin.sats = 900_000
+	}
+	f.landPaid(t, strings.Repeat("5e", 32), []consolidationCoin{coin}, 1_500)
+	f.pastTheRecoveryWindow(t)
+	f.cycle(t, &mempoolNode{outcome: SendAccepted})
+	if err := f.accept(t); err != nil {
+		t.Fatalf("accept: %v", err)
 	}
 	if after := f.scalar(t, state, f.withdrawalID); after != before {
-		t.Fatalf("the refused match left the payout %s", after)
+		t.Fatalf("the accept left the payout %s, want %s", after, before)
 	}
-}
-
-// The ledger's own fence behind the door: a recovery's match proves a Bitcoin payout's fee only where every coin its
-// transfer spent was the treasury's. A transfer another sender's coin helped pay is refused, whatever the door says.
-func TestTheLedgerRefusesARecoveredBitcoinFeeAnotherSendersCoinHelpedPay(t *testing.T) {
-	f := newOutboundFixture(t)
-	ctx := context.Background()
-	coin := strings.Repeat("ab", 32)
-	f.fund(t, coin, 0, 900_000)
-	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
-		WHERE blockchain_id = ?`, f.blockchainID)
-	foreign, _ := taprootAddress(t, testKey(9))
-	paid := strings.Repeat("5e", 32)
-	f.landPaid(t, paid, []consolidationCoin{
-		{outpoint: coin + ":0", address: f.treasury, sats: 900_000},
-		{outpoint: strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
-	}, 1_500)
-	transaction, err := uuid.Parse(f.scalar(t, `SELECT id::text FROM chain_transactions WHERE tx_hash = ?`, paid))
-	if err != nil {
-		t.Fatal(err)
-	}
-	begun, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// What the door writes, past its own check that the transfer moved exactly the payout from the treasury.
-	err = f.runtime(t, func(runtime *gorm.DB) error {
-		return runtime.Transaction(func(tx *gorm.DB) error {
-			audit := uuid.New()
-			if err := tx.Exec(`
-				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
-				VALUES (?, 'admin_user', 'cli:alice', 'withdrawal.recovery_matched', 'withdrawal', ?, '{}', now())`,
-				audit, f.withdrawalID.String()).Error; err != nil {
-				return err
-			}
-			if err := tx.Exec(`
-				INSERT INTO recovery_outflow_decisions (chain_transaction_id, blockchain_id, hold_id, decision,
-				                                        withdrawal_id, audit_event_id)
-				VALUES (?, ?, ?, 'payout', ?, ?)`, transaction, f.blockchainID, begun.Hold.ID, f.withdrawalID,
-				audit).Error; err != nil {
-				return err
-			}
-			lease := outbound.Lease{
-				WithdrawalID: f.withdrawalID, BlockchainID: f.blockchainID, ChainAssetID: f.assetID, Owner: "cli:alice",
-			}
-			if err := tx.Raw(`
-				UPDATE withdrawals
-				   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'cli:alice',
-				       lease_acquired_at = clock_timestamp(), lease_expires_at = clock_timestamp() + interval '5 minutes',
-				       lease_fencing_token = lease_fencing_token + 1, attempt_count = attempt_count + 1,
-				       last_attempt_at = clock_timestamp(), updated_at = clock_timestamp()
-				 WHERE id = ? AND status = 'queued'
-				RETURNING lease_fencing_token, attempt_count, lease_expires_at`, f.withdrawalID).Row().
-				Scan(&lease.FencingToken, &lease.AttemptCount, &lease.ExpiresAt); err != nil {
-				return err
-			}
-			return outbound.SettleRecovered(tx, lease, transaction)
-		})
-	})
-	if err == nil ||
-		!strings.Contains(err.Error(), "fee settlement requires a bound-signer confirmed or protocol-failed receipt") {
-		t.Fatalf("settling a fee another sender's coin helped pay = %v, want the ledger's refusal", err)
-	}
-}
-
-// The door names that shape before the ledger refuses it: a transfer that paid the payout and took from the treasury
-// exactly its amount and fee, while another address's coin went in and out to a third, is a payment by hand.
-func TestARecoveredBitcoinTransferAnotherSendersCoinWentIntoIsRefused(t *testing.T) {
-	t.Parallel()
-	f := newOutboundFixture(t)
-	ctx := context.Background()
-	coin := strings.Repeat("ab", 32)
-	f.fund(t, coin, 0, 900_000)
-	mustExec(t, f.db, `UPDATE chain_sync_checkpoints SET next_position = 100, observed_position = 99
-		WHERE blockchain_id = ?`, f.blockchainID)
-	if _, err := ops.BeginRecovery(ctx, f.db, ops.BeginRecoveryRequest{
-		RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
-	}
-	foreign, _ := taprootAddress(t, testKey(9))
-	third, _ := taprootAddress(t, testKey(10))
-	paid := strings.Repeat("5e", 32)
-	spend := f.landSpend(t, paid, []consolidationCoin{
-		{outpoint: coin + ":0", address: f.treasury, sats: 900_000},
-		{outpoint: strings.Repeat("f0", 32) + ":3", address: foreign, sats: 100_000},
-	}, []treasuryOutput{
-		{address: f.scalar(t, `SELECT destination_address FROM withdrawals WHERE id = ?`, f.withdrawalID), sats: 500_000},
-		{address: f.treasury, sats: 398_500}, {address: third, sats: 100_000},
-	})
-	mustExec(t, f.db, `UPDATE chain_transactions SET fee = 0.000015, raw_fee = '1500' WHERE id = ?`, spend)
-	f.drainConfirmations(t)
-	f.ingest(t)
-	const state = `
-		SELECT w.status || ' ' || (SELECT count(*) FROM recovery_outflow_decisions) || ' ' ||
-		       (SELECT count(*) FROM ledger_postings WHERE withdrawal_id = w.id)
-		  FROM withdrawals AS w WHERE w.id = ?`
-	if before := f.scalar(t, state, f.withdrawalID); before != "queued 0 0" {
-		t.Fatalf("premise: the payout is %s", before)
-	}
-	err := f.runtime(t, func(runtime *gorm.DB) error {
-		_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
-			WithdrawalID: f.withdrawalID, TxHash: paid, Operator: "alice", Reason: "it pays the payout"})
-		return err
-	})
-	var refusal *ops.RecoveryRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.RecoveryTransferNotExact ||
-		!strings.Contains(refusal.Message, "also spent coins of "+foreign+", not the treasury's") {
-		t.Fatalf("match of a transfer another address's coin went into = %v, want %s naming %s", err,
-			ops.RecoveryTransferNotExact, foreign)
-	}
-	if after := f.scalar(t, state, f.withdrawalID); after != "queued 0 0" {
-		t.Fatalf("the refused match left the payout %s", after)
+	if got := f.scalar(t, `SELECT string_agg(sent.tx_hash || ' ' || incident.kind, ',') FROM treasury_incidents AS incident
+		JOIN chain_transactions AS sent ON sent.id = incident.chain_transaction_id`); got != strings.Repeat("5e", 32)+
+		" outside_outflow" {
+		t.Fatalf("the accept recorded %s", got)
 	}
 }
 
@@ -471,18 +352,11 @@ func TestRecoveryStatusNamesAConsolidationTheOldInstanceSentAfterThePoint(t *tes
 			}
 			listed := status.String()
 			start := strings.Index(listed, "Deposit addresses spent by a transaction no sweep here names")
-			end := strings.Index(listed, "Payouts not yet sent")
+			end := strings.Index(listed, "Deposit addresses after recovery-accept")
 			if start < 0 || end < start || !strings.Contains(listed[start:end], prepared.TxID) {
 				t.Fatalf("recovery-status does not name the old instance's consolidation:\n%s", listed)
 			}
 
-			if err := restored.runtime(t, func(runtime *gorm.DB) error {
-				_, err := ops.SetRecoveryIndexFloor(ctx, runtime, ops.SetRecoveryIndexFloorRequest{
-					BlockchainID: f.blockchainID, Index: 2, Operator: "alice", Reason: "two addresses handed out"})
-				return err
-			}); err != nil {
-				t.Fatalf("floor: %v", err)
-			}
 			restored.treasuryWalked(t)
 			restored.pastTheRecoveryWindow(t)
 			if err := restored.worker(t, &mempoolNode{outcome: SendAccepted},

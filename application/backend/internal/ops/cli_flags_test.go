@@ -59,7 +59,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 			}
 		}
 	}
-	if found < 40 {
+	if found < 25 {
 		t.Fatalf("read %d flags; the -h probe stopped working", found)
 	}
 }

@@ -166,7 +166,7 @@ webhooks:
   payout.needs_approval:
     post:
       summary: Payout waits for approval
-      description: The install's payout approval held the payout, and approval_reason says why; one that starts with new address waits because the payouts to addresses the install has not paid before passed the operator's budget for them in the last 24 hours. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator.
+      description: The install's payout approval held the payout, and approval_reason says why; one that starts with new address waits because the payouts to addresses the install has not paid before passed the operator's budget for them in the last 24 hours. Nothing is sent until the operator approves it, and payout.queued follows, or rejects it, and payout.failed follows with rejected_by_operator. After a restore of the install's database a payout not yet sent goes back to approval, so this can follow payout.queued; neither of the two comes twice for one payout.
       requestBody:
         required: true
         content:

@@ -98,7 +98,7 @@ func (m *Manager[W]) CreateWallet(ctx context.Context, tx *gorm.DB, id uuid.UUID
 	if err := judgePendingPaymentsNaming(tx.WithContext(ctx), m.d.BlockchainID, record.Address); err != nil {
 		return zero, fmt.Errorf("judge the pending payments that name wallet %s: %w", record.Address, err)
 	}
-	// Kept outside the database: after a restore, the highest index here is recovery-index-floor's number.
+	// Kept outside the database: after a restore, the highest index here is raise-deposit-index's number.
 	applog.L().Info("deposit address issued", "blockchain_id", m.d.BlockchainID, "index", index, "wallet_id", id)
 	return wallet, nil
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -26,10 +27,10 @@ func (f *fixture) runtime(t *testing.T, door func(*gorm.DB) error) error {
 	return err
 }
 
-// Before: no door settled a Solana payout the old database paid after the restore point, so the recovery stayed open
-// with every network held, and the restored lane paid it again under a fresh blockhash once accepted. Now it settles
-// on the transfer as the lane did, the rent of the token account it opened included.
-func TestARestoredSolanaPayoutSettlesOnTheTransferThatPaidIt(t *testing.T) {
+// Before: the restored lane paid a payout the old database had paid after the restore point again, under a fresh
+// blockhash. Now the accept records its transfer, and the payout waits for a person who ends it on that transfer, with
+// what the old lane posted, the rent of the token account it opened included.
+func TestARestoredSolanaPayoutIsNeverSentAgainAndEndsOnTheTransferThatPaidIt(t *testing.T) {
 	for _, token := range []bool{false, true} {
 		t.Run(map[bool]string{false: "SOL", true: "a token opening its account"}[token], func(t *testing.T) {
 			var f *fixture
@@ -54,17 +55,17 @@ func TestARestoredSolanaPayoutSettlesOnTheTransferThatPaidIt(t *testing.T) {
 			}
 
 			restored := f.restoredAt(t, restore, point)
-			testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
+			paying := testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
 			if _, err := restored.store.Claim(context.Background(), "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
 				t.Fatalf("the restored lane claimed during the recovery: %v", err)
 			}
-			restored.matchAndAccept(t, prepared.TxHash, settled)
+			restored.acceptAsPaid(t, f, paying)
 		})
 	}
 }
 
-// A last attempt claimed before the point and paid after it stays queued while held, not failed, so it is matched.
-func TestARestoredSolanaPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.T) {
+// A last attempt claimed before the point and paid after it stays queued while held, not failed.
+func TestARestoredSolanaPayoutPaidOnItsLastAttemptIsNotFailed(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	f.accepted(t, 100_000, 100_100)
@@ -82,7 +83,7 @@ func TestARestoredSolanaPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.
 
 	request := f.request(100_200, 100_300)
 	request.Window.Blockhash = "4uQeVj5tqViQh7yWWGStvkEG1Zmhx6uasJtWCJziofM"
-	prepared, settled := f.pay(t, execution, request, false)
+	prepared, _ := f.pay(t, execution, request, false)
 
 	restored := f.restoredAt(t, restore, point)
 	for deadline := time.Now().Add(30 * time.Second); restored.scalar(t,
@@ -106,8 +107,7 @@ func TestARestoredSolanaPayoutPaidOnItsLastAttemptIsMatchedNotFailed(t *testing.
 		  FROM withdrawals AS w WHERE id = ?`, f.withdrawalID); got != "queued - 2/2 holds=0" {
 		t.Fatalf("during the recovery the stranded last attempt is %s, want queued - 2/2 holds=0", got)
 	}
-	testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash)
-	restored.matchAndAccept(t, prepared.TxHash, settled)
+	restored.acceptAsPaid(t, f, testutil.Replay(t, f.db, restored.db, f.blockchainID, prepared.TxHash))
 }
 
 func (f *fixture) now(t *testing.T) time.Time {
@@ -158,32 +158,19 @@ func (f *fixture) restoredAt(t *testing.T, restore func(*testing.T) *gorm.DB, po
 	return &restored
 }
 
-// The match door settles it as the old database did; once accepted the lane never sends it again.
-func (f *fixture) matchAndAccept(t *testing.T, txHash, settled string) {
+func (f *fixture) acceptAsPaid(t *testing.T, lost *fixture, paying uuid.UUID) {
 	t.Helper()
-	ctx := context.Background()
-	if err := f.runtime(t, func(runtime *gorm.DB) error {
-		_, err := ops.MatchRecoveredPayout(ctx, runtime, ops.MatchRecoveredPayoutRequest{
-			WithdrawalID: f.withdrawalID, TxHash: txHash, Operator: "alice",
-			Reason: "the old database's log shows it sent"})
-		return err
-	}); err != nil {
-		t.Fatalf("match: %v", err)
-	}
-	if got := f.scalar(t, payoutPostings, f.withdrawalID); got != settled {
-		t.Fatalf("the restored database settled %s, the old one %s", got, settled)
-	}
 	f.scannedAfterTheMargin(t, 183)
+	testutil.TreasuryWallet(t, f.db, f.blockchainID)
 	if err := f.runtime(t, func(runtime *gorm.DB) error {
-		_, _, err := ops.AcceptRecovery(ctx, runtime, ops.AcceptRecoveryRequest{Operator: "alice", Reason: "matched"})
+		_, err := ops.AcceptRecovery(context.Background(), runtime,
+			ops.AcceptRecoveryRequest{Operator: "alice", Reason: "read"})
 		return err
 	}); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
-	if lease, err := f.store.Claim(ctx, "worker-1", []uuid.UUID{f.blockchainID}, time.Minute); !errors.Is(err, outbound.ErrNoWork) {
-		t.Fatalf("after the accept the lane claimed %v (%v): the payout would be sent again", lease, err)
-	}
-	if got := f.scalar(t, payoutPostings, f.withdrawalID); got != settled {
-		t.Fatalf("after the accept the payout is %s, want %s", got, settled)
-	}
+	opstest.AcceptedAsPaid(t, lost.db, f.db, f.withdrawalID, paying, func() error {
+		_, err := f.store.Claim(context.Background(), "worker-1", []uuid.UUID{f.blockchainID}, time.Minute)
+		return err
+	})
 }

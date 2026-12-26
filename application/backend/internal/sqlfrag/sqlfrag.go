@@ -75,7 +75,7 @@ func TreasuryShort(payout string) string {
 	   AND headroom.read_at > clock_timestamp() - interval '` + TreasuryHeadroomFresh + `')`
 }
 
-// Every attempt spent, outside a recovery: during one the last may have paid after the point, so its match door decides.
+// Every attempt spent, outside a recovery: during one the last may have paid after the point, so its accept decides.
 const WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempts AND ` + NoRecoveryHold + `)`
 
 // What a recovery's readings wait past after it opens: a Tron payout send has landed by then or never will.

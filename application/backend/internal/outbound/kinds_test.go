@@ -725,25 +725,6 @@ func TestAnInternalMoveIsSeenOnlyThroughTheSweepRole(t *testing.T) {
 	}
 }
 
-// The recovery door matches a restored payout to a transfer; an internal move is no payout, so it settles nothing.
-func TestARecoveredMatchSettlesOnlyAPayout(t *testing.T) {
-	t.Parallel()
-	f := newKindsFixture(t)
-	wallet, address := f.depositWallet(t)
-	topUp, _ := f.topUp(t, wallet, address, "1.1")
-	lease := f.claim(t, false)
-	landed := f.confirm(t, kindsHash(7000), kindsTreasury, "0.5", true)
-	f.transfer(t, landed, 0, kindsTreasury, address, "1.1")
-	err := f.db.Transaction(func(tx *gorm.DB) error { return SettleRecovered(tx, lease, landed) })
-	if !errors.Is(err, ErrStateConflict) {
-		t.Fatalf("matching a gas top-up = %v, want a state conflict", err)
-	}
-	if got := f.count(t, `SELECT (SELECT count(*) FROM withdrawal_reservations WHERE withdrawal_id = ?)
-		+ (SELECT count(*) FROM withdrawals WHERE id = ? AND status <> 'signing')`, topUp, topUp); got != 0 {
-		t.Fatalf("the match moved the top-up: %d rows", got)
-	}
-}
-
 // The core runs as the binary does, never as the schema's owner: a sweep's claim, signing, send and settlement.
 func TestTheKindAwareCoreRunsAsTheRoleItActuallyHas(t *testing.T) {
 	t.Parallel()

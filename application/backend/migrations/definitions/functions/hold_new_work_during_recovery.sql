@@ -1,5 +1,5 @@
 -- Rule: while a point-in-time recovery is open, no payout is claimed or failed for exhausted attempts and no
---   Bitcoin sweep run takes a lease; recovery's own match of a paid payout may still settle it.
+--   Bitcoin sweep run takes a lease.
 -- Mechanism: re-check only, before the claim's update.
 -- Without it: a restored database could sign again what the lost one already sent.
 CREATE OR REPLACE FUNCTION public.hold_new_work_during_recovery() RETURNS trigger
@@ -25,17 +25,9 @@ BEGIN
         RETURN NEW;
     END IF;
     IF exhausted THEN
-        RAISE EXCEPTION 'withdrawal % keeps its last attempt while a point-in-time recovery is open: recovery-match-payout settles it on a transfer that paid it, and its lane fails it once the recovery is accepted; run fiatless recovery-status',
+        RAISE EXCEPTION 'withdrawal % keeps its last attempt while a point-in-time recovery is open: recovery-accept sends it to approval; run fiatless recovery-status',
             NEW.id
             USING ERRCODE = '55000';
-    END IF;
-    -- recovery-match-payout's own claim settles a payout the chain shows paid; it signs nothing.
-    IF TG_TABLE_NAME = 'withdrawals' AND EXISTS (
-        SELECT 1
-          FROM public.recovery_outflow_decisions AS decision
-          JOIN public.recovery_holds AS hold ON hold.id = decision.hold_id AND hold.accepted_at IS NULL
-         WHERE decision.withdrawal_id = NEW.id) THEN
-        RETURN NEW;
     END IF;
     RAISE EXCEPTION '% % waits while a point-in-time recovery is open: run fiatless recovery-status',
         TG_TABLE_NAME, NEW.id

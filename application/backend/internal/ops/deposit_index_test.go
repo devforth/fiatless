@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -111,51 +112,100 @@ func TestRaisingADepositIndexRaisesEveryNetworkOnItsSeed(t *testing.T) {
 		t.Fatalf("after the refused raises the counters are %s, want 8/7/2", got)
 	}
 
-	// A recovery has its own door, whose floor the accept counts.
-	if _, err := BeginRecovery(ctx, db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(-time.Minute),
-		Operator: "bob", Reason: "restored"}); err != nil {
-		t.Fatal(err)
+	// During a recovery too: the accept jumps from the number the operator read in the old logs.
+	testutil.OpenRecoveryHold(t, db)
+	if _, err := raise(sepolia, 20); err != nil {
+		t.Fatalf("a raise during a recovery: %v", err)
 	}
-	_, err = raise(sepolia, 20)
-	var refusal *DepositIndexRefusal
-	if !errors.As(err, &refusal) || refusal.Code != DepositIndexInRecovery {
-		t.Fatalf("a raise during a recovery = %v, want %s", err, DepositIndexInRecovery)
+	if got := lastIndexes(t, db, sepolia, bsc, alone); got != "20/20/2" {
+		t.Fatalf("raised during a recovery the counters are %s, want 20/20/2", got)
 	}
 }
 
-// A floor of one network is a floor of each network on its seed and path: the accept finds none missing there.
-func TestARecoveryFloorHoldsForEveryNetworkOnItsSeed(t *testing.T) {
-	f := newRecoveryFixtureOn(t, evmRecovery)
+// Whichever copies are restored in whichever order, no address is given out twice: each accept's line lies above every
+// one before it, and a counter above the line jumps.
+func TestNoRestoreGivesOutADepositAddressAgain(t *testing.T) {
+	const day = 24 * 60 * 60
+	given := map[int64]string{}
+	giveOut := func(database string, counter, addresses int64) int64 {
+		t.Helper()
+		for index := counter + 1; index <= counter+addresses; index++ {
+			if before, twice := given[index]; twice {
+				t.Fatalf("%s gives out index %d, which %s gave out", database, index, before)
+			}
+			given[index] = database
+		}
+		return counter + addresses
+	}
+	restore := func(copied, second int64) int64 {
+		return restoredIndex(copied, restoredIndexEpoch.Add(time.Duration(second)*time.Second))
+	}
+	empty, old := int64(0), int64(900_000)
+	giveOut("the lost database", empty, 950_000)
+	first := giveOut("the old copy", restore(old, day), 1000)
+	giveOut("the same copy again", restore(old, day+3600), 1000)
+	giveOut("a newer copy", restore(first, day+7200), 1000)
+	giveOut("a copy with no address, after the newer", restore(empty, day+10_800), 1000)
+	giveOut("the older copy, after the newer, on the second the counter's own jump would name", restore(old, 899_999), 1000)
+	raised := giveOut("a copy above the line", restore(3_000_000, 900_000+day), 1000)
+	giveOut("a copy on the line", restore(raised, raised-restoredIndexJump), 1000)
+
+	for name, tc := range map[string]struct{ highest, second, want int64 }{
+		"no address yet":              {0, 7, 1_000_007},
+		"below the line":              {1_000_006, 7, 1_000_007},
+		"on the line":                 {1_000_007, 7, 2_000_007},
+		"near the last index":         {math.MaxInt32 - 1, 7, math.MaxInt32},
+		"a clock of the next century": {5, 4_000_000_000, math.MaxInt32},
+	} {
+		if got := restore(tc.highest, tc.second); got != tc.want {
+			t.Errorf("%s: %d, want %d", name, got, tc.want)
+		}
+	}
+}
+
+// Networks on one seed take one index, above what any of them handed out; each network has its audit row, and
+// recovery-status names the index before.
+func TestTheAcceptMovesEverySeedsCounter(t *testing.T) {
+	db := testutilDB(t)
 	ctx := context.Background()
-	sharing := seedSeedNetwork(t, f.db, "BNB Smart Chain TESTNET", "97", evmRecovery.treasury, 5)
-	if _, err := BeginRecovery(ctx, f.db, BeginRecoveryRequest{RecoveryPoint: time.Now().Add(-time.Minute),
-		Operator: "bob", Reason: "restored"}); err != nil {
+	const treasury, own = "0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA", "0x2D23690a2960674D90E421DC123ed6FF022d5102"
+	sepolia := seedSeedNetwork(t, db, "Ethereum SEPOLIA", "11155111", treasury, 5)
+	bsc := seedSeedNetwork(t, db, "BNB Smart Chain TESTNET", "97", treasury, 90_000_000)
+	last := seedSeedNetwork(t, db, "Base SEPOLIA", "84532", own, math.MaxInt32-10)
+	testutil.OpenRecoveryHold(t, db)
+	status, err := cliAs(t, db, "recovery-status")
+	if err != nil {
 		t.Fatal(err)
 	}
-	floor := func(index int64) (RecoveryIndexFloor, error) {
-		return asRuntime(t, f.db, func(runtime *gorm.DB) (RecoveryIndexFloor, error) {
-			return SetRecoveryIndexFloor(ctx, runtime, SetRecoveryIndexFloorRequest{
-				BlockchainID: f.network, Index: index, Operator: "alice", Reason: "the logs"})
-		})
+	requireSaid(t, status, "Deposit addresses after recovery-accept (the database's clock reads 20",
+		"  Ethereum SEPOLIA testnet: handed out above index 91000000 (up to 90000000 here)",
+		"  BNB Smart Chain TESTNET testnet: handed out above index 91000000 (up to 90000000 here)",
+		"  Base SEPOLIA testnet: handed out above index 2147483647 (up to 2147483637 here)",
+		`If a "deposit address issued" line since the backup, in any instance's log, shows a higher index, run `+
+			"raise-deposit-index with it first.")
+	accept := []string{"recovery-accept", "-operator", "alice", "-reason", "read"}
+	for _, network := range []uuid.UUID{sepolia, bsc, last} {
+		accept = append(accept, "-old-evm-nonce", network.String()+"=none")
 	}
-	// The network itself handed out 3, the one on its seed 5.
-	_, err := floor(4)
-	requireRecoveryRefusal(t, err, RecoveryFloorBelow)
-	set, err := floor(9)
-	if err != nil || set.RestoredLastIndex != 5 || len(set.Sharing) != 1 || set.Sharing[0] != sharing {
-		t.Fatalf("floor = %+v, %v", set, err)
+	out, err := cliAs(t, db, accept...)
+	if err != nil {
+		t.Fatalf("accept: %v\n%s", err, out)
 	}
-	if got := f.scalar(t, `SELECT string_agg(restored_last_index || '/' || index_floor || '/' ||
-		(SELECT last_index FROM wallet_meta AS meta WHERE meta.blockchain_id = floor.blockchain_id), ',')
-		FROM recovery_index_floors AS floor WHERE floor.blockchain_id IN (?, ?)`, f.network, sharing); got !=
-		"5/9/9,5/9/9" {
-		t.Fatalf("the floors are %s, want each network's 5/9/9", got)
+	requireSaid(t, out, "Ethereum SEPOLIA testnet: the next deposit address is handed out above index 91000000 (it was 5)")
+	if got := lastIndexes(t, db, sepolia, bsc, last); got != "91000000/91000000/2147483647" {
+		t.Fatalf("the counters are %s", got)
 	}
-	var status bytes.Buffer
-	if err := PrintRecoveryStatus(ctx, f.db, &status); err != nil {
-		t.Fatal(err)
+	var audits string
+	if err := db.Raw(`SELECT string_agg((before_state ->> 'last_index') || '>' || (after_state ->> 'last_index'), ','
+		ORDER BY (before_state ->> 'last_index')::bigint) FROM audit_events WHERE action = 'deposit_index.raise'
+		AND metadata ? 'recovery_id'`).Scan(&audits).Error; err != nil || audits !=
+		"5>91000000,90000000>91000000,2147483637>2147483647" {
+		t.Fatalf("the audit rows are %s, %v", audits, err)
 	}
-	if strings.Contains(status.String(), "no floor yet") {
-		t.Fatalf("the status still asks for a floor:\n%s", status.String())
+	counters := repositories.NewSQLWalletMetaRepository(db)
+	for step, network := range []uuid.UUID{bsc, sepolia} {
+		if index, err := counters.IncrementLastIndex(ctx, network, treasury); err != nil || index != 91_000_001+uint32(step) {
+			t.Fatalf("address %d after the accept takes index %d (%v)", step+1, index, err)
+		}
 	}
 }

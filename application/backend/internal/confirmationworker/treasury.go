@@ -160,8 +160,8 @@ const treasuryGateOpen = `AND EXISTS (
 
 // Cheap, so a transaction that cannot touch an open treasury never plans the branch (~25 ms per plan). The fences read
 // the one transaction by its keys on any statistics, and keep a plan made for each confirmation short.
-// A recovery holds the branch: a transfer the restored database never signed may be a payout recovery-match-payout
-// settles; the late claim posts the rest once the recovery is accepted.
+// A recovery holds the branch: a person may still end a payout on a transfer the restored database never signed; the
+// late claim posts the rest once the recovery is accepted.
 func treasuryMayPost(tx *gorm.DB, transactionID uuid.UUID) (bool, error) {
 	var touched bool
 	if err := tx.Raw(`
