@@ -902,6 +902,23 @@ func TestTheRunnerAppliesTheShippedMigrationsToAnEmptyDatabase(t *testing.T) {
 	}
 }
 
+// A role that may create in public, as a provider's administrator may, leaves no table of its own behind: the schema
+// owner could not read it.
+func TestAFirstRunAsAnotherRoleLeavesNothing(t *testing.T) {
+	t.Parallel()
+	dsn := testutil.NewEmptyPostgresDatabase(t)
+	exec(t, dsn, "GRANT CREATE ON SCHEMA public TO "+testutil.PostgresRuntimeRole)
+	other := strings.Replace(dsn, testutil.PostgresSchemaOwner, testutil.PostgresRuntimeRole, 1)
+	if out, err := migrateOn(t, other, schemahead.Migrations); err == nil ||
+		!strings.Contains(err.Error(), "the schema must be built as fiatless_schema_owner, got fiatless_runtime") {
+		t.Fatalf("up as another role = %v, want the refusal naming both roles\n%s", err, out)
+	}
+	if left := value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace`); left != 0 {
+		t.Fatalf("the refused run left %d relations", left)
+	}
+	mustMigrate(t, dsn, schemahead.Migrations)
+}
+
 func TestPathReadsAMigrationsDirectory(t *testing.T) {
 	t.Parallel()
 	dsn := testutil.NewEmptyPostgresDatabase(t)

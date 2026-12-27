@@ -218,15 +218,20 @@ func (r *runner) lock(ctx context.Context) (func(), error) {
 	return func() { _, _ = r.conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, key) }, nil
 }
 
-// golang-migrate's table, created as it creates it.
-func (r *runner) ensureVersionTable(ctx context.Context) error {
-	_, err := r.conn.Exec(ctx,
-		`CREATE TABLE IF NOT EXISTS public.schema_migrations (version bigint not null primary key, dirty boolean not null)`)
-	return err
-}
+// golang-migrate's table, as it creates it.
+const versionTable = `CREATE TABLE IF NOT EXISTS public.schema_migrations (
+	version bigint not null primary key, dirty boolean not null)`
 
+// nilVersion also when there is no schema_migrations: the first migration makes it.
 func (r *runner) version(ctx context.Context) (int64, error) {
+	var exists bool
+	if err := r.conn.QueryRow(ctx, `SELECT to_regclass('public.schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+		return 0, fmt.Errorf("look for schema_migrations: %w", err)
+	}
 	version := nilVersion
+	if !exists {
+		return version, nil
+	}
 	err := r.conn.QueryRow(ctx, `SELECT version FROM public.schema_migrations LIMIT 1`).Scan(&version)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return 0, fmt.Errorf("read the schema version: %w", err)
@@ -236,6 +241,10 @@ func (r *runner) version(ctx context.Context) (int64, error) {
 
 func (r *runner) applyStep(ctx context.Context, step Step) error {
 	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
+		// In the transaction too: a first run refused as the wrong role leaves no table of that role's.
+		if _, err := tx.Exec(ctx, versionTable); err != nil {
+			return fmt.Errorf("create schema_migrations: %w", err)
+		}
 		if _, err := tx.Exec(ctx, step.Up); err != nil {
 			return sqlError(step.Name+".up.sql", step.Up, err)
 		}
@@ -290,9 +299,6 @@ func (r *runner) up(ctx context.Context, set Set) error {
 		return err
 	}
 	defer unlock()
-	if err := r.ensureVersionTable(ctx); err != nil {
-		return fmt.Errorf("create schema_migrations: %w", err)
-	}
 	current, err := r.version(ctx)
 	if err != nil {
 		return err
@@ -704,16 +710,9 @@ func each(ctx context.Context, tx pgx.Tx, query, object string) error {
 }
 
 func (r *runner) printVersion(ctx context.Context) error {
-	var exists bool
-	if err := r.conn.QueryRow(ctx, `SELECT to_regclass('public.schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
-		return fmt.Errorf("look for schema_migrations: %w", err)
-	}
-	current := nilVersion
-	if exists {
-		var err error
-		if current, err = r.version(ctx); err != nil {
-			return err
-		}
+	current, err := r.version(ctx)
+	if err != nil {
+		return err
 	}
 	if current == nilVersion {
 		fmt.Fprintln(r.out, "no migration is applied")
