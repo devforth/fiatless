@@ -408,12 +408,13 @@ func printRestoredIndexes(tx *gorm.DB, out io.Writer) error {
 		return err
 	}
 	var networks []struct {
-		Name   string `gorm:"column:name"`
-		Issued int64  `gorm:"column:issued"`
+		ID     uuid.UUID `gorm:"column:blockchain_id"`
+		Name   string    `gorm:"column:name"`
+		Issued int64     `gorm:"column:issued"`
 	}
-	// The counter its seed and path share: what any network on them handed out.
+	// The counter its seed and path share: what any network on them handed out. The log and the command name the id.
 	if err := tx.Raw(`
-		SELECT blockchain.name || ' ' || blockchain.network AS name, ` + repositories.SharedLastIndex("meta.blockchain_id") + ` AS issued
+		SELECT meta.blockchain_id, blockchain.name || ' ' || blockchain.network AS name, ` + repositories.SharedLastIndex("meta.blockchain_id") + ` AS issued
 		  FROM wallet_meta AS meta
 		  JOIN blockchains AS blockchain ON blockchain.id = meta.blockchain_id
 		 ORDER BY blockchain.name, meta.blockchain_id`).Scan(&networks).Error; err != nil {
@@ -425,7 +426,7 @@ func printRestoredIndexes(tx *gorm.DB, out io.Writer) error {
 		return nil
 	}
 	for _, network := range networks {
-		fmt.Fprintf(out, "  %s: handed out above index %d (up to %d here)\n", network.Name,
+		fmt.Fprintf(out, "  %s (%s): handed out above index %d (up to %d here)\n", network.Name, network.ID,
 			restoredIndex(network.Issued, now), network.Issued)
 	}
 	fmt.Fprintln(out, "  If a \"deposit address issued\" line since the backup, in any instance's log, shows a higher "+

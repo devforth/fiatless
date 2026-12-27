@@ -178,9 +178,9 @@ func TestTheAcceptMovesEverySeedsCounter(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireSaid(t, status, "Deposit addresses after recovery-accept (the database's clock reads 20",
-		"  Ethereum SEPOLIA testnet: handed out above index 91000000 (up to 90000000 here)",
-		"  BNB Smart Chain TESTNET testnet: handed out above index 91000000 (up to 90000000 here)",
-		"  Base SEPOLIA testnet: handed out above index 2147483647 (up to 2147483637 here)",
+		"  Ethereum SEPOLIA testnet ("+sepolia.String()+"): handed out above index 91000000 (up to 90000000 here)",
+		"  BNB Smart Chain TESTNET testnet ("+bsc.String()+"): handed out above index 91000000 (up to 90000000 here)",
+		"  Base SEPOLIA testnet ("+last.String()+"): handed out above index 2147483647 (up to 2147483637 here)",
 		`If a "deposit address issued" line since the backup, in any instance's log, shows a higher index, run `+
 			"raise-deposit-index with it first.")
 	accept := []string{"recovery-accept", "-operator", "alice", "-reason", "read"}
