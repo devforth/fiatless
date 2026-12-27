@@ -15,7 +15,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_new_withdrawal_reference() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_new_withdrawal_reference() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER withdrawals_refuse_retired_reference BEFORE INSERT ON public.withdrawals FOR EACH ROW WHEN ((new.external_id IS NOT NULL)) EXECUTE FUNCTION public.validate_new_withdrawal_reference();

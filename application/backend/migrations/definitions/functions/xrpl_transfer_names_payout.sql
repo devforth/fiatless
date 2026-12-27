@@ -21,5 +21,4 @@ CREATE OR REPLACE FUNCTION public.xrpl_transfer_names_payout(p_withdrawal_id uui
      WHERE withdrawal.id = p_withdrawal_id
 $$;
 
-REVOKE ALL ON FUNCTION public.xrpl_transfer_names_payout(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.xrpl_transfer_names_payout(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

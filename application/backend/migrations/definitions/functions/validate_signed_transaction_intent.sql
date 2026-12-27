@@ -34,7 +34,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_signed_transaction_intent() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_signed_transaction_intent() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER signed_transaction_intents_insert_guard BEFORE INSERT ON public.signed_transaction_intents FOR EACH ROW EXECUTE FUNCTION public.validate_signed_transaction_intent();

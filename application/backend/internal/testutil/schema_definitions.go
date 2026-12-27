@@ -27,7 +27,7 @@ func InstallSchemaDefinitions(t *testing.T, db *gorm.DB, edit func(recorded map[
 		recorded[definition.Path] = definition.Checksum
 	}
 	edit(recorded)
-	// As migration 209 makes and grants it.
+	// As the baseline makes and grants it.
 	MustExec(t, db, `CREATE TABLE IF NOT EXISTS public.schema_definitions (
 		name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())`)
 	MustExec(t, db, `GRANT SELECT ON public.schema_definitions TO `+PostgresRuntimeRole)

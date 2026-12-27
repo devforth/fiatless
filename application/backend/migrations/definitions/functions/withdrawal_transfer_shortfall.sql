@@ -42,5 +42,4 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_shortfall(p_withdrawal_id 
        AND moved.credited < withdrawal.amount
 $$;
 
-REVOKE ALL ON FUNCTION public.withdrawal_transfer_shortfall(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_transfer_shortfall(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

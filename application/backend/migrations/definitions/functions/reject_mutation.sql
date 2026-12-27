@@ -12,8 +12,6 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reject_mutation() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER asset_allowlist_revisions_immutable BEFORE DELETE OR UPDATE ON public.asset_allowlist_revisions FOR EACH ROW EXECUTE FUNCTION public.reject_mutation('asset allowlist revisions are immutable');
 
 CREATE OR REPLACE TRIGGER audit_events_append_only BEFORE DELETE OR UPDATE ON public.audit_events FOR EACH ROW EXECUTE FUNCTION public.reject_mutation('audit events are append-only');

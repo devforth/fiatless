@@ -30,6 +30,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_withdrawal_approval() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER withdrawals_approval_guard BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_approval();

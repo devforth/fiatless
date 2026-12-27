@@ -1,17 +1,11 @@
 package migrate_test
 
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/testcontainers/testcontainers-go"
-	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	schemahead "github.com/devforth/fiatless/application/backend"
 	"github.com/devforth/fiatless/application/backend/internal/migrate"
@@ -24,68 +18,8 @@ const (
 	postgres18Image = "postgres:18.7-alpine3.25@sha256:28d7b78a525431923d3d0131e6c35b0daea76c6f05d764fecfadc72f6203e607"
 )
 
-// The first shipped migration's guard block, as the job sends it.
-func baselineGuard(t *testing.T) string {
-	t.Helper()
-	set, err := migrate.Load(schemahead.Migrations)
-	if err != nil || len(set.Steps) == 0 {
-		t.Fatalf("load the shipped migrations: %d steps, %v", len(set.Steps), err)
-	}
-	up := set.Steps[0].Up
-	start, end := strings.Index(up, "DO $guard$"), strings.Index(up, "\n$guard$;")
-	if start < 0 || end < start {
-		t.Fatalf("migration %s has no guard block", set.Steps[0].Name)
-	}
-	return up[start : end+len("\n$guard$;")]
-}
-
-// The landings find a transaction by hash alone through a (network, hash) index, which PostgreSQL 18's skip scan reads
-// by the hash; 17 read the whole index once a transaction, 7.1 s for a block of 300 at 1,000,000 sweep intents.
-func TestTheBaselineRefusesAServerOlderThanPostgreSQL18(t *testing.T) {
-	testutil.NeedsPostgres(t)
-	guard := baselineGuard(t)
-	ctx := context.Background()
-	container, err := tcpostgres.Run(ctx, postgres17Image,
-		tcpostgres.WithDatabase("fiatless"), tcpostgres.WithUsername("postgres"), tcpostgres.WithPassword("version-guard"),
-		testutil.InMemory(postgres17Image),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
-	if err != nil {
-		t.Fatalf("start postgres 17: %v", err)
-	}
-	t.Cleanup(func() { _ = container.Terminate(context.Background()) })
-	dsn, err := container.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := pgx.Connect(ctx, dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	var version int
-	if err := conn.QueryRow(ctx, `SELECT current_setting('server_version_num')::integer`).Scan(&version); err != nil ||
-		version >= 180000 {
-		t.Fatalf("premise: the old server is version %d (%v), want one below 18", version, err)
-	}
-	for _, statement := range []string{`CREATE ROLE fiatless_schema_owner`, `SET ROLE fiatless_schema_owner`} {
-		if _, err := conn.Exec(ctx, statement); err != nil {
-			t.Fatalf("%s: %v", statement, err)
-		}
-	}
-	_, err = conn.Exec(ctx, guard)
-	var refused *pgconn.PgError
-	if !errors.As(err, &refused) || refused.Code != "0A000" ||
-		!strings.Contains(refused.Message, "needs PostgreSQL 18 or newer, got 17") {
-		t.Fatalf("the guard on server version %d returned %v, want the refusal naming PostgreSQL 18", version, err)
-	}
-
-	// The same guard admits the test server's release, as the schema owner every database is migrated by.
-	exec(t, testutil.NewEmptyPostgresDatabase(t), guard)
-}
-
-// fiatless migrate refuses a server older than PostgreSQL 19 before it makes anything there, 18 included, which the
-// baseline's own check admits; the test server's release passes the same check.
+// fiatless migrate refuses a server older than PostgreSQL 19 before it makes anything there; the test server's release
+// passes the same check.
 func TestTheRunnerRefusesAServerOlderThanPostgreSQL19(t *testing.T) {
 	for _, server := range []struct{ release, image string }{{"17", postgres17Image}, {"18", postgres18Image}} {
 		t.Run(server.release, func(t *testing.T) {

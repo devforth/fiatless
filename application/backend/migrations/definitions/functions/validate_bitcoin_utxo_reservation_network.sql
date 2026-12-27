@@ -21,7 +21,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_bitcoin_utxo_reservation_network() FROM PUBLIC;
-
 -- Only a reserved coin runs it: a block's thousands of new coins do not.
 CREATE OR REPLACE TRIGGER bitcoin_utxos_validate_reservation_network BEFORE INSERT OR UPDATE ON public.bitcoin_utxos FOR EACH ROW WHEN ((new.reserved_by_reservation_id IS NOT NULL)) EXECUTE FUNCTION public.validate_bitcoin_utxo_reservation_network();

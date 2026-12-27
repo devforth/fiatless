@@ -136,5 +136,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_withdrawal_settlement_posting(posting public.ledger_postings) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.validate_withdrawal_settlement_posting(posting public.ledger_postings) TO fiatless_runtime;

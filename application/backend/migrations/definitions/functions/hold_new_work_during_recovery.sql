@@ -35,8 +35,6 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.hold_new_work_during_recovery() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_sweep_runs_recovery_hold BEFORE UPDATE ON public.bitcoin_sweep_runs FOR EACH ROW EXECUTE FUNCTION public.hold_new_work_during_recovery();
 
 CREATE OR REPLACE TRIGGER withdrawals_recovery_hold BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.hold_new_work_during_recovery();

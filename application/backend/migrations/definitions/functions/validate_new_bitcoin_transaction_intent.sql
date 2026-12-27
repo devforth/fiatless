@@ -63,6 +63,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_new_bitcoin_transaction_intent() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_transaction_intents_validate BEFORE INSERT ON public.bitcoin_transaction_intents FOR EACH ROW EXECUTE FUNCTION public.validate_new_bitcoin_transaction_intent();

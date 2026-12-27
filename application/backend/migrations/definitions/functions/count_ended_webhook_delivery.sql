@@ -13,6 +13,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.count_ended_webhook_delivery() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER webhook_deliveries_ended_total AFTER UPDATE OF status ON public.webhook_deliveries FOR EACH ROW WHEN ((((old.status)::text IS DISTINCT FROM (new.status)::text) AND ((new.status)::text = ANY (ARRAY['failed'::text, 'superseded'::text])))) EXECUTE FUNCTION public.count_ended_webhook_delivery();

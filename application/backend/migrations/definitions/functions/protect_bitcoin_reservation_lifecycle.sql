@@ -34,6 +34,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_bitcoin_reservation_lifecycle() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_utxo_reservations_protect_lifecycle BEFORE UPDATE ON public.bitcoin_utxo_reservations FOR EACH ROW EXECUTE FUNCTION public.protect_bitcoin_reservation_lifecycle();

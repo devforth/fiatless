@@ -168,7 +168,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_withdrawal_identity_and_lifecycle() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.protect_withdrawal_identity_and_lifecycle() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER withdrawals_identity_lifecycle_guard BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_identity_and_lifecycle();

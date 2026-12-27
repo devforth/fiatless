@@ -20,6 +20,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.order_outbox_event_within_its_aggregate() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER outbox_events_ordered_within_their_aggregate BEFORE INSERT ON public.outbox_events FOR EACH ROW EXECUTE FUNCTION public.order_outbox_event_within_its_aggregate();

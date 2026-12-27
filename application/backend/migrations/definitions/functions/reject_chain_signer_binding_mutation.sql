@@ -28,7 +28,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reject_chain_signer_binding_mutation() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.reject_chain_signer_binding_mutation() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER chain_signer_bindings_immutable BEFORE DELETE OR UPDATE ON public.chain_signer_bindings FOR EACH ROW EXECUTE FUNCTION public.reject_chain_signer_binding_mutation();

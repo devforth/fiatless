@@ -12,5 +12,4 @@ CREATE OR REPLACE FUNCTION public.signed_sends_are_provably_absent(checked_withd
        AND signed.blockchain_id = checked_blockchain_id;
 $$;
 
-REVOKE ALL ON FUNCTION public.signed_sends_are_provably_absent(checked_withdrawal_id uuid, checked_blockchain_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.signed_sends_are_provably_absent(checked_withdrawal_id uuid, checked_blockchain_id uuid) TO fiatless_runtime;

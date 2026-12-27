@@ -276,7 +276,7 @@ func TestReadinessAnswersFromRealState(t *testing.T) {
 func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 	t.Run("a database recorded at the shipped head is ready", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
-		installSchemaMigrationsRow(t, ownerDB, schemahead.Version, false)
+		installSchemaMigrationsRow(t, ownerDB, schemahead.Version)
 		runtimeDB := openRuntimeDatabase(t, ownerDB)
 		router, _ := readinessFixture(t, runtimeDB)
 
@@ -288,7 +288,7 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 
 	t.Run("a database recorded one version behind the shipped head is not ready", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
-		installSchemaMigrationsRow(t, ownerDB, schemahead.Version-1, false)
+		installSchemaMigrationsRow(t, ownerDB, schemahead.Version-1)
 		runtimeDB := openRuntimeDatabase(t, ownerDB)
 		router, _ := readinessFixture(t, runtimeDB)
 
@@ -300,14 +300,14 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 		if !strings.Contains(detail, "behind") {
 			t.Fatalf("schema check did not name a version mismatch: %q", detail)
 		}
-		if strings.Contains(detail, "ahead") || strings.Contains(detail, "dirty") {
-			t.Fatalf("behind-arm failure is not distinguishable from ahead/dirty: %q", detail)
+		if strings.Contains(detail, "ahead") {
+			t.Fatalf("behind-arm failure is not distinguishable from ahead: %q", detail)
 		}
 	})
 
 	t.Run("a database recorded one version ahead of the shipped head is not ready", func(t *testing.T) {
 		ownerDB := testutil.NewPostgresDB(t)
-		installSchemaMigrationsRow(t, ownerDB, schemahead.Version+1, false)
+		installSchemaMigrationsRow(t, ownerDB, schemahead.Version+1)
 		runtimeDB := openRuntimeDatabase(t, ownerDB)
 		router, _ := readinessFixture(t, runtimeDB)
 
@@ -319,27 +319,8 @@ func TestReadinessSchemaVersionMustMatchTheShippedHead(t *testing.T) {
 		if !strings.Contains(detail, "ahead") {
 			t.Fatalf("schema check did not name a version mismatch: %q", detail)
 		}
-		if strings.Contains(detail, "behind") || strings.Contains(detail, "dirty") {
-			t.Fatalf("ahead-arm failure is not distinguishable from behind/dirty: %q", detail)
-		}
-	})
-
-	t.Run("a dirty migration stream at the shipped head is not ready", func(t *testing.T) {
-		ownerDB := testutil.NewPostgresDB(t)
-		installSchemaMigrationsRow(t, ownerDB, schemahead.Version, true)
-		runtimeDB := openRuntimeDatabase(t, ownerDB)
-		router, _ := readinessFixture(t, runtimeDB)
-
-		report, code := getReadiness(t, router)
-		if code != http.StatusServiceUnavailable || report.Status != readinessDegraded {
-			t.Fatalf("a dirty migration stream still accepted traffic: %d %+v", code, report)
-		}
-		detail := checkDetail(report, "schema")
-		if !strings.Contains(detail, "dirty") {
-			t.Fatalf("schema check did not name the dirty stream: %q", detail)
-		}
-		if strings.Contains(detail, "behind") || strings.Contains(detail, "ahead") {
-			t.Fatalf("dirty-arm failure is not distinguishable from a version mismatch: %q", detail)
+		if strings.Contains(detail, "behind") {
+			t.Fatalf("ahead-arm failure is not distinguishable from behind: %q", detail)
 		}
 	})
 }
@@ -365,7 +346,7 @@ func TestReadinessComparesTheAppliedDefinitionsWithThisBinarys(t *testing.T) {
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			ownerDB := testutil.NewPostgresDB(t)
-			installSchemaMigrationsRow(t, ownerDB, schemahead.Version, false)
+			installSchemaMigrationsRow(t, ownerDB, schemahead.Version)
 			testutil.InstallSchemaDefinitions(t, ownerDB, testCase.edit)
 			router, _ := readinessFixture(t, openRuntimeDatabase(t, ownerDB))
 
@@ -380,7 +361,7 @@ func TestReadinessComparesTheAppliedDefinitionsWithThisBinarys(t *testing.T) {
 }
 
 // The CREATE and GRANT restate what migrations already do, for databases built some other way.
-func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, dirty bool) {
+func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64) {
 	t.Helper()
 
 	if err := ownerDB.Exec(`CREATE TABLE IF NOT EXISTS public.schema_migrations (
@@ -395,8 +376,7 @@ func installSchemaMigrationsRow(t *testing.T, ownerDB *gorm.DB, version uint64, 
 		t.Fatalf("grant schema_migrations to runtime role: %v", err)
 	}
 	if err := ownerDB.Exec(
-		`INSERT INTO public.schema_migrations (version, dirty) VALUES (?, ?)`,
-		version, dirty,
+		`INSERT INTO public.schema_migrations (version, dirty) VALUES (?, false)`, version,
 	).Error; err != nil {
 		t.Fatalf("record schema_migrations row: %v", err)
 	}

@@ -33,5 +33,4 @@ CREATE OR REPLACE FUNCTION public.tron_chain_time_has_passed(checked_blockchain_
     );
 $$;
 
-REVOKE ALL ON FUNCTION public.tron_chain_time_has_passed(checked_blockchain_id uuid, checked_instant timestamp with time zone) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.tron_chain_time_has_passed(checked_blockchain_id uuid, checked_instant timestamp with time zone) TO fiatless_runtime;

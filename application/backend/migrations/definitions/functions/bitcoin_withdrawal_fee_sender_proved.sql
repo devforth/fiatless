@@ -20,5 +20,4 @@ CREATE OR REPLACE FUNCTION public.bitcoin_withdrawal_fee_sender_proved(checked_w
     )
 $$;
 
-REVOKE ALL ON FUNCTION public.bitcoin_withdrawal_fee_sender_proved(checked_withdrawal_id uuid, checked_blockchain_id uuid, spend_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.bitcoin_withdrawal_fee_sender_proved(checked_withdrawal_id uuid, checked_blockchain_id uuid, spend_id uuid) TO fiatless_runtime;

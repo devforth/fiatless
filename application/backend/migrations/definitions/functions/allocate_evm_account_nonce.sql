@@ -48,7 +48,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.allocate_evm_account_nonce() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.allocate_evm_account_nonce() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER evm_nonce_allocations_allocator BEFORE INSERT ON public.evm_nonce_allocations FOR EACH ROW EXECUTE FUNCTION public.allocate_evm_account_nonce();

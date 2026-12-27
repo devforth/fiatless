@@ -22,5 +22,4 @@ CREATE OR REPLACE FUNCTION public.payout_destination_known(p_blockchain_id uuid,
                     SELECT settings.known_after_days FROM public.payout_approval_settings AS settings)))))
 $$;
 
-REVOKE ALL ON FUNCTION public.payout_destination_known(p_blockchain_id uuid, p_destination_address text, p_destination_tag bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.payout_destination_known(p_blockchain_id uuid, p_destination_address text, p_destination_tag bigint) TO fiatless_runtime;

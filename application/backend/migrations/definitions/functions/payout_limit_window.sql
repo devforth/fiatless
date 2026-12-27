@@ -21,5 +21,4 @@ CREATE OR REPLACE FUNCTION public.payout_limit_window(p_destination_address text
        AND payout.created_at > now() - interval '24 hours'
 $$;
 
-REVOKE ALL ON FUNCTION public.payout_limit_window(p_destination_address text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.payout_limit_window(p_destination_address text) TO fiatless_runtime;

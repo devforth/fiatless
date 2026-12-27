@@ -41,6 +41,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_payout_approval_settings() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER payout_approval_settings_change_guard BEFORE UPDATE ON public.payout_approval_settings FOR EACH ROW EXECUTE FUNCTION public.protect_payout_approval_settings();

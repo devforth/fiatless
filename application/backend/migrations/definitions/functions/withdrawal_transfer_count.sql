@@ -67,5 +67,4 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_count(p_withdrawal_id uuid
             OR public.xrpl_transfer_names_payout(p_withdrawal_id, p_transaction_id))
 $$;
 
-REVOKE ALL ON FUNCTION public.withdrawal_transfer_count(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_transfer_count(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

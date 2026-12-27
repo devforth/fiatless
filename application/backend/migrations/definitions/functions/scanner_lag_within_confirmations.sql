@@ -17,5 +17,4 @@ CREATE OR REPLACE FUNCTION public.scanner_lag_within_confirmations(checked_block
     ), 1)
 $$;
 
-REVOKE ALL ON FUNCTION public.scanner_lag_within_confirmations(checked_blockchain_id uuid, checked_lag bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.scanner_lag_within_confirmations(checked_blockchain_id uuid, checked_lag bigint) TO fiatless_runtime;

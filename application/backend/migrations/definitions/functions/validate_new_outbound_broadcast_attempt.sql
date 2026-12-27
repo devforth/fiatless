@@ -58,7 +58,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_new_outbound_broadcast_attempt() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_new_outbound_broadcast_attempt() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER outbound_broadcast_attempts_insert_guard BEFORE INSERT ON public.outbound_broadcast_attempts FOR EACH ROW EXECUTE FUNCTION public.validate_new_outbound_broadcast_attempt();

@@ -22,8 +22,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_ledger_posting_reference() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_ledger_posting_reference() TO fiatless_runtime;
-
 DROP TRIGGER IF EXISTS ledger_postings_reference_guard ON public.ledger_postings;
 CREATE CONSTRAINT TRIGGER ledger_postings_reference_guard AFTER INSERT ON public.ledger_postings DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.validate_ledger_posting_reference();

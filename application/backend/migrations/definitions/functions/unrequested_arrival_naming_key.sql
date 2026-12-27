@@ -8,5 +8,4 @@ CREATE OR REPLACE FUNCTION public.unrequested_arrival_naming_key(deposit_wallet_
     SELECT hashtextextended('fiatless:unrequested_arrival_naming:' || chain_asset_id::text, 0)
 $$;
 
-REVOKE ALL ON FUNCTION public.unrequested_arrival_naming_key(deposit_wallet_id uuid, chain_asset_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.unrequested_arrival_naming_key(deposit_wallet_id uuid, chain_asset_id uuid) TO fiatless_runtime;

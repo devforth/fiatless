@@ -32,5 +32,4 @@ CREATE OR REPLACE FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_bl
            );
 $$;
 
-REVOKE ALL ON FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_blockchain_id uuid, checked_address text, checked_nonce numeric, own_tx_hash text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_blockchain_id uuid, checked_address text, checked_nonce numeric, own_tx_hash text) TO fiatless_runtime;

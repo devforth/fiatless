@@ -48,7 +48,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.lock_ledger_posting_account() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.lock_ledger_posting_account() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER ledger_postings_lock_account BEFORE INSERT ON public.ledger_postings FOR EACH ROW EXECUTE FUNCTION public.lock_ledger_posting_account();

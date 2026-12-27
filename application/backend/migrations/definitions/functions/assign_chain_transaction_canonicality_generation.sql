@@ -27,7 +27,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.assign_chain_transaction_canonicality_generation() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.assign_chain_transaction_canonicality_generation() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER chain_transactions_assign_canonicality_generation BEFORE INSERT OR UPDATE OF state, canonicality_generation ON public.chain_transactions FOR EACH ROW EXECUTE FUNCTION public.assign_chain_transaction_canonicality_generation();

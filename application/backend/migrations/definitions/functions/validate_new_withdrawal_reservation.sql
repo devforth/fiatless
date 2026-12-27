@@ -82,7 +82,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_new_withdrawal_reservation() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_new_withdrawal_reservation() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER withdrawal_reservations_insert_guard BEFORE INSERT ON public.withdrawal_reservations FOR EACH ROW EXECUTE FUNCTION public.validate_new_withdrawal_reservation();

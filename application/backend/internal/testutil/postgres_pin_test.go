@@ -113,7 +113,7 @@ func TestEveryTestPostgresKeepsItsDataInMemory(t *testing.T) {
 			t.Error(problem)
 		}
 	}
-	if found < 8 {
+	if found < 7 {
 		t.Errorf("found %d servers, want the harness's, the tests', the scripts' and the console e2e's", found)
 	}
 	// Split, so this file's own text starts no server.

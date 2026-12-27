@@ -30,6 +30,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.queue_late_work_of_gate() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER treasury_funding_gates_queue_late_work AFTER INSERT ON public.treasury_funding_gates FOR EACH ROW EXECUTE FUNCTION public.queue_late_work_of_gate();

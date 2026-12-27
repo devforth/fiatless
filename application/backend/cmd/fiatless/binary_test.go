@@ -81,10 +81,8 @@ func TestTheMigrateJobTakesItsURLFromAFileAndMigratesAFreshDatabase(t *testing.T
 	}
 	defer conn.Close(context.Background())
 	var version int64
-	var dirty bool
-	if err := conn.QueryRow(context.Background(), `SELECT version, dirty FROM public.schema_migrations`).
-		Scan(&version, &dirty); err != nil || uint64(version) != schemahead.Version || dirty {
-		t.Fatalf("the database is at version %d (dirty %v, %v), want the binary's head %d", version, dirty, err,
-			schemahead.Version)
+	if err := conn.QueryRow(context.Background(), `SELECT version FROM public.schema_migrations`).
+		Scan(&version); err != nil || uint64(version) != schemahead.Version {
+		t.Fatalf("the database is at version %d (%v), want the binary's head %d", version, err, schemahead.Version)
 	}
 }

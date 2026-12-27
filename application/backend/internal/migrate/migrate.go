@@ -1,11 +1,11 @@
-// Package migrate applies the schema in two layers. The versioned migrations go as golang-migrate applies them: one
-// row in schema_migrations, its dirty flag set while a migration runs, its advisory lock. Then the repeatable
-// definitions: definitions/functions/<name>.sql holds every function of that name and every trigger that runs it,
-// whatever table it is on, and views/<name>.sql the view. A definition is applied when its text changed or its object
-// or one of its triggers is gone, functions first and a new one before the changed ones that may call it, each in its
-// own transaction recorded in schema_definitions; a view that reads a view not made yet waits for it. A function or view
-// loses the comments and grants an earlier file gave it, a function's file replaces its triggers in place and drops one
-// that runs it and no file makes, and one no longer shipped is dropped, its triggers with it.
+// Package migrate applies the schema in two layers. A versioned migration and its version, the one row of
+// schema_migrations, are one transaction, so a failed one leaves nothing; the lock is golang-migrate's. Then the
+// repeatable definitions: definitions/functions/<name>.sql holds every function of that name and every trigger that
+// runs it, whatever table it is on, and views/<name>.sql the view. A definition is applied when its text changed or its
+// object or one of its triggers is gone, functions first and a new one before the changed ones that may call it, each
+// in its own transaction recorded in schema_definitions; a view that reads a view not made yet waits for it. A function
+// or view loses the comments and grants an earlier file gave it, a function's file replaces its triggers in place and
+// drops one that runs it and no file makes, and one no longer shipped is dropped, its triggers with it.
 package migrate
 
 import (
@@ -63,7 +63,8 @@ var (
 	objectName = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
 	trigger    = regexp.MustCompile(`(?ms)^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER ([a-z_][a-z0-9_]*)\s.*?` +
 		`\bON public\.([a-z_][a-z0-9_]*)\s`)
-	relation = regexp.MustCompile(`\bpublic\.([a-z_][a-z0-9_]*)`)
+	relation        = regexp.MustCompile(`\bpublic\.([a-z_][a-z0-9_]*)`)
+	transactionEdge = regexp.MustCompile(`(?i)\b(?:BEGIN|COMMIT|ROLLBACK)\s*;`)
 )
 
 // Load reads a migrations directory: <version>_<name>.up.sql, and definitions/. A schema only goes forward.
@@ -92,6 +93,11 @@ func Load(fsys fs.FS) (Set, error) {
 		body, err := fs.ReadFile(fsys, entry.Name())
 		if err != nil {
 			return Set{}, err
+		}
+		// A COMMIT would keep the step and leave its version behind.
+		if transactionEdge.Match(body) {
+			return Set{}, fmt.Errorf("migration %s: fiatless migrate runs a file and its version in one transaction, so "+
+				"write no BEGIN, COMMIT or ROLLBACK", entry.Name())
 		}
 		set.Steps = append(set.Steps, Step{Version: version, Name: name, Up: string(body)})
 	}
@@ -219,62 +225,38 @@ func (r *runner) ensureVersionTable(ctx context.Context) error {
 	return err
 }
 
-func (r *runner) version(ctx context.Context) (int64, bool, error) {
-	var version int64
-	var dirty bool
-	err := r.conn.QueryRow(ctx, `SELECT version, dirty FROM public.schema_migrations LIMIT 1`).Scan(&version, &dirty)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nilVersion, false, nil
+func (r *runner) version(ctx context.Context) (int64, error) {
+	version := nilVersion
+	err := r.conn.QueryRow(ctx, `SELECT version FROM public.schema_migrations LIMIT 1`).Scan(&version)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return 0, fmt.Errorf("read the schema version: %w", err)
 	}
-	if err != nil {
-		return 0, false, fmt.Errorf("read the schema version: %w", err)
-	}
-	return version, dirty, nil
+	return version, nil
 }
 
-// As golang-migrate records it: the version a migration moves to, dirty while it runs.
-func (r *runner) setVersion(ctx context.Context, version int64, dirty bool) error {
+func (r *runner) applyStep(ctx context.Context, step Step) error {
 	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `TRUNCATE public.schema_migrations`); err != nil {
+		if _, err := tx.Exec(ctx, step.Up); err != nil {
+			return sqlError(step.Name+".up.sql", step.Up, err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM public.schema_migrations`); err != nil {
 			return err
 		}
-		if version == nilVersion && !dirty {
-			return nil
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO public.schema_migrations (version, dirty) VALUES ($1, $2)`, version, dirty)
+		_, err := tx.Exec(ctx, `INSERT INTO public.schema_migrations (version, dirty) VALUES ($1, false)`, step.Version)
 		return err
 	})
-}
-
-func dirtyError(version int64) error {
-	return fmt.Errorf("the schema is at version %d and dirty: a migration stopped part way and may have applied some of "+
-		"itself. Repair the database, then record the version it is at with force <version>", version)
-}
-
-// A migration file holds several statements, run as golang-migrate runs them: one simple query.
-func (r *runner) run(ctx context.Context, file, body string) error {
-	if strings.TrimSpace(body) == "" {
-		return nil
-	}
-	if _, err := r.conn.Exec(ctx, body); err != nil {
-		return sqlError(file, body, err)
-	}
-	return nil
 }
 
 // A rerun waits behind the session it lost to, so one busy worker costs one. Several may need a few.
 const deadlockAttempts = 10
 
-// A running api may take a migration's tables in another order. PostgreSQL rolls a file that is one transaction back
-// whole, so it runs again; any other may have left part of itself.
-func (r *runner) runPastDeadlocks(ctx context.Context, file, body string) error {
-	err := r.run(ctx, file, body)
-	for attempt := 1; attempt < deadlockAttempts && deadlocked(err) && oneTransaction(body); attempt++ {
+// A running api may take the tables of a migration or of a file's triggers in another order. PostgreSQL rolls the
+// transaction back whole, so it runs again.
+func (r *runner) pastDeadlocks(file string, apply func() error) error {
+	err := apply()
+	for attempt := 1; attempt < deadlockAttempts && deadlocked(err); attempt++ {
 		fmt.Fprintf(r.out, "%s deadlocked with another session: running it again\n", file)
-		if _, err := r.conn.Exec(ctx, "ROLLBACK"); err != nil {
-			return fmt.Errorf("%s: leave its deadlocked transaction: %w", file, err)
-		}
-		err = r.run(ctx, file, body)
+		err = apply()
 	}
 	return err
 }
@@ -282,13 +264,6 @@ func (r *runner) runPastDeadlocks(ctx context.Context, file, body string) error 
 func deadlocked(err error) bool {
 	var refused *pgconn.PgError
 	return errors.As(err, &refused) && refused.Code == "40P01"
-}
-
-var transactionEdge = regexp.MustCompile(`(?i)\b(?:BEGIN|COMMIT)\s*;`)
-
-func oneTransaction(body string) bool {
-	return strings.HasPrefix(body, "BEGIN;") && strings.HasSuffix(strings.TrimSpace(body), "COMMIT;") &&
-		len(transactionEdge.FindAllString(body, -1)) == 2
 }
 
 func sqlError(file, body string, err error) error {
@@ -318,19 +293,17 @@ func (r *runner) up(ctx context.Context, set Set) error {
 	if err := r.ensureVersionTable(ctx); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
-	current, dirty, err := r.version(ctx)
+	current, err := r.version(ctx)
 	if err != nil {
 		return err
-	}
-	if dirty {
-		return dirtyError(current)
 	}
 	if current > set.head() {
 		fmt.Fprintf(r.out, "the schema is at version %d, newer than this binary's %d: nothing applied\n", current, set.head())
 		return nil
 	}
 	if current != nilVersion && set.index(current) < 0 {
-		return fmt.Errorf("the schema is at version %d, which this binary does not ship", current)
+		return fmt.Errorf("the schema is at version %d, and this release upgrades from version %d on: start with a new "+
+			"database", current, set.Steps[0].Version)
 	}
 	changed := false
 	for _, step := range set.Steps {
@@ -340,16 +313,11 @@ func (r *runner) up(ctx context.Context, set Set) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("stopped before %s: %w", step.Name, context.Cause(ctx))
 		}
-		// A migration that started finishes: a stop between its statements would leave it dirty.
-		started, whole := time.Now(), context.WithoutCancel(ctx)
-		if err := r.setVersion(whole, step.Version, true); err != nil {
-			return fmt.Errorf("record version %d as dirty: %w", step.Version, err)
-		}
-		if err := r.runPastDeadlocks(whole, step.Name+".up.sql", step.Up); err != nil {
-			return fmt.Errorf("%w; version %d stays dirty", err, step.Version)
-		}
-		if err := r.setVersion(whole, step.Version, false); err != nil {
-			return fmt.Errorf("record version %d as clean: %w", step.Version, err)
+		started := time.Now()
+		if err := r.pastDeadlocks(step.Name+".up.sql", func() error {
+			return r.applyStep(context.WithoutCancel(ctx), step) // one that started finishes
+		}); err != nil {
+			return fmt.Errorf("version %d is not applied: %w", step.Version, err)
 		}
 		fmt.Fprintf(r.out, "applied %s (%s)\n", step.Name, time.Since(started).Round(time.Millisecond))
 		changed = true
@@ -565,14 +533,10 @@ func (r *runner) settle(ctx context.Context, definitions []Definition, code, don
 			if err := ctx.Err(); err != nil {
 				return changed, fmt.Errorf("stopped before definition %s: %w", definition.Path, context.Cause(ctx))
 			}
-			err := step(context.WithoutCancel(ctx), definition)
+			err := r.pastDeadlocks("definition "+definition.Path, func() error {
+				return step(context.WithoutCancel(ctx), definition)
+			})
 			var refused *pgconn.PgError
-			// deadlock_detected: a writer took the tables of a file's triggers in another order, and PostgreSQL rolled
-			// the file back whole.
-			for attempt := 1; attempt < 3 && deadlocked(err); attempt++ {
-				fmt.Fprintf(r.out, "definition %s deadlocked with another session: running it again\n", definition.Path)
-				err = step(context.WithoutCancel(ctx), definition)
-			}
 			if errors.As(err, &refused) && refused.Code == code {
 				waiting = append(waiting, definition)
 				if first == nil {
@@ -739,42 +703,22 @@ func each(ctx context.Context, tx pgx.Tx, query, object string) error {
 	return nil
 }
 
-// Force records a version as clean and runs nothing, as golang-migrate's force does.
-func (r *runner) force(ctx context.Context, version int64) error {
-	unlock, err := r.lock(ctx)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := r.ensureVersionTable(ctx); err != nil {
-		return fmt.Errorf("create schema_migrations: %w", err)
-	}
-	if err := r.setVersion(ctx, version, false); err != nil {
-		return fmt.Errorf("record version %d: %w", version, err)
-	}
-	fmt.Fprintf(r.out, "recorded version %d as clean; nothing was run\n", version)
-	return nil
-}
-
 func (r *runner) printVersion(ctx context.Context) error {
 	var exists bool
 	if err := r.conn.QueryRow(ctx, `SELECT to_regclass('public.schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
 		return fmt.Errorf("look for schema_migrations: %w", err)
 	}
-	current, dirty := nilVersion, false
+	current := nilVersion
 	if exists {
 		var err error
-		if current, dirty, err = r.version(ctx); err != nil {
+		if current, err = r.version(ctx); err != nil {
 			return err
 		}
 	}
-	switch {
-	case current == nilVersion:
+	if current == nilVersion {
 		fmt.Fprintln(r.out, "no migration is applied")
-	case dirty:
-		fmt.Fprintf(r.out, "%d (dirty)\n", current)
-	default:
-		fmt.Fprintln(r.out, current)
+		return nil
 	}
+	fmt.Fprintln(r.out, current)
 	return nil
 }

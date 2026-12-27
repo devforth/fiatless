@@ -48,6 +48,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_withdrawal_settlement_ruling() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER withdrawal_settlement_rulings_guard BEFORE INSERT ON public.withdrawal_settlement_rulings FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_settlement_ruling();

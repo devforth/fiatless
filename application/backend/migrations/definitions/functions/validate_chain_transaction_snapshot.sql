@@ -46,7 +46,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_chain_transaction_snapshot() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_chain_transaction_snapshot() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER chain_transactions_snapshot_guard BEFORE INSERT OR UPDATE ON public.chain_transactions FOR EACH ROW EXECUTE FUNCTION public.validate_chain_transaction_snapshot();

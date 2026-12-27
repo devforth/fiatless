@@ -14,8 +14,6 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.notify_console_change() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER audit_events_console_notify AFTER INSERT ON public.audit_events FOR EACH ROW EXECUTE FUNCTION public.notify_console_change();
 
 CREATE OR REPLACE TRIGGER bitcoin_sweep_runs_console_notify AFTER INSERT ON public.bitcoin_sweep_runs FOR EACH ROW EXECUTE FUNCTION public.notify_console_change();

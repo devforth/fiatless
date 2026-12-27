@@ -30,6 +30,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_treasury_custody_reading() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER treasury_custody_reading_guard BEFORE UPDATE ON public.treasury_custody FOR EACH ROW EXECUTE FUNCTION public.protect_treasury_custody_reading();

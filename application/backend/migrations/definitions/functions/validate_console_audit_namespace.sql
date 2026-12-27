@@ -36,6 +36,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_console_audit_namespace() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER audit_events_console_namespace BEFORE INSERT ON public.audit_events FOR EACH ROW EXECUTE FUNCTION public.validate_console_audit_namespace();

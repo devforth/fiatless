@@ -71,6 +71,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.guard_evm_nonce_gap_fill() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER evm_nonce_gap_fills_guard BEFORE INSERT OR DELETE OR UPDATE ON public.evm_nonce_gap_fills FOR EACH ROW EXECUTE FUNCTION public.guard_evm_nonce_gap_fill();

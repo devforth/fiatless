@@ -21,5 +21,4 @@ CREATE OR REPLACE FUNCTION public.evm_confirmed_position(checked_blockchain_id u
        AND checkpoint.last_error IS NULL;
 $$;
 
-REVOKE ALL ON FUNCTION public.evm_confirmed_position(checked_blockchain_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.evm_confirmed_position(checked_blockchain_id uuid) TO fiatless_runtime;

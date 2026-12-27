@@ -24,5 +24,4 @@ CREATE OR REPLACE FUNCTION public.withdrawal_rent_charged(p_withdrawal_id uuid, 
      WHERE withdrawal.id = p_withdrawal_id
 $$;
 
-REVOKE ALL ON FUNCTION public.withdrawal_rent_charged(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_rent_charged(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

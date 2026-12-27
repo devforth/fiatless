@@ -17,6 +17,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.queue_late_work_of_effects() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER chain_effects_queue_late_work AFTER UPDATE ON public.chain_effects REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION public.queue_late_work_of_effects();

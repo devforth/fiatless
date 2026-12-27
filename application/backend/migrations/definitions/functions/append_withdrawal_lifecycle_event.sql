@@ -32,7 +32,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.append_withdrawal_lifecycle_event() FROM PUBLIC;
-
 DROP TRIGGER IF EXISTS withdrawals_lifecycle_outbox ON public.withdrawals;
 CREATE CONSTRAINT TRIGGER withdrawals_lifecycle_outbox AFTER INSERT OR UPDATE ON public.withdrawals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.append_withdrawal_lifecycle_event();

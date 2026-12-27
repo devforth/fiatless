@@ -154,13 +154,13 @@ func TestReadinessDistinguishesStartingFromDegraded(t *testing.T) {
 			check: func(context.Context) readinessReport {
 				report := readinessReport{Checks: []readinessCheckResult{
 					{Name: "tasks", Status: checkStarting, Detail: "one lane warming up"},
-					{Name: "schema", Status: checkFailed, Detail: "migration stream is dirty"},
+					{Name: "schema", Status: checkFailed, Detail: "database schema is behind"},
 				}}
 				report.Status = report.aggregate()
 				return report
 			},
 			wantStatus: readinessDegraded,
-			wantDetail: "migration stream is dirty",
+			wantDetail: "database schema is behind",
 		},
 	}
 	for _, test := range tests {

@@ -25,8 +25,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_chain_block_confirmation_links() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_chain_block_confirmation_links() TO fiatless_runtime;
-
 DROP TRIGGER IF EXISTS chain_blocks_confirmation_links_guard ON public.chain_blocks;
 CREATE CONSTRAINT TRIGGER chain_blocks_confirmation_links_guard AFTER UPDATE ON public.chain_blocks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.validate_chain_block_confirmation_links();

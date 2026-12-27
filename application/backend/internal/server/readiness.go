@@ -198,11 +198,6 @@ func (p *readinessProbe) checkDatabase(ctx context.Context) readinessCheckResult
 	return readinessCheckResult{Name: "database", Status: checkOK}
 }
 
-type schemaMigrationsRow struct {
-	Version uint64 `gorm:"column:version"`
-	Dirty   bool   `gorm:"column:dirty"`
-}
-
 func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 	for _, capability := range requiredSchemaCapabilities {
 		var rows int
@@ -234,29 +229,22 @@ func (p *readinessProbe) checkSchema(ctx context.Context) readinessCheckResult {
 		return logAndFail("schema", "the migration stream state is unreadable", err)
 	}
 	if trackedMigrations > 0 {
-		var applied []schemaMigrationsRow
-		if err := p.db.WithContext(ctx).Raw(
-			`SELECT version, dirty FROM public.schema_migrations`,
-		).Scan(&applied).Error; err != nil {
+		var applied []uint64
+		if err := p.db.WithContext(ctx).Raw(`SELECT version FROM public.schema_migrations`).
+			Scan(&applied).Error; err != nil {
 			return logAndFail("schema", "the migration stream state is unreadable", err)
 		}
-		for _, row := range applied {
-			if row.Dirty {
-				return readinessCheckResult{
-					Name: "schema", Status: checkFailed,
-					Detail: "migration stream is dirty; an upgrade stopped part-way",
-				}
-			}
-			if row.Version != schemahead.Version {
+		for _, version := range applied {
+			if version != schemahead.Version {
 				relation := "behind"
-				if row.Version > schemahead.Version {
+				if version > schemahead.Version {
 					relation = "ahead of"
 				}
 				return readinessCheckResult{
 					Name: "schema", Status: checkFailed,
 					Detail: fmt.Sprintf(
 						"database schema is at version %d, %s the version %d this binary expects",
-						row.Version, relation, schemahead.Version,
+						version, relation, schemahead.Version,
 					),
 				}
 			}

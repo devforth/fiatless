@@ -72,7 +72,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_outbound_reconciliation_case() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.protect_outbound_reconciliation_case() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER outbound_reconciliation_cases_identity_guard BEFORE DELETE OR UPDATE ON public.outbound_reconciliation_cases FOR EACH ROW EXECUTE FUNCTION public.protect_outbound_reconciliation_case();

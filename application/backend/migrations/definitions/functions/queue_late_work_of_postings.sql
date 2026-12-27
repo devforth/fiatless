@@ -29,6 +29,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.queue_late_work_of_postings() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER ledger_postings_queue_late_work AFTER INSERT ON public.ledger_postings REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.queue_late_work_of_postings();

@@ -26,5 +26,4 @@ CREATE OR REPLACE FUNCTION public.withdrawal_event_payload(withdrawal public.wit
     ));
 $$;
 
-REVOKE ALL ON FUNCTION public.withdrawal_event_payload(withdrawal public.withdrawals) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_event_payload(withdrawal public.withdrawals) TO fiatless_runtime;

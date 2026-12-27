@@ -33,5 +33,4 @@ CREATE OR REPLACE FUNCTION public.payout_is_paid_by(p_withdrawal_id uuid, p_tran
          WHERE payout.id = p_withdrawal_id), FALSE)
 $$;
 
-REVOKE ALL ON FUNCTION public.payout_is_paid_by(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.payout_is_paid_by(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

@@ -99,19 +99,21 @@ and every webhook event has one. `TestOpenAPIExamplesValidate` and
 `fiatless migrate` builds the schema from `application/backend/migrations`, as the schema owner: a deploy runs it
 as its migrate job, and the suite's template is built by it too. Like the api, it connects only with
 `sslmode=verify-full` or over a unix socket. It refuses a server older than PostgreSQL 19 before it applies anything,
-and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); the baseline's own check still says
-18, as it was applied. The directory has two layers.
+and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`). The directory has two layers.
 
 - **Versioned migrations** hold the tables, columns, indexes, constraints, grants and data, one file each,
-  `<version>_<name>.up.sql`. Version 208 is the baseline. An applied version never changes, so a change is a new
-  migration at the version `CHECKSUMS.txt` names, with its line added there and the NEXT line moved in the same
-  commit; `TestMigrationChecksumsAreFrozen` fails otherwise. A file is exactly one `BEGIN; ... COMMIT;`, so `fiatless
-  migrate` runs it again when it loses a deadlock. The schema only moves forward: a migration has no down, and going
-  back means restoring a backup. A string column is `text`, with a `ck_<table>_<column>_length` CHECK where a person
-  types it, and a time is `timestamptz`; a CHECK is named `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`,
-  so a refusal says which rule it broke. A change that removes a permission of the console takes its key out of the saved
-  roles (`admin_roles.permissions`) in its own migration, as version 234 does: while a role holds the key, a person
-  without it may not change or assign that role.
+  `<version>_<name>.up.sql`. The first is the baseline, and a database of an older version is refused: start with a
+  new one. An applied version never changes, so a change is a new migration at the version `CHECKSUMS.txt` names, with
+  its line added there and the NEXT line moved in the same commit; `TestMigrationChecksumsAreFrozen` fails otherwise.
+  `fiatless migrate` runs a file and records its version in one transaction, so a file is applied whole or not at all:
+  it holds no `BEGIN` or `COMMIT`, nor what PostgreSQL refuses inside a transaction, such as `CREATE INDEX
+  CONCURRENTLY`. The schema only moves forward: a migration has no down, and going back means restoring a backup. A
+  string column is `text`, with a `ck_<table>_<column>_length` CHECK where a person types it, and a time is
+  `timestamptz`; a CHECK is named `ck_<table>_<rule>` and a foreign key `fk_<table>_<target>`, so a refusal says which
+  rule it broke. A migration that drops a column first drops, in the same file, the views that read it. The first
+  migration after the baseline brings a test that upgrades a baseline database with rows in it. A change that removes a
+  permission of the console takes its key out of the saved roles (`admin_roles.permissions`) in its own migration: while
+  a role holds the key, a person without it may not change or assign that role.
 - **Definitions** hold every function and view, one file each, named for the object in lower case:
   `definitions/functions/<name>.sql` (every overload of the name, then every trigger that runs it) and
   `definitions/views/<name>.sql`. After the versioned step, `fiatless migrate` applies each definition whose file
@@ -124,8 +126,10 @@ and the api refuses one at its start (`migrate.ServerFloor`, SQLSTATE `0A000`); 
   unless the schema's version is newer than the api's (a rollback, whose newer definitions serve it); one it does not
   ship is named and allowed. So a trigger may move to another function in the release that narrows the old one: neither
   file holds the rule until both have run, but the previous release has stopped by then and the new api has not started.
-  Grants on the object belong in its file: before a changed function or view file runs, `fiatless migrate` clears the
-  grants and the comments an earlier file gave it, as `CREATE OR REPLACE` would keep them.
+  Grants on the object belong in its file: the default privileges give PUBLIC nothing, a function only triggers run
+  needs no grant, and a `SECURITY DEFINER` one still revokes from PUBLIC by name. Before a changed function or view
+  file runs, `fiatless migrate` clears the grants and the comments an earlier file gave it, as `CREATE OR REPLACE` would
+  keep them.
 
 Each definition file opens with one header of three fields, `-- Rule:`, `-- Mechanism:` and `-- Without it:`, and
 nothing repeats it, in the file or in the catalog. Every function sets `search_path TO 'pg_catalog', 'public'` and

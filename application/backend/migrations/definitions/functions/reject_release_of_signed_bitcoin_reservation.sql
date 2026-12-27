@@ -53,6 +53,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reject_release_of_signed_bitcoin_reservation() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_utxo_reservations_block_signed_release BEFORE UPDATE ON public.bitcoin_utxo_reservations FOR EACH ROW EXECUTE FUNCTION public.reject_release_of_signed_bitcoin_reservation();

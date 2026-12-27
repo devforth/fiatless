@@ -8,6 +8,5 @@ CREATE OR REPLACE FUNCTION public.effect_address_spelling(namespace text, addres
     SELECT CASE WHEN namespace = 'eip155' THEN pg_catalog.lower(address) ELSE address END
 $$;
 
-REVOKE ALL ON FUNCTION public.effect_address_spelling(namespace text, address text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.effect_address_spelling(namespace text, address text) TO fiatless_runtime;
 GRANT ALL ON FUNCTION public.effect_address_spelling(namespace text, address text) TO fiatless_admin;

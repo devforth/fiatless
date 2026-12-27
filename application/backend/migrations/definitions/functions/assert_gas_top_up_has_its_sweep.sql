@@ -19,7 +19,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.assert_gas_top_up_has_its_sweep() FROM PUBLIC;
-
 DROP TRIGGER IF EXISTS withdrawals_gas_top_up_sweep_guard ON public.withdrawals;
 CREATE CONSTRAINT TRIGGER withdrawals_gas_top_up_sweep_guard AFTER INSERT ON public.withdrawals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (((new.kind)::text = 'gas_top_up'::text)) EXECUTE FUNCTION public.assert_gas_top_up_has_its_sweep();

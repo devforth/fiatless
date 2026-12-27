@@ -185,7 +185,7 @@
         "commands": [
           {
             "name": "migrate",
-            "description": "Apply each migration the database lacks, then each function, view and trigger definition whose file changed or whose object is gone, and drop a definition no longer shipped. One run at a time: a second waits for the first. A migration that fails stays dirty, and every later run refuses until force records the version the database is at. A schema newer than this binary is left as it is. After the flags: up (the default), force <version>, or version.",
+            "description": "Apply each migration the database lacks, then each function, view and trigger definition whose file changed or whose object is gone, and drop a definition no longer shipped. One run at a time: a second waits for the first. A migration that fails changes nothing. A schema newer than this binary is left as it is. After the flags: up (the default), or version.",
             "flags": [
               {
                 "flag": "-database <url>",

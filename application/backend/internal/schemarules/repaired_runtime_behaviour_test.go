@@ -28,16 +28,6 @@ func TestTheAbsenceProofIsCallableByRuntimeAndNotVacuous(t *testing.T) {
 				"true would let an unrelated withdrawal be re-signed")
 		}
 	})
-
-	var activationJobsExist bool
-	if err := db.Raw(`SELECT to_regclass('public.asset_activation_jobs') IS NOT NULL`).
-		Scan(&activationJobsExist).Error; err != nil {
-		t.Fatalf("read asset_activation_jobs presence: %v", err)
-	}
-	if activationJobsExist {
-		t.Error("asset_activation_jobs exists in the compact baseline; " +
-			"its removal was lost in the squash")
-	}
 }
 
 // The exact SQLSTATE: "an error happened" also passes on a misspelled relation.

@@ -56,7 +56,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_evm_nonce_allocation() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.protect_evm_nonce_allocation() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER evm_nonce_allocations_identity_guard BEFORE DELETE OR UPDATE ON public.evm_nonce_allocations FOR EACH ROW EXECUTE FUNCTION public.protect_evm_nonce_allocation();

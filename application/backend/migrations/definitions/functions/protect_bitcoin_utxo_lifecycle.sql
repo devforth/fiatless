@@ -49,6 +49,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_bitcoin_utxo_lifecycle() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_utxos_protect_lifecycle BEFORE UPDATE ON public.bitcoin_utxos FOR EACH ROW EXECUTE FUNCTION public.protect_bitcoin_utxo_lifecycle();

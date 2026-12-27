@@ -30,5 +30,4 @@ CREATE OR REPLACE FUNCTION public.canonical_checkpoint_admits_spend(checked_bloc
                AND checkpoint.last_error IS NULL)
 $$;
 
-REVOKE ALL ON FUNCTION public.canonical_checkpoint_admits_spend(checked_blockchain_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.canonical_checkpoint_admits_spend(checked_blockchain_id uuid) TO fiatless_runtime;

@@ -148,6 +148,9 @@ func TestLoadRefusesWhatItCouldNotApplyOrDrop(t *testing.T) {
 		"a down file": {files("7_a.up.sql", "--", "7_a.down.sql", "--"),
 			"migration 7_a.down.sql: want <version>_<name>.up.sql"},
 		"a migration with no version": {files("a.up.sql", "--"), "migration a.up.sql: want <version>_<name>.up.sql"},
+		// It would commit the step before its version.
+		"a migration that commits": {files("7_a.up.sql", "SELECT 1;\ncommit;"),
+			"migration 7_a.up.sql: fiatless migrate runs a file and its version in one transaction"},
 	} {
 		if _, err := migrate.Load(c.set); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want a refusal saying %q", name, err, c.want)
@@ -163,16 +166,15 @@ func TestTheLockIsTheOneGolangMigrateTakes(t *testing.T) {
 }
 
 func TestTheCommandWordsParse(t *testing.T) {
-	for _, words := range [][]string{nil, {"up"}, {"version"}, {"force", "-1"}, {"force", "171"}} {
+	for _, words := range [][]string{nil, {"up"}, {"version"}} {
 		if _, err := migrate.ParseCommand(words); err != nil {
 			t.Errorf("%q: %v", words, err)
 		}
 	}
-	for words, want := range map[string]string{"down 1": "unknown migrate command", "down -all": "unknown migrate command",
-		"force -2": "force takes a version", "force": "unknown migrate command",
-		"goto 3": "unknown migrate command", "up 2": "unknown migrate command"} {
-		if _, err := migrate.ParseCommand(strings.Fields(words)); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%q: %v, want a refusal saying %q", words, err, want)
+	for _, words := range []string{"down 1", "down -all", "force 2", "goto 3", "up 2"} {
+		if _, err := migrate.ParseCommand(strings.Fields(words)); err == nil ||
+			!strings.Contains(err.Error(), "unknown migrate command") {
+			t.Errorf("%q: %v, want it refused as unknown", words, err)
 		}
 	}
 }
@@ -286,7 +288,7 @@ var twoTables = files(
 	"2_b.up.sql", "CREATE TABLE public.b (id int);",
 )
 
-func TestUpAppliesEachMigrationOnceAndRecordsItAsGolangMigrateDoes(t *testing.T) {
+func TestUpAppliesEachMigrationOnceAndRecordsItsVersion(t *testing.T) {
 	t.Parallel()
 	dsn := testutil.NewEmptyPostgresDatabase(t)
 	out := mustMigrate(t, dsn, twoTables)
@@ -304,61 +306,53 @@ func TestUpAppliesEachMigrationOnceAndRecordsItAsGolangMigrateDoes(t *testing.T)
 	}
 }
 
-func TestAFailedMigrationStaysDirtyAndEveryRunRefusesUntilForced(t *testing.T) {
+// Refused in its last statement, at its version row, or by what PostgreSQL runs in no transaction, a migration leaves
+// neither what it made nor a version, and the next run applies it.
+func TestAFailedMigrationLeavesNothingAndTheNextRunAppliesIt(t *testing.T) {
 	t.Parallel()
 	dsn := testutil.NewEmptyPostgresDatabase(t)
-	broken := with(twoTables, "2_b.up.sql", "CREATE TABLE public.b (id int);\nSELECT no_such_column FROM public.a;")
-	_, err := migrateOn(t, dsn, broken)
-	if err == nil || !strings.Contains(err.Error(), "2_b.up.sql, line 2") ||
-		!strings.Contains(err.Error(), "version 2 stays dirty") {
-		t.Fatalf("up = %v, want the file, its line and the dirty version named", err)
-	}
-	if got := value[string](t, dsn, versionRows); got != "2 true" {
-		t.Fatalf("schema_migrations = %q, want 2 true", got)
-	}
-	// One simple query is one transaction: the table the file created first is gone with it.
-	if value[bool](t, dsn, `SELECT to_regclass('public.b') IS NOT NULL`) {
-		t.Fatal("the failed migration left part of itself applied")
-	}
-	if _, err := migrateOn(t, dsn, twoTables); err == nil || !strings.Contains(err.Error(), "dirty") {
-		t.Fatalf("up on a dirty version = %v, want a refusal", err)
-	}
-	mustMigrate(t, dsn, twoTables, "force", "1")
-	if got := mustMigrate(t, dsn, twoTables, "version"); got != "1\n" {
-		t.Fatalf("version after force printed %q", got)
+	for last, want := range map[string]string{
+		"SELECT no_such_column FROM public.a;":                                                 `2_b.up.sql, line 2: ERROR: column "no_such_column" does not exist`,
+		"ALTER TABLE public.schema_migrations ADD CONSTRAINT at_most_one CHECK (version < 2);": "at_most_one",
+		"CREATE INDEX CONCURRENTLY b_id ON public.b (id);": "2_b.up.sql: ERROR: CREATE INDEX CONCURRENTLY cannot run " +
+			"inside a transaction block",
+	} {
+		_, err := migrateOn(t, dsn, with(twoTables, "2_b.up.sql", "CREATE TABLE public.b (id int);\n"+last))
+		if err == nil || !strings.HasPrefix(err.Error(), "version 2 is not applied: ") || !strings.Contains(err.Error(), want) {
+			t.Fatalf("up = %v, want the version and %q", err, want)
+		}
+		if got := value[string](t, dsn, versionRows); got != "1 false" {
+			t.Fatalf("%s: schema_migrations = %q, want version 1, the last one applied", last, got)
+		}
+		if value[bool](t, dsn, `SELECT to_regclass('public.b') IS NOT NULL`) {
+			t.Fatalf("%s: the failed migration left its table", last)
+		}
 	}
 	mustMigrate(t, dsn, twoTables)
 	if got := value[string](t, dsn, versionRows); got != "2 false" {
-		t.Fatalf("schema_migrations = %q after the repaired up, want 2 false", got)
+		t.Fatalf("schema_migrations = %q after the corrected up, want 2 false", got)
 	}
 }
 
-// A running api can deadlock a migration. A file that is one transaction is rolled back whole and runs again, a few
-// times; one that is not, or any other refusal, stays dirty at once.
+// A running api can deadlock a migration, which PostgreSQL rolls back whole: it runs again, a few times. Any other
+// refusal ends the run at once.
 func TestAMigrationRolledBackByADeadlockRunsAgain(t *testing.T) {
 	t.Parallel()
-	const table = "CREATE TABLE public.c (id int);\n"
-	// nextval outlives the rollback, so it counts the file's runs.
-	refuse := func(code string, runs int) string {
-		return fmt.Sprintf("DO $$ BEGIN IF nextval('public.runs') <= %d THEN RAISE EXCEPTION 'refused' "+
-			"USING ERRCODE = '%s'; END IF; END $$;\n", runs, code)
-	}
 	for name, tc := range map[string]struct {
-		file, version string
-		runs          int
+		code, version  string
+		refusals, runs int
 	}{
-		"twice":                 {"BEGIN;\n" + table + refuse("40P01", 2) + "COMMIT;\n", "2 false", 3},
-		"every time":            {"BEGIN;\n" + table + refuse("40P01", 1000) + "COMMIT;\n", "2 true", 10},
-		"another refusal":       {"BEGIN;\n" + table + refuse("40001", 2) + "COMMIT;\n", "2 true", 1},
-		"two transactions":      {"BEGIN;\n" + table + "COMMIT;\nBEGIN;\n" + refuse("40P01", 2) + "COMMIT;\n", "2 true", 1},
-		"a statement before it": {table + "BEGIN;\n" + refuse("40P01", 2) + "COMMIT;\n", "2 true", 1},
-		"a statement after it":  {"BEGIN;\n" + table + "COMMIT;\n" + refuse("40P01", 2), "2 true", 1},
+		"twice":           {"40P01", "2 false", 2, 3},
+		"every time":      {"40P01", "1 false", 1000, 10},
+		"another refusal": {"40001", "1 false", 2, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dsn := testutil.NewEmptyPostgresDatabase(t)
-			out, err := migrateOn(t, dsn, files("1_a.up.sql", "CREATE SEQUENCE public.runs;", "2_b.up.sql", tc.file))
-			if dirty := strings.HasSuffix(tc.version, "true"); (err != nil) != dirty ||
-				dirty && !strings.Contains(err.Error(), "version 2 stays dirty") {
+			// nextval outlives the rollback, so it counts the file's runs.
+			out, err := migrateOn(t, dsn, files("1_a.up.sql", "CREATE SEQUENCE public.runs;", "2_b.up.sql", fmt.Sprintf(
+				"CREATE TABLE public.c (id int);\nDO $$ BEGIN IF nextval('public.runs') <= %d THEN RAISE EXCEPTION 'refused' "+
+					"USING ERRCODE = '%s'; END IF; END $$;", tc.refusals, tc.code)))
+			if (err != nil) != (tc.version == "1 false") {
 				t.Errorf("up = %v, want the version %s", err, tc.version)
 			}
 			if got := value[string](t, dsn, versionRows); got != tc.version {
@@ -402,13 +396,18 @@ func TestAnOlderBinaryLeavesANewerSchemaAsItIs(t *testing.T) {
 	}
 }
 
-func TestAVersionThisBinaryDoesNotShipIsRefused(t *testing.T) {
+// The baseline holds every table of its version, so nothing leads to it from an older one.
+func TestADatabaseBelowTheBaselineIsRefused(t *testing.T) {
 	t.Parallel()
 	dsn := testutil.NewEmptyPostgresDatabase(t)
-	gap := files("1_a.up.sql", "CREATE TABLE public.a (id int);", "3_c.up.sql", "CREATE TABLE public.c (id int);")
-	mustMigrate(t, dsn, gap, "force", "2")
-	if _, err := migrateOn(t, dsn, gap); err == nil || !strings.Contains(err.Error(), "version 2, which this binary does not ship") {
-		t.Fatalf("up from an unshipped version = %v", err)
+	mustMigrate(t, dsn, files("246_a.up.sql", "CREATE TABLE public.a (id int);"))
+	_, err := migrateOn(t, dsn, schemahead.Migrations)
+	if want := "the schema is at version 246, and this release upgrades from version 247 on: start with a new " +
+		"database"; err == nil || err.Error() != want {
+		t.Fatalf("up = %v, want %q", err, want)
+	}
+	if got := value[string](t, dsn, versionRows); got != "246 false" {
+		t.Fatalf("schema_migrations = %q after the refusal, want 246 false", got)
 	}
 }
 
@@ -889,6 +888,10 @@ func TestTheRunnerAppliesTheShippedMigrationsToAnEmptyDatabase(t *testing.T) {
 	}
 	if got := value[int](t, dsn, `SELECT count(*) FROM public.schema_definitions`); got != len(set.Definitions) || got == 0 {
 		t.Fatalf("schema_definitions records %d definitions, want the %d shipped", got, len(set.Definitions))
+	}
+	// A new install pays within the limits without an approver.
+	if got := value[string](t, dsn, `SELECT mode FROM public.payout_approval_settings`); got != "auto" {
+		t.Fatalf("a fresh install approves payouts in mode %q, want auto", got)
 	}
 	// The api reads it before it starts, as fiatless_runtime.
 	if !value[bool](t, dsn, `SELECT has_table_privilege('fiatless_runtime', 'public.schema_definitions', 'SELECT')`) {

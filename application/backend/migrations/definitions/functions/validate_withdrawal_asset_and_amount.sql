@@ -36,7 +36,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_withdrawal_asset_and_amount() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_withdrawal_asset_and_amount() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER withdrawals_asset_amount_guard BEFORE INSERT ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_asset_and_amount();

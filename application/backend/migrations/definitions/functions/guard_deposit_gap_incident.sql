@@ -67,6 +67,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.guard_deposit_gap_incident() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER deposit_gap_incidents_guard BEFORE INSERT OR DELETE OR UPDATE ON public.deposit_gap_incidents FOR EACH ROW EXECUTE FUNCTION public.guard_deposit_gap_incident();

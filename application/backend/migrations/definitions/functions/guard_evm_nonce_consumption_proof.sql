@@ -32,6 +32,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.guard_evm_nonce_consumption_proof() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER evm_nonce_consumption_proofs_guard BEFORE INSERT OR DELETE OR UPDATE ON public.evm_nonce_consumption_proofs FOR EACH ROW EXECUTE FUNCTION public.guard_evm_nonce_consumption_proof();

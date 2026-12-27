@@ -37,6 +37,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_new_bitcoin_sweep_broadcast_attempt() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_sweep_broadcast_attempts_insert_guard BEFORE INSERT ON public.bitcoin_sweep_broadcast_attempts FOR EACH ROW EXECUTE FUNCTION public.validate_new_bitcoin_sweep_broadcast_attempt();

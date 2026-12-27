@@ -50,7 +50,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_withdrawal_lease_fence() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.protect_withdrawal_lease_fence() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER withdrawals_lease_fence_guard BEFORE UPDATE ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_lease_fence();

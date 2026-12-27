@@ -14,5 +14,4 @@ CREATE OR REPLACE FUNCTION public.evm_nonce_proof_position(checked_blockchain_id
        AND followed_reorg_depth IS NOT NULL;
 $$;
 
-REVOKE ALL ON FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint) TO fiatless_runtime;

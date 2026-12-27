@@ -4,8 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -661,8 +659,8 @@ func TestTheSchemaKeepsAHeldPayoutHeld(t *testing.T) {
 		"a payout's approval record is set once", id)
 }
 
-// The shipped mode and limits, for a new install and an upgraded one alike: the template's mode is the tests' own.
-func TestTheMigrationShipsAutoWithinTheLimits(t *testing.T) {
+// The mode is the test template's own; internal/migrate checks the shipped one.
+func TestTheMigrationShipsTheLimits(t *testing.T) {
 	t.Parallel()
 	db := testutil.NewPostgresDB(t)
 	var settings models.PayoutApprovalSettings
@@ -674,15 +672,6 @@ func TestTheMigrationShipsAutoWithinTheLimits(t *testing.T) {
 		settings.InstallHourPayouts != 60 || settings.InstallDayPayouts != 500 ||
 		settings.NewDestinations24hUSD.String() != "1000" || settings.KnownAfterDays != 3 {
 		t.Fatalf("the shipped limits: %+v", settings)
-	}
-	shipped := migrationUpText(t, "_baseline")
-	if !strings.Contains(shipped, "VALUES ('auto', 5000, 10000, 25000, 60, 500)") {
-		t.Fatal("the baseline no longer ships Auto with 5,000, 10,000, 25,000, 60 and 500")
-	}
-	budget := migrationUpText(t, "_waits_past_a_daily_budget")
-	if !strings.Contains(budget, "new_destinations_24h_usd numeric NOT NULL DEFAULT 1000,") ||
-		!strings.Contains(budget, "known_after_days integer NOT NULL DEFAULT 3,") {
-		t.Fatal("the new-address budget no longer ships 1,000 USD and 3 days")
 	}
 	if err := db.Exec(`INSERT INTO payout_approval_settings (id, mode, destination_24h_usd, install_hour_usd,
 	                   install_day_usd, install_hour_payouts, install_day_payouts, new_destinations_24h_usd,
@@ -710,19 +699,6 @@ func TestTheApprovalRunsAsTheRoleItActuallyHas(t *testing.T) {
 		asRuntime.pay(t, "4000", approvalDestination).want(t, "the next as the runtime", "needs_approval",
 			"over the 5,000 USD limit for one destination (8,000 USD to it in 24 hours)")
 	})
-}
-
-func migrationUpText(t *testing.T, slug string) string {
-	t.Helper()
-	names, err := filepath.Glob(filepath.Join(testutil.MigrationsDir(t), "*"+slug+".up.sql"))
-	if err != nil || len(names) != 1 {
-		t.Fatalf("the migration *%s: %v %v", slug, names, err)
-	}
-	text, err := os.ReadFile(names[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(text)
 }
 
 // The origin-exposure check's C-4: the api decides the approval, and the database decides it again, so the runtime's

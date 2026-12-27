@@ -26,6 +26,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_new_bitcoin_sweep_intent() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_sweep_intents_validate BEFORE INSERT ON public.bitcoin_sweep_intents FOR EACH ROW EXECUTE FUNCTION public.validate_new_bitcoin_sweep_intent();

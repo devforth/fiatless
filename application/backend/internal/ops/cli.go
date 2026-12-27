@@ -154,10 +154,8 @@ The schema, as the schema owner: the deploy's migrate job runs this.
                view and trigger definition whose file changed or whose object
                is gone, and drop a definition no longer shipped. One run at a
                time: a second waits for the first. A migration that fails
-               stays dirty, and every later run refuses until force records
-               the version the database is at. A schema newer than this
-               binary is left as it is. After the flags: up (the default),
-               force <version>, or version.
+               changes nothing. A schema newer than this binary is left as
+               it is. After the flags: up (the default), or version.
                -database <url>      the schema owner's PostgreSQL URL, with
                                     sslmode=verify-full or a unix socket;
                                     keep its password in a passfile; left

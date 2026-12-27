@@ -29,7 +29,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"agent_sessions":                 "assistant conversations; fiatless_admin owns them",
 		"agent_turns":                    "assistant transcripts; fiatless_admin owns them",
 		"mcp_connections":                "AI clients' credentials; fiatless_admin owns them",
-		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
+		"schema_migrations":              "fiatless migrate's own version row, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record; only the re-bind door function writes it",
 		"retired_payout_references":      "a removed payout's reference; only the start-over function writes it",
 		"chain_address_balances":         keptTotal,
@@ -43,7 +43,7 @@ var runtimeWithheld = map[string]map[string]string{
 		"agent_sessions":         "assistant conversations; fiatless_admin owns them",
 		"agent_turns":            "assistant transcripts; fiatless_admin owns them",
 		"mcp_connections":        "AI clients' credentials; fiatless_admin owns them",
-		"schema_migrations":      "golang-migrate's bookkeeping, written by the migrate container",
+		"schema_migrations":      "fiatless migrate's own version row, written by the migrate container",
 		// A no-send proof reads these, so they must not change after signing.
 		"signed_transaction_intents": "signed wire evidence is immutable once written; by column grant only its row " +
 			"locks are the runtime's",
@@ -97,7 +97,7 @@ func deleteWithheld() map[string]string {
 		"agent_sessions":                 consoleOwned,
 		"agent_turns":                    consoleOwned,
 		"mcp_connections":                consoleOwned,
-		"schema_migrations":              "golang-migrate's bookkeeping, written by the migrate container",
+		"schema_migrations":              "fiatless migrate's own version row, written by the migrate container",
 		"chain_signer_binding_revisions": "a re-bind's record is append-only; the door function inserts it",
 		"retired_payout_references":      "a removed payout's reference stays taken; the start-over function inserts it",
 		"treasury_freshness":             "a treasury's reading before Fiatless; only a network starting over removes it",

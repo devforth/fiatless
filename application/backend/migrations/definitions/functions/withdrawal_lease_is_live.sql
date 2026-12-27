@@ -21,5 +21,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.withdrawal_lease_is_live(p_withdrawal_id uuid, p_blockchain_id uuid, p_fence bigint, p_worker text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_lease_is_live(p_withdrawal_id uuid, p_blockchain_id uuid, p_fence bigint, p_worker text) TO fiatless_runtime;

@@ -61,5 +61,3 @@ BEGIN
            IS DISTINCT FROM (EXCLUDED.blockchain_id, EXCLUDED.amount::text, EXCLUDED.event_time, EXCLUDED.block_position);
 END;
 $$;
-
-REVOKE ALL ON FUNCTION public.recount_wallet_movements(transaction_ids uuid[]) FROM PUBLIC;

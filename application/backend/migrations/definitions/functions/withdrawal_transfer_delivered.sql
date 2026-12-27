@@ -28,5 +28,4 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_delivered(p_withdrawal_id 
                        AND ruling.chain_transaction_id = p_transaction_id) AS ruled) AS movement
 $$;
 
-REVOKE ALL ON FUNCTION public.withdrawal_transfer_delivered(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_transfer_delivered(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

@@ -31,6 +31,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_healthy_canonical_checkpoint_for_reservation() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER withdrawal_reservations_canonical_checkpoint_guard BEFORE INSERT ON public.withdrawal_reservations FOR EACH ROW EXECUTE FUNCTION public.validate_healthy_canonical_checkpoint_for_reservation();

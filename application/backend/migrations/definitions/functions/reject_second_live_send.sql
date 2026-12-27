@@ -42,7 +42,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.reject_second_live_send() FROM PUBLIC;
-
 -- Its name sorts it after signed_transaction_intents_insert_guard, which locks the payout.
 CREATE OR REPLACE TRIGGER signed_transaction_intents_single_send_guard BEFORE INSERT ON public.signed_transaction_intents FOR EACH ROW WHEN (new.protocol IN ('tron', 'solana', 'xrpl')) EXECUTE FUNCTION public.reject_second_live_send();

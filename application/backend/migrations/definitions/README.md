@@ -66,7 +66,7 @@ made with `CREATE OR REPLACE TRIGGER`, so a changed file replaces it in place, i
 function: no trigger is missing while the file runs, and none is touched while its file is unchanged. PostgreSQL
 cannot replace a constraint trigger, so its file drops it on the line before its `CREATE CONSTRAINT TRIGGER`, in
 that same transaction. The transaction locks each trigger's table in turn, so a writer that holds one and asks for
-another can deadlock it: PostgreSQL rolls the file back whole, and `fiatless migrate` runs it again, up to three
+another can deadlock it: PostgreSQL rolls the file back whole, and `fiatless migrate` runs it again, up to ten
 attempts in all.
 
 A function's file is the home of every trigger that runs the function: `fiatless migrate` drops a trigger that runs

@@ -71,8 +71,7 @@ func TestEveryInvokerTriggerHelperIsExecutableByItsWriters(t *testing.T) {
 		t.Fatalf("count invoker-rights pairs: %v", err)
 	}
 	if pairs < 30 {
-		t.Fatalf("the derivation found %d invoker-rights caller/callee pairs; "+
-			"it found 49 at migration 241, so it is no longer deriving "+
-			"anything and the assertion above is vacuous", pairs)
+		t.Fatalf("the derivation found %d invoker-rights caller/callee pairs, want at least 30: the assertion above "+
+			"is vacuous", pairs)
 	}
 }

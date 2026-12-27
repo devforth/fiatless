@@ -19,5 +19,4 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transaction_outcome(p_withdrawal_id
       FROM (SELECT public.withdrawal_transfer_movement(p_withdrawal_id, p_transaction_id) AS kind) AS movement
 $$;
 
-REVOKE ALL ON FUNCTION public.withdrawal_transaction_outcome(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.withdrawal_transaction_outcome(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

@@ -16,5 +16,4 @@ CREATE OR REPLACE FUNCTION public.recovery_hold_open() RETURNS boolean
                    IS DISTINCT FROM (current_identity.system_identifier, current_identity.timeline))
 $$;
 
-REVOKE ALL ON FUNCTION public.recovery_hold_open() FROM PUBLIC;
 GRANT ALL ON FUNCTION public.recovery_hold_open() TO fiatless_runtime;

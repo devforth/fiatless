@@ -29,6 +29,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_bitcoin_sweep_broadcast_attempt() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_sweep_broadcast_attempts_identity_guard BEFORE DELETE OR UPDATE ON public.bitcoin_sweep_broadcast_attempts FOR EACH ROW EXECUTE FUNCTION public.protect_bitcoin_sweep_broadcast_attempt();

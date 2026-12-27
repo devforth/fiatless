@@ -35,5 +35,4 @@ CREATE OR REPLACE FUNCTION public.payout_repeats_outflow(p_withdrawal_id uuid) R
                   AND released.chain_transaction_id = incident.chain_transaction_id))
 $$;
 
-REVOKE ALL ON FUNCTION public.payout_repeats_outflow(p_withdrawal_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.payout_repeats_outflow(p_withdrawal_id uuid) TO fiatless_runtime;

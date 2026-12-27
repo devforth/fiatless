@@ -60,6 +60,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_withdrawal_kind() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER withdrawals_kind_guard BEFORE INSERT ON public.withdrawals FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_kind();

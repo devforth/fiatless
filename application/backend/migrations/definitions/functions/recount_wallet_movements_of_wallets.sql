@@ -36,5 +36,3 @@ BEGIN
      ORDER BY 1, 2, 3;
 END;
 $$;
-
-REVOKE ALL ON FUNCTION public.recount_wallet_movements_of_wallets(wallet_ids uuid[]) FROM PUBLIC;

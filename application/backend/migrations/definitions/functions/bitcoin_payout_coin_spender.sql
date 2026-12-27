@@ -44,7 +44,6 @@ CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal
        AND public.transaction_pays_payout(checked_withdrawal_id, spender.id) = paid;
 $$;
 
-REVOKE ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal_id uuid, checked_blockchain_id uuid, paid boolean) TO fiatless_runtime;
 
 -- The form without paid, which CREATE OR REPLACE leaves beside this one.

@@ -83,8 +83,7 @@ back held: after its recovery is accepted, switch **Hold sends** off.
 
 3. **Check the schema.** Is the copy from before an upgrade? Run `fiatless migrate` as the deploy does
    ([Deploy steps](../install/deploy.md#deploy-steps)), or start the image that ran then: `/readyz` names a schema behind
-   the image, or a function that differs. `migration stream is dirty` means that the point fell inside a migration:
-   restore to a point before or after it.
+   the image, or a function that differs.
 4. **Declare the restore, before the api starts, after every restore.** The database server's clock must be synchronized
    (NTP). With the api stopped ([Run a command](../install/deploy.md#commands)), give the time you restored to:
 

@@ -49,5 +49,4 @@ CREATE OR REPLACE FUNCTION public.signed_intent_may_land(intent public.signed_tr
                   AND landed.state <> 'reverted');
 $$;
 
-REVOKE ALL ON FUNCTION public.signed_intent_may_land(intent public.signed_transaction_intents) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.signed_intent_may_land(intent public.signed_transaction_intents) TO fiatless_runtime;

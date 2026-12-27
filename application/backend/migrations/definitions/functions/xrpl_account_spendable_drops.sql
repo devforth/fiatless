@@ -16,5 +16,4 @@ CREATE OR REPLACE FUNCTION public.xrpl_account_spendable_drops(checked_blockchai
        AND reserve.account_address = checked_address;
 $$;
 
-REVOKE ALL ON FUNCTION public.xrpl_account_spendable_drops(checked_blockchain_id uuid, checked_address text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.xrpl_account_spendable_drops(checked_blockchain_id uuid, checked_address text) TO fiatless_runtime;

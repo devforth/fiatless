@@ -11,6 +11,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.stamp_chain_sweep_policy_change() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER chain_sweep_policies_stamp BEFORE INSERT OR UPDATE ON public.chain_sweep_policies FOR EACH ROW EXECUTE FUNCTION public.stamp_chain_sweep_policy_change();

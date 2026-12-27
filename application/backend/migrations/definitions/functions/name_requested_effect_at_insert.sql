@@ -72,6 +72,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.name_requested_effect_at_insert() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER chain_effects_name_requested_wallet AFTER INSERT ON public.chain_effects REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION public.name_requested_effect_at_insert();

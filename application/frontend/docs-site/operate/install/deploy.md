@@ -1,6 +1,6 @@
 ---
 title: "Deploy"
-external: [FIATLESS_CONTAINER, FIATLESS_ENV_FILE, pg_upgrade, pg_signal_backend]
+external: [FIATLESS_CONTAINER, FIATLESS_ENV_FILE, pg_upgrade]
 ---
 
 # Deploy
@@ -150,7 +150,8 @@ docker compose --env-file /path/to/operator.env -f compose.yml stop api admin
 #    your point-in-time recovery window, or an on-demand snapshot or dump. It
 #    is the state to go back to if step 4 goes wrong.
 
-# 4. Apply the schema change as a job and read its output.
+# 4. Apply the schema change as a job and read its output. A migration that
+#    fails changes nothing: correct what the job names and run it again.
 docker compose --env-file /path/to/operator.env -f compose.yml up migrate
 
 # 5. Start the applications. They do not start if step 4 did not succeed.
@@ -281,35 +282,3 @@ When the releases share the schema's version, run the previous image:
 
 An image older than the schema answers `/readyz` 503 with `ahead of the version`: that is the case above, which needs the
 backup. Write the previous digest down before every deploy.
-
-## Rare cases {#rare-cases}
-
-### A migration that stopped part way {#a-refused-rollback}
-
-The schema's version is then marked dirty: every later job refuses and names the version. Read the job's output. If it
-changed something, restore the backup. If it applied nothing, set the version back to `<N>`, the one before the job, and
-run the job again:
-
-```sh
-docker compose --env-file /path/to/operator.env -f compose.yml run --rm migrate migrate force <N>
-```
-
-### A stopped index build {#a-stopped-index-build}
-
-A migration that runs `CREATE INDEX CONCURRENTLY` goes on in the database after its job is stopped. End it before you set
-the version back, with a role that has `pg_signal_backend`:
-
-1. List the transactions older than the job, the build among them:
-
-   ```sql
-   SELECT pid, usename, state, now() - xact_start AS open_for, left(query, 60) AS query,
-          query ILIKE '%CREATE INDEX CONCURRENTLY%' AS the_build
-     FROM pg_stat_activity
-    WHERE datname = current_database() AND xact_start < now() - interval '10 seconds'
-    ORDER BY xact_start;
-   ```
-
-2. End each one that should not be there with `SELECT pg_terminate_backend(<pid>)`, and the build with
-   `SELECT pg_cancel_backend(<pid>)`.
-3. As the schema owner, drop the index: `DROP INDEX CONCURRENTLY IF EXISTS <index>;`.
-4. Set the version back as above, and run the migrate job again.

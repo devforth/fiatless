@@ -16,5 +16,4 @@ EXCEPTION WHEN OTHERS THEN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.database_identity_now(OUT system_identifier text, OUT timeline bigint) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.database_identity_now(OUT system_identifier text, OUT timeline bigint) TO fiatless_runtime;

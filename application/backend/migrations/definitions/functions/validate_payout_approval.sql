@@ -43,6 +43,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_payout_approval() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER withdrawals_unapproved_payout_guard BEFORE INSERT ON public.withdrawals FOR EACH ROW WHEN ((new.kind = 'payout'::text)) EXECUTE FUNCTION public.validate_payout_approval();

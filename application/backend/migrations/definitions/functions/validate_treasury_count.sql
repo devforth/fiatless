@@ -37,6 +37,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_treasury_count() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER treasury_counts_guard BEFORE INSERT OR DELETE OR UPDATE ON public.treasury_counts FOR EACH ROW EXECUTE FUNCTION public.validate_treasury_count();

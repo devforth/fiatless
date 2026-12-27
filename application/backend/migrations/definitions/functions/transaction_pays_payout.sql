@@ -21,5 +21,4 @@ CREATE OR REPLACE FUNCTION public.transaction_pays_payout(p_withdrawal_id uuid, 
            AND linked.destination_tag IS NOT DISTINCT FROM payout.destination_tag)
 $$;
 
-REVOKE ALL ON FUNCTION public.transaction_pays_payout(p_withdrawal_id uuid, p_transaction_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.transaction_pays_payout(p_withdrawal_id uuid, p_transaction_id uuid) TO fiatless_runtime;

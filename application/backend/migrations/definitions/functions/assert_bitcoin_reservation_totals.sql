@@ -26,7 +26,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.assert_bitcoin_reservation_totals() FROM PUBLIC;
-
 DROP TRIGGER IF EXISTS bitcoin_utxo_reservations_assert_totals ON public.bitcoin_utxo_reservations;
 CREATE CONSTRAINT TRIGGER bitcoin_utxo_reservations_assert_totals AFTER INSERT OR UPDATE ON public.bitcoin_utxo_reservations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.assert_bitcoin_reservation_totals();

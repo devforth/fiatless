@@ -29,7 +29,7 @@ func usageCommands(t *testing.T) []string {
 // Flag parsing stops at a stray word, so an unquoted -reason kept its first word and a flag after it was dropped.
 func TestEveryCommandRefusesAStrayWord(t *testing.T) {
 	for _, command := range usageCommands(t) {
-		// main answers migrate before the configuration; its words after the flags are golang-migrate's.
+		// main answers migrate before the configuration; it takes up or version after its flags.
 		if command == "migrate" {
 			continue
 		}

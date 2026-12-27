@@ -40,8 +40,6 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.assert_console_role_administration() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER admin_roles_role_administration_guard AFTER DELETE OR UPDATE OF permissions ON public.admin_roles FOR EACH STATEMENT EXECUTE FUNCTION public.assert_console_role_administration();
 
 CREATE OR REPLACE TRIGGER admin_users_role_administration_guard AFTER DELETE OR UPDATE OF role ON public.admin_users FOR EACH STATEMENT EXECUTE FUNCTION public.assert_console_role_administration();

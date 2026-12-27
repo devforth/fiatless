@@ -75,8 +75,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.validate_withdrawal_confirmation_ledger_link() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_withdrawal_confirmation_ledger_link() TO fiatless_runtime;
-
 DROP TRIGGER IF EXISTS withdrawals_confirmation_guard ON public.withdrawals;
 CREATE CONSTRAINT TRIGGER withdrawals_confirmation_guard AFTER INSERT OR UPDATE OF status, chain_transaction_id, tx_hash, blockchain_id ON public.withdrawals DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION public.validate_withdrawal_confirmation_ledger_link();

@@ -35,7 +35,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_outbound_broadcast_attempt() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.protect_outbound_broadcast_attempt() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER outbound_broadcast_attempts_identity_guard BEFORE DELETE OR UPDATE ON public.outbound_broadcast_attempts FOR EACH ROW EXECUTE FUNCTION public.protect_outbound_broadcast_attempt();

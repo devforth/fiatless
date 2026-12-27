@@ -16,8 +16,6 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.queue_late_work_of_transactions() FROM PUBLIC;
-
 CREATE OR REPLACE TRIGGER bitcoin_sweep_transaction_links_queue_late_work AFTER INSERT ON public.bitcoin_sweep_transaction_links REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION public.queue_late_work_of_transactions();
 
 CREATE OR REPLACE TRIGGER chain_events_queue_late_work_insert AFTER INSERT ON public.chain_events REFERENCING NEW TABLE AS changed FOR EACH STATEMENT EXECUTE FUNCTION public.queue_late_work_of_transactions();

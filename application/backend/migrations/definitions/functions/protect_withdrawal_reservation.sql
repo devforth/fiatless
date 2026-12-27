@@ -58,7 +58,4 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.protect_withdrawal_reservation() FROM PUBLIC;
-GRANT ALL ON FUNCTION public.protect_withdrawal_reservation() TO fiatless_runtime;
-
 CREATE OR REPLACE TRIGGER withdrawal_reservations_identity_guard BEFORE DELETE OR UPDATE ON public.withdrawal_reservations FOR EACH ROW EXECUTE FUNCTION public.protect_withdrawal_reservation();

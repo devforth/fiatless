@@ -9,7 +9,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -17,11 +16,10 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/db"
 )
 
-const usage = `usage: fiatless migrate [-database <url>] [-path <dir>] [up | force <version> | version]
+const usage = `usage: fiatless migrate [-database <url>] [-path <dir>] [up | version]
 
 up, the default, applies each migration the database lacks, then each definition whose file changed or whose object
-is gone, and drops a definition no longer shipped. force records a version as clean and runs nothing. version prints
-the recorded one.
+is gone, and drops a definition no longer shipped. version prints the recorded version.
 
 With -database left out, the URL is FIATLESS_MIGRATION_DATABASE_URL, or the file FIATLESS_MIGRATION_DATABASE_URL_FILE
 names: every account on the host reads a process's arguments.
@@ -30,8 +28,8 @@ names: every account on the host reads a process's arguments.
 // The schema owner's URL when -database is left out, as the api reads DATABASE_DSN.
 const DatabaseSetting = "FIATLESS_MIGRATION_DATABASE_URL"
 
-// ServerFloor refuses a server older than PostgreSQL 19, the oldest fiatless runs on, with the SQLSTATE the
-// baseline's own check raises. fiatless migrate runs it before anything else, and the api at its start.
+// ServerFloor refuses a server older than PostgreSQL 19, the oldest fiatless runs on. fiatless migrate runs it before
+// anything else, and the api at its start.
 const ServerFloor = `DO $floor$
 BEGIN
     IF current_setting('server_version_num')::integer < 190000 THEN
@@ -135,12 +133,6 @@ func parseCommand(words []string) (action, error) {
 		return func(ctx context.Context, r *runner, set Set) error { return r.up(ctx, set) }, nil
 	case len(words) == 1 && words[0] == "version":
 		return func(ctx context.Context, r *runner, _ Set) error { return r.printVersion(ctx) }, nil
-	case len(words) == 2 && words[0] == "force":
-		version, err := strconv.ParseInt(words[1], 10, 64)
-		if err != nil || version < nilVersion {
-			return nil, fmt.Errorf("force takes a version, or -1 for none: %q", words[1])
-		}
-		return func(ctx context.Context, r *runner, _ Set) error { return r.force(ctx, version) }, nil
 	}
 	return nil, fmt.Errorf("unknown migrate command %q", words)
 }
