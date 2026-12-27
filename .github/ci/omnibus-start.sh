@@ -187,7 +187,7 @@ echo "ok   fresh volume: healthy, /readyz ready, the console's key taken, the fi
 separated fresh
 echo "ok   PostgreSQL, the api and the console each run as their own user, and each reads only its own"
 
-# What any client that reaches the console's port can send: AdminForth 4.27.4 exited on either.
+# What any client that reaches the console's port can send.
 console=$(pid fresh '^node src/index.js')
 docker exec -i "$run-fresh" node --input-type=module - <<'EOF' || fail "the websocket probe did not reach /admin/afws"
 import net from "node:net";

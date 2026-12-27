@@ -9,10 +9,9 @@ import { STEP_UP_REQUIRED } from "../../custom/shared/stepUp.js";
 
 const ID = "6c1f9a52-3d4e-4f60-8a71-92b3c4d5e6f7";
 
-// The doors the owner named for a fresh second factor (12-17): a payout's approval, the approval mode and limits, price
-// sources, and confirmation and fee policy. Each answers 428 to a session with no fresh code, before anything is
-// recorded or sent; listing a token or a coin with no price sources does not ask, nor does rejecting a payout (12-19),
-// which sends nothing.
+// The doors that ask for a fresh second factor: a payout's approval, the approval mode and limits, price sources, and
+// confirmation and fee policy. Each answers 428 to a session with no fresh code, before anything is recorded or sent;
+// listing a token or a coin with no price sources does not ask, nor does rejecting a payout, which sends nothing.
 test("each money door asks for a fresh second-factor code before anything is recorded", async () => {
   const routes = new Map<string, RouteHandler>();
   const recorded: unknown[] = [];

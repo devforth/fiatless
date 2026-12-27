@@ -299,7 +299,7 @@ func TestARefusedSweepEndsWithItsVerdictOrStaysClaimed(t *testing.T) {
 }
 
 // A refusal the payout lane records while a sweep of the token prices itself stays: a deposit's passing transfer says
-// nothing of the treasury's (attack S2), and a sweep of a token with a refusal recorded is never claimed.
+// nothing of the treasury's, and a sweep of a token with a refusal recorded is never claimed.
 func TestASweepLeavesTheTreasurysRefusalInPlace(t *testing.T) {
 	t.Parallel()
 	f := newSweepFixture(t)

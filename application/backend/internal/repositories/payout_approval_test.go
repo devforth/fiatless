@@ -216,8 +216,8 @@ func (f approvalFixture) coin(t *testing.T) (string, uuid.UUID) {
 	return coin.Code, coin.ID
 }
 
-// The origin-exposure check's attack: the coin's price sources moved to a market worth nothing, through the console's own
-// door, so its fresh price values the whole treasury at 0.00 USD under the shipped limits. The payout waits instead.
+// The coin's price sources moved to a market worth nothing, through the console's own door, so its fresh price values the
+// whole treasury at 0.00 USD under the shipped limits. The payout waits instead.
 func TestAPriceSourceRemappedToACheapMarketHoldsThePayouts(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
@@ -701,10 +701,9 @@ func TestTheApprovalRunsAsTheRoleItActuallyHas(t *testing.T) {
 	})
 }
 
-// The origin-exposure check's C-4: the api decides the approval, and the database decides it again, so the runtime's
-// password alone queues no payout the approval would hold: past a limit at the USD value it is written with, under
-// Manual, unpriced, created before its insert to leave the windows, approved at its insert, or past the queue. Held for
-// approval, any payout goes in.
+// The api decides the approval, and the database decides it again, so the runtime's password alone queues no payout the
+// approval would hold: past a limit at the USD value it is written with, under Manual, unpriced, created before its
+// insert to leave the windows, approved at its insert, or past the queue. Held for approval, any payout goes in.
 func TestTheRuntimesPasswordAloneQueuesNoPayoutTheApprovalWouldHold(t *testing.T) {
 	t.Parallel()
 	f := seedApprovalFixture(t)
@@ -884,7 +883,7 @@ func TestASettingsChangeWaitsForACreateThatReadThem(t *testing.T) {
 // A fresh address for each payout of the new-address tests.
 func freshDestination(n int) string { return fmt.Sprintf("0x%040d", 900000+n) }
 
-// The owner's warm-up attack: small payouts to fresh addresses, then to one of them again and again, each within every
+// Warming up an address: small payouts to fresh addresses, then to one of them again and again, each within every
 // other limit, then a large one to it. The payouts to addresses the install has not paid share one budget over 24
 // hours, so the large one waits, named a new address; so does the next cent to any new address.
 func TestAWarmedUpAddressStillWaitsAsANewAddress(t *testing.T) {

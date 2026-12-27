@@ -2485,7 +2485,7 @@ test("an account write asks for a fresh code in the tab that sent it, and the di
   assert.equal(await subscribe(`/user2fa/${member.id}/tab-1`, socket as never), false, "another account's dialog");
 });
 
-// Each door the owner named for accounts, roles, second factors and AI client access: refused without a fresh code
+// Each door for accounts, roles, second factors and AI client access: refused without a fresh code
 // before any row or change, and on with one. A code in the request stands in for the dialog, as for an HTTP client.
 test("each account, role, two-factor and AI client access door refuses without a fresh code and goes on with one", async (t) => {
   const { admin } = await harness();

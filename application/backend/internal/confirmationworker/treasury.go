@@ -19,7 +19,7 @@ import (
 // (sqlfrag.OutsideTransferIntoTheTreasury).
 
 // The catch-up's one transaction must fit the confirmation drain's timeout: 5,000 effects took 6.8 s locally.
-// ponytail: a backlog over the limit never opens; post it in chunks behind a reservation fence if one does.
+// shortcut: a backlog over the limit never opens; post it in chunks behind a reservation fence if one does.
 var treasuryCatchUpLimit = 5000
 
 // The branch: confirmed transactions that move the treasury and that no lane of ours signed, settled or linked

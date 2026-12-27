@@ -18,7 +18,7 @@ const caseState = (value: unknown): CaseState | null =>
 export const ACTOR_KEY = "audit_events:list";
 
 // The assistant's open incidents. Symbol via the linked movement, keyed by its transaction.
-// ponytail: newest 100 incidents in both reads; page them if an incident storm ever outgrows that.
+// shortcut: newest 100 incidents in both reads; page them if an incident storm ever outgrows that.
 export const OPEN_INCIDENTS_SQL = `
   SELECT i.id,
          i.blockchain_id,

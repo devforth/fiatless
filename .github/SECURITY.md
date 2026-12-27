@@ -57,8 +57,8 @@ schema, the deploy files and CI. Anything in it that lets someone:
 - **A node you configured lying.** Fiatless believes its nodes and documents
   what a lying node can do
   ([Nodes](../application/frontend/docs-site/operate/connect/nodes.md#trust-model)). A report
-  showing that a node can make Fiatless credit or pay something is that trust,
-  not a vulnerability; one where a node's answer escapes the defenses that
+  showing that a node can make Fiatless credit or pay something, or that it can
+  do anything else that page lists, is that trust, not a vulnerability; one where a node's answer escapes the defenses that
   page lists is.
 - **The demo and testnet stack's published credentials**
   (`application/deploy/local`), which exist so the stack starts on a laptop.
