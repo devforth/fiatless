@@ -415,3 +415,81 @@ test("a set-aside payout links to its page, which ends it; a sweep has none and 
     },
   ]);
 });
+
+const FILL = "Fill empty nonce";
+const TOP_UP = "b5b50000-0000-4000-8000-0000000000e1";
+const NONCES = {
+  withdrawal_id: ID,
+  kind: "payout",
+  nonce: "8",
+  empty_nonce: "7",
+  treasury: "0x52908400098527886E0F7030069857D2E4169EE7",
+  fill_nonce: null,
+  fill_status: null,
+  fill_refusal_code: null,
+};
+const waitsAt = (nonce_gap: unknown, fields: Record<string, unknown> = {}, answer = {}) =>
+  mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, END],
+    params: { id: ID },
+    adminForth: payout({ status: "broadcast", created_at: HOUR_AGO, ...fields }),
+    routes: { ...shortfall({ nonce_gap }), [`POST /withdrawals/${TOP_UP}/fill-nonce-gap`]: answer },
+  });
+
+test("Fill empty nonce is drawn on a stuck payout above an empty nonce, and on no other", async () => {
+  assert.equal(drawn(await waitsAt(NONCES), FILL), true);
+  assert.equal(drawn(await waitsAt({ ...NONCES, empty_nonce: null }), FILL), false, "no nonce is empty");
+  assert.equal(drawn(await waitsAt(null), FILL), false, "no transaction waits on a nonce");
+  const fresh = await waitsAt(NONCES, { created_at: new Date().toISOString() });
+  await button(fresh, "Details")!.trigger("click");
+  assert.equal(drawn(fresh, FILL), false, "a payout just sent is on its way");
+});
+
+test("Fill empty nonce says whose nonce it is, what is sent and that it is final, and posts to the transaction that waits", async () => {
+  const refused = {
+    status: 409,
+    body: { error: { code: "fill_already_requested", message: "A fill of nonce 6 is already requested." } },
+  };
+  const page = await waitsAt({ ...NONCES, withdrawal_id: TOP_UP, kind: "gas_top_up" }, { status: "queued" }, refused);
+  await button(page, FILL)!.trigger("click");
+  await settle();
+  const text = openDialog().text();
+  assert.match(text, new RegExp(`Waiting gas top-up\\s*${TOP_UP}`));
+  assert.match(text, /explorer that is not your node: its next nonce must be this one/);
+  assert.match(text, /a transfer of nothing from the treasury to itself/);
+  assert.match(text, /the treasury pays the fee\. A sent transfer cannot be taken back/);
+  const [nonce, reason] = openDialog().findAll('input[type="text"]');
+  assert.equal((nonce.element as HTMLInputElement).value, "7");
+  await reason.setValue("the explorer shows 6 as the next nonce");
+  await nonce.setValue("");
+  assert.equal(button(openDialog(), "Fill nonce")!.attributes("disabled"), "", "offered without a nonce");
+  await nonce.setValue("6");
+  await openDialog().find("form").trigger("submit");
+  await settle();
+  assert.deepEqual(posted(), [
+    {
+      route: `POST /withdrawals/${TOP_UP}/fill-nonce-gap`,
+      body: { nonce: "6", reason: "the explorer shows 6 as the next nonce" },
+    },
+  ]);
+  assert.match(refusalShown(), /^A fill of nonce 6 is already requested\./);
+});
+
+test("the payout's page says what the fill asked for did", async () => {
+  for (const [fields, says] of [
+    [
+      { fill_status: "requested", empty_nonce: null },
+      /Fiatless fills the treasury's empty nonce 7\. The payout lands behind it/,
+    ],
+    [
+      { fill_status: "refused", fill_refusal_code: "nonce_already_taken" },
+      /Nonce 7 was not filled: another transaction already took it/,
+    ],
+    [
+      { fill_status: "refused", fill_refusal_code: "lower_nonce_empty" },
+      /Nonce 7 was not filled: a lower nonce is empty too\. Fill that one first/,
+    ],
+  ] as const)
+    assert.match((await waitsAt({ ...NONCES, fill_nonce: "7", ...fields })).text(), says);
+  assert.doesNotMatch((await waitsAt(NONCES)).text(), /was not filled|Fiatless fills/);
+});

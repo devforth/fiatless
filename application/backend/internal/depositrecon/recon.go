@@ -411,11 +411,13 @@ const creditedAt = `COALESCE((
 	 WHERE credited.deposit_wallet_id = reading.deposit_wallet_id
 	   AND credited.chain_asset_id = reading.chain_asset_id AND credited.status = 'credited'), 0)`
 
-// What the ledger counts at a position: its confirmed effects at the wallet's address and every gap credited to it. An
-// effect that names no wallet is not in it. Reads the wallet, asset and position from a row named reading.
-var countedAt = `(COALESCE((SELECT sum(movement.amount) FROM (` + confirmedMovementsAt + `) AS movement
-	                WHERE ` + LedgerCounts + `), 0)
-	+ ` + creditedAt + `)`
+// The ledger's confirmed effects at the wallet's address at a position; an effect that names no wallet is not in it.
+// Reads the wallet, asset and position from a row named reading.
+var recordedAt = `COALESCE((SELECT sum(movement.amount) FROM (` + confirmedMovementsAt + `) AS movement
+	                WHERE ` + LedgerCounts + `), 0)`
+
+// What the ledger counts at a position: what it recorded there and every gap credited to the wallet.
+var countedAt = `(` + recordedAt + ` + ` + creditedAt + `)`
 
 // The address the wallet's effects carry, while its history is complete: no row while a walk may still add movements
 // below a position.
@@ -456,37 +458,15 @@ var LedgerAtGapSQL = `
 	          FROM deposit_gap_incidents AS gap WHERE gap.id = ?) AS reading
 	  LEFT JOIN LATERAL (` + ownerOf + `) AS owner ON true`
 
-// What the ledger took in since the newest credit of an address and asset, whatever became of that credit, from
-// transactions at or below its block, less every credit taken back since. That credit made the chain and the ledger
-// equal, so an excess above this is money that left the address. What a reorg took and gave back nets to nothing.
-var SinceCreditSQL = `
-	SELECT (COALESCE((
-	           WITH RECURSIVE posted AS (
-	               SELECT posting.id, posting.direction, posting.amount, posting.created_at
-	                 FROM chain_effects AS effect
-	                 JOIN chain_events AS event ON event.id = effect.event_id AND event.blockchain_id = effect.blockchain_id
-	                 JOIN chain_transactions AS transaction
-	                   ON transaction.id = event.chain_transaction_id AND transaction.inclusion_position <= reading.position
-	                 JOIN ledger_postings AS posting ON posting.chain_effect_id = effect.id
-	                WHERE effect.blockchain_id = reading.blockchain_id AND effect.chain_asset_id = reading.chain_asset_id
-	                  AND effect.address = owner.stored
-	               UNION ALL
-	               SELECT reversal.id, reversal.direction, reversal.amount, reversal.created_at
-	                 FROM posted JOIN ledger_postings AS reversal ON reversal.reverses_posting_id = posted.id)
-	           SELECT sum(CASE direction WHEN 'credit' THEN amount ELSE -amount END)
-	             FROM posted WHERE created_at > reading.credited_at), 0)
-	       - COALESCE((
-	           SELECT sum(other.delta)
-	             FROM deposit_gap_incidents AS other
-	             JOIN ledger_postings AS reversal ON reversal.id = other.reversal_posting_id
-	            WHERE other.deposit_wallet_id = reading.deposit_wallet_id AND other.chain_asset_id = reading.chain_asset_id
-	              AND reversal.created_at > reading.credited_at), 0))::text
-	  FROM (SELECT gap.deposit_wallet_id, gap.chain_asset_id, gap.blockchain_id, gap.position,
-	               posting.created_at AS credited_at
-	          FROM deposit_gap_incidents AS gap JOIN ledger_postings AS posting ON posting.id = gap.posting_id
-	         WHERE gap.deposit_wallet_id = ? AND gap.chain_asset_id = ?
-	         ORDER BY posting.created_at DESC LIMIT 1) AS reading
-	  LEFT JOIN LATERAL (` + ownerOf + `) AS owner ON true`
+// What left an address with no record: every fall of its unseen money, the chain's balance less what the ledger recorded
+// at or below that block, between its credited gaps' readings, as they were read, and the open alarm's.
+var LostSQL = `
+	SELECT sum(greatest(step.before - step.unseen, 0))::text
+	  FROM (SELECT seen.unseen, lag(seen.unseen, 1, 0::numeric) OVER (ORDER BY seen.detected_at) AS before
+	          FROM (SELECT reading.detected_at, reading.chain_balance - ` + recordedAt + ` AS unseen
+	                  FROM (SELECT gap.*, gap.position AS to_position FROM deposit_gap_incidents AS gap
+	                         WHERE gap.deposit_wallet_id = ? AND gap.chain_asset_id = ? AND gap.status <> 'resolved')
+	                       AS reading) AS seen) AS step`
 
 // A pair is comparable once the wallet's history is complete, the scanner holds its block as deep as the network's
 // policy confirms a deposit, both reads agree, nothing moved at the address in their window, and nothing at or below
@@ -627,7 +607,7 @@ func raise(tx *gorm.DB, p Pair, position int64, blockHash *string, chain, counte
 const (
 	CreditedEvent       = "wallet.deposit_credited"
 	CreditReversedEvent = "wallet.deposit_credit_reversed"
-	// Why a credit was reversed: a chain effect later posted for the same money, or the reverse-gap-credit door.
+	// Why a credit was reversed: a chain effect later posted for the same money, or a person took it back.
 	ReversedByChainEffect = "superseded_by_chain_effect"
 	ReversedByOperator    = "operator_reversal"
 )

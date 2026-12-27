@@ -98,7 +98,11 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
       ]),
       many("Payouts", view("withdrawals")),
       one("Send a payout", "custom:withdrawals.create", "Moves money out of the treasury"),
-      one("End a stuck payout", "custom:withdrawals.end", "Marks it as paid by a transaction, or as not paid"),
+      one(
+        "End a stuck payout",
+        "custom:withdrawals.end",
+        "Marks it as paid or as not paid, and fills an empty nonce that holds it",
+      ),
       one("Approve a payout", "custom:withdrawals.approve", "Sends or rejects a payout held for approval"),
       one("Send a held payout", "custom:payouts.release_repeated", "Sends a payout an outside transfer seemed to pay"),
       one("Hold payout sends", "custom:payouts.hold", "Stops every send until released"),
@@ -150,7 +154,11 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
       many("Chain sync", view("chain_sync_checkpoints")),
       many("Reconciliation", view("outbound_reconciliation_cases")),
       many("Deposit gaps", view("deposit_gaps")),
-      one("Credit a deposit gap", "custom:deposit_gaps.credit", "Credits money found at a customer address"),
+      one(
+        "Credit a deposit gap",
+        "custom:deposit_gaps.credit",
+        "Credits money found at a customer address, or takes such a credit back",
+      ),
     ],
   },
   {

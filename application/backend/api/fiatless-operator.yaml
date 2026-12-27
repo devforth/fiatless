@@ -405,6 +405,92 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/deposit-gaps/{id}/reverse-credit:
+    post:
+      operationId: reverseGapCredit
+      tags: [Treasury]
+      summary: Reverse a gap credit
+      description: |
+        For the operator console: the button "Take back credit". `id` is the
+        open alarm that the ledger counts more at a customer address than the
+        chain holds; `credit_id` is the credited deposit gap of that address
+        the ledger counts a second time. The credit comes back whole, one
+        exact reversal, and `wallet.deposit_credit_reversed` is sent. When the
+        credit was more than the excess, the next comparison opens a deposit
+        gap for the rest.
+
+        Refused with `409`:
+
+        - `alarm_is_not_the_credit`: another credit is exactly the excess, and
+          the message names it; or money left the address in no recorded
+          transaction, and taking this credit back would hide that.
+        - `unnamed_spend_at_address`: a spend at the address names no wallet.
+        - `credit_not_credited`: the credit is not made yet, or was taken back.
+        - `credit_of_another_address`: it is of another address or asset.
+        - `gap_not_open`: the chain and the ledger agree again.
+        - `not_ledger_above_chain`: `id` is a deposit gap, not the alarm.
+        - `gap_changed`: the excess or the ledger changed, or is still changing.
+        - `reading_orphaned`: the block the alarm was read at left the chain.
+        - `payout_off_chain`: a reorg undid a payout of the asset.
+
+        Send the `expected_excess` the console showed, a `reason`, and the id
+        of the audit event the console recorded for the person, a few minutes
+        ago at most, with these very values.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReverseGapCreditRequest'
+      responses:
+        '200':
+          description: The credit is taken back.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReversedGapCredit'
+              example:
+                credit_id: 4f0b8d2e-6a71-4c95-8e3d-1b2a9c7f5e60
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                amount: '0.0005'
+                posting_id: 0b1d9a52-7c5e-5a0f-9d57-6f8f9b1c2a43
+                audit_event_id: 5c0f7f0e-1f35-5d0c-8a7e-2a4a4d9f7b18
+                console_audit_event_id: 9a7d4f3c-2b1e-5c6d-8f90-1a2b3c4d5e6f
+                by: owner@example.test
+                at: '2026-12-09T08:12:07.118392Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is one of those above.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/treasury-bindings:
     get:
       operationId: listTreasuryBindings
@@ -781,6 +867,83 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: The call was refused; `error.code` is one of those above.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/payouts/{id}/fill-nonce-gap:
+    post:
+      operationId: fillNonceGap
+      tags: [Payouts]
+      summary: Fill an empty nonce
+      description: |
+        For the operator console: the button "Fill empty nonce". An EVM payout
+        or gas top-up cannot land while a lower nonce of the treasury is empty.
+        This asks its lane to send a transfer of nothing from the treasury to
+        itself at that nonce. The lane signs it only once it reads the nonce
+        still empty at the scanner's latest block; the treasury pays its fee.
+
+        Refused with `409`:
+
+        - `payout_not_waiting_on_its_nonce`: no signed transaction of it waits.
+        - `nonce_not_below_the_payout`: the nonce is not below its own.
+        - `nonce_signed_by_the_gateway`: Fiatless signed a transaction at that
+          nonce, and it may still land. Only the nonce of a failed payout a
+          chain reorganisation took back is free.
+        - `fill_already_requested`: a fill of that nonce is on its way or done.
+        - `nonce_gap_not_at_the_treasury`: the transaction is a sweep from a
+          customer address, and Fiatless fills only the treasury's nonces.
+
+        Send the `nonce`, a `reason`, and the id of the audit event the console
+        recorded for the person, a few minutes ago at most, with these very
+        values.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FillNonceGapRequest'
+      responses:
+        '200':
+          description: The fill, requested. The payout lands behind it.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestedNonceFill'
+              example:
+                fill_id: 5d0c3a5e-0f0b-4c0e-9a52-6a7f1c1f2f10
+                nonce: '41'
+                audit_event_id: aeb18262-47b9-5b11-a268-255e602e0d2b
+                console_audit_event_id: eb475d85-4ee9-5c82-a012-40793389782a
+                by: owner@example.test
+                at: '2026-12-09T07:41:53.060263Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           description: The call was refused; `error.code` is one of those above.
           headers:
@@ -4076,6 +4239,47 @@ components:
           type: string
           format: date-time
 
+    FillNonceGapRequest:
+      type: object
+      additionalProperties: false
+      required: [nonce, reason, console_audit_event_id]
+      properties:
+        nonce:
+          type: string
+          pattern: '^[0-9]+$'
+          description: The treasury's empty nonce, below the payout's own.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    RequestedNonceFill:
+      type: object
+      additionalProperties: false
+      required: [fill_id, nonce, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        fill_id:
+          type: string
+          format: uuid
+        nonce:
+          type: string
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
     ConsoleDecisionRequest:
       type: object
       additionalProperties: false
@@ -4633,6 +4837,68 @@ components:
           type: string
         tx_hash:
           type: [string, 'null']
+        at:
+          type: string
+          format: date-time
+
+    ReverseGapCreditRequest:
+      type: object
+      additionalProperties: false
+      required: [credit_id, expected_excess, reason, console_audit_event_id]
+      properties:
+        credit_id:
+          type: string
+          format: uuid
+          description: The credited deposit gap to take back.
+        expected_excess:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: What the ledger counts above the chain, as the console showed it; another excess refuses the call.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    ReversedGapCredit:
+      type: object
+      additionalProperties: false
+      required:
+        - credit_id
+        - network_id
+        - amount
+        - posting_id
+        - audit_event_id
+        - console_audit_event_id
+        - by
+        - at
+      properties:
+        credit_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
+        amount:
+          allOf:
+            - $ref: '#/components/schemas/PositiveExactAmountString'
+          description: The credit's own amount, taken back whole.
+        posting_id:
+          type: string
+          format: uuid
+          description: The ledger posting that reverses the credit.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
         at:
           type: string
           format: date-time

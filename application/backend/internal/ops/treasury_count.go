@@ -86,7 +86,7 @@ func CountTreasury(
 			ErrInvalidCount)
 	}
 	operator, reason := strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
-	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(operator, reason); refusal != "" {
 		return TreasuryCount{}, fmt.Errorf("%w: %s", ErrInvalidCount, refusal)
 	}
 	expected, err := ledger.ParseExactAmount(strings.TrimSpace(request.ExpectedGap))

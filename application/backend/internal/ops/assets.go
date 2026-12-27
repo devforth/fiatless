@@ -80,7 +80,7 @@ func AdmitAsset(ctx context.Context, db *gorm.DB, request AdmitAssetRequest) (pr
 		return empty, errors.New("admit asset requires both an operator and a reason")
 	}
 	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
-	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(request.Operator, request.Reason); refusal != "" {
 		return empty, errors.New("admit asset: " + refusal)
 	}
 	asset, binding, err := canonicalAssetFor(request)
@@ -164,7 +164,7 @@ func EnableAsset(ctx context.Context, db *gorm.DB, request EnableAssetRequest) (
 	}
 	request.Operator, request.Reason = strings.TrimSpace(request.Operator), strings.TrimSpace(request.Reason)
 	request.VerificationSource = strings.TrimSpace(request.VerificationSource)
-	if refusal := auditTextRefusal(request.Operator, request.Reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(request.Operator, request.Reason); refusal != "" {
 		return result, errors.New("enable asset: " + refusal)
 	}
 	if !printableText(request.VerificationSource) {

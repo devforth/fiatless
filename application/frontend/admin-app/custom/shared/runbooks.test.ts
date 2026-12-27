@@ -31,7 +31,7 @@ test("every case links a one-word section of an alert page on the docs site, by 
 });
 
 test("each cause the outflow read names has a section, the double count with the alarm's own", () => {
-  const kinds = [{ credit_id: "c" }, { tx_hash: "h" }, {}].map((row) => outflowOf(row).kind);
+  const kinds = [{ gap_after: "0" }, { tx_hash: "h" }, {}].map((row) => outflowOf([row]).kind);
   assert.deepEqual(kinds, ["counted_twice", "spent_outside", "ledger_counts_more"]);
   for (const kind of kinds) assert.equal(RUNBOOK_SECTIONS[kind], "LedgerAboveChain", kind);
 });

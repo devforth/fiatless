@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"testing"
 	"time"
 
@@ -16,6 +17,8 @@ import (
 
 type consoleOutflow struct {
 	CreditID     *string    `gorm:"column:credit_id"`
+	CreditAmount *string    `gorm:"column:credit_amount"`
+	GapAfter     *string    `gorm:"column:gap_after"`
 	CreditTxHash *string    `gorm:"column:credit_tx_hash"`
 	TxHash       *string    `gorm:"column:tx_hash"`
 	Block        *string    `gorm:"column:block"`
@@ -89,22 +92,40 @@ func (f *gapFixture) uncountedSpend(t *testing.T, alarm uuid.UUID) *string {
 	return now.UncountedSpend
 }
 
-// Where the ledger counts more, the console names what moved the money as the runbook ranks it: the credit a decoder
-// recorded again, else the newest spend at the address up to the alarm's block that no wallet names, as the credit
-// door finds it; another asset's spend, a later one and a spend the ledger debited are not it. No address is read.
+// Where the ledger counts more, the console names what moved the money: every credit at the address, the one nearest the
+// excess first, and the newest spend there up to the alarm's block that no wallet names, as the credit door finds it;
+// another asset's spend, a later one and a spend the ledger debited are not it. No address is read.
 func TestTheConsoleNamesWhatMovedTheMoneyWhereTheLedgerCountsMore(t *testing.T) {
 	t.Run("a credit a decoder recorded again", func(t *testing.T) {
 		f := seedDepositGap(t)
 		alarm := f.creditDecodedAgain(t)
 		rows := f.consoleOutflow(t, alarm)
 		if len(rows) != 1 || rows[0].CreditID == nil || *rows[0].CreditID != f.incident.String() ||
-			rows[0].CreditTxHash != nil || rows[0].TxHash != nil {
+			rows[0].CreditTxHash != nil || rows[0].TxHash != nil || rows[0].CreditAmount == nil || *rows[0].CreditAmount != "3" {
 			t.Fatalf("outflow = %+v, want the credit %s, which named no transaction", rows, f.incident)
 		}
-		// A credit of another amount is no double count.
+		// One credit can cover several payments, of which the ledger recorded one.
 		testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET chain_balance = 9, delta = -2 WHERE id = ?`, alarm)
-		if rows := f.consoleOutflow(t, alarm); len(rows) != 1 || rows[0].CreditID != nil {
-			t.Fatalf("outflow of a gap of 2 beside a credit of 3 = %+v, want no credit", rows)
+		if rows := f.consoleOutflow(t, alarm); len(rows) != 1 || rows[0].CreditAmount == nil || *rows[0].CreditAmount != "3" {
+			t.Fatalf("outflow of a gap of 2 beside a credit of 3 = %+v, want the credit", rows)
+		}
+	})
+	t.Run("two credits, the nearest first", func(t *testing.T) {
+		f := seedDepositGap(t)
+		if _, credited, err := f.credit(t, f.request(t, f.incident, "3", "")); err != nil || !credited {
+			t.Fatalf("credit the gap: %v, %v", credited, err)
+		}
+		second := f.openGap(t, "deposit_gap", "9", "8")
+		if _, credited, err := f.credit(t, f.request(t, second, "1", "")); err != nil || !credited {
+			t.Fatalf("credit the second gap: %v, %v", credited, err)
+		}
+		f.creditedToken(t)
+		var got []string
+		for _, row := range f.consoleOutflow(t, f.openGap(t, "ledger_above_chain", "8", "9")) {
+			got = append(got, *row.CreditID+" "+*row.CreditAmount+" "+*row.GapAfter)
+		}
+		if want := []string{second.String() + " 1 0", f.incident.String() + " 3 2"}; !slices.Equal(got, want) {
+			t.Fatalf("the credits under an alarm of 1 are %q, want %q: the credit, its amount and the gap after it", got, want)
 		}
 	})
 	t.Run("a spend no wallet names", func(t *testing.T) {

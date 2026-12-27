@@ -44,13 +44,8 @@ var (
 
 // Characters, not bytes: letters, marks, numbers, punctuation, symbols and spaces only (no control or format
 // character, no line or paragraph separator, nothing unassigned), and at least one a reader can see.
-func printableText(text string) bool { return printableWithin(text, 200) }
-
-// The console's doors refuse by the same rule before anything reaches ops.
-func PrintableText(text string) bool { return printableText(text) }
-
-func printableWithin(text string, limit int) bool {
-	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= limit &&
+func printableText(text string) bool {
+	return text != "" && utf8.ValidString(text) && utf8.RuneCountInString(text) <= 200 &&
 		!strings.ContainsFunc(text, func(r rune) bool { return !unicode.IsGraphic(r) }) &&
 		strings.ContainsFunc(text, func(r rune) bool {
 			// The blanks the passphrase rule names render as nothing, though they are letters or symbols.
@@ -59,13 +54,16 @@ func printableWithin(text string, limit int) bool {
 		})
 }
 
+// The console's doors refuse by the same rule before anything reaches ops.
+func PrintableText(text string) bool { return printableText(text) }
+
 // Every door's operator and reason end on an audit row; "" when both may.
-func auditTextRefusal(operator, reason string, limit int) string {
+func auditTextRefusal(operator, reason string) string {
 	if !printableText(operator) {
 		return "operator must be 1 to 200 printable characters"
 	}
-	if !printableWithin(reason, limit) {
-		return fmt.Sprintf("reason must be 1 to %d printable characters", limit)
+	if !printableText(reason) {
+		return "reason must be 1 to 200 printable characters"
 	}
 	return ""
 }

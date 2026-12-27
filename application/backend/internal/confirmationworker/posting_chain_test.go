@@ -178,8 +178,7 @@ func TestAReversalChainThatCyclesIsRefused(t *testing.T) {
 }
 
 // A payment's posting, its reversal by a reorg and its return, each stopped by a session that holds the asset's ledger
-// account: its time is later than that session's, as the ledger took it in later. reverse-gap-credit reads what came in
-// since a credit by these times.
+// account: its time is later than that session's, as the ledger took it in later.
 func TestAPostingsTimeIsLaterThanWhatItWaitedFor(t *testing.T) {
 	t.Parallel()
 	f := seedEVMCustomersOn(t, "97")

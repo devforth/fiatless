@@ -109,17 +109,12 @@ test("a kind whose read fails drops out alone and is logged", async () => {
 test("each counted kind's query reads its own table and its waiting statuses", () => {
   for (const kind of CASE_KINDS) {
     const sql = CASE_BADGE_SQL[kind.id];
-    if (kind.door === null) {
-      assert.equal(sql, undefined, `${kind.id} is runbook-only and must not be counted`);
-      continue;
-    }
-    assert.ok(sql, `${kind.id} has a door but no count`);
     assert.match(sql, new RegExp(`public\\.${kind.table}\\b`), kind.id);
     for (const status of kind.waiting)
       assert.match(sql, new RegExp(`status IN \\('${status}'\\)`), `${kind.id}: ${status}`);
   }
   assert.match(OPEN_INCIDENTS_COUNT_SQL, /acknowledged_at IS NULL/);
-  assert.match(OPEN_DEPOSIT_GAPS_SQL, /kind = 'deposit_gap'/, "a ledger_above_chain gap has no door");
+  assert.doesNotMatch(OPEN_DEPOSIT_GAPS_SQL, /kind/, "an alarm that the ledger counts more has a door too");
   assert.doesNotMatch(OUTGOING_CASES_SQL, /kind/, "a sweep's or a gas top-up's case is ended in Cases");
 });
 

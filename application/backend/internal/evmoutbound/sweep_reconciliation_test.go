@@ -74,7 +74,7 @@ func TestTheSweepInstanceLeavesGapFillsToTheTreasury(t *testing.T) {
 	fixture, prepared, signed := evictedPayoutFixture(t)
 	node := evictionNode(signed)
 	node.nonce, node.canonicalNonce = 6, 6
-	requested, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
+	requested, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 6)
 	if err != nil {
 		t.Fatal(err)
 	}

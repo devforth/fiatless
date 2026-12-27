@@ -97,7 +97,7 @@ func CreditDepositGap(
 		return DepositGapCredit{}, false, fmt.Errorf(
 			"%w: incident, console audit event and operator are required", ErrInvalidDepositGapCredit)
 	}
-	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(operator, reason); refusal != "" {
 		return DepositGapCredit{}, false, fmt.Errorf("%w: %s", ErrInvalidDepositGapCredit, refusal)
 	}
 	if txHash != "" && !depositGapTxHash.MatchString(txHash) {

@@ -1,8 +1,12 @@
 package evmoutbound
 
 import (
+	"database/sql"
 	"errors"
 	"math/big"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,23 +19,6 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
-
-const gapFillReason = "the treasury's nonce 6 is empty at the latest block and the payout waits at 7"
-
-// The CLI runs the door with the process's own credentials: the runtime role.
-func requestGapFill(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, nonce uint64) (ops.RequestedNonceGapFill, error) {
-	t.Helper()
-	var (
-		requested ops.RequestedNonceGapFill
-		err       error
-	)
-	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		requested, err = ops.RequestNonceGapFill(t.Context(), runtime, ops.NonceGapFillRequest{
-			WithdrawalID: withdrawalID, Nonce: nonce, Operator: "owner@example.test", Reason: gapFillReason,
-		})
-	})
-	return requested, err
-}
 
 type gapFill struct {
 	Status  string  `gorm:"column:status"`
@@ -49,11 +36,33 @@ func loadGapFill(t *testing.T, db *gorm.DB, id uuid.UUID) gapFill {
 	return fill
 }
 
-func requireGapFillRefusal(t *testing.T, err error, code string) {
+// What the payout's page reads (admin-app src/api/withdrawals.ts NONCE_GAP_SQL): whose nonce holds it, the empty one just
+// below, and what the newest fill did; nothing once nothing waits. A queued payout is read with its network.
+func requireWaitingNonce(t *testing.T, db *gorm.DB, payout uuid.UUID, network *uuid.UUID, want string) {
 	t.Helper()
-	var refusal *ops.NonceGapFillRefusal
-	if !errors.As(err, &refusal) || refusal.Code != code {
-		t.Fatalf("the gap fill door answered %v, want its %s refusal", err, code)
+	source, err := os.ReadFile(filepath.Join("..", "..", "..", "frontend", "admin-app", "src", "api", "withdrawals.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statement := regexp.MustCompile("(?s)\nexport const NONCE_GAP_SQL = `([^`]*)`;").FindSubmatch(source)
+	if statement == nil {
+		t.Fatal("withdrawals.ts no longer holds NONCE_GAP_SQL as a literal")
+	}
+	named := strings.NewReplacer("$1::uuid", "CAST(@payout AS uuid)", "$2::uuid", "CAST(@network AS uuid)").
+		Replace(string(statement[1]))
+	var got []string
+	testutil.WithPostgresRole(t, db, testutil.PostgresAdminRole, func(console *gorm.DB) {
+		if err := console.Raw(`
+			SELECT concat_ws(' ', CASE WHEN read.withdrawal_id <> CAST(@payout AS uuid) THEN read.kind || ' ahead:' END,
+			       read.nonce, 'above', COALESCE(read.empty_nonce, 'none'), read.fill_nonce, read.fill_status,
+			       read.fill_refusal_code)
+			  FROM (`+named+`) AS read`, sql.Named("payout", payout), sql.Named("network", network)).
+			Scan(&got).Error; err != nil {
+			t.Fatal(err)
+		}
+	})
+	if strings.Join(got, "; ") != want {
+		t.Fatalf("the payout's page reads %q, want %q", got, want)
 	}
 }
 
@@ -66,9 +75,24 @@ func TestAGapBelowAWaitingPayoutIsFilledThroughTheDoor(t *testing.T) {
 	// The chain's nonce is 6: nonce 6 is empty, below the payout's 7.
 	node := evictionNode(signed)
 	node.nonce, node.canonicalNonce = 6, 6
-	requested, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
-	if err != nil || requested.Treasury != fixture.signerAddress || requested.PayoutNonce != "7" {
+	requireWaitingNonce(t, fixture.db, prepared.WithdrawalID, nil, "7 above 6")
+	// A queued payout waits behind the treasury's sent transaction, and its page offers that one's fill.
+	queued := queuedMove(t, fixture.db, fixture.nativeAssetID, "payout", "1")
+	requireWaitingNonce(t, fixture.db, queued, nil, "")
+	requireWaitingNonce(t, fixture.db, queued, &fixture.blockchainID, "payout ahead: 7 above 6")
+	requested, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 6)
+	if err != nil || requested.Nonce != "6" {
 		t.Fatalf("the door answered %+v, %v; want the fill of nonce 6 below the payout's 7", requested, err)
+	}
+	requireWaitingNonce(t, fixture.db, prepared.WithdrawalID, nil, "7 above none 6 requested")
+	var recorded string
+	if err := fixture.db.Raw(`
+		SELECT concat_ws(' ', fill.requested_by, audit.actor_id, audit.after_state ->> 'nonce', audit.metadata ->> 'payout_nonce',
+		       audit.metadata ->> 'treasury' = fill.address, audit.metadata ->> 'reason' = fill.reason)
+		  FROM evm_nonce_gap_fills AS fill JOIN audit_events AS audit ON audit.id = fill.audit_event_id
+		 WHERE fill.id = ? AND audit.id = ? AND fill.address = ?`, requested.ID, requested.AuditEventID,
+		fixture.signerAddress).Row().Scan(&recorded); err != nil || recorded != "owner@example.test owner@example.test 6 7 t t" {
+		t.Fatalf("the fill records %q (%v), want the person, the nonces, the treasury and the reason", recorded, err)
 	}
 	reconcilePayouts(t, fixture, node, 1)
 
@@ -155,7 +179,7 @@ func TestTheLaneRefusesAGapFillForANonceThatIsNotTheEmptyOne(t *testing.T) {
 			fixture, prepared, signed := evictedPayoutFixture(t)
 			node := evictionNode(signed)
 			node.nonce, node.canonicalNonce = tc.chainNonce, tc.chainNonce
-			requested, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
+			requested, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 6)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,11 +188,17 @@ func TestTheLaneRefusesAGapFillForANonceThatIsNotTheEmptyOne(t *testing.T) {
 			if fill.Status != "refused" || fill.Refusal == nil || *fill.Refusal != tc.code || fill.TxHash != nil {
 				t.Fatalf("the fill is %+v, want refused as %s and never signed", fill, tc.code)
 			}
+			requireWaitingNonce(t, fixture.db, prepared.WithdrawalID, nil, "7 above 6 6 refused "+tc.code)
 			for _, nonce := range sentNonces(t, node) {
 				if nonce == 6 {
 					t.Fatalf("a fill went out at nonce 6 over a chain at %d", tc.chainNonce)
 				}
 			}
+			// A refused fill holds nothing: the same nonce is asked for again.
+			if _, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 6); err != nil {
+				t.Fatalf("ask again after the refusal: %v", err)
+			}
+			requireWaitingNonce(t, fixture.db, prepared.WithdrawalID, nil, "7 above none 6 requested")
 		})
 	}
 }
@@ -179,6 +209,7 @@ func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
 	// Payout A at 7 failed on a proven consumed nonce; payout B then went out at 8.
 	stuck := stuckPayouts()["in reconciliation"](t)
 	fixture := stuck.fixture
+	requireWaitingNonce(t, fixture.db, stuck.prepared.WithdrawalID, nil, "7 above 6")
 	confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, testReorgDepth)
 	signedA := reconciliationTestTransaction(t, stuck.prepared.SignedTransactionBytes())
 	reconcilePayouts(t, fixture, consumedNonceNode(signedA), stuck.ticks)
@@ -200,8 +231,10 @@ func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = requestGapFill(t, fixture.db, withdrawalB, 7)
-	requireGapFillRefusal(t, err, ops.GapFillNonceSignedByUs)
+	requireWaitingNonce(t, fixture.db, withdrawalB, nil, "8 above none")
+	requireWaitingNonce(t, fixture.db, stuck.prepared.WithdrawalID, nil, "")
+	_, err = opstest.FillNonceGap(t, fixture.db, withdrawalB, 7)
+	opstest.RequireRefusal(t, err, ops.GapFillNonceSignedByUs, "the fill")
 	// The schema holds the same line for a writer that skips the door.
 	auditID := uuid.New()
 	testutil.MustExec(t, fixture.db, `
@@ -214,19 +247,115 @@ func TestTheGapFillDoorRefusesWhatItMustNotTake(t *testing.T) {
 		withdrawalB, auditID).Error, "23514",
 		"a nonce gap fill takes only a nonce never signed by the gateway, below a waiting payout",
 		"a fill at a nonce payout A was signed at")
-	_, err = requestGapFill(t, fixture.db, withdrawalB, 8)
-	requireGapFillRefusal(t, err, ops.GapFillNonceNotBelow)
-	_, err = requestGapFill(t, fixture.db, stuck.prepared.WithdrawalID, 6)
-	requireGapFillRefusal(t, err, ops.GapFillPayoutNotWaiting)
-	if _, err := requestGapFill(t, fixture.db, withdrawalB, 6); err != nil {
+	_, err = opstest.FillNonceGap(t, fixture.db, withdrawalB, 8)
+	opstest.RequireRefusal(t, err, ops.GapFillNonceNotBelow, "the fill")
+	_, err = opstest.FillNonceGap(t, fixture.db, stuck.prepared.WithdrawalID, 6)
+	opstest.RequireRefusal(t, err, ops.GapFillPayoutNotWaiting, "the fill")
+	if _, err := opstest.FillNonceGap(t, fixture.db, withdrawalB, 6); err != nil {
 		t.Fatalf("control: the empty nonce 6 below B: %v", err)
 	}
-	_, err = requestGapFill(t, fixture.db, withdrawalB, 6)
-	requireGapFillRefusal(t, err, ops.GapFillAlreadyRequested)
+	_, err = opstest.FillNonceGap(t, fixture.db, withdrawalB, 6)
+	opstest.RequireRefusal(t, err, ops.GapFillAlreadyRequested, "the fill")
 	var fills int64
 	if err := fixture.db.Raw(`SELECT count(*) FROM evm_nonce_gap_fills WHERE blockchain_id = ?`,
 		fixture.blockchainID).Scan(&fills).Error; err != nil || fills != 1 {
 		t.Fatalf("%d fills recorded (%v), want only the control's", fills, err)
+	}
+}
+
+// The console's row must record this very fill, and one row asks for one fill (ops.TestEachDoorTakesItsOwnConsoleRowOnce
+// holds the other doors; this one needs a sent EVM payout).
+func TestTheGapFillDoorTakesItsOwnConsoleRowOnce(t *testing.T) {
+	t.Parallel()
+	fixture, prepared, _ := evictedPayoutFixture(t)
+	const action, why = "admin_console.withdrawals.fill_nonce_gap", "the nonce is empty on the explorer"
+	decision := map[string]any{"nonce": "6", "reason": why}
+	press := func(nonce string, event uuid.UUID) (requested ops.RequestedNonceFill, err error) {
+		testutil.WithPostgresRole(t, fixture.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			requested, err = ops.FillNonceGap(t.Context(), runtime, ops.FillNonceGapRequest{
+				WithdrawalID: prepared.WithdrawalID, Nonce: nonce,
+				Operator: "operator:console", Reason: why, ConsoleAuditEventID: event})
+		})
+		return requested, err
+	}
+	row := func(action, target string, decision map[string]any) uuid.UUID {
+		return testutil.ConsoleAuditEvent(t, fixture.db, action, "withdrawal", target, decision)
+	}
+	payout := prepared.WithdrawalID.String()
+	own := row(action, payout, decision)
+	for name, tc := range map[string]struct {
+		nonce string
+		event uuid.UUID
+	}{
+		"no row":                {"6", uuid.New()},
+		"a row of another door": {"6", row("admin_console.withdrawals.fail", payout, decision)},
+		"another payout's row":  {"6", row(action, uuid.NewString(), decision)},
+		"another nonce":         {"5", own},
+		"another reason":        {"6", row(action, payout, map[string]any{"nonce": "6", "reason": "another"})},
+		"no nonce":              {"", own},
+		"a nonce below zero":    {"-1", own},
+	} {
+		if _, err := press(tc.nonce, tc.event); !errors.Is(err, ops.ErrInvalidConsoleDoor) {
+			t.Fatalf("%s: the door answered %v, want an invalid request", name, err)
+		}
+	}
+	requested, err := press("6", own)
+	if err != nil || requested.By != "owner@example.test" || requested.ConsoleAuditEventID != own {
+		t.Fatalf("the door on its own row = %+v, %v; want the person the row names", requested, err)
+	}
+	if _, err := press("6", own); err == nil || !strings.Contains(err.Error(), "was already used") {
+		t.Fatalf("the same row again = %v, want it spent", err)
+	}
+}
+
+// The page names the lowest nonce of the gap, as the lane fills no other; below the first nonce there is none.
+func TestTheLowestEmptyNonceIsNamed(t *testing.T) {
+	t.Parallel()
+	fixture, prepared, _ := evictedPayoutFixture(t)
+	if _, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 4); err != nil {
+		t.Fatal(err)
+	}
+	requireWaitingNonce(t, fixture.db, prepared.WithdrawalID, nil, "7 above 5 4 requested")
+
+	first := seedPreparationFixture(t)
+	fundPreparationAccount(t, first, first.nativeAssetID, "1")
+	payout := createPreparationWithdrawal(t, first, first.nativeAssetID, "0.1")
+	sent, err := first.store.PrepareSignedAttempt(t.Context(), claimPreparationWithdrawal(t, first, payout, time.Minute).Lease,
+		testWallet(t, strings.Repeat("1", 64)), SignedAttemptEstimate{
+			GasLimit: 21_000, LegacyGasPrice: big.NewInt(1_000_000_000), ProviderID: preparationProviderID,
+		})
+	if err != nil || sent.Nonce != 0 {
+		t.Fatalf("prepare the first payout: %+v, %v", sent, err)
+	}
+	if err := first.store.AcceptBroadcast(t.Context(), sent, sent.TxHash); err != nil {
+		t.Fatal(err)
+	}
+	requireWaitingNonce(t, first.db, payout, nil, "0 above none")
+}
+
+// The door waits for whoever changes the payout, so it judges the payout as that change leaves it.
+func TestTheGapFillDoorWaitsForThePayoutsOwnChange(t *testing.T) {
+	t.Parallel()
+	fixture, prepared, _ := evictedPayoutFixture(t)
+	settlement := fixture.db.Begin()
+	defer settlement.Rollback()
+	testutil.MustExec(t, settlement, `SELECT 1 FROM withdrawals WHERE id = ? FOR NO KEY UPDATE`, prepared.WithdrawalID)
+	const why = "the nonce is empty on the explorer"
+	request := ops.FillNonceGapRequest{WithdrawalID: prepared.WithdrawalID, Nonce: "6",
+		Operator: "operator:console", Reason: why, ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, fixture.db,
+			"admin_console.withdrawals.fill_nonce_gap", "withdrawal", prepared.WithdrawalID.String(),
+			map[string]any{"nonce": "6", "reason": why})}
+	answered := make(chan error, 1)
+	go func() {
+		_, err := ops.FillNonceGap(t.Context(), fixture.db, request)
+		answered <- err
+	}()
+	testutil.WaitForLockWait(t, fixture.db, "evm_waiting_nonces")
+	if err := settlement.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answered; err != nil {
+		t.Fatalf("the door after the payout's change: %v", err)
 	}
 }
 
@@ -246,8 +375,9 @@ func TestTheGapFillDoorLeavesADepositAddresssGapToAnOperator(t *testing.T) {
 	})
 	testutil.MustExec(t, fixture.db, `UPDATE outbox_events SET payload = payload || '{"fixture": true}'
 		WHERE aggregate_type = 'withdrawal' AND aggregate_id = ?`, prepared.WithdrawalID.String())
-	_, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
-	requireGapFillRefusal(t, err, ops.GapFillNotTheTreasury)
+	requireWaitingNonce(t, fixture.db, queuedMove(t, fixture.db, fixture.nativeAssetID, "payout", "1"), &fixture.blockchainID, "")
+	_, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 6)
+	opstest.RequireRefusal(t, err, ops.GapFillNotTheTreasury, "the fill")
 	var fills int64
 	if err := fixture.db.Raw(`SELECT count(*) FROM evm_nonce_gap_fills WHERE withdrawal_id = ?`,
 		prepared.WithdrawalID).Scan(&fills).Error; err != nil || fills != 0 {

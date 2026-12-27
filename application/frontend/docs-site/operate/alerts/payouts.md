@@ -144,24 +144,13 @@ SELECT withdrawal.id, withdrawal.blockchain_id, withdrawal.kind, withdrawal.stat
 
 **On EVM** the gateway sends the same bytes again every cycle. The log says why the node refuses them: "the node refused an
 evicted EVM withdrawal's bytes". For `insufficient funds`, fund the treasury. If the base fee is above the payout's cap,
-wait for it to fall. If the treasury's nonce on chain is below the payout's and nothing fills the gap, fill it, lowest
-nonce first:
-
-```
-fiatless fill-nonce-gap -withdrawal <id> -nonce <n> -operator <name> -reason "<what you checked>"
-```
+wait for it to fall. If the treasury's nonce on chain is below the payout's and nothing fills the gap, press **Fill empty
+nonce** in **Details** on the payout's page (`custom:withdrawals.end`). It shows on a stuck payout when Fiatless signed
+nothing at the nonce below, also on a queued payout that waits behind a sent payout or gas top-up.
 
 The gateway sends an empty transfer from the treasury to itself at that nonce, and the payout lands behind it. The fill's
-fee shows as an `outside_outflow` incident: acknowledge it as such. See what a fill did:
-
-```sql
-SELECT id, nonce, status, refusal_code, tx_hash, requested_by, updated_at
-  FROM evm_nonce_gap_fills
- WHERE withdrawal_id = '<withdrawal id>'
- ORDER BY nonce;
-```
-
-`nonce_already_taken` means the gap is gone. `lower_nonce_empty` means a lower nonce is empty too: fill that one first.
+fee shows as an `outside_outflow` incident: acknowledge it as such. The page says what the fill did. If a transaction
+already took the nonce, the gap is gone. If a lower nonce is empty too, fill that one first.
 
 **On Tron, Solana and XRPL** a sent payout expires. The lane then proves it absent and sends it again, or fails it. One
 that stays here waits for that proof: is the scanner behind or halted ([Scanners](scanners.md)), or the payout lane
@@ -229,8 +218,8 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
 
 - **A confirmed payout on EVM or Bitcoin.** The gateway sends the same bytes again, so it pays once. If the node refuses
   them, the log says why: remove the reason.
-- **A failed payout on EVM.** It is never sent again, and its empty nonce holds every later payout. Fill that nonce with
-  `fiatless fill-nonce-gap` ([PayoutNotOnChain](#payoutnotonchain)), with the id of the payout that waits.
+- **A failed payout on EVM.** It is never sent again, and its empty nonce holds every later payout. Fill it on the page of
+  the payout with the next nonce ([PayoutNotOnChain](#payoutnotonchain)).
 - **A sweep or gas top-up.** Its address is swept again once it lands, or once it can land no more.
 - **A confirmed payout on Tron, Solana or XRPL.** It has expired and nothing sends it again. Check your node first: this
   takes a failure of the network, or a node that lost its chain.

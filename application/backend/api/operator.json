@@ -6,28 +6,6 @@
         "text": "Operator actions (each records an audit_events row):",
         "commands": [
           {
-            "name": "fill-nonce-gap",
-            "description": "Fill an empty treasury nonce below an EVM payout that waits on its own with a zero-value transfer to the treasury. The payout lane signs it once it reads the nonce still empty at the scanner's latest block, and sends it until the nonce is taken. Refused for a nonce the gateway signed at, but for a failed payout's that a reorg took out of the chain, and for one not below the payout's. A gap at a deposit address below a sweep is refused too: send that address's transaction at the nonce yourself.",
-            "flags": [
-              {
-                "flag": "-withdrawal <uuid>",
-                "meaning": "the payout waiting above the nonce"
-              },
-              {
-                "flag": "-nonce <n>",
-                "meaning": "the empty treasury nonce"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "what was checked, and what it showed"
-              }
-            ]
-          },
-          {
             "name": "reanchor",
             "description": "Move an EVM live scanner that waits on a block its node no longer keeps (evm_node_state_unavailable or evm_node_history_unavailable), or answers past the client's ceiling (evm_node_response_too_large), to a finalized block, skipping the blocks between. Refused unless the archive endpoint proves that nothing of this deployment moved in them: every tracked address has the same native balance, nonce and token balances at both ends, and no listed token's transfer touches one. Nothing in the skipped blocks is credited. Prefer a node that serves those blocks: the scanner then reads them all.",
             "flags": [
@@ -54,32 +32,6 @@
               {
                 "flag": "-reason <text>",
                 "meaning": "why the gap may be skipped"
-              }
-            ]
-          },
-          {
-            "name": "reverse-gap-credit",
-            "description": "Take back whole an operator's deposit gap credit that a decoder later recorded again, when the ledger counts more than the chain holds at the address (LedgerAboveChain). A credit naming the transaction is reversed by itself as the transaction posts; this is for one that named none, or another, or covered several payments. Refused, reversing nothing, unless the alarm is open, its reading settled and unchanged, its amount the credit's, or the smaller of the two no more than the ledger took in since the address's newest credit, no spend at the address names no wallet, and the asset's ledger account is active. A credit of exactly the alarm's amount goes first. The next comparison opens a gap for what the credit covered and nothing recorded.",
-            "flags": [
-              {
-                "flag": "-incident <uuid>",
-                "meaning": "the open ledger_above_chain incident"
-              },
-              {
-                "flag": "-credit <uuid>",
-                "meaning": "the credited deposit gap it counts again"
-              },
-              {
-                "flag": "-amount <amount>",
-                "meaning": "what the alarm counts above the chain, not the credit's amount"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "what was checked, and what it showed"
               }
             ]
           }

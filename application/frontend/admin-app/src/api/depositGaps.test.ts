@@ -46,34 +46,88 @@ test("the outflow reads one gap's row by id, writes nothing, and a malformed id 
   assert.equal(missing.status, 404);
 });
 
-test("the outflow names the likeliest cause: a credit counted twice, then a spend outside Fiatless, else none", () => {
-  const credit = "7a3c2e10-5b4d-4e6f-8a9b-0c1d2e3f4a5b";
-  // A credit the alarm repeats wins over a spend at the address, as the runbook ranks the causes.
-  assert.deepEqual(
-    outflowOf({ credit_id: credit, credit_tx_hash: HASH, tx_hash: "0xother", block: "9", block_time: "t" }),
-    { kind: "counted_twice", tx_hash: HASH, block: null, time: null, credit_id: credit },
-  );
-  assert.deepEqual(outflowOf({ credit_id: credit, credit_tx_hash: null, tx_hash: null }), {
+const CREDIT = "7a3c2e10-5b4d-4e6f-8a9b-0c1d2e3f4a5b";
+const credit = (fields: Row) => ({
+  credit_id: CREDIT,
+  credit_amount: "0.25",
+  credit_tx_hash: HASH,
+  credited_at: "2026-12-01T10:00:00Z",
+  gap_after: "0",
+  tx_hash: null,
+  block: null,
+  block_time: null,
+  ...fields,
+});
+
+test("the outflow names the likeliest cause, and lists the address's credits with what each leaves, the nearest first", () => {
+  const listed = { id: CREDIT, amount: "0.25", tx_hash: HASH, at: "2026-12-01T10:00:00Z", gap_after: "0" };
+  assert.deepEqual(outflowOf([credit({}), credit({ credit_id: "2", credit_tx_hash: null, gap_after: "0.75" })]), {
     kind: "counted_twice",
-    tx_hash: null,
+    tx_hash: HASH,
     block: null,
     time: null,
-    credit_id: credit,
+    credits: [listed, { ...listed, id: "2", tx_hash: null, gap_after: "0.75" }],
   });
-  assert.deepEqual(outflowOf({ credit_id: null, credit_tx_hash: null, tx_hash: HASH, block: "4", block_time: "t" }), {
+  // A credit of another amount may cover the excess, or not: it is offered, and nothing is claimed.
+  const other = outflowOf([credit({ gap_after: "-0.1" })]);
+  assert.deepEqual([other.kind, other.tx_hash, other.credits.length], ["ledger_counts_more", null, 1]);
+  // The door refuses to take a credit back beside a spend the ledger never debited: none is offered.
+  assert.deepEqual(outflowOf([credit({ tx_hash: "0xother", block: "9", block_time: "t" })]), {
     kind: "spent_outside",
-    tx_hash: HASH,
-    block: "4",
+    tx_hash: "0xother",
+    block: "9",
     time: "t",
-    credit_id: null,
+    credits: [],
   });
-  assert.deepEqual(outflowOf({ credit_id: null, credit_tx_hash: null, tx_hash: null, block: null, block_time: null }), {
+  assert.deepEqual(outflowOf([{ credit_id: null, credit_tx_hash: null, tx_hash: null }]), {
     kind: "ledger_counts_more",
     tx_hash: null,
     block: null,
     time: null,
-    credit_id: null,
+    credits: [],
   });
+});
+
+const REVERSE = "POST /deposit-gaps/:id/reverse-credit";
+const taking = { credit_id: CREDIT, expected_excess: "0.25", reason: "The decoder recorded the same transfer" };
+
+test("taking a credit back: the audit row comes first and names the alarm, the credit and the excess the person saw", async () => {
+  const h = gaps();
+  const forged = {
+    ...taking,
+    credit_id: CREDIT.toUpperCase(),
+    reason: `  ${taking.reason} `,
+    operator: "someone else",
+  };
+  const reply = await h.call(REVERSE, crediting(forged, [DOOR], GAP.toUpperCase()));
+  assert.equal(reply.status, 201);
+  assert.deepEqual(h.order, ["audit", "backend"], "the audit row must land before the backend call");
+  const [row] = h.audited;
+  assert.deepEqual(
+    [row.action, row.actor_id, row.target_type, row.target_id],
+    ["admin_console.deposit_gaps.reverse_credit", "ops@example.com", "deposit_gap_incident", GAP],
+  );
+  assert.deepEqual(row.after_state, taking);
+  assert.equal(h.fetched[0].path, `/api/v1/admin/deposit-gaps/${GAP}/reverse-credit`);
+  assert.deepEqual(h.fetched[0].body, { ...taking, console_audit_event_id: row.id });
+});
+
+test("a malformed request to take a credit back reaches neither the audit trail nor the backend, nor does one without the key", async () => {
+  const h = gaps();
+  for (const [id, body] of [
+    [GAP, { ...taking, credit_id: undefined }],
+    [GAP, { ...taking, credit_id: `${CREDIT}/..` }],
+    [GAP, { ...taking, expected_excess: "0" }],
+    [GAP, { ...taking, expected_excess: "-0.25" }],
+    [GAP, { ...taking, expected_excess: 0.25 }],
+    [GAP, { ...taking, reason: "" }],
+    [GAP, { ...taking, reason: "line\nbreak" }],
+    [GAP, null],
+    [`${GAP}/../../treasury/counts`, taking],
+  ] as const)
+    assert.equal((await h.call(REVERSE, crediting(body, [DOOR], id))).status, 400, JSON.stringify([id, body]));
+  assert.equal((await h.call(REVERSE, crediting(taking, [SHOW]))).status, 403);
+  assert.deepEqual(h.order, []);
 });
 
 test("a failed outflow query is a state, never the database's words", async () => {

@@ -46,7 +46,7 @@ func (door ConsoleDoor) checked() (ConsoleDoor, error) {
 	if door.Operator == "" || door.ConsoleAuditEventID == uuid.Nil {
 		return door, fmt.Errorf("%w: an operator and a console audit event are required", ErrInvalidConsoleDoor)
 	}
-	if refusal := auditTextRefusal(door.Operator, door.Reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(door.Operator, door.Reason); refusal != "" {
 		return door, fmt.Errorf("%w: %s", ErrInvalidConsoleDoor, refusal)
 	}
 	return door, nil

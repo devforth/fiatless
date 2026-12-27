@@ -40,6 +40,7 @@ export const OPERATIONS = {
   countTreasury: { method: "POST", path: "/admin/treasury/counts", rule: true },
   failPayout: { method: "POST", path: "/admin/payouts/{id}/fail", slow: true },
   confirmPaidPayout: { method: "POST", path: "/admin/payouts/{id}/paid-by" },
+  fillNonceGap: { method: "POST", path: "/admin/payouts/{id}/fill-nonce-gap" },
   releaseRepeatedPayout: { method: "POST", path: "/admin/payouts/{id}/release" },
   getPayoutSends: { method: "GET", path: "/admin/payout-sends" },
   setPayoutSends: { method: "POST", path: "/admin/payout-sends" },
@@ -53,6 +54,7 @@ export const OPERATIONS = {
   approvePayout: { method: "POST", path: "/admin/payouts/{id}/approve" },
   rejectPayout: { method: "POST", path: "/admin/payouts/{id}/reject" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
+  reverseGapCredit: { method: "POST", path: "/admin/deposit-gaps/{id}/reverse-credit" },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
   startNetworkOver: { method: "POST", path: "/admin/treasury-bindings/{id}/start-over", slow: true },
   listWebhookEndpoints: { method: "GET", path: "/webhook-endpoints" },
@@ -389,6 +391,8 @@ export const READERS = {
   countTreasury: countOf,
   failPayout: doneOf,
   confirmPaidPayout: doneOf,
+  fillNonceGap: doneOf,
+  reverseGapCredit: doneOf,
   releaseRepeatedPayout: doneOf,
   getPayoutSends: payoutSendsOf,
   setPayoutSends: payoutSendsOf,
@@ -580,6 +584,10 @@ export const failPayout = (withdrawalId: string, body: Body) => call("failPayout
 
 export const confirmPaidPayout = (withdrawalId: string, body: Body) =>
   call("confirmPaidPayout", { id: withdrawalId, body });
+
+export const fillNonceGap = (withdrawalId: string, body: Body) => call("fillNonceGap", { id: withdrawalId, body });
+
+export const reverseGapCredit = (incidentId: string, body: Body) => call("reverseGapCredit", { id: incidentId, body });
 
 export const releaseRepeatedPayout = (withdrawalId: string, body: Body) =>
   call("releaseRepeatedPayout", { id: withdrawalId, body });

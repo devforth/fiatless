@@ -1,6 +1,6 @@
 // The doors that take a reason: clearing a network's halt, skipping what it cannot read, trying a failed history again,
 // raising a deposit index, a token's deposits and payouts, holding payout sends, releasing a payout an outside transfer
-// seemed to pay, and the two ends of a stuck payout.
+// seemed to pay, the two ends of a stuck payout, and filling the empty nonce below one.
 // The dialogs and the console's routes run the same checks as the backend; the backend decides.
 import { checkCountReason } from "./treasuryCount.js";
 import { errorMessageOf, isUuid, type Validation } from "./withdrawalForm.js";
@@ -132,6 +132,42 @@ export function parseFailPayoutSubmission(withdrawalId: unknown, body: unknown):
     ok: true,
     value: { withdrawal_id, checked_not_paid: true, not_paid_by: notPaidBy.value, reason: reason.value },
   };
+}
+
+/** What holds an EVM payout at its nonce, as GET /admin/api/withdrawals/:id/shortfall answers it: the transaction that
+ * waits (the payout's own, or for a queued one the one sent before it), and what the newest fill below it did. */
+export type NonceGap = {
+  withdrawal_id: string;
+  kind: string;
+  nonce: string;
+  empty_nonce: string | null;
+  treasury: string;
+  fill_nonce: string | null;
+  fill_status: string | null;
+  fill_refusal_code: string | null;
+};
+
+/** What the fill asked for did, in a line; "" before one is asked. */
+export function nonceFillText(gap: NonceGap): string {
+  if (gap.fill_status === null) return "";
+  if (gap.fill_status !== "refused")
+    return `Fiatless fills the treasury's empty nonce ${gap.fill_nonce}. The payout lands behind it.`;
+  return gap.fill_refusal_code === "lower_nonce_empty"
+    ? `Nonce ${gap.fill_nonce} was not filled: a lower nonce is empty too. Fill that one first.`
+    : `Nonce ${gap.fill_nonce} was not filled: another transaction already took it.`;
+}
+
+export type FillNonceSubmission = { withdrawal_id: string; nonce: string; reason: string };
+
+/** "Fill empty nonce": the treasury's nonce that nothing took. */
+export function parseFillNonceSubmission(withdrawalId: unknown, body: unknown): Validation<FillNonceSubmission> {
+  if (!isUuid(withdrawalId)) return { ok: false, error: "A payout id is required" };
+  const input = inputOf(body);
+  const nonce = typeof input.nonce === "string" ? input.nonce.trim() : "";
+  if (!/^(0|[1-9][0-9]{0,18})$/.test(nonce)) return { ok: false, error: "The nonce is a whole number" };
+  const reason = checkCountReason(input.reason);
+  if (!reason.ok) return reason;
+  return { ok: true, value: { withdrawal_id: withdrawalId.toLowerCase(), nonce, reason: reason.value } };
 }
 
 export type CapabilitySubmission = {

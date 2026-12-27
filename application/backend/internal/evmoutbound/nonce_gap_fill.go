@@ -131,7 +131,7 @@ func (s *Store) moveNonceGapFill(ctx context.Context, fill nonceGapFill, status,
 // canonical block, is sent byte for byte while that block shows the nonce empty, and ends once a proof that the nonce
 // is taken, read at the confirmed block, has sunk below the followed reorg depth, since a reorg can empty it above.
 func (w *Worker) fillNonceGaps(ctx context.Context) error {
-	// A fill is the treasury's alone, signed with its key; a deposit address's gap is an operator's (ops.RequestNonceGapFill).
+	// A fill is the treasury's alone, signed with its key; a deposit address's gap is an operator's (ops.FillNonceGap).
 	if w.sweeps {
 		return nil
 	}

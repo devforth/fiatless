@@ -123,7 +123,7 @@ func StartNetworkOver(
 		return ReboundTreasury{}, fmt.Errorf("%w: a network and the console's audit event are required",
 			ErrInvalidRebind)
 	}
-	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(operator, reason); refusal != "" {
 		return ReboundTreasury{}, fmt.Errorf("%w: %s", ErrInvalidRebind, refusal)
 	}
 	typed := strings.TrimSpace(request.TypedName)

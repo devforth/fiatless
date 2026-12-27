@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/depositrecon"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -27,15 +26,32 @@ func (f *gapFixture) creditDecodedAgain(t *testing.T) uuid.UUID {
 	return f.openGap(t, "ledger_above_chain", "8", "11")
 }
 
-func (f *gapFixture) reverse(t *testing.T, request ReverseGapCreditRequest) (ReversedGapCredit, bool, error) {
+// The person's own row, as the console writes it before it calls.
+func (f *gapFixture) reversalRequest(t *testing.T, alarm, credit uuid.UUID, excess string) ReverseGapCreditRequest {
 	t.Helper()
-	var result ReversedGapCredit
-	var reversed bool
-	var err error
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		result, reversed, err = ReverseGapCredit(context.Background(), runtime, request)
+	return ReverseGapCreditRequest{IncidentID: alarm, CreditID: credit, ExpectedExcess: excess,
+		ConsoleDoor: consoleDoor(t, f.db, gapReversalConsoleAction, "deposit_gap_incident", alarm.String(),
+			map[string]any{"credit_id": credit.String(), "expected_excess": excess, "reason": reversalReason})}
+}
+
+func (f *gapFixture) reverse(t *testing.T, alarm, credit uuid.UUID, excess string) (ReversedGapCredit, error) {
+	t.Helper()
+	request := f.reversalRequest(t, alarm, credit, excess)
+	return asRuntime(t, f.db, func(runtime *gorm.DB) (ReversedGapCredit, error) {
+		return ReverseGapCredit(context.Background(), runtime, request)
 	})
-	return result, reversed, err
+}
+
+// A credited gap of 5 of another asset at the same address.
+func (f *gapFixture) creditedToken(t *testing.T) uuid.UUID {
+	t.Helper()
+	token := f.openGapOnToken(t)
+	testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET chain_balance = 5, ledger_balance = 0
+		WHERE id = ?`, token)
+	if _, credited, err := f.credit(t, f.request(t, token, "5", "")); err != nil || !credited {
+		t.Fatalf("credit the token gap: %v, %v", credited, err)
+	}
+	return token
 }
 
 // The ledger at the alarm's block, as the next comparison reads it.
@@ -55,11 +71,9 @@ func (f *gapFixture) ledgerAtAlarm(t *testing.T, alarm uuid.UUID) string {
 func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 	f := seedDepositGap(t)
 	alarm := f.creditDecodedAgain(t)
-	request := ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3", Operator: "alice",
-		Reason: reversalReason}
-	done, reversed, err := f.reverse(t, request)
-	if err != nil || !reversed || done.Amount != "3" || done.CreditID != f.incident || done.IncidentID != alarm {
-		t.Fatalf("reverse = %+v, %v, %v; want the 3 reversed", done, reversed, err)
+	done, err := f.reverse(t, alarm, f.incident, "3")
+	if err != nil || done.Amount != "3" || done.CreditID != f.incident {
+		t.Fatalf("reverse = %+v, %v; want the 3 reversed", done, err)
 	}
 	if got := f.count(t, `
 		SELECT count(*) FROM deposit_gap_incidents AS gap
@@ -67,7 +81,7 @@ func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 		    ON reversal.id = gap.reversal_posting_id AND reversal.reverses_posting_id = gap.posting_id
 		  JOIN audit_events AS audit ON audit.id = reversal.audit_event_id
 		 WHERE gap.id = ? AND gap.status = 'superseded' AND reversal.direction = 'debit' AND reversal.amount = 3
-		   AND audit.action = 'deposit_gap.credit_reversed' AND audit.actor_id = 'cli:alice' AND audit.id = ?
+		   AND audit.action = 'deposit_gap.credit_reversed' AND audit.actor_id = 'owner@example.test' AND audit.id = ?
 		   AND audit.metadata ->> 'ledger_above_chain_incident_id' = ?`,
 		f.incident, done.AuditEventID, alarm.String()); got != 1 {
 		t.Fatal("the credit is not superseded by one audited reversal of it")
@@ -76,14 +90,15 @@ func TestTheReversalDoorTakesBackACreditTheLedgerCountsAgain(t *testing.T) {
 		t.Fatalf("the next comparison reads the ledger at %s, want the chain's 8", got)
 	}
 	testutil.CreditReversedOnce(t, f.db, f.incident, depositrecon.ReversedByOperator, nil)
-	again, reversed, err := f.reverse(t, request)
-	if err != nil || reversed || again.PostingID != done.PostingID || again.AuditEventID != done.AuditEventID {
-		t.Fatalf("a second call = %+v, %v, %v; want the first reversal back", again, reversed, err)
-	}
+	_, err = f.reverse(t, alarm, f.incident, "3")
+	requireRefusalSaying(t, err, GapCreditNotCredited, "already taken back")
 	if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE source_type = 'reversal'`); got != 1 {
 		t.Fatalf("%d reversals after a second call, want 1", got)
 	}
 	testutil.CreditReversedOnce(t, f.db, f.incident, depositrecon.ReversedByOperator, nil)
+	if rows := f.consoleOutflow(t, alarm); len(rows) != 1 || rows[0].CreditID != nil {
+		t.Fatalf("the console still offers %+v, want no credit left to take back", rows)
+	}
 }
 
 // The credit door's guards, and the alarm's own: each refusal reverses nothing.
@@ -93,40 +108,45 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 		code    string
 	}{
 		"the alarm counts another amount": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "2"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "2"}
 		}, DepositGapChanged},
-		"the alarm is not the whole credit, and nothing posted since": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET chain_balance = 9, delta = -2 WHERE id = ?`,
-				alarm)
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "2"}
-		}, GapCreditOtherAmount},
 		"the incident is a deposit gap": {func(t *testing.T, f *gapFixture, _ uuid.UUID) ReverseGapCreditRequest {
-			return ReverseGapCreditRequest{IncidentID: f.openGapOnToken(t), CreditID: f.incident, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: f.openGapOnToken(t), CreditID: f.incident, ExpectedExcess: "3"}
 		}, GapCreditNotAlarm},
 		"the alarm closed": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
 			testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET status = 'resolved', closed_at = clock_timestamp()
 				WHERE id = ?`, alarm)
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
 		}, DepositGapNotOpen},
 		"the credit is still open": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.openGapOnToken(t), Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.openGapOnToken(t), ExpectedExcess: "3"}
 		}, GapCreditNotCredited},
 		"the credit is another asset's": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
-			token := f.openGapOnToken(t)
-			testutil.MustExec(t, f.db, `UPDATE deposit_gap_incidents SET chain_balance = 5, ledger_balance = 0
-				WHERE id = ?`, token)
-			if _, credited, err := f.credit(t, f.request(t, token, "5", "")); err != nil || !credited {
-				t.Fatalf("credit the token gap: %v, %v", credited, err)
-			}
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: token, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.creditedToken(t), ExpectedExcess: "3"}
+		}, GapCreditElsewhere},
+		"the credit is another address's": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
+			another, address := uuid.New(), "0x00000000000000000000000000000000000000A2"
+			testutil.MustExec(t, f.db, `
+				INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path, created_at, updated_at)
+				SELECT ?, ?, meta_id, 2, 'm/44h/60h/0h/0/2', now(), now() FROM wallets WHERE id = ?`,
+				another, address, f.deposit)
+			testutil.MustExec(t, f.db, `
+				INSERT INTO deposit_wallets (id, blockchain_id, wallet_id, external_id, actual_address_type, address, status,
+				       history_sync_status, history_sync_completed_at, requested_by)
+				VALUES (?, ?, ?, 'another-customer', 'default', ?, 'active', 'completed', now(), 'gap test')`,
+				another, f.network, another, address)
+			testutil.WithTriggersDisabled(t, f.db, "deposit_gap_incidents", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `UPDATE deposit_gap_incidents SET deposit_wallet_id = ? WHERE id = ?`, another, alarm)
+			})
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
 		}, GapCreditElsewhere},
 		"the ledger moved since the alarm was read": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
 			f.confirmedDeposit(t, 5, "1")
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
 		}, DepositGapChanged},
 		"a movement at the alarm's block is still confirming": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
 			f.recordMovement(t, 5, "1", false, f.native)
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
 		}, DepositGapChanged},
 		"a spend at the address names no wallet": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
 			// The alarm still counts the credit twice; beside it a spend names no wallet.
@@ -134,42 +154,73 @@ func TestTheReversalDoorRefusesWhatIsNotAnExactRepeat(t *testing.T) {
 			testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
 				testutil.MustExec(t, tx, `UPDATE chain_effects SET wallet_id = NULL WHERE amount < 0`)
 			})
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
+		}, DepositGapUncountedSpend},
+		"what named no wallet before the address was allocated spent more": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
+			f.spendAt(t, 4, "-3", false, f.native)
+			testutil.WithTriggersDisabled(t, f.db, "deposit_wallets", func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `UPDATE deposit_wallets SET history_floor_position = 5 WHERE id = ?`, f.deposit)
+			})
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
 		}, DepositGapUncountedSpend},
 		"the block the alarm was read at left the chain": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
 			testutil.MustExec(t, f.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE blockchain_id = ? AND position = 5`,
 				f.network)
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
 		}, DepositGapOrphaned},
 		"a payout of the asset is off the chain": {func(t *testing.T, f *gapFixture, alarm uuid.UUID) ReverseGapCreditRequest {
 			f.payoutOffChain(t)
-			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, Amount: "3"}
+			return ReverseGapCreditRequest{IncidentID: alarm, CreditID: f.incident, ExpectedExcess: "3"}
 		}, DepositGapPayoutOffChain},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := seedDepositGap(t)
 			alarm := f.creditDecodedAgain(t)
 			request := tc.prepare(t, f, alarm)
-			request.Operator, request.Reason = "alice", reversalReason
-			_, reversed, err := f.reverse(t, request)
-			var refusal *DepositGapRefusal
-			if reversed || !errors.As(err, &refusal) || refusal.Code != tc.code ||
-				!strings.Contains(refusal.Message, "nothing was reversed") {
-				t.Fatalf("reverse = %v (reversed %v), want the %s refusal", err, reversed, tc.code)
-			}
+			_, err := f.reverse(t, request.IncidentID, request.CreditID, request.ExpectedExcess)
+			requireRefusalSaying(t, err, tc.code, "nothing was reversed")
 			if got := f.count(t, `SELECT count(*) FROM ledger_postings WHERE source_type = 'reversal'`) +
 				f.count(t, `SELECT count(*) FROM deposit_gap_incidents WHERE status = 'superseded'`); got != 0 {
 				t.Fatalf("a refused reversal wrote %d rows", got)
 			}
 		})
 	}
-	t.Run("no such alarm", func(t *testing.T) {
+	t.Run("money left the address", func(t *testing.T) {
 		f := seedDepositGap(t)
-		if _, _, err := f.reverse(t, ReverseGapCreditRequest{IncidentID: uuid.New(), CreditID: f.incident,
-			Amount: "3", Operator: "alice", Reason: reversalReason}); !errors.Is(err, ErrDepositGapNotFound) {
-			t.Fatalf("error = %v, want not found", err)
+		if _, credited, err := f.credit(t, f.request(t, f.incident, "3", "")); err != nil || !credited {
+			t.Fatalf("credit the gap: %v, %v", credited, err)
+		}
+		_, err := f.reverse(t, f.openGap(t, "ledger_above_chain", "7", "8"), f.incident, "1")
+		requireRefusalSaying(t, err, GapCreditOtherAmount, "1 left it in no recorded transaction")
+	})
+	t.Run("no such alarm, no such credit", func(t *testing.T) {
+		f := seedDepositGap(t)
+		alarm := f.creditDecodedAgain(t)
+		for _, ids := range [][2]uuid.UUID{{uuid.New(), f.incident}, {alarm, uuid.New()}} {
+			if _, err := f.reverse(t, ids[0], ids[1], "3"); !errors.Is(err, ErrConsoleDoorNotFound) {
+				t.Fatalf("error = %v, want not found", err)
+			}
 		}
 	})
+	t.Run("no excess, or the alarm as its own credit", func(t *testing.T) {
+		f := seedDepositGap(t)
+		for _, request := range []struct {
+			credit uuid.UUID
+			excess string
+		}{{uuid.New(), "0"}, {uuid.New(), "-3"}, {uuid.New(), "three"}, {f.incident, "3"}, {uuid.Nil, "3"}} {
+			if _, err := f.reverse(t, f.incident, request.credit, request.excess); !errors.Is(err, ErrInvalidConsoleDoor) {
+				t.Fatalf("%+v = %v, want an invalid request", request, err)
+			}
+		}
+	})
+}
+
+func requireRefusalSaying(t *testing.T, err error, code, says string) {
+	t.Helper()
+	requireDoorRefusal(t, err, code)
+	if !strings.Contains(err.Error(), says) {
+		t.Fatalf("the door answered %v, want it to say %q", err, says)
+	}
 }
 
 // The exact reversal of posting, under an audit row of its own.
@@ -254,29 +305,12 @@ func TestTheReversalDoorTakesTheAccountBeforeTheGaps(t *testing.T) {
 	defer confirmation.Rollback()
 	testutil.MustExec(t, confirmation, `SELECT 1 FROM ledger_accounts WHERE blockchain_id = ? AND chain_asset_id = ?
 		FOR UPDATE`, f.network, f.native)
-	done := make(chan error, 1)
+	done, request := make(chan error, 1), f.reversalRequest(t, alarm, f.incident, "3")
 	go func() {
-		_, _, err := ReverseGapCredit(context.Background(), f.db, ReverseGapCreditRequest{IncidentID: alarm,
-			CreditID: f.incident, Amount: "3", Operator: "alice", Reason: reversalReason})
+		_, err := ReverseGapCredit(context.Background(), f.db, request)
 		done <- err
 	}()
-	// The door waits on a lock the confirmation holds.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		var waiting int64
-		if err := f.db.Raw(`SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock' AND pid <> pg_backend_pid()`).
-			Row().Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the door never waited on the confirmation's lock")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	testutil.WaitForLockWait(t, f.db, "ledger_accounts")
 	if err := confirmation.Exec(`SELECT 1 FROM deposit_gap_incidents WHERE id = ? FOR UPDATE`, f.incident).Error; err != nil {
 		t.Fatalf("the confirmation locking the credited gap: %v", err)
 	}
@@ -285,5 +319,37 @@ func TestTheReversalDoorTakesTheAccountBeforeTheGaps(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("the door after the confirmation: %v", err)
+	}
+}
+
+// An alarm that closes while the door waits is judged closed: the comparison holds the address, a confirmation the gap.
+func TestTheReversalDoorWaitsForWhoeverClosesTheAlarm(t *testing.T) {
+	for name, hold := range map[string]func(tx *gorm.DB, f *gapFixture, alarm uuid.UUID) error{
+		"a comparison": func(tx *gorm.DB, f *gapFixture, _ uuid.UUID) error { return depositrecon.LockWallet(tx, f.deposit) },
+		"a confirmation": func(tx *gorm.DB, _ *gapFixture, alarm uuid.UUID) error {
+			return tx.Exec(`SELECT 1 FROM deposit_gap_incidents WHERE id = ? FOR UPDATE`, alarm).Error
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := seedDepositGap(t)
+			alarm := f.creditDecodedAgain(t)
+			closing := f.db.Begin()
+			defer closing.Rollback()
+			if err := hold(closing, f, alarm); err != nil {
+				t.Fatal(err)
+			}
+			done, request := make(chan error, 1), f.reversalRequest(t, alarm, f.incident, "3")
+			go func() {
+				_, err := ReverseGapCredit(context.Background(), f.db, request)
+				done <- err
+			}()
+			testutil.WaitForLockWait(t, f.db, "")
+			testutil.MustExec(t, closing, `UPDATE deposit_gap_incidents SET status = 'resolved', closed_at = clock_timestamp()
+				WHERE id = ?`, alarm)
+			if err := closing.Commit().Error; err != nil {
+				t.Fatal(err)
+			}
+			requireRefusalSaying(t, <-done, DepositGapNotOpen, "nothing was reversed")
+		})
 	}
 }

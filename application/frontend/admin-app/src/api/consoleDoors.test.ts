@@ -128,6 +128,16 @@ const DOORS: Door[] = [
     after: { checked_not_paid: true, not_paid_by: [TRANSACTION], reason: REASON },
     backendPath: `/api/v1/admin/payouts/${ID}/fail`,
   },
+  {
+    route: "POST /withdrawals/:withdrawalId/fill-nonce-gap",
+    key: END_PAYOUT_DOOR,
+    params: { withdrawalId: ID },
+    body: { nonce: " 5 ", reason: REASON },
+    action: "admin_console.withdrawals.fill_nonce_gap",
+    targetType: "withdrawal",
+    after: { nonce: "5", reason: REASON },
+    backendPath: `/api/v1/admin/payouts/${ID}/fill-nonce-gap`,
+  },
 ];
 
 // Every door's answer reads as done but the hold's, which the page shows: one body serves them all.
@@ -209,7 +219,9 @@ test("a malformed request reaches neither the audit trail nor the backend", asyn
   const raise = DOORS.find((door) => door.key === REBIND_DOOR)!;
   for (const index of [undefined, null, "412", 0, -1, 1.5, 2_147_483_648])
     malformed.push([raise, raise.params, { ...raise.body, index }]);
-  const [paid, unpaid] = DOORS.slice(-2);
+  const [paid, unpaid, fill] = DOORS.slice(-3);
+  for (const nonce of [undefined, "", "05", "-1", "1.5", "0x5", "1e3", "5 6", 5, "1".repeat(20)])
+    malformed.push([fill, fill.params, { ...fill.body, nonce }]);
   for (const transaction of [undefined, "", "0xabc", `${TRANSACTION} ${TRANSACTION}`, 42])
     malformed.push([paid, paid.params, { ...paid.body, transaction }]);
   for (const checked_not_paid of [undefined, false, "true", 1])

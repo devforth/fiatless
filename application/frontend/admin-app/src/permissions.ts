@@ -78,7 +78,8 @@ export const DOORS: readonly Door[] = [
   {
     door: "withdrawals.end",
     label: "End a stuck payout",
-    description: "Marks a payout as paid by a transaction, or as not paid.",
+    description:
+      "Marks a payout as paid by a transaction, or as not paid, and fills the treasury's empty nonce that holds one.",
     risk: "high",
   },
   {
@@ -171,7 +172,7 @@ export const DOORS: readonly Door[] = [
     door: "deposit_gaps.credit",
     label: "Credit a deposit gap",
     description:
-      "Credits a customer with money their address holds on chain that no decoded deposit accounts for, and tells the merchant.",
+      "Credits a customer with money their address holds on chain that no decoded deposit accounts for, or takes such a credit back, and tells the merchant.",
     risk: "high",
   },
   {

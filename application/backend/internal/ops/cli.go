@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"strconv"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -18,20 +17,6 @@ const Usage = `fiatless <command> [flags]
 
 Operator actions (each records an audit_events row):
 
-  fill-nonce-gap
-               Fill an empty treasury nonce below an EVM payout that waits on
-               its own with a zero-value transfer to the treasury. The payout
-               lane signs it once it reads the nonce still empty at the
-               scanner's latest block, and sends it until the nonce is taken.
-               Refused for a nonce the gateway signed at, but for a failed
-               payout's that a reorg took out of the chain, and for one not
-               below the payout's. A gap at a deposit address below a sweep is
-               refused too: send that address's transaction at the nonce
-               yourself.
-               -withdrawal <uuid>   the payout waiting above the nonce
-               -nonce <n>           the empty treasury nonce
-               -operator <name>     who is accountable
-               -reason <text>       what was checked, and what it showed
 
   reanchor     Move an EVM live scanner that waits on a block its node no
                longer keeps (evm_node_state_unavailable or
@@ -54,27 +39,6 @@ Operator actions (each records an audit_events row):
                -log-span <blocks>   blocks per eth_getLogs call (1000)
                -operator <name>     who is accountable
                -reason <text>       why the gap may be skipped
-
-
-  reverse-gap-credit
-               Take back whole an operator's deposit gap credit that a decoder
-               later recorded again, when the ledger counts more than the chain
-               holds at the address (LedgerAboveChain). A credit naming the
-               transaction is reversed by itself as the transaction posts; this
-               is for one that named none, or another, or covered several
-               payments. Refused, reversing nothing, unless the alarm is open,
-               its reading settled and unchanged, its amount the credit's, or
-               the smaller of the two no more than the ledger took in since the
-               address's newest credit, no spend at the address names no wallet,
-               and the asset's ledger account is active. A credit of exactly the
-               alarm's amount goes first. The next comparison opens a gap for
-               what the credit covered and nothing recorded.
-               -incident <uuid>     the open ledger_above_chain incident
-               -credit <uuid>       the credited deposit gap it counts again
-               -amount <amount>     what the alarm counts above the chain, not
-                                    the credit's amount
-               -operator <name>     who is accountable
-               -reason <text>       what was checked, and what it showed
 
 Recovery after a point-in-time restore. A restore forgets the payouts sent and
 the deposit addresses handed out after its point; the chain does not.
@@ -191,8 +155,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 	case "help", "-h", "--help":
 		fmt.Fprint(output, Usage)
 		return flag.ErrHelp
-	case "fill-nonce-gap":
-		return runFillNonceGap(ctx, db, output, args[1:])
 	case "recovery-begin":
 		return runRecoveryBegin(ctx, db, output, args[1:])
 	case "recovery-status":
@@ -204,8 +166,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 		return runRecoveryAccept(ctx, db, output, args[1:])
 	case "reanchor":
 		return runReanchor(ctx, db, deps.ReanchorNodes, output, args[1:])
-	case "reverse-gap-credit":
-		return runReverseGapCredit(ctx, db, output, args[1:])
 	default:
 		fmt.Fprint(output, Usage)
 		return fmt.Errorf("unknown command %q", args[0])
@@ -229,44 +189,4 @@ func noFlags(name string, output io.Writer, args []string) error {
 	set := flag.NewFlagSet(name, flag.ContinueOnError)
 	set.SetOutput(output)
 	return parseFlags(set, args)
-}
-
-func runFillNonceGap(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
-	set := flag.NewFlagSet("fill-nonce-gap", flag.ContinueOnError)
-	set.SetOutput(output)
-	withdrawal := set.String("withdrawal", "", "the payout waiting above the nonce")
-	nonce := set.String("nonce", "", "the empty treasury nonce")
-	operator := set.String("operator", "", "who is accountable")
-	reason := set.String("reason", "", "what was checked, and what it showed")
-	if err := parseFlags(set, args); err != nil {
-		return err
-	}
-	who, err := terminalOperator(*operator)
-	if err != nil {
-		return err
-	}
-	id, err := uuid.Parse(*withdrawal)
-	if err != nil {
-		return fmt.Errorf("-withdrawal must be a withdrawal uuid: %w", err)
-	}
-	gap, err := strconv.ParseUint(*nonce, 10, 64)
-	if err != nil {
-		return fmt.Errorf("-nonce must be a treasury nonce: %w", err)
-	}
-	requested, err := RequestNonceGapFill(ctx, db, NonceGapFillRequest{
-		WithdrawalID: id, Nonce: gap, Operator: who, Reason: *reason,
-	})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(output, `requested fill %s of nonce %s below payout %s (nonce %s, chain %s)
-  treasury:    %s
-  audit event: %s
-
-The payout lane signs a zero-value transfer to the treasury at this nonce once it
-reads the nonce still empty at the scanner's latest block, and sends it until the
-nonce is taken. evm_nonce_gap_fills says what it did: filled, or refused and why.
-`, requested.ID, requested.Nonce, requested.WithdrawalID, requested.PayoutNonce, requested.BlockchainID,
-		requested.Treasury, requested.AuditEventID)
-	return nil
 }

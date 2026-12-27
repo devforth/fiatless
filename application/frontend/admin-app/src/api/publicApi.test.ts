@@ -236,6 +236,8 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
     AUDIT,
   ),
   failPayout: doorRequest({ checked_not_paid: true, not_paid_by: [], reason: "nothing paid it" }, AUDIT),
+  fillNonceGap: doorRequest({ nonce: "5", reason: "nothing took it" }, AUDIT),
+  reverseGapCredit: doorRequest({ credit_id: ID, expected_excess: "1", reason: "recorded since" }, AUDIT),
   confirmPaidPayout: doorRequest({ tx_hash: "ab".repeat(32), reason: "sent by hand" }, AUDIT),
   setPayoutApproval: toApprovalSettingsRequest(
     {

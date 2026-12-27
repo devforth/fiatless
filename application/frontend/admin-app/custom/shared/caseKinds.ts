@@ -11,13 +11,13 @@ export const CASE_TABS: readonly { id: CaseTab; label: string }[] = [
 ];
 
 export type CaseKind = {
-  id: "outgoing" | "treasury_incident" | "deposit_gap" | "ledger_above_chain";
+  id: "outgoing" | "treasury_incident" | "deposit_gap";
   tab: CaseTab;
   /** The table it lives in, and the statuses that wait for a person (an incident waits until acknowledged). */
   table: string;
   waiting: readonly string[];
-  /** The door that acts on it; null is a runbook-only kind, which no badge counts. */
-  door: string | null;
+  /** The door that acts on it. */
+  door: string;
 };
 
 export const CASE_KINDS: readonly CaseKind[] = [
@@ -36,8 +36,8 @@ export const CASE_KINDS: readonly CaseKind[] = [
     waiting: [],
     door: "custom:treasury_incidents.acknowledge",
   },
+  // The chain holds more, or the ledger counts more: one door credits and takes a credit back.
   { id: "deposit_gap", tab: "gaps", table: "deposit_gaps", waiting: ["open"], door: "custom:deposit_gaps.credit" },
-  { id: "ledger_above_chain", tab: "gaps", table: "deposit_gaps", waiting: ["open"], door: null },
 ];
 
 // superseded is closed like the other two: never open, never counted.
@@ -45,7 +45,7 @@ export const CLOSED_GAP_STATUSES = ["credited", "resolved", "superseded"] as con
 
 /** The kinds a viewer can act on: the Cases badge counts these and nothing else. */
 export function actionableKinds(adminUser: unknown): CaseKind[] {
-  return CASE_KINDS.filter((kind) => kind.door !== null && can(adminUser, kind.door));
+  return CASE_KINDS.filter((kind) => can(adminUser, kind.door));
 }
 
 /** The tab a link or a re-pointed old URL names; anything else, an old tab among them, opens Outgoing. */

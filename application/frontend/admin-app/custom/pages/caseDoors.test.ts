@@ -187,3 +187,82 @@ test("Credit on a deposit gap's page: only with its key, once the amount is type
     "Nothing was credited: the gap or the ledger changed since it was read, or is still changing. Review it after the next comparison.",
   );
 });
+
+const ALARM = "b5b50000-0000-4000-8000-0000000000b2";
+const credited = (id: string, amount: string, gap_after: string) => ({
+  id,
+  amount,
+  tx_hash: null,
+  at: "2026-12-01T10:00:00Z",
+  gap_after,
+});
+const EXACT = credited("b5b50000-0000-4000-8000-0000000000c2", "0.5", "0");
+const LARGER = credited("b5b50000-0000-4000-8000-0000000000c3", "0.8", "0.3");
+const SMALLER = credited("b5b50000-0000-4000-8000-0000000000c4", "0.2", "-0.3");
+
+const alarmed = (credits: unknown[], answer: { status?: number; body?: unknown } = {}, keys = [CREDIT_KEY]) =>
+  mountPage("pages/Cases.vue", {
+    keys: ["deposit_gaps:list", "deposit_gaps:show", ...keys],
+    query: { tab: "gaps" },
+    adminForth: (request: { body?: any }) => ({
+      data:
+        request.body?.resourceId === "deposit_gaps"
+          ? [
+              {
+                id: ALARM,
+                kind: "ledger_above_chain",
+                status: "open",
+                delta: "-0.5",
+                symbol: "ETH",
+                customer: "acme-77",
+              },
+            ]
+          : [],
+    }),
+    routes: {
+      [`GET /deposit-gaps/${ALARM}/outflow`]: { body: { kind: "ledger_counts_more", tx_hash: null, credits } },
+      [`POST /deposit-gaps/${ALARM}/reverse-credit`]: answer,
+    },
+  });
+const CREDIT_KEY = "custom:deposit_gaps.credit";
+const TAKE_BACK = "Take back credit";
+
+test("Take back credit is drawn beside the alarm that the ledger counts more, only with its key and a credit to take back", async () => {
+  assert.equal(drawn(await alarmed([EXACT]), TAKE_BACK), true);
+  assert.equal(drawn(await alarmed([]), TAKE_BACK), false);
+  assert.equal(drawn(await alarmed([EXACT], {}, []), TAKE_BACK), false);
+});
+
+test("Take back credit names what the next comparison finds, that it is final, and posts the credit and the excess shown", async () => {
+  for (const [credits, says] of [
+    [[EXACT], /The case then closes by itself/],
+    [[LARGER], /A deposit gap of 0\.3 ETH then opens .* If it is smaller, money left the address: do not credit it/],
+    [[SMALLER], /A case of 0\.3 ETH stays/],
+  ] as const) {
+    const page = await alarmed([...credits]);
+    await button(page, TAKE_BACK)!.trigger("click");
+    await settle();
+    const text = openDialog().text();
+    assert.match(text, says);
+    assert.match(text, /goes back whole and the merchant is told/);
+    assert.match(text, /cannot be undone here/);
+    assert.equal(openDialog().find("select").exists(), false, "one credit asks for no choice");
+    page.unmount();
+  }
+  const refused = { status: 409, body: { error: { code: "gap_changed", message: "The gap changed. Look again." } } };
+  const page = await alarmed([EXACT, LARGER], refused);
+  await button(page, TAKE_BACK)!.trigger("click");
+  await settle();
+  await openDialog().find("select").setValue(LARGER.id);
+  assert.match(openDialog().text(), /A deposit gap of 0\.3 ETH/);
+  await openDialog().find('input[type="text"]').setValue("it covered two transfers");
+  await openDialog().find("form").trigger("submit");
+  await settle();
+  assert.deepEqual(posted(), [
+    {
+      route: `POST /deposit-gaps/${ALARM}/reverse-credit`,
+      body: { credit_id: LARGER.id, expected_excess: "0.5", reason: "it covered two transfers" },
+    },
+  ]);
+  assert.match(refusalShown(), /^The gap changed\. Look again\./);
+});

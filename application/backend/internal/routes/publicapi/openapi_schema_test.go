@@ -144,6 +144,12 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"creditDepositGap": {request: creditDepositGapRequest{}, responses: map[string]any{
 		"200": ops.DepositGapCredit{}, "201": ops.DepositGapCredit{}, "409": refusalBody{},
 	}},
+	"fillNonceGap": {request: fillNonceGapRequest{}, responses: map[string]any{
+		"200": ops.RequestedNonceFill{}, "409": refusalBody{},
+	}},
+	"reverseGapCredit": {request: reverseGapCreditRequest{}, responses: map[string]any{
+		"200": ops.ReversedGapCredit{}, "409": refusalBody{},
+	}},
 	"listTreasuryBindings": {responses: map[string]any{"200": treasuryBindingsResponse{}}},
 	// The door makes its removed counts before it reads them in.
 	"startNetworkOver": {madeMaps: true, request: startOverRequest{}, responses: map[string]any{
@@ -296,6 +302,8 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 		"approvePayout":         NewPayoutApprovalHandler(nil, false).decide(true),
 		"rejectPayout":          NewPayoutApprovalHandler(nil, false).decide(false),
 		"creditDepositGap":      NewDepositGapHandler(nil).Credit,
+		"fillNonceGap":          NewConsoleDoorsHandler(nil).FillNonceGap,
+		"reverseGapCredit":      NewConsoleDoorsHandler(nil).ReverseGapCredit,
 	} {
 		request := httptest.NewRequest(http.MethodPost, "/", nil)
 		request.SetPathValue("id", "not-a-uuid")

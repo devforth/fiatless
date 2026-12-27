@@ -127,4 +127,22 @@ func TestTheConsoleDoorsAnswerOverHTTP(t *testing.T) {
 	assertCodedError(t, call(handler.SkipUnreadable, http.MethodPost, "/api/v1/admin/networks/x/skip-unreadable",
 		`{"block_hash":"b","tx_hash":"t","reason":"a stranger's","console_audit_event_id":"`+uuid.NewString()+`"}`),
 		http.StatusBadRequest, "invalid_request", "public-api-test")
+
+	// These two judge the console's row before the record: its refusal shows that every field reached the door.
+	target, credit := uuid.NewString(), uuid.NewString()
+	of := func(door apiHandler, body string) *httptest.ResponseRecorder {
+		request := jsonRequest(http.MethodPost, "/api/v1/admin/x/"+target, body)
+		request.SetPathValue("id", target)
+		return execute(t, door, withPublicAPIPrincipal(t, request))
+	}
+	fill := testutil.ConsoleAuditEvent(t, db, "admin_console.withdrawals.fill_nonce_gap", "withdrawal", target,
+		map[string]any{"nonce": "7", "reason": "nothing took it"})
+	assertCodedError(t, of(handler.FillNonceGap,
+		`{"nonce":"7","reason":"nothing took it","console_audit_event_id":"`+fill.String()+`"}`),
+		http.StatusConflict, "payout_not_waiting_on_its_nonce", "public-api-test")
+	reversal := testutil.ConsoleAuditEvent(t, db, "admin_console.deposit_gaps.reverse_credit", "deposit_gap_incident",
+		target, map[string]any{"credit_id": credit, "expected_excess": "0.5", "reason": "recorded since"})
+	assertCodedError(t, of(handler.ReverseGapCredit, `{"credit_id":"`+credit+`","expected_excess":"0.5",
+		"reason":"recorded since","console_audit_event_id":"`+reversal.String()+`"}`),
+		http.StatusNotFound, "resource_not_found", "public-api-test")
 }

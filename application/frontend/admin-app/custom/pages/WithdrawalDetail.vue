@@ -142,6 +142,10 @@
                 @done="load"
                 @refused="load"
               />
+              <p v-if="nonceGap && nonceFillText(nonceGap)" class="s-muted m-0 basis-full">
+                {{ nonceFillText(nonceGap) }}
+              </p>
+              <FillNonce v-if="stuck && nonceGap?.empty_nonce" :gap="nonceGap" @done="load" @refused="load" />
               <ReasonDoor
                 v-if="record.status === 'queued' && heldBy.length && can(core.adminUser, RELEASE_PAYOUT_DOOR)"
                 label="Send anyway"
@@ -172,9 +176,10 @@ import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
 import DocsText from "../components/DocsText.vue";
 import FailPayout from "../components/FailPayout.vue";
+import FillNonce from "../components/FillNonce.vue";
 import PaidBy from "../components/PaidBy.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
-import { ASK_TO_END, END_PAYOUT_DOOR, RELEASE_PAYOUT_DOOR } from "../shared/consoleDoors";
+import { ASK_TO_END, END_PAYOUT_DOOR, RELEASE_PAYOUT_DOOR, nonceFillText, type NonceGap } from "../shared/consoleDoors";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
 import ProgressDots from "../components/ProgressDots.vue";
@@ -264,6 +269,8 @@ const waitingReason = ref<string | null>(null);
 const heldBy = ref<{ incident_id: string; tx_hash: string }[]>([]);
 const heldHashes = computed(() => [...new Set(heldBy.value.map((held) => held.tx_hash))]);
 const opensItsCase = computed(() => caseTabsFor(core.adminUser).some((tab) => tab.id === "treasury"));
+// The nonce that holds an EVM payout, for a viewer who may fill it.
+const nonceGap = ref<NonceGap | null>(null);
 // A case or a set-aside item of it waits for a person, whatever its status.
 const needsOperator = ref(false);
 // The backend's own bound (ops.PayoutOverdueAfter).
@@ -363,6 +370,7 @@ async function readShortfall(payout: Row) {
   waitingReason.value = typeof body?.waiting_reason === "string" ? body.waiting_reason : null;
   needsOperator.value = body?.needs_operator === true;
   heldBy.value = Array.isArray(body?.held_by) ? body.held_by : [];
+  nonceGap.value = body?.nonce_gap ?? null;
   if (short.value && canTopUp.value && !coinId.value && can(core.adminUser, "custom:reference.read")) {
     try {
       const { assets } = await consoleCatalog(core.adminUser);

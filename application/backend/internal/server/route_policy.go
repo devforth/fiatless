@@ -69,6 +69,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/admin/treasury/counts", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/paid-by", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/fail", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/payouts/{id}/fill-nonce-gap", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/release", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodGet, "/api/v1/admin/payout-sends", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payout-sends", []apiauth.Scope{apiauth.ScopeAdminChains}},
@@ -82,6 +83,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/approve", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/payouts/{id}/reject", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/credit", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/admin/deposit-gaps/{id}/reverse-credit", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	// An operator scope: under webhooks:manage a merchant key could aim the api at the install's own network.
 	{http.MethodGet, "/api/v1/admin/webhooks/private-addresses", []apiauth.Scope{apiauth.ScopeAdminChains}},
 	{http.MethodPost, "/api/v1/admin/webhooks/private-addresses", []apiauth.Scope{apiauth.ScopeAdminChains}},

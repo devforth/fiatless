@@ -19,10 +19,10 @@ export const OPEN_INCIDENTS_COUNT_SQL = `
 `;
 
 export const OPEN_DEPOSIT_GAPS_SQL = `
-  SELECT count(*)::int AS n FROM public.deposit_gaps WHERE kind = 'deposit_gap' AND status IN ('open')
+  SELECT count(*)::int AS n FROM public.deposit_gaps WHERE status IN ('open')
 `;
 
-export const CASE_BADGE_SQL: Readonly<Partial<Record<CaseKind["id"], string>>> = {
+export const CASE_BADGE_SQL: Readonly<Record<CaseKind["id"], string>> = {
   outgoing: OUTGOING_CASES_SQL,
   treasury_incident: OPEN_INCIDENTS_COUNT_SQL,
   deposit_gap: OPEN_DEPOSIT_GAPS_SQL,
@@ -72,10 +72,10 @@ const countOf =
 
 export function casesBadge() {
   return async (adminUser: unknown, adminforth: unknown): Promise<string> => {
-    const kinds = actionableKinds(adminUser).filter((kind) => CASE_BADGE_SQL[kind.id] !== undefined);
+    const kinds = actionableKinds(adminUser);
     if (kinds.length === 0) return "";
     const client = clientOf(adminforth);
-    const counts = await Promise.all(kinds.map((kind) => counted(kind.id, countOf(client, CASE_BADGE_SQL[kind.id]!))));
+    const counts = await Promise.all(kinds.map((kind) => counted(kind.id, countOf(client, CASE_BADGE_SQL[kind.id]))));
     return shown(counts.reduce((sum, count) => sum + count, 0));
   };
 }

@@ -54,8 +54,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		t.Fatalf("public route count = %d, want 3", len(publicRoutePatterns))
 	}
 
-	if len(apiRoutePolicies) != 61 {
-		t.Fatalf("policy count = %d, want 61", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 63 {
+		t.Fatalf("policy count = %d, want 63", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -160,8 +160,10 @@ func TestEachMoneyDoorKeepsItsExactScope(t *testing.T) {
 		apiauth.ScopeAdminChains: {
 			"/api/v1/admin/payouts/{id}/approve", "/api/v1/admin/payouts/{id}/reject", "/api/v1/admin/payouts/{id}/release",
 			"/api/v1/admin/payouts/{id}/fail", "/api/v1/admin/payouts/{id}/paid-by",
+			"/api/v1/admin/payouts/{id}/fill-nonce-gap",
 			"/api/v1/admin/payout-approval", "/api/v1/admin/payout-sends", "/api/v1/admin/treasury/counts",
 			"/api/v1/admin/treasury-bindings/{id}/start-over", "/api/v1/admin/deposit-gaps/{id}/credit",
+			"/api/v1/admin/deposit-gaps/{id}/reverse-credit",
 			"/api/v1/admin/networks/{network_id}/clear-halt",
 			"/api/v1/admin/networks/{network_id}/skip-unreadable",
 			"/api/v1/admin/networks/{network_id}/deposit-index", "/api/v1/admin/wallets/{id}/resume-history",

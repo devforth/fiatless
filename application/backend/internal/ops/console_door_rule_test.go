@@ -89,6 +89,21 @@ func TestEachDoorTakesItsOwnConsoleRowOnce(t *testing.T) {
 					return raised.DoorAnswer, err
 				}}
 		},
+		"reverse gap credit": func(t *testing.T) auditedDoor {
+			f := seedDepositGap(t)
+			alarm := f.creditDecodedAgain(t)
+			return auditedDoor{f.db, gapReversalConsoleAction, "deposit_gap_incident", alarm,
+				map[string]any{"reason": reversalReason, "credit_id": f.incident.String(), "expected_excess": "3"},
+				ErrInvalidConsoleDoor,
+				func(event uuid.UUID) (DoorAnswer, error) {
+					reversed, err := asRuntime(t, f.db, func(runtime *gorm.DB) (ReversedGapCredit, error) {
+						return ReverseGapCredit(context.Background(), runtime, ReverseGapCreditRequest{IncidentID: alarm,
+							CreditID: f.incident, ExpectedExcess: "3",
+							ConsoleDoor: ConsoleDoor{"operator:console", reversalReason, event}})
+					})
+					return reversed.DoorAnswer, err
+				}}
+		},
 		"start over": func(t *testing.T) auditedDoor {
 			f := newRebindFixture(t)
 			return auditedDoor{f.db, rebindConsoleAction, "blockchain", f.network,

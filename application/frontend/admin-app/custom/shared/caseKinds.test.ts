@@ -6,7 +6,7 @@ import depositGaps from "../../src/resources/deposit_gaps.js";
 
 const viewer = (permissions: string[]) => ({ permissions });
 
-test("a viewer can act only on the kinds whose door it holds; a runbook-only kind is never actionable", () => {
+test("a viewer can act only on the kinds whose door it holds", () => {
   const ids = (permissions: string[]) => actionableKinds(viewer(permissions)).map((kind) => kind.id);
   assert.deepEqual(ids(["*"]), ["outgoing", "treasury_incident", "deposit_gap"]);
   assert.deepEqual(ids(["custom:treasury_incidents.acknowledge"]), ["treasury_incident"]);
@@ -14,9 +14,6 @@ test("a viewer can act only on the kinds whose door it holds; a runbook-only kin
   // List keys alone are reading, not acting: the observer's grants open no kind.
   assert.deepEqual(ids(["outbound_reconciliation_cases:list", "deposit_gaps:list"]), []);
   assert.deepEqual(ids([]), []);
-  for (const kind of CASE_KINDS) {
-    if (kind.door === null) assert.ok(!ids(["*"]).includes(kind.id), kind.id);
-  }
 });
 
 test("each kind waits in its own tab, and only the open statuses wait", () => {

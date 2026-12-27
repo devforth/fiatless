@@ -190,5 +190,5 @@ spl-token accounts <mint> --owner <wallet address> -v
 spl-token transfer --from <account> --owner <wallet keypair> --fee-payer <your keypair> <mint> <amount> <wallet address>
 ```
 
-**A gap below a sweep in an EVM customer address's nonces.** `fill-nonce-gap` refuses it (`nonce_gap_not_at_the_treasury`).
-Send that address's own transaction at the empty nonce.
+**A gap below a sweep in an EVM customer address's nonces.** Fiatless fills only the treasury's. Send that address's own
+transaction at the empty nonce.

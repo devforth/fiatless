@@ -12,6 +12,7 @@ import {
   doorRequest,
   parseCapabilitySubmission,
   parseFailPayoutSubmission,
+  parseFillNonceSubmission,
   parsePaidBySubmission,
   parseRaiseIndexSubmission,
   parseReasonSubmission,
@@ -24,6 +25,7 @@ import {
   clearNetworkHalt,
   confirmPaidPayout,
   failPayout,
+  fillNonceGap,
   payoutSends,
   raiseDepositIndex,
   releaseRepeatedPayout,
@@ -196,5 +198,20 @@ export function initConsoleDoorsApi(app: express.Application, admin: AdminForth)
     }),
     handle: async ({ res, value: { withdrawal_id, ...decision }, auditEventId }) =>
       send(res, await failPayout(withdrawal_id, doorRequest(decision, auditEventId))),
+  });
+
+  route(app, admin, {
+    method: "post",
+    path: "/withdrawals/:withdrawalId/fill-nonce-gap",
+    key: END_PAYOUT_DOOR,
+    parse: (req) => parseFillNonceSubmission(req.params?.withdrawalId, req.body),
+    audit: ({ withdrawal_id, ...decision }) => ({
+      action: "withdrawals.fill_nonce_gap",
+      targetType: "withdrawal",
+      targetId: withdrawal_id,
+      after: decision,
+    }),
+    handle: async ({ res, value: { withdrawal_id, ...decision }, auditEventId }) =>
+      send(res, await fillNonceGap(withdrawal_id, doorRequest(decision, auditEventId))),
   });
 }

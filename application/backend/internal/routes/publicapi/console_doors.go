@@ -13,8 +13,8 @@ import (
 
 // The console's doors that replaced CLI commands: clearing a halt, skipping an unreadable transaction, raising a deposit
 // index, resuming a wallet's history, an asset's deposits and payouts, holding payout sends, sending a payout an outside
-// transaction seemed to pay, and ending a stuck payout as paid or as not paid. Each takes the person from the audit row
-// the console wrote first, never from the key.
+// transaction seemed to pay, ending a stuck payout as paid or as not paid, filling an empty treasury nonce, and taking a
+// deposit gap's credit back. Each takes the person from the audit row the console wrote first, never from the key.
 type ConsoleDoorsHandler struct {
 	db *gorm.DB
 }
@@ -34,6 +34,8 @@ func (h *ConsoleDoorsHandler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/admin/payouts/{id}/release", adaptError(h.ReleasePayout))
 	router.Handle("POST /api/v1/admin/payouts/{id}/paid-by", adaptError(h.PayoutPaidBy))
 	router.Handle("POST /api/v1/admin/payouts/{id}/fail", adaptError(h.FailPayout))
+	router.Handle("POST /api/v1/admin/payouts/{id}/fill-nonce-gap", adaptError(h.FillNonceGap))
+	router.Handle("POST /api/v1/admin/deposit-gaps/{id}/reverse-credit", adaptError(h.ReverseGapCredit))
 }
 
 type consoleDoorRequest struct {
@@ -77,6 +79,19 @@ type payoutPaidByRequest struct {
 type failPayoutRequest struct {
 	CheckedNotPaid      bool      `json:"checked_not_paid"`
 	NotPaidBy           []string  `json:"not_paid_by"`
+	Reason              string    `json:"reason"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+}
+
+type fillNonceGapRequest struct {
+	Nonce               string    `json:"nonce"`
+	Reason              string    `json:"reason"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
+}
+
+type reverseGapCreditRequest struct {
+	CreditID            uuid.UUID `json:"credit_id"`
+	ExpectedExcess      string    `json:"expected_excess"`
 	Reason              string    `json:"reason"`
 	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
@@ -278,4 +293,37 @@ func (h *ConsoleDoorsHandler) FailPayout(w http.ResponseWriter, r *http.Request)
 		Operator: key, Reason: payload.Reason,
 		ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, failed, err)
+}
+
+func (h *ConsoleDoorsHandler) FillNonceGap(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var payload fillNonceGapRequest
+	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
+	if err != nil {
+		return err
+	}
+	requested, err := ops.FillNonceGap(r.Context(), h.db, ops.FillNonceGapRequest{WithdrawalID: id, Nonce: payload.Nonce,
+		Operator: key, Reason: payload.Reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID})
+	return h.answer(w, r, requested, err)
+}
+
+func (h *ConsoleDoorsHandler) ReverseGapCredit(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var payload reverseGapCreditRequest
+	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
+	if err != nil {
+		return err
+	}
+	reversed, err := ops.ReverseGapCredit(r.Context(), h.db, ops.ReverseGapCreditRequest{IncidentID: id,
+		CreditID: payload.CreditID, ExpectedExcess: payload.ExpectedExcess,
+		Operator: key, Reason: payload.Reason,
+		ConsoleAuditEventID: payload.ConsoleAuditEventID})
+	return h.answer(w, r, reversed, err)
 }

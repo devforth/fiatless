@@ -1,4 +1,5 @@
-// The credit for a deposit no decoder understood: the dialog and the door run the same checks.
+// The credit for a deposit no decoder understood, and taking one back that the ledger counts twice: the dialogs and the
+// doors run the same checks.
 import { can } from "./can.js";
 import { checkCountReason, typedBack } from "./treasuryCount.js";
 import { errorMessageOf, isUuid, validateAmount, type Validation } from "./withdrawalForm.js";
@@ -8,7 +9,7 @@ export const DEPOSIT_GAP_CREDIT_DOOR = "custom:deposit_gaps.credit";
 // The backend's rule; the hash is evidence only.
 const TX_HASH = /^(0x)?[0-9A-Za-z]{32,128}$/;
 
-// A ledger above the chain is an alarm, with no button.
+// A ledger above the chain is an alarm: nothing credits it.
 export function offersDepositGapCredit(adminUser: unknown, row: Record<string, unknown> | null | undefined): boolean {
   return (
     can(adminUser, DEPOSIT_GAP_CREDIT_DOOR) &&
@@ -60,6 +61,31 @@ export function toDepositGapCreditRequest(submission: DepositGapCreditSubmission
     reason: submission.reason,
     ...(submission.tx_hash === "" ? {} : { tx_hash: submission.tx_hash }),
     console_audit_event_id: consoleAuditEventId,
+  };
+}
+
+/** A credit at an alarm's address: taken back, it leaves a deposit gap of gap_after, or an alarm of it below zero. */
+export type GapCredit = { id: string; amount: string; tx_hash: string | null; at: string | null; gap_after: string };
+
+export type GapCreditReversal = { incident_id: string; credit_id: string; expected_excess: string; reason: string };
+
+/** "Take back credit": the credit, and what the alarm counts above the chain as the person saw it. */
+export function parseGapCreditReversal(incidentId: unknown, body: unknown): Validation<GapCreditReversal> {
+  if (!isUuid(incidentId)) return { ok: false, error: "A deposit gap id is required" };
+  const input = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  if (!isUuid(input.credit_id)) return { ok: false, error: "Choose the credit to take back" };
+  const excess = validateAmount(input.expected_excess);
+  if (!excess.ok) return { ok: false, error: "The amount above the chain must be a positive decimal" };
+  const reason = checkCountReason(input.reason);
+  if (!reason.ok) return reason;
+  return {
+    ok: true,
+    value: {
+      incident_id: incidentId.toLowerCase(),
+      credit_id: input.credit_id.toLowerCase(),
+      expected_excess: excess.value,
+      reason: reason.value,
+    },
   };
 }
 

@@ -1,10 +1,11 @@
-// Package opstest presses the two buttons of a stuck payout as the console does: its own audit row first, then the
+// Package opstest presses the console's money buttons as the console does: its own audit row first, then the
 // door, as the role the API server runs as. Production code never imports it.
 package opstest
 
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -40,6 +41,35 @@ func Fail(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, notPaidBy ...string
 			WithdrawalID: withdrawalID, CheckedNotPaid: true, NotPaidBy: notPaidBy, ConsoleDoor: door})
 	})
 	return failed, err
+}
+
+// FillNonceGap presses "Fill empty nonce" on a payout or a gas top-up that waits above that nonce.
+func FillNonceGap(
+	t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, nonce uint64,
+) (requested ops.RequestedNonceFill, err error) {
+	t.Helper()
+	empty := strconv.FormatUint(nonce, 10)
+	door := consoleDoor(t, db, "admin_console.withdrawals.fill_nonce_gap", withdrawalID,
+		map[string]any{"nonce": empty, "reason": reason})
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		requested, err = ops.FillNonceGap(context.Background(), runtime, ops.FillNonceGapRequest{
+			WithdrawalID: withdrawalID, Nonce: empty, ConsoleDoor: door})
+	})
+	return requested, err
+}
+
+// ReverseGapCredit presses "Take back credit" on an alarm that counts excess above the chain.
+func ReverseGapCredit(
+	t *testing.T, db *gorm.DB, alarm, credit uuid.UUID, excess string,
+) (reversed ops.ReversedGapCredit, err error) {
+	t.Helper()
+	door := consoleDoor(t, db, "admin_console.deposit_gaps.reverse_credit", alarm,
+		map[string]any{"credit_id": credit.String(), "expected_excess": excess, "reason": reason})
+	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+		reversed, err = ops.ReverseGapCredit(context.Background(), runtime, ops.ReverseGapCreditRequest{
+			IncidentID: alarm, CreditID: credit, ExpectedExcess: excess, ConsoleDoor: door})
+	})
+	return reversed, err
 }
 
 func consoleDoor(t *testing.T, db *gorm.DB, action string, withdrawalID uuid.UUID, after map[string]any) ops.ConsoleDoor {

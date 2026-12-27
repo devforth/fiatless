@@ -66,7 +66,7 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 		return PayoutDecision{}, fmt.Errorf("%w: a payout, an operator and a console audit event are required",
 			ErrInvalidPayoutApproval)
 	}
-	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(operator, reason); refusal != "" {
 		return PayoutDecision{}, fmt.Errorf("%w: %s", ErrInvalidPayoutApproval, refusal)
 	}
 	consoleAction, auditAction, status := rejectPayoutConsoleAction, rejectPayoutAuditAction, "failed"
@@ -200,7 +200,7 @@ func SetPayoutApprovalSettings(
 		return models.PayoutApprovalSettings{}, fmt.Errorf("%w: an operator and a console audit event are required",
 			ErrInvalidPayoutApproval)
 	}
-	if refusal := auditTextRefusal(operator, reason, 200); refusal != "" {
+	if refusal := auditTextRefusal(operator, reason); refusal != "" {
 		return models.PayoutApprovalSettings{}, fmt.Errorf("%w: %s", ErrInvalidPayoutApproval, refusal)
 	}
 	wanted := models.PayoutApprovalSettings{

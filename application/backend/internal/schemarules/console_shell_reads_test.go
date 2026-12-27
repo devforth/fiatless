@@ -80,7 +80,7 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 				       acknowledgement_reason = 'the older deployment moved it' WHERE id = ?`, id)
 		}
 	}
-	// A ledger above the chain has no door, so it is not counted; closed, it makes way for a gap that is.
+	// Both an alarm that the ledger counts more and a gap wait for a person; a closed one does not.
 	gap := func(kind, chain, ledger string) uuid.UUID {
 		id := uuid.New()
 		mustExec(t, f.db, `
@@ -91,8 +91,8 @@ func TestTheSidebarBadgesCountOnlyWhatWaitsForAPerson(t *testing.T) {
 		return id
 	}
 	above := gap("ledger_above_chain", "1", "3")
-	if got := badgeCount(t, f, "OPEN_DEPOSIT_GAPS_SQL"); got != "0" {
-		t.Errorf("an open ledger_above_chain is counted as a gap a person can credit: %s", got)
+	if got := badgeCount(t, f, "OPEN_DEPOSIT_GAPS_SQL"); got != "1" {
+		t.Errorf("an open ledger_above_chain is counted %s times, want 1", got)
 	}
 	mustExec(t, f.db, `UPDATE deposit_gap_incidents SET status = 'resolved', closed_at = clock_timestamp() WHERE id = ?`, above)
 	gap("deposit_gap", "3", "1")

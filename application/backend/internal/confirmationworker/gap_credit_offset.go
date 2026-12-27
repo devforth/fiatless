@@ -40,7 +40,7 @@ const repeatedGapCreditsSQL = `
 
 // An operator's gap credit and the chain effect a decoder or a history walk later posts for the same movement
 // both counted. The effect stands and the credit is reversed beside it, in its transaction; a partial or unnamed
-// match is the operator's (reverse-gap-credit).
+// match is the operator's (ops.ReverseGapCredit).
 func supersedeGapCredits(tx *gorm.DB, workerID string, transaction *models.ChainTransaction, now time.Time) error {
 	var rows []struct {
 		IncidentID      uuid.UUID `gorm:"column:incident_id"`

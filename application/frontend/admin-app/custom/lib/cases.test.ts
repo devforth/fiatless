@@ -313,7 +313,7 @@ test("the chain holds more: Credit for its key holder, the address only for the 
   assert.equal(observed.facts.find((fact) => fact.k === "Address")?.copy, undefined);
 });
 
-test("the ledger counts more: named by what moved the money, with its transaction and What to do, never a button", () => {
+test("the ledger counts more: named by what moved the money, with its transaction and What to do, and no credit offered", () => {
   const less = {
     ...gap,
     id: "g2",
@@ -346,6 +346,16 @@ test("the ledger counts more: named by what moved the money, with its transactio
   assert.equal(facts(unknown).Transaction, "Not recorded");
   // Not read (no show key, or the read failed): the alarm's own words, never a guess.
   assert.equal(named(undefined).word, "Ledger counts more");
+  // The address's credits: the door takes one back, for its key holder alone and while the alarm is open.
+  const credits = [{ id: "c1", amount: "0.2", tx_hash: null, at: null, gap_after: "0" }];
+  const twice = { kind: "counted_twice", tx_hash: null, credits };
+  assert.deepEqual(named(twice).action, { door: "reverse", excess: "0.2", credits });
+  assert.equal(named(twice).link?.href, `${RUNBOOK_BASE}/deposits#ledgerabovechain`);
+  const read = { outflows: new Map([["g2", twice as never]]), addresses: new Map(), networks: new Map(), now: NOW };
+  assert.equal(gapRows({ ...read, gaps: [less], viewer: OBSERVER })[0].action, null);
+  assert.equal(gapRows({ ...read, gaps: [{ ...less, status: "resolved" }], viewer: ADMIN })[0].action, null);
+  // A gap the chain holds more in is credited, whatever was read beside it.
+  assert.deepEqual(gapRows({ ...read, gaps: [{ ...gap, id: "g2" }], viewer: ADMIN })[0].action, { door: "credit" });
 });
 
 test("a closed gap: credited, resolved, or superseded (closed, never open)", () => {

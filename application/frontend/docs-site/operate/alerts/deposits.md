@@ -43,56 +43,36 @@ The page can refuse:
 
 ## LedgerAboveChain {#ledgerabovechain}
 
-The ledger counts more at a customer address than the chain holds, so payouts could spend money that is not there. There
-is no button. Do not credit or count anything to make it go away.
+The ledger counts more at a customer address than the chain holds, so payouts could spend money that is not there. Do not
+credit or count anything to make it go away.
 
-Compare the address's recorded transactions with an explorer:
+Open the case in **Cases**, under **Deposit gaps**. Compare the address's transactions on the customer's page with an
+explorer.
 
-```sql
-SELECT gap.id AS alarm, gap.deposit_wallet_id, gap.chain_asset_id, gap.position, gap.chain_balance, gap.ledger_balance,
-       -gap.delta AS excess, credit.id AS credit, credit.delta AS credited, credit.credit_tx_hash,
-       credit.closed_at AS credited_at
-  FROM deposit_gap_incidents AS gap
-  LEFT JOIN deposit_gap_incidents AS credit
-    ON credit.deposit_wallet_id = gap.deposit_wallet_id AND credit.chain_asset_id = gap.chain_asset_id
-   AND credit.status = 'credited'
- WHERE gap.kind = 'ledger_above_chain' AND gap.status = 'open'
- ORDER BY gap.id, credit.closed_at DESC;
-
-SELECT tx_hash, state, wallet_amount, block_position, confirmed_at
-  FROM wallet_transactions
- WHERE wallet_id = (SELECT wallet_id FROM deposit_wallets WHERE id = '<deposit wallet id>')
-   AND chain_asset_id = '<asset id>'
- ORDER BY block_position;
-```
-
-- **An earlier credit covers a payment the ledger has recorded since.** The ledger counts that payment twice. A credit
-  is reversed by itself when a decoder records its own transaction for the whole amount. Otherwise reverse it: the credit
-  that equals `excess` if one does, else the one that covers the payment:
-
-  ```
-  fiatless reverse-gap-credit -incident <alarm> -credit <credit> -amount <excess> -operator <you> -reason "<what you checked>"
-  ```
-
-  When the ledger took in nothing since the credit (no `confirmed_at` after `credited_at`), look for an outflow on an
-  explorer before you take it back.
-
-  It takes the credit back whole, also when `excess` is another amount, and the merchant gets
-  `wallet.deposit_credit_reversed`. Then wait for the next comparison:
-  - The credit covered several payments and not all are recorded: a [deposit gap](#depositgapsopen) opens for the rest.
-    Credit it.
-  - This alarm stays, with a smaller `excess`: another credit is counted twice too, or money left the address. Go through
-    this list again.
-
-  It refuses with `alarm_is_not_the_credit` when another credit is the one to reverse, which it names, or when both
-  `excess` and the credit are more than the ledger took in since the address's newest credit, less the credits taken back
-  since: then money may have left the address, as below.
+- **A credit covers a payment the ledger has recorded since.** The ledger counts that payment twice. A credit is reversed
+  by itself when a decoder records its own transaction for the whole amount. Otherwise press **Take back credit** beside
+  the case (`custom:deposit_gaps.credit`), and choose the credit if the address has several: the one that equals the
+  excess if one does, else the one that covers the payment. The credit goes back whole, and the merchant gets
+  `wallet.deposit_credit_reversed`. This cannot be undone. The dialog says what the next comparison should find:
+  - nothing, when the credit equals the excess: the case closes;
+  - a [deposit gap](#depositgapsopen), when the credit covered more payments than are recorded: credit it. If it is
+    smaller than the dialog said, money left the address: do not credit it, and go on as below;
+  - this case again with a smaller excess: go through this list again.
 - **Money left in a transaction the ledger does not have.** Someone else signed with the address's key: treat it as
   [a leaked seed](../incidents/compromise.md#seed).
 - **Neither.** The node answered with old data, or the ledger kept something a reorg took. Compare with a second node, and
   keep the case for an engineer if it stays.
 
 It closes by itself once the chain and the ledger agree.
+
+**Take back credit** can refuse:
+
+| Code | What to do |
+|---|---|
+| `alarm_is_not_the_credit` | It names the credit to take back instead. Or money left the address by its earlier readings, and taking this credit back would hide it: go on as for money that left |
+| `unnamed_spend_at_address` | Someone else signed with the address's key: treat it as [a leaked seed](../incidents/compromise.md#seed) |
+| `gap_changed`, `gap_not_open`, `credit_not_credited` | The case changed or closed, or the credit is already taken back. Look again after the next comparison |
+| `reading_orphaned`, `payout_off_chain` | As for [a credit](#depositgapsopen) |
 
 ## DepositBalanceChecksBehind {#depositbalancechecksbehind}
 

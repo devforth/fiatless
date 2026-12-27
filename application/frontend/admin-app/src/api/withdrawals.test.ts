@@ -7,7 +7,7 @@ import { harness, quietly, session, type Fakes, type Row } from "./testHarness.j
 import { CATALOG_ASSETS_SQL, CATALOG_NETWORKS_SQL } from "./catalog.js";
 import { QUEUED_SQL } from "./overview.js";
 import { CASE_KINDS } from "../../custom/shared/caseKinds.js";
-import { HELD_BY_SQL, PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
+import { NONCE_GAP_SQL, HELD_BY_SQL, PAYOUT_SQL, initWithdrawalsApi } from "./withdrawals.js";
 import {
   notSpendableReason,
   treasuryFloor,
@@ -414,7 +414,7 @@ const shortOf = (status: string) => (sql: string) =>
     ? [{ blockchain_id: NETWORK_ID, chain_asset_id: ASSET_ID, status }]
     : sql === QUEUED_SQL
       ? [{ blockchain_id: NETWORK_ID, chain_asset_id: ASSET_ID, queued_count: 1, queued: "125.500000" }]
-      : sql === HELD_BY_SQL
+      : sql === HELD_BY_SQL || sql === NONCE_GAP_SQL
         ? []
         : undefined;
 const shortfallOf = (c: Withdrawals, who: unknown, id: unknown = PAYOUT_ID) =>
@@ -436,6 +436,7 @@ test("a queued payout's own read names what its asset's queue is short, and who 
       waiting_reason: null,
       needs_operator: false,
       held_by: [],
+      nonce_gap: null,
       shortfalls: [
         {
           network_id: NETWORK_ID,
@@ -452,11 +453,11 @@ test("a queued payout's own read names what its asset's queue is short, and who 
   // A payout past the queue, or an asset the treasury can fund, is short of nothing.
   assert.deepEqual(
     (await shortfallOf(withdrawals({ query: shortOf("broadcast"), backend: treasuryOverview("1") }), merchant)).body,
-    { shortfalls: [], can_top_up: true, waiting_reason: null, needs_operator: false, held_by: [] },
+    { shortfalls: [], can_top_up: true, waiting_reason: null, needs_operator: false, held_by: [], nonce_gap: null },
   );
   assert.deepEqual(
     (await shortfallOf(withdrawals({ query: shortOf("queued"), backend: treasuryOverview("125.5") }), merchant)).body,
-    { shortfalls: [], can_top_up: true, waiting_reason: null, needs_operator: false, held_by: [] },
+    { shortfalls: [], can_top_up: true, waiting_reason: null, needs_operator: false, held_by: [], nonce_gap: null },
   );
 });
 
@@ -480,6 +481,24 @@ test("a payout's own read names the transfers that paid exactly it, as the doors
       assert.deepEqual([body.held_by, body.shortfalls], [[holder], null], `${status} ${key}`);
     }
   }
+});
+
+test("a payout's own read names the nonce that holds it, for whoever may fill it and nobody else", async () => {
+  const waiting = { withdrawal_id: PAYOUT_ID, kind: "payout", nonce: "8", empty_nonce: "7" };
+  const holding = (status: string) => (sql: string) => (sql === NONCE_GAP_SQL ? [waiting] : shortOf(status)(sql));
+  // A queued payout waits behind whatever its network's treasury sent before it, so its network is asked for too.
+  for (const [status, network] of [
+    ["broadcast", null],
+    ["queued", NETWORK_ID],
+  ] as const) {
+    const c = withdrawals({ query: holding(status), backend: treasuryOverview("125.5") });
+    const { body } = await shortfallOf(c, session(["withdrawals:show", "custom:withdrawals.end"]));
+    assert.deepEqual(body.nonce_gap, waiting);
+    assert.deepEqual(c.queries.find((query) => query.sql === NONCE_GAP_SQL)?.params, [PAYOUT_ID, network]);
+  }
+  const blind = withdrawals({ query: holding("broadcast"), backend: treasuryOverview("125.5") });
+  assert.equal((await shortfallOf(blind, session(["withdrawals:show", "custom:balances.read"]))).body.nonce_gap, null);
+  assert.ok(!blind.queries.some((query) => query.sql === NONCE_GAP_SQL), "the treasury's nonces read for nobody");
 });
 
 // The page names a hold no lane wrote down, read from the merchant API's waiting_reason.
@@ -529,6 +548,7 @@ test("the payout shortfall needs withdrawals:show, a payout id, and the balances
     waiting_reason: null,
     needs_operator: false,
     held_by: null,
+    nonce_gap: null,
   });
   assert.deepEqual(
     c.queries.map((query) => query.sql),

@@ -15,6 +15,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -103,13 +104,12 @@ func (f evmCustomers) etherAtA(t *testing.T, incident uuid.UUID) string {
 // Two readings of A at block 100, as the binary takes them a cycle apart, holding ether on chain.
 func (f evmCustomers) compareA(t *testing.T, ether string) {
 	t.Helper()
-	f.compareAssetAtA(t, f.native, ether)
+	f.compareAt(t, 100, ether)
 }
 
-// As compareA, holding amount of that asset alone.
-func (f evmCustomers) compareAssetAtA(t *testing.T, held uuid.UUID, amount string) {
+func (f evmCustomers) compareAt(t *testing.T, position int64, ether string) {
 	t.Helper()
-	exact, err := ledger.ParseExactAmount(amount)
+	exact, err := ledger.ParseExactAmount(ether)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,11 +118,11 @@ func (f evmCustomers) compareAssetAtA(t *testing.T, held uuid.UUID, amount strin
 		for _, wallet := range wallets {
 			for _, asset := range wallet.Assets {
 				balance, _ := ledger.ExactAmountFromAtomic(new(big.Int), 0)
-				if asset.ID == held {
+				if asset.ID == f.native {
 					balance = exact
 				}
 				readings = append(readings, depositrecon.Reading{DepositWalletID: wallet.DepositWalletID,
-					ChainAssetID: asset.ID, From: 100, To: 100, Balance: balance})
+					ChainAssetID: asset.ID, From: position, To: position, Balance: balance})
 			}
 		}
 		return readings, nil
@@ -360,17 +360,6 @@ func (f evmCustomers) openIncident(t *testing.T, kind string) (id uuid.UUID, del
 	return id, delta
 }
 
-func (f evmCustomers) reverseCredit(t *testing.T, alarm, credit uuid.UUID, amount string) (ops.ReversedGapCredit, error) {
-	t.Helper()
-	var done ops.ReversedGapCredit
-	var err error
-	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		done, _, err = ops.ReverseGapCredit(context.Background(), runtime, ops.ReverseGapCreditRequest{IncidentID: alarm,
-			CreditID: credit, Amount: amount, Operator: "alice", Reason: "the walk recorded one of the payments"})
-	})
-	return done, err
-}
-
 // One gap of 5.5 is two payments, credited whole; the ledger then records the 1.5. The credit comes back whole, and what
 // is still missing opens a gap of its own.
 func TestACreditTheLedgerRecordedInPartIsTakenBackWhole(t *testing.T) {
@@ -383,7 +372,7 @@ func TestACreditTheLedgerRecordedInPartIsTakenBackWhole(t *testing.T) {
 	if excess != "-1.5" {
 		t.Fatalf("the alarm stands at %s, want -1.5", excess)
 	}
-	done, err := f.reverseCredit(t, alarm, credit, "1.5")
+	done, err := opstest.ReverseGapCredit(t, f.db, alarm, credit, "1.5")
 	if err != nil || done.Amount != "5.5" {
 		t.Fatalf("reverse = %+v, %v; want the credit's own 5.5 taken back", done, err)
 	}
@@ -403,10 +392,10 @@ func TestACreditTheLedgerRecordedInPartIsTakenBackWhole(t *testing.T) {
 	}
 
 	// The same of the second credit, of whose 4 a walk records 1; the first came back before it was made.
-	f.walkFinds(t, 1, "1")
+	f.walkFinds(t, 1, 100, "1")
 	f.compareA(t, "5.5")
 	alarm, excess = f.openIncident(t, "ledger_above_chain")
-	if _, err := f.reverseCredit(t, alarm, rest, "1"); err != nil {
+	if _, err := opstest.ReverseGapCredit(t, f.db, alarm, rest, "1"); err != nil {
 		t.Fatalf("reverse the second credit under an alarm of %s: %v", excess, err)
 	}
 	if got := f.etherAtA(t, rest); got != "2.5 superseded" {
@@ -425,7 +414,7 @@ func TestACreditAWalkRecordedInPartIsTakenBackWhole(t *testing.T) {
 	f.settle(t)
 	f.compareA(t, "5")
 	alarm, _ := f.openIncident(t, "ledger_above_chain")
-	if done, err := f.reverseCredit(t, alarm, credit, "1"); err != nil || done.Amount != "5" {
+	if done, err := opstest.ReverseGapCredit(t, f.db, alarm, credit, "1"); err != nil || done.Amount != "5" {
 		t.Fatalf("reverse = %+v, %v; want the credit's own 5 taken back", done, err)
 	}
 	if got := f.etherAtA(t, credit); got != "1 superseded" {
@@ -437,22 +426,16 @@ func TestACreditAWalkRecordedInPartIsTakenBackWhole(t *testing.T) {
 // each credit comes back by itself.
 func TestTwoCreditsTheLedgerRecordedTogetherAreTakenBackOneByOne(t *testing.T) {
 	t.Parallel()
-	f := seedEVMCustomers(t)
-	first := creditGapAtA(t, f, "1.5", "")
-	second := openGapAtA(t, f, "4", "1.5")
-	creditAgain(t, f, second, "2.5", "")
-	f.payLate(t, []string{f.customerA, f.customerA}, "1500000000000000000", "2500000000000000000")
+	f := seedWatchedA(t)
+	first, second := f.creditGapOf(t, 90, "1.5"), f.creditGapOf(t, 100, "4")
+	f.walkFinds(t, 1, 90, "1.5")
+	f.walkFinds(t, 2, 95, "2.5")
 	for _, step := range []struct {
-		credit                 uuid.UUID
-		excess, amount, ledger string
-	}{{first, "-4", "4", "6.5 superseded"}, {second, "-2.5", "2.5", "4 superseded"}} {
-		f.compareA(t, "4")
-		alarm, excess := f.openIncident(t, "ledger_above_chain")
-		if excess != step.excess {
-			t.Fatalf("the alarm stands at %s, want %s", excess, step.excess)
-		}
-		if _, err := f.reverseCredit(t, alarm, step.credit, step.amount); err != nil {
-			t.Fatalf("reverse a credit under an alarm of %s: %v", excess, err)
+		credit         uuid.UUID
+		excess, ledger string
+	}{{first, "4", "6.5 superseded"}, {second, "2.5", "4 superseded"}} {
+		if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "4", step.excess), step.credit, step.excess); err != nil {
+			t.Fatalf("reverse a credit under an alarm of %s: %v", step.excess, err)
 		}
 		if got := f.etherAtA(t, step.credit); got != step.ledger {
 			t.Fatalf("the ledger holds %s, want %s", got, step.ledger)
@@ -464,18 +447,14 @@ func TestTwoCreditsTheLedgerRecordedTogetherAreTakenBackOneByOne(t *testing.T) {
 // under an alarm of the amount already taken back.
 func TestTwoCreditsRecordedInPartAreBothTakenBack(t *testing.T) {
 	t.Parallel()
-	f := seedEVMCustomers(t)
-	older := openGapAtA(t, f, "5.5", "0")
-	mustExec(t, f.db, `UPDATE deposit_gap_incidents SET position = 90 WHERE id = ?`, older)
-	creditAgain(t, f, older, "5.5", "")
-	newer := openGapAtA(t, f, "8.5", "5.5")
-	creditAgain(t, f, newer, "3", "")
-	f.payLate(t, []string{f.customerA}, "2500000000000000000")
-	f.walkFinds(t, 1, "3.5")
-	if _, err := f.reverseCredit(t, f.alarmAt(t, "8.5", "6"), newer, "6"); err != nil {
+	f := seedWatchedA(t)
+	older, newer := f.creditGapOf(t, 90, "5.5"), f.creditGapOf(t, 100, "8.5")
+	f.walkFinds(t, 1, 90, "3.5")
+	f.walkFinds(t, 2, 95, "2.5")
+	if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "8.5", "6"), newer, "6"); err != nil {
 		t.Fatalf("reverse the newer credit: %v", err)
 	}
-	if _, err := f.reverseCredit(t, f.alarmAt(t, "8.5", "3"), older, "3"); err != nil {
+	if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "8.5", "3"), older, "3"); err != nil {
 		t.Fatalf("reverse the older credit after it: %v", err)
 	}
 	if got := f.etherAtA(t, older); got != "6 superseded" {
@@ -486,146 +465,174 @@ func TestTwoCreditsRecordedInPartAreBothTakenBack(t *testing.T) {
 // One of two credits is exactly the payment recorded since, so the other is right: the door names the one.
 func TestTheDoorNamesTheCreditThatIsTheAlarm(t *testing.T) {
 	t.Parallel()
-	f := seedEVMCustomers(t)
-	repeated := creditGapAtA(t, f, "1.5", "")
-	right := openGapAtA(t, f, "4", "1.5")
-	creditAgain(t, f, right, "2.5", "")
-	f.payLate(t, []string{f.customerA}, "1500000000000000000")
-	f.compareA(t, "4")
-	alarm, _ := f.openIncident(t, "ledger_above_chain")
+	f := seedWatchedA(t)
+	repeated, right := f.creditGapOf(t, 90, "1.5"), f.creditGapOf(t, 100, "4")
+	f.walkFinds(t, 1, 90, "1.5")
+	alarm := f.alarmAt(t, 100, "4", "1.5")
 	f.refusesReversal(t, alarm, right, "1.5", "the credit of deposit gap "+repeated.String()+" is exactly the 1.5")
-	if _, err := f.reverseCredit(t, alarm, repeated, "1.5"); err != nil {
+	if _, err := opstest.ReverseGapCredit(t, f.db, alarm, repeated, "1.5"); err != nil {
 		t.Fatalf("reverse the credit the door named: %v", err)
 	}
 }
 
 func (f evmCustomers) refusesReversal(t *testing.T, alarm, credit uuid.UUID, amount, says string) {
 	t.Helper()
-	_, err := f.reverseCredit(t, alarm, credit, amount)
-	var refusal *ops.DepositGapRefusal
-	if !errors.As(err, &refusal) || refusal.Code != ops.GapCreditOtherAmount || !strings.Contains(refusal.Message, says) {
-		t.Fatalf("reverse = %v, want the %s refusal saying %q", err, ops.GapCreditOtherAmount, says)
+	_, err := opstest.ReverseGapCredit(t, f.db, alarm, credit, amount)
+	opstest.RequireRefusal(t, err, ops.GapCreditOtherAmount, "a credit that is not the alarm's")
+	if !strings.Contains(err.Error(), says) {
+		t.Fatalf("reverse = %v, want it to say %q", err, says)
 	}
 }
 
-// A credit that is not the alarm's amount stays when the payments the ledger took in since do not explain the alarm:
-// money may have left the address.
-func TestACreditThatPaymentsSinceDoNotExplainIsNotTakenBack(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct{ held, amount, says, table, statement string }{
-		"a payment smaller than the alarm": {held: "5", amount: "2", says: "took in only 1.5 at"},
-		"the payment posted before the credit": {"5.5", "1.5", "took in only 0 at", "ledger_postings", `UPDATE ledger_postings
-			SET created_at = created_at - interval '1 day' WHERE chain_effect_id IS NOT NULL`},
-		"the payment is above the credit's block": {"5.5", "1.5", "took in only 0 at", "deposit_gap_incidents",
-			`UPDATE deposit_gap_incidents SET position = 99 WHERE status = 'credited'`},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := seedEVMCustomers(t)
-			credit := creditGapAtA(t, f, "5.5", "")
-			f.payLate(t, []string{f.customerA}, "1500000000000000000")
-			f.compareA(t, tc.held)
-			if tc.table != "" {
-				testutil.WithTriggersDisabled(t, f.db, tc.table, func(tx *gorm.DB) { mustExec(t, tx, tc.statement) })
-			}
-			alarm, _ := f.openIncident(t, "ledger_above_chain")
-			f.refusesReversal(t, alarm, credit, tc.amount, tc.says)
-		})
-	}
-	// The ledger counted the payment when the credit was made; a reorg took it and gave it back since, at another log
-	// index of the new block: another posting, of the same transaction.
-	t.Run("a transfer that came back at another log index", func(t *testing.T) {
-		f := seedEVMCustomersOn(t, "97")
-		oldID := f.liveBlock(t, fencedOld, "canonical")
-		f.scanned(t, oldID, f.tokenPayment(fencedOld, rereadFee, 5_000_000))
-		mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
-			WHERE id = ?`, f.depositA)
-		f.compareAssetAtA(t, f.token, "7")
-		credit, _ := f.openIncident(t, "deposit_gap")
-		creditAgain(t, f, credit, "2", "")
-		f.rewindBlock100(t, oldID, fencedOld)
-		shifted := f.tokenPayment(fencedNew, rereadFee, 5_000_000)
-		shifted.Logs[0].LogIndex = 4
-		f.scanned(t, f.liveBlock(t, fencedNew, "canonical"), shifted)
-		f.compareAssetAtA(t, f.token, "6.5")
-		alarm, _ := f.openIncident(t, "ledger_above_chain")
-		f.refusesReversal(t, alarm, credit, "0.5", "took in only 0 at")
-	})
-}
-
-// The newest credit made the ledger and the chain equal, so only what came in since explains an alarm: a payment that
-// credit, or a reversal, already settled does not, and no reversal takes a loss out of the alarm.
+// The readings show what left: the chain fell, or rose less than the ledger recorded between two of them. A credit above
+// the rest of the alarm stays, and the alarm with it, whichever credit is pressed first.
 func TestAReversalHidesNoLossBesideACredit(t *testing.T) {
 	t.Parallel()
-	t.Run("payments already settled", func(t *testing.T) {
-		t.Parallel()
-		f := seedWatchedA(t)
-		older := f.creditGapOf(t, "5.5")
-		f.walkFinds(t, 1, "1.5")
-		// 5 more came unseen: the gap is what is left of it beside the 1.5 counted twice.
-		newest := f.creditGapOf(t, "10.5")
-		alarm := f.alarmAt(t, "9.5", "1")
-		f.refusesReversal(t, alarm, older, "1", "took in only 0 at")
-		f.refusesReversal(t, alarm, newest, "1", "took in only 0 at")
-		f.walkFinds(t, 2, "5")
-		if _, err := f.reverseCredit(t, f.alarmAt(t, "10.5", "5"), newest, "5"); err != nil {
-			t.Fatalf("reverse the newest credit: %v", err)
-		}
-		f.refusesReversal(t, f.alarmAt(t, "9.5", "2.5"), older, "2.5", "took in only 1.5 at")
-	})
-	t.Run("a spend found beside the payment", func(t *testing.T) {
-		t.Parallel()
-		f := seedWatchedA(t)
-		credit := f.creditGapOf(t, "5")
-		f.walkFinds(t, 1, "1.5")
-		f.walkFinds(t, 2, "-0.5")
-		f.refusesReversal(t, f.alarmAt(t, "4.5", "1.5"), credit, "1.5", "took in only 1 at")
-		if _, err := f.reverseCredit(t, f.alarmAt(t, "5", "1"), credit, "1"); err != nil {
-			t.Fatalf("reverse the credit with nothing lost: %v", err)
-		}
-	})
-	t.Run("the credit is no more than came in", func(t *testing.T) {
-		t.Parallel()
-		f := seedWatchedA(t)
-		credit := f.creditGapOf(t, "1.5")
-		f.walkFinds(t, 1, "1.5")
-		if _, err := f.reverseCredit(t, f.alarmAt(t, "1", "2"), credit, "2"); err != nil {
-			t.Fatalf("reverse the credit beside a loss: %v", err)
-		}
-		f.alarmAt(t, "1", "0.5")
-	})
-	t.Run("nothing came in since, and another credit is what left", func(t *testing.T) {
-		t.Parallel()
-		f := seedWatchedA(t)
-		credit := f.creditGapOf(t, "5.5")
-		f.creditGapOf(t, "7")
-		f.refusesReversal(t, f.alarmAt(t, "5.5", "1.5"), credit, "1.5", "money may have left the address")
-	})
+	for name, tc := range map[string]func(t *testing.T, f evmCustomers){
+		"beside a payment counted twice": func(t *testing.T, f evmCustomers) {
+			credit := f.creditGapOf(t, 90, "5.5")
+			f.walkFinds(t, 1, 80, "1.5")
+			f.refusesReversal(t, f.alarmAt(t, 100, "5", "2"), credit, "2", "0.5 left it")
+		},
+		"beside a payment after the credit": func(t *testing.T, f evmCustomers) {
+			credit := f.creditGapOf(t, 90, "5.5")
+			f.walkFinds(t, 1, 95, "1.5")
+			f.refusesReversal(t, f.alarmAt(t, 100, "5.5", "1.5"), credit, "1.5", "1.5 left it")
+		},
+		"after payments already settled": func(t *testing.T, f evmCustomers) {
+			older := f.creditGapOf(t, 80, "5.5")
+			f.walkFinds(t, 1, 80, "1.5")
+			// 5 more came unseen: the gap is what is left of it beside the 1.5 counted twice.
+			newest := f.creditGapOf(t, 90, "10.5")
+			alarm := f.alarmAt(t, 95, "9.5", "1")
+			f.refusesReversal(t, alarm, older, "1", "1 left it")
+			f.refusesReversal(t, alarm, newest, "1", "1 left it")
+			f.walkFinds(t, 2, 90, "5")
+			if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "10.5", "5"), newest, "5"); err != nil {
+				t.Fatalf("reverse the newest credit: %v", err)
+			}
+			f.refusesReversal(t, f.alarmAt(t, 100, "9.5", "2.5"), older, "2.5", "1 left it")
+		},
+		"beside a recorded spend": func(t *testing.T, f evmCustomers) {
+			credit := f.creditGapOf(t, 90, "5")
+			f.walkFinds(t, 1, 80, "1.5")
+			f.walkFinds(t, 2, 95, "-0.5")
+			f.refusesReversal(t, f.alarmAt(t, 100, "4", "2"), credit, "2", "0.5 left it")
+			if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "4.5", "1.5"), credit, "1.5"); err != nil {
+				t.Fatalf("reverse the credit with nothing lost: %v", err)
+			}
+		},
+		"no more than the credit takes back": func(t *testing.T, f evmCustomers) {
+			credit := f.creditGapOf(t, 90, "1.5")
+			f.walkFinds(t, 1, 90, "1.5")
+			if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "1", "2"), credit, "2"); err != nil {
+				t.Fatalf("reverse the credit beside a loss: %v", err)
+			}
+			f.alarmAt(t, 100, "1", "0.5")
+		},
+		"of exactly another credit": func(t *testing.T, f evmCustomers) {
+			credit := f.creditGapOf(t, 90, "5.5")
+			f.creditGapOf(t, 95, "7")
+			f.refusesReversal(t, f.alarmAt(t, 100, "5.5", "1.5"), credit, "1.5", "1.5 left it")
+		},
+		"before the newest credit": func(t *testing.T, f evmCustomers) {
+			older := f.creditGapOf(t, 80, "3")
+			f.refusesReversal(t, f.alarmAt(t, 90, "2", "1"), older, "1", "1 left it")
+			newest := f.creditGapOf(t, 100, "7")
+			f.walkFinds(t, 1, 95, "5")
+			if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "7", "5"), newest, "5"); err != nil {
+				t.Fatalf("reverse the credit counted twice: %v", err)
+			}
+			f.refusesReversal(t, f.alarmAt(t, 100, "7", "1"), older, "1", "1 left it")
+		},
+		"before the newest credit, the older pressed first": func(t *testing.T, f evmCustomers) {
+			older, newest := f.creditGapOf(t, 90, "3"), f.creditGapOf(t, 100, "7")
+			f.walkFinds(t, 1, 95, "5")
+			if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "7", "5"), older, "5"); err != nil {
+				t.Fatalf("reverse a credit within the rest of the alarm: %v", err)
+			}
+			f.refusesReversal(t, f.alarmAt(t, 100, "7", "2"), newest, "2", "1 left it")
+		},
+		"after each of two credits": func(t *testing.T, f evmCustomers) {
+			// 5 paid at 90 and 5 at 100, of which 1 left each time, unseen.
+			older, middle, newest := f.creditGapOf(t, 80, "3"), f.creditGapOf(t, 90, "7"), f.creditGapOf(t, 100, "11")
+			f.walkFinds(t, 1, 90, "5")
+			f.walkFinds(t, 2, 100, "5")
+			for _, step := range []struct {
+				credit uuid.UUID
+				excess string
+			}{{newest, "10"}, {middle, "6"}} {
+				if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "11", step.excess), step.credit, step.excess); err != nil {
+					t.Fatalf("reverse a credit within the rest of an alarm of %s: %v", step.excess, err)
+				}
+			}
+			f.refusesReversal(t, f.alarmAt(t, 100, "11", "2"), older, "2", "2 left it")
+		},
+		"before the only credit": func(t *testing.T, f evmCustomers) {
+			// 5 paid at 80 and 2 of it gone by 90, both unseen; then 4 more at 95.
+			credit := f.creditGapOf(t, 90, "3")
+			f.walkFinds(t, 1, 80, "5")
+			f.refusesReversal(t, f.alarmAt(t, 100, "7", "1"), credit, "1", "2 left it")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc(t, seedWatchedA(t))
+		})
+	}
+}
+
+// A reading too low that the next one took back, and what another asset's readings say, hold no credit.
+func TestAFallTheNextReadingTookBackIsNoLoss(t *testing.T) {
+	t.Parallel()
+	f := seedWatchedA(t)
+	credit := f.creditGapOf(t, 90, "3")
+	f.alarmAt(t, 95, "2", "1")
+	f.compareAt(t, 100, "3")
+	f.walkFinds(t, 1, 90, "1.5")
+	alarm := f.alarmAt(t, 100, "3", "1.5")
+	mustExec(t, f.db, `
+		INSERT INTO deposit_gap_incidents (blockchain_id, deposit_wallet_id, chain_asset_id, kind, position, chain_balance,
+		       ledger_balance, delta, detected_at)
+		VALUES (?, ?, ?, 'deposit_gap', 80, 9, 0, 9, clock_timestamp() - interval '1 hour')`,
+		f.blockchainID, f.depositA, f.token)
+	if _, err := opstest.ReverseGapCredit(t, f.db, alarm, credit, "1.5"); err != nil {
+		t.Fatalf("reverse the credit with nothing lost: %v", err)
+	}
+}
+
+// Blocks 80 to 100; block 100 has the hash every fixture gives it.
+func watchedHash(position int64) string {
+	return "0x" + strings.Repeat(fmt.Sprintf("%02x", 0xab-100+position), 32)
 }
 
 // Customer A's history is walked, and the scanner stands at block 100.
 func seedWatchedA(t *testing.T) evmCustomers {
 	t.Helper()
 	f := seedEVMCustomersOn(t, "97")
-	block := "0x" + strings.Repeat("ab", 32)
-	f.liveCheckpoint(t, f.liveBlock(t, block, "canonical"), block)
+	for _, position := range []int64{80, 90, 95, 100} {
+		block := f.liveBlockAt(t, position, watchedHash(position), watchedHash(position-1), "canonical")
+		f.liveCheckpointAt(t, position, block, watchedHash(position))
+	}
 	mustExec(t, f.db, `UPDATE deposit_wallets SET history_sync_status = 'completed', history_sync_completed_at = now()
 		WHERE id = ?`, f.depositA)
 	return f
 }
 
-// The gap a comparison opens where the chain holds that ether, credited by an operator who names no transaction.
-func (f evmCustomers) creditGapOf(t *testing.T, held string) uuid.UUID {
+// The gap a comparison opens where the chain holds that ether at the block, credited by an operator who names no
+// transaction.
+func (f evmCustomers) creditGapOf(t *testing.T, position int64, held string) uuid.UUID {
 	t.Helper()
-	f.compareA(t, held)
+	f.compareAt(t, position, held)
 	gap, missing := f.openIncident(t, "deposit_gap")
 	creditAgain(t, f, gap, missing, "")
 	return gap
 }
 
-// The alarm a comparison leaves open where the chain holds that ether, counting excess above it.
-func (f evmCustomers) alarmAt(t *testing.T, held, excess string) uuid.UUID {
+// The alarm a comparison leaves open where the chain holds that ether at the block, counting excess above it.
+func (f evmCustomers) alarmAt(t *testing.T, position int64, held, excess string) uuid.UUID {
 	t.Helper()
-	f.compareA(t, held)
+	f.compareAt(t, position, held)
 	alarm, delta := f.openIncident(t, "ledger_above_chain")
 	if delta != "-"+excess {
 		t.Fatalf("the alarm stands at %s, want %s above the chain", delta, excess)
@@ -633,8 +640,8 @@ func (f evmCustomers) alarmAt(t *testing.T, held, excess string) uuid.UUID {
 	return alarm
 }
 
-// A walk finds one more transaction at block 100 that pays A that ether, or spends it with a minus.
-func (f evmCustomers) walkFinds(t *testing.T, generation int64, ether string) {
+// A walk finds one more transaction at the block that pays A that ether, or spends it with a minus.
+func (f evmCustomers) walkFinds(t *testing.T, generation, position int64, ether string) {
 	t.Helper()
 	exact, err := ledger.ParseExactAmount(strings.TrimPrefix(ether, "-") + "e18")
 	if err != nil {
@@ -644,7 +651,8 @@ func (f evmCustomers) walkFinds(t *testing.T, generation int64, ether string) {
 	if strings.HasPrefix(ether, "-") {
 		from, to = to, f.stranger
 	}
-	found := f.rereadObservation("0x"+strings.Repeat("ab", 32), rereadFee)
+	found := f.rereadObservation(watchedHash(position), rereadFee)
+	found.BlockNumber = uint64(position) //nolint:gosec // G115: a fixture's block
 	found.TxHash = "0x" + strings.Repeat(fmt.Sprintf("%02x", generation), 32)
 	found.To, found.ValueAtomic, found.Logs = new(f.caller), "0", nil
 	found.InternalTransfers = []chainevm.InternalTransfer{{TracePath: "0", From: from, To: to, ValueAtomic: exact.String()}}

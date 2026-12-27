@@ -1,18 +1,18 @@
--- Rule: lists, for each ledger-above-chain deposit gap, its credit and the spends the ledger has not counted, as
---   the credit door finds them.
+-- Rule: lists, for each ledger-above-chain deposit gap, every credit at its address, with the deposit gap that opens
+--   once it is taken back, and the newest spend the ledger has not counted, as the credit door finds it.
 -- Mechanism: read only: the console's gap page reads it.
--- Without it: an operator could credit a gap without seeing the spends that explain it.
+-- Without it: an operator could take a credit back without seeing the spend that explains the gap.
 CREATE OR REPLACE VIEW public.deposit_gap_outflows AS
 SELECT reading.id AS deposit_gap_id, credit.id AS credit_id, credit.credit_tx_hash,
-       spend.tx_hash, spend.inclusion_position AS block_position, spend.block_time
+       spend.tx_hash, spend.inclusion_position AS block_position, spend.block_time,
+       trim_scale(credit.delta) AS credit_amount, credit.closed_at AS credited_at,
+       trim_scale(credit.delta + reading.delta) AS gap_after
   FROM (SELECT gap.id, gap.deposit_wallet_id, gap.chain_asset_id, gap.blockchain_id, gap.position AS to_position,
                gap.delta
           FROM public.deposit_gap_incidents AS gap WHERE gap.kind = 'ledger_above_chain') AS reading
-  LEFT JOIN LATERAL (
-        SELECT credit.id, credit.credit_tx_hash FROM public.deposit_gap_incidents AS credit
-         WHERE credit.deposit_wallet_id = reading.deposit_wallet_id AND credit.chain_asset_id = reading.chain_asset_id
-           AND credit.status = 'credited' AND credit.delta = -reading.delta
-         ORDER BY credit.closed_at DESC, credit.id LIMIT 1) AS credit ON true
+  LEFT JOIN public.deposit_gap_incidents AS credit
+    ON credit.deposit_wallet_id = reading.deposit_wallet_id AND credit.chain_asset_id = reading.chain_asset_id
+   AND credit.status = 'credited'
   LEFT JOIN LATERAL (
         SELECT landed.tx_hash, landed.inclusion_position, landed.block_time
           FROM (

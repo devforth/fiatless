@@ -49,7 +49,7 @@ Every movement on this deployment's addresses, the treasury's included: search b
 Each coin, the networks that carry it, whether its deposits, payouts and sweeps are on, and its price. Add token lists a token where the page offers it; More holds New asset. A coin's page, /admin/resource/coins/show/ followed by the coin's id and opened from an asset row on a network's page, lists its price sources (the market each rate provider is asked for its price) with Edit price sources; the next price poll asks the new ones, and nothing else on the coin changes.
 
 ## Cases (/admin/cases)
-Everything waiting for a person, in three tabs. Outgoing: reconciliation cases of whatever leaves an address of ours, with Open payout for one that waits for a person: the payout is ended on its own page, and its case closes with it; a sweep's or a gas top-up's case waits here too, tagged Sweep or Gas top-up, with It was not paid beside it. Treasury: shortfalls with Top up, and money spent outside Fiatless with Acknowledge, which asks Was this a payout?: No sends the payouts that transfer paid exactly, Yes or Not sure keeps them waiting. Deposit gaps: Credit. A case with no button says what to do and links its runbook.
+Everything waiting for a person, in three tabs. Outgoing: reconciliation cases of whatever leaves an address of ours, with Open payout for one that waits for a person: the payout is ended on its own page, and its case closes with it; a sweep's or a gas top-up's case waits here too, tagged Sweep or Gas top-up, with It was not paid beside it. Treasury: shortfalls with Top up, and money spent outside Fiatless with Acknowledge, which asks Was this a payout?: No sends the payouts that transfer paid exactly, Yes or Not sure keeps them waiting. Deposit gaps: Credit, and Take back credit where the ledger counts more than the chain and the address has a credit. A case with no button says what to do and links its runbook.
 
 ## Audit log (/admin/resource/audit_events)
 Who did what and when: every console change, door and assistant question, by people and by the automation. Filter by who, action group and time; Export saves it.
@@ -91,8 +91,8 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:confirmation_policy.configure`: Change beside Confirmations on a network's page; security_admin only.
 - `custom:treasury.count`: Count… and Start counting… on a network's page; security_admin only.
 - `custom:treasury.rebind`: Start this network over with this seed… on the red banner of a halted network, and Raise… beside Deposit index in a network's Details; security_admin only.
-- `custom:deposit_gaps.credit`: Credit on a deposit gap; security_admin only.
-- `custom:withdrawals.end`: This transaction paid it and It was not paid, the two ends of a stuck payout, on its page; security_admin only.
+- `custom:deposit_gaps.credit`: Credit on a deposit gap, and Take back credit beside a case that the ledger counts more; security_admin only.
+- `custom:withdrawals.end`: This transaction paid it and It was not paid, the two ends of a stuck payout, and Fill empty nonce on a stuck EVM payout above an empty nonce of the treasury, all on its page; security_admin only.
 - `custom:withdrawals.approve`: Approve and Reject on a payout that waits for approval; approver.
 - `custom:payout_limits.configure`: the mode and the limits on Payout approval; security_admin only.
 - `custom:payouts.release_repeated`: Send anyway on a payout an outside transfer seemed to pay, and No to Was this a payout? when acknowledging; security_admin only.
@@ -164,7 +164,7 @@ Reconciliation: `pending` (open), `running` (checking), `retry`, `operator_atten
 
 Reorgs open no case. When a reorg takes a payout's block back, the payout keeps its status, other payouts go on, and its transaction reads `reverted` until it lands again. On EVM and Bitcoin the gateway sends the same signed bytes again; a `failed` payout is never sent again. A payout still off the chain after 15 minutes raises the alert OutboundReconciliationNeedsAnOperator, whose runbook names the operator's step.
 
-Deposit gaps (`deposit_gaps`): `kind` is `deposit_gap` (the chain holds more than the ledger counts; an administrator can credit it) or `ledger_above_chain` (the ledger counts more: money spent outside Fiatless, never credited). `status` is `open` (waits for a person), `credited`, `resolved` or `superseded` (closed: a later chain movement accounted for it).
+Deposit gaps (`deposit_gaps`): `kind` is `deposit_gap` (the chain holds more than the ledger counts; an administrator can credit it) or `ledger_above_chain` (the ledger counts more: a credit counted twice, which Take back credit undoes, or money spent outside Fiatless; never credited). `status` is `open` (waits for a person), `credited`, `resolved` or `superseded` (closed: a later chain movement accounted for it).
 
 # Home
 

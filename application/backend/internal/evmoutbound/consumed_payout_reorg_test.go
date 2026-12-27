@@ -203,7 +203,8 @@ func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
 	t.Run("filled", func(t *testing.T) {
 		t.Parallel()
 		fixture, signed, landing, next := seed(t, false)
-		requested, err := requestGapFill(t, fixture.db, next, signed.Nonce())
+		requireWaitingNonce(t, fixture.db, next, nil, "8 above 7")
+		requested, err := opstest.FillNonceGap(t, fixture.db, next, signed.Nonce())
 		if err != nil {
 			t.Fatalf("the door refused the nonce of a failed payout a reorg took: %v", err)
 		}
@@ -231,8 +232,8 @@ func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
 	t.Run("filled below a confirmed payout the same reorg took", func(t *testing.T) {
 		t.Parallel()
 		fixture, signed, landing, next := seed(t, false)
-		_, err := requestGapFill(t, fixture.db, landing.broadcast.prepared.WithdrawalID, signed.Nonce())
-		requireGapFillRefusal(t, err, ops.GapFillPayoutNotWaiting)
+		_, err := opstest.FillNonceGap(t, fixture.db, landing.broadcast.prepared.WithdrawalID, signed.Nonce())
+		opstest.RequireRefusal(t, err, ops.GapFillPayoutNotWaiting, "the fill")
 		transactionID := uuid.New()
 		testutil.WithTriggersDisabled(t, fixture.db, "chain_transactions", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `
@@ -253,7 +254,8 @@ func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
 		testutil.WithTriggersDisabled(t, fixture.db, "evm_nonce_allocations", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `UPDATE evm_nonce_allocations SET status = 'confirmed' WHERE withdrawal_id = ?`, next)
 		})
-		requested, err := requestGapFill(t, fixture.db, next, signed.Nonce())
+		requireWaitingNonce(t, fixture.db, next, nil, "8 above 7")
+		requested, err := opstest.FillNonceGap(t, fixture.db, next, signed.Nonce())
 		if err != nil {
 			t.Fatalf("the door refused a confirmed payout that waits off chain on the empty nonce: %v", err)
 		}
@@ -266,7 +268,7 @@ func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
 	t.Run("not signed once the failed payout lands", func(t *testing.T) {
 		t.Parallel()
 		fixture, signed, landing, next := seed(t, false)
-		requested, err := requestGapFill(t, fixture.db, next, signed.Nonce())
+		requested, err := opstest.FillNonceGap(t, fixture.db, next, signed.Nonce())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -292,8 +294,9 @@ func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
 	t.Run("refused for a confirmed payout", func(t *testing.T) {
 		t.Parallel()
 		fixture, signed, _, next := seed(t, true)
-		_, err := requestGapFill(t, fixture.db, next, signed.Nonce())
-		requireGapFillRefusal(t, err, ops.GapFillNonceSignedByUs)
+		requireWaitingNonce(t, fixture.db, next, nil, "8 above none")
+		_, err := opstest.FillNonceGap(t, fixture.db, next, signed.Nonce())
+		opstest.RequireRefusal(t, err, ops.GapFillNonceSignedByUs, "the fill")
 		auditID := uuid.New()
 		testutil.MustExec(t, fixture.db, `
 			INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)

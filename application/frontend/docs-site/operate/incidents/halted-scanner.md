@@ -116,7 +116,7 @@ while the recovery is open.
 ### A gap credited without the id {#skip-credit-without-id}
 
 If the scanner reads the transaction after all, it takes back the credit that names it. A credit that named none stays,
-and [LedgerAboveChain](../alerts/deposits.md#ledgerabovechain) fires: `fiatless reverse-gap-credit` settles it.
+and [LedgerAboveChain](../alerts/deposits.md#ledgerabovechain) fires: **Take back credit** settles it.
 
 ### A reorg deeper than the depth {#reorg-past-depth}
 

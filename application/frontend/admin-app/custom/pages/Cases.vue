@@ -156,6 +156,20 @@
                           @refused="refresh([row.tab])"
                         />
                       </span>
+                      <span v-else-if="row.action?.door === 'reverse'" class="cases-above">
+                        <TakeBackCredit
+                          :gap-id="String(row.record.id)"
+                          :excess="row.action.excess"
+                          :symbol="String(row.record.symbol ?? '')"
+                          :credits="row.action.credits"
+                          :facts="[
+                            { k: 'Customer', v: row.title },
+                            { k: 'Network', v: row.network },
+                          ]"
+                          @done="refresh([row.tab])"
+                          @refused="refresh([row.tab])"
+                        />
+                      </span>
                       <button
                         v-else-if="row.action"
                         type="button"
@@ -256,6 +270,7 @@ import CreditDepositGap from "../components/CreditDepositGap.vue";
 import FailPayout from "../components/FailPayout.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import StatusMark from "../components/StatusMark.vue";
+import TakeBackCredit from "../components/TakeBackCredit.vue";
 import { foreignKeyOf } from "../shared/addressDisplay";
 import { can } from "../shared/can";
 import { catalogResource, consoleCatalog } from "../lib/catalogData";

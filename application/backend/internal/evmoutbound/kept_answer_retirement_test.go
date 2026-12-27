@@ -563,7 +563,7 @@ func TestARetiredAnswerIsEvidenceOfNothing(t *testing.T) {
 	fixture := reconciled.preparationFixture
 	tip := int64(testReorgDepth + 2)
 	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, tip)
-	if _, err := requestGapFill(t, fixture.db, reconciled.prepared.WithdrawalID, 6); err != nil {
+	if _, err := opstest.FillNonceGap(t, fixture.db, reconciled.prepared.WithdrawalID, 6); err != nil {
 		t.Fatal(err)
 	}
 	// A provider answered 9 at block 2: the gap fill's nonce 6 and the payout's 7 taken.

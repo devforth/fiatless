@@ -85,6 +85,8 @@ var databaseRoleAdminReads = append(
 	"chain_asset_symbols",
 	// What moved the money where the ledger counts more at a customer address; a view, no address.
 	"deposit_gap_outflows",
+	// The nonce that holds a sent EVM payout, and what a fill below it did; a view, so no read needs the lane's tables.
+	"evm_waiting_nonces",
 	// The Assets page: each asset's network, contract and capabilities; a view, so no read needs
 	// chain_assets. The Prices page: each price source's state.
 	"chain_asset_deployments",

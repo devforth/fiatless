@@ -113,14 +113,26 @@ export const PAYOUT_SQL = `
 // The transfers Fiatless knows that paid exactly this payout, as Send anyway, Reject and "It was not paid" read them.
 export const HELD_BY_SQL = `SELECT held.incident_id, held.tx_hash FROM public.payout_held_by($1) AS held`;
 
+// The EVM transaction whose nonce holds a payout: its own, or, for a queued one ($2 its network, else null), the
+// treasury's transaction sent before it, a gas top-up's too.
+export const NONCE_GAP_SQL = `
+  SELECT waiting.withdrawal_id, sent.kind, waiting.nonce::text AS nonce, waiting.empty_nonce::text AS empty_nonce,
+         waiting.address AS treasury, waiting.fill_nonce::text AS fill_nonce, waiting.fill_status, waiting.fill_refusal_code
+    FROM public.evm_waiting_nonces AS waiting
+    JOIN public.withdrawals AS sent ON sent.id = waiting.withdrawal_id
+   WHERE waiting.withdrawal_id = COALESCE((
+         SELECT ahead.id FROM public.withdrawals AS ahead
+          WHERE ahead.blockchain_id = $2::uuid AND ahead.kind <> 'sweep' AND ahead.status IN ('broadcast', 'confirming')
+          LIMIT 1), $1::uuid)`;
+
 export function initWithdrawalsApi(app: express.Application, admin: AdminForth, mode: AdminRuntimeMode) {
   const query = async (sql: string, params: unknown[] = []) =>
     (await admin.resource("wallets").dataConnector.client.query(sql, params)).rows as Row[];
 
   // A queued payout's own page says why it waits, as the merchant API reads it, and, as Home does, what its asset's
   // queue is short: unknown (null) without the balances key, and so is a reason the backend did not answer. Any payout's
-  // page names the transfers that seem to have paid it, to whoever reads balances or decides on them, and says whether it
-  // waits for an operator, to every role.
+  // page names the transfers that seem to have paid it, to whoever reads balances or decides on them, the nonce that holds
+  // it, to whoever may fill it, and says whether it waits for an operator, to every role.
   route(app, admin, {
     method: "get",
     path: "/withdrawals/:id/shortfall",
@@ -146,6 +158,9 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
           sessionCan(req.adminUser, key),
         );
         const heldBy = readsBalances || decides ? await query(HELD_BY_SQL, [id]) : null;
+        const [nonceGap = null] = sessionCan(req.adminUser, END_PAYOUT_DOOR)
+          ? await query(NONCE_GAP_SQL, [id, payout.status === "queued" ? payout.blockchain_id : null])
+          : [];
         const shortfalls = !readsBalances
           ? null
           : payout.status !== "queued"
@@ -159,6 +174,7 @@ export function initWithdrawalsApi(app: express.Application, admin: AdminForth, 
           waiting_reason: waiting,
           needs_operator: payout.needs_operator === true,
           held_by: heldBy,
+          nonce_gap: nonceGap,
         });
       } catch (error: unknown) {
         // DB and backend errors can name columns, roles and hosts: log the cause, answer with a state.

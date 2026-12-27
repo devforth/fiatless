@@ -31,6 +31,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/proto/tron/api"
 	"github.com/devforth/fiatless/application/backend/internal/proto/tron/core"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
@@ -810,10 +811,9 @@ func TestAPaymentInsideASkippedTransactionIsCreditedOnceAsADepositGap(t *testing
 				a.requireIncidents(t, "deposit_gap superseded 100")
 			} else {
 				a.requireIncidents(t, "deposit_gap credited 100", "ledger_above_chain open -100")
-				if _, reversed, err := ops.ReverseGapCredit(t.Context(), a.db, ops.ReverseGapCreditRequest{
-					IncidentID: a.incident(t, "ledger_above_chain"), CreditID: a.incident(t, "deposit_gap"), Amount: "100",
-					Operator: "op", Reason: "the scanner reads it now"}); err != nil || !reversed {
-					t.Fatalf("reverse the credit: %v %v", reversed, err)
+				if _, err := opstest.ReverseGapCredit(t, a.db, a.incident(t, "ledger_above_chain"),
+					a.incident(t, "deposit_gap"), "100"); err != nil {
+					t.Fatalf("reverse the credit: %v", err)
 				}
 			}
 			a.requireLedgerIsTheChain(t)

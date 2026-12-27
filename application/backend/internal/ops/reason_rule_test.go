@@ -46,12 +46,11 @@ func TestTheReasonRuleRefusesWhatAReaderCannotSee(t *testing.T) {
 			t.Errorf("the shared rule refused %s (%q)", name, text)
 		}
 	}
-	// Characters, not bytes; fill-nonce-gap keeps its 500.
-	if printableText(strings.Repeat("r", 201)) ||
-		!printableWithin(strings.Repeat("r", 500), 500) || printableWithin(strings.Repeat("r", 501), 500) {
-		t.Error("a door's own limit does not bound its reason")
+	// Characters, not bytes.
+	if printableText(strings.Repeat("r", 201)) {
+		t.Error("the shared rule took 201 characters")
 	}
-	if printableWithin("pay \xff out", 500) {
+	if printableText("pay \xff out") {
 		t.Error("the shared rule took text that is not UTF-8")
 	}
 }
@@ -82,9 +81,9 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				ConsoleDoor: ConsoleDoor{operator, reason, id}})
 			return err
 		},
-		"fill-nonce-gap": func(operator, reason string) error {
-			_, err := RequestNonceGapFill(ctx, db, NonceGapFillRequest{WithdrawalID: id, Nonce: 1,
-				Operator: operator, Reason: reason})
+		"fill nonce gap": func(operator, reason string) error {
+			_, err := FillNonceGap(ctx, db, FillNonceGapRequest{WithdrawalID: id, Nonce: "1",
+				ConsoleDoor: ConsoleDoor{operator, reason, id}})
 			return err
 		},
 		"admit asset": func(operator, reason string) error {
@@ -157,9 +156,9 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 			_, err := AcceptRecovery(ctx, db, AcceptRecoveryRequest{Operator: operator, Reason: reason})
 			return err
 		},
-		"reverse-gap-credit": func(operator, reason string) error {
-			_, _, err := ReverseGapCredit(ctx, db, ReverseGapCreditRequest{IncidentID: id, CreditID: uuid.New(),
-				Amount: "1", Operator: operator, Reason: reason})
+		"reverse gap credit": func(operator, reason string) error {
+			_, err := ReverseGapCredit(ctx, db, ReverseGapCreditRequest{IncidentID: id, CreditID: uuid.New(),
+				ExpectedExcess: "1", ConsoleDoor: ConsoleDoor{operator, reason, id}})
 			return err
 		},
 		// Holding shares the rule and the function.

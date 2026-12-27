@@ -5,7 +5,7 @@ import { CASE_TABS, CLOSED_GAP_STATUSES, type CaseTab } from "../shared/caseKind
 import { networkTitle } from "../shared/chainHue.js";
 import { END_PAYOUT_DOOR } from "../shared/consoleDoors.js";
 import { CONSOLE_BASE_URL } from "../shared/consoleUrl.js";
-import { offersDepositGapCredit } from "../shared/depositGapCredit.js";
+import { DEPOSIT_GAP_CREDIT_DOOR, offersDepositGapCredit, type GapCredit } from "../shared/depositGapCredit.js";
 import { formatAssetAmount } from "../shared/exactDecimal.js";
 import { agoText } from "../shared/homeBalances.js";
 import { RUNBOOK_SECTIONS, runbookLink, type RunbookCase } from "../shared/runbooks.js";
@@ -49,6 +49,7 @@ export const CASE_HEADS: Record<CaseTab, readonly [string, string, string, strin
 export type CaseNetwork = { name: string; chain: string };
 export type CaseShow = "open" | "closed" | "all";
 export type CaseDoor = "ack" | "credit";
+type TakeBack = { door: "reverse"; excess: string; credits: GapCredit[] };
 export type CaseFact = { k: string; v: string; copy?: string; wide?: boolean; muted?: boolean };
 export type CaseRow = {
   key: string;
@@ -63,7 +64,8 @@ export type CaseRow = {
   amount: string;
   at: string | null;
   closed: boolean;
-  action: { door: CaseDoor } | { door: "topup" | "payout"; href: string } | { door: "end"; id: string } | null;
+  action:
+    { door: CaseDoor } | { door: "topup" | "payout"; href: string } | { door: "end"; id: string } | TakeBack | null;
   facts: CaseFact[];
   link: { text: string; href: string } | null;
   ask: boolean;
@@ -369,6 +371,7 @@ export type GapOutflow = {
   kind: "counted_twice" | "spent_outside" | "ledger_counts_more";
   tx_hash: string | null;
   block?: string | null;
+  credits?: GapCredit[];
 };
 const OUTFLOW_STATES: Record<GapOutflow["kind"], State> = {
   counted_twice: "twice",
@@ -426,8 +429,9 @@ export function gapRows(input: {
           ? [copied("Address", input.addresses.get(walletId))]
           : []
         : [withheld("Address", null, false)];
-      // Only a deposit_gap credits (offersDepositGapCredit): the ledger above the chain is an alarm.
+      // Only a deposit_gap credits (offersDepositGapCredit); an alarm takes one of the address's credits back.
       const credits = offersDepositGapCredit(input.viewer, record);
+      const taken = can(input.viewer, DEPOSIT_GAP_CREDIT_DOOR) ? (outflow?.credits ?? []) : [];
       return row(
         {
           ...base,
@@ -439,7 +443,11 @@ export function gapRows(input: {
             ...(above ? [copied("Transaction", outflow?.tx_hash)] : []),
             ...address,
           ],
-          action: credits ? { door: "credit" } : null,
+          action: credits
+            ? { door: "credit" }
+            : taken.length
+              ? { door: "reverse", excess: String(record.delta).replace(/^-/, ""), credits: taken }
+              : null,
           link: above
             ? whatToDo(outflow?.kind ?? "ledger_above_chain", input.docs)
             : credits

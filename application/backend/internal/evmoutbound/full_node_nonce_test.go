@@ -410,7 +410,7 @@ func TestAGapFillOnAFullNodeIsSentAgainUntilItsProofSinks(t *testing.T) {
 	empty := evictionNode(signed)
 	empty.nonce, empty.canonicalNonce, empty.noncesAt = 6, 6, map[common.Hash]uint64{}
 	node := onFullNode(empty, hashes)
-	requested, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
+	requested, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 6)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -547,7 +547,7 @@ func TestARewindThatOrphansAProofsBlockLetsOnlyAFreshProofCount(t *testing.T) {
 		empty := evictionNode(signed)
 		empty.nonce, empty.canonicalNonce, empty.noncesAt = 6, 6, map[common.Hash]uint64{}
 		node := onFullNode(empty, hashes)
-		requested, err := requestGapFill(t, fixture.db, prepared.WithdrawalID, 6)
+		requested, err := opstest.FillNonceGap(t, fixture.db, prepared.WithdrawalID, 6)
 		if err != nil {
 			t.Fatal(err)
 		}
