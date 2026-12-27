@@ -575,18 +575,32 @@ func TestAReversalHidesNoLossBesideACredit(t *testing.T) {
 			alarm := f.alarmAt(t, 100, "9", "5")
 			f.refusesReversal(t, alarm, right, "5", "1 left it in no recorded transaction, and taking back 5 would hide "+
 				"that: reverse the credit of 4, of deposit gap "+short.String())
-			if _, err := opstest.ReverseGapCredit(t, f.db, alarm, short, "5"); err != nil {
-				t.Fatalf("reverse the credit the door named: %v", err)
-			}
+			f.takesBack(t, alarm, short, "5")
 			f.refusesReversal(t, f.alarmAt(t, 100, "9", "1"), right, "1", "1 left it")
+		},
+		"in two steps, beside two smaller credits": func(t *testing.T, f evmCustomers) {
+			// 5 paid at 80, 3 at 85 and 2 at 95; 1 left by 90 and 1 by 100. The walk finds the 3 and the 2.
+			right, larger := f.creditGapOf(t, 80, "5"), f.creditGapOf(t, 90, "7")
+			f.creditGapOf(t, 100, "8")
+			f.walkFinds(t, 1, 85, "3")
+			f.walkFinds(t, 2, 95, "2")
+			alarm := f.alarmAt(t, 100, "8", "5")
+			f.refusesReversal(t, alarm, right, "5", "2 left it in no recorded transaction, and taking back 5 would hide "+
+				"that: reverse the credit of 2, of deposit gap "+larger.String())
+			f.takesBack(t, alarm, larger, "5")
+		},
+		"found after an equal credit was taken back beside it": func(t *testing.T, f evmCustomers) {
+			// 2 paid at 80 and 3 at 85, of which 1 left; the walk finds the 3.
+			first, second := f.creditGapOf(t, 80, "2"), f.creditGapOf(t, 90, "4")
+			f.walkFinds(t, 1, 85, "3")
+			f.takesBack(t, f.alarmAt(t, 100, "4", "3"), first, "3")
+			f.refusesReversal(t, f.alarmAt(t, 100, "4", "1"), second, "1", "1 left it")
 		},
 		"found after a credit was rightly taken back": func(t *testing.T, f evmCustomers) {
 			// 3 paid at 80, then 3 and 2 by 95, of which 1 left. The walk finds the second 3, and the 2 after the press.
 			first, second := f.creditGapOf(t, 80, "3"), f.creditGapOf(t, 100, "7")
 			f.walkFinds(t, 1, 95, "3")
-			if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "7", "3"), first, "3"); err != nil {
-				t.Fatalf("reverse the credit that is the excess: %v", err)
-			}
+			f.takesBack(t, f.alarmAt(t, 100, "7", "3"), first, "3")
 			f.walkFinds(t, 2, 95, "2")
 			f.refusesReversal(t, f.alarmAt(t, 100, "7", "2"), second, "2", "1 left it")
 		},
