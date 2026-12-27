@@ -1,0 +1,6 @@
+{
+  "name": "@semantic-release/npm",
+  "version": "13.2.0",
+  "description": "Stands in for the plugin semantic-release depends on and .releaserc.json does not use: it brings a whole npm",
+  "license": "MIT"
+}

@@ -86,14 +86,11 @@ jobs:
         with:
           node-version-file: application/frontend/admin-app/.nvmrc
 
-      # All of them print. A high or critical advisory fails the job, but for those in the npm that @semantic-release/npm
-      # brings: .releaserc.json names its own plugins, so nothing loads that one.
+      # All of them print, and a high or critical one fails the job. no-npm stands in for the plugin that brings a whole npm.
       - name: Audit the release tooling's dependencies
         run: |
-          npm audit 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
-          npm audit --json > "$RUNNER_TEMP/audit.json" || true
-          jq -e 'all(.vulnerabilities[]; all(.nodes[]; startswith("node_modules/npm/")) or
-            all(.via[] | objects; .severity != "high" and .severity != "critical"))' "$RUNNER_TEMP/audit.json"
+          set -o pipefail
+          npm audit --audit-level=high 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
 
   images:
     name: What the image ships
