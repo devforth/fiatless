@@ -10,9 +10,7 @@
     note="Fiatless checks it on chain: it must send exactly this amount from the treasury to this payout's address. The payout is then confirmed, and nothing is sent. If another payout has the same amount and address, ask the merchant which hash it has for each."
     confirm="It paid this payout"
     done="Done. The payout is confirmed, at once or in a few minutes."
-    @done="emit('done')"
-    @refused="emit('refused')"
-    @toggle="(open) => open && (transaction = heldBy[0] ?? '')"
+    @toggle="toggle"
   >
     <template #choice>
       <label class="block">
@@ -36,8 +34,11 @@ import { ref } from "vue";
 import ReasonDoor from "./ReasonDoor.vue";
 
 // heldBy: the hashes of the transfers Fiatless knows that paid exactly this payout; the first fills the field.
-defineProps<{ withdrawalId: string; facts: { k: string; v: string }[]; heldBy: string[] }>();
-// refused: the payout or what is known about it may have changed.
-const emit = defineEmits<{ (e: "done"): void; (e: "refused"): void }>();
+const props = defineProps<{ withdrawalId: string; facts: { k: string; v: string }[]; heldBy: string[] }>();
+const emit = defineEmits<{ (e: "toggle", open: boolean): void }>();
 const transaction = ref("");
+function toggle(open: boolean) {
+  if (open) transaction.value = props.heldBy[0] ?? "";
+  emit("toggle", open);
+}
 </script>

@@ -14,9 +14,7 @@
     note="Look the treasury up on an explorer that is not your node: its next nonce must be this one. Fiatless sends a transfer of nothing from the treasury to itself at it, and the treasury pays the fee. A sent transfer cannot be taken back."
     confirm="Fill nonce"
     done="Asked. Fiatless signs it once it reads the nonce still empty, and the payout lands behind it."
-    @done="emit('done')"
-    @refused="emit('refused')"
-    @toggle="(open) => open && (nonce = gap.empty_nonce ?? '')"
+    @toggle="toggle"
   >
     <template #choice>
       <label class="block">
@@ -32,8 +30,11 @@ import { ref } from "vue";
 import ReasonDoor from "./ReasonDoor.vue";
 import type { NonceGap } from "../shared/consoleDoors";
 
-defineProps<{ gap: NonceGap }>();
-// refused: the payout or its nonce may have changed.
-const emit = defineEmits<{ (e: "done"): void; (e: "refused"): void }>();
+const props = defineProps<{ gap: NonceGap }>();
+const emit = defineEmits<{ (e: "toggle", open: boolean): void }>();
 const nonce = ref("");
+function toggle(open: boolean) {
+  if (open) nonce.value = props.gap.empty_nonce ?? "";
+  emit("toggle", open);
+}
 </script>

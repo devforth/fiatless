@@ -131,21 +131,19 @@
                 :withdrawal-id="String(record.id)"
                 :facts="doorFacts"
                 :held-by="heldHashes"
-                @done="load"
-                @refused="load"
+                @toggle="decide"
               />
               <FailPayout
                 v-if="mayEnd && offersNotPaid"
                 :withdrawal-id="String(record.id)"
                 :facts="doorFacts"
                 :held-by="heldHashes"
-                @done="load"
-                @refused="load"
+                @toggle="decide"
               />
               <p v-if="nonceGap && nonceFillText(nonceGap)" class="s-muted m-0 basis-full">
                 {{ nonceFillText(nonceGap) }}
               </p>
-              <FillNonce v-if="stuck && nonceGap?.empty_nonce" :gap="nonceGap" @done="load" @refused="load" />
+              <FillNonce v-if="stuck && nonceGap?.empty_nonce" :gap="nonceGap" @toggle="decide" />
               <ReasonDoor
                 v-if="record.status === 'queued' && heldBy.length && can(core.adminUser, RELEASE_PAYOUT_DOOR)"
                 label="Send anyway"
@@ -155,7 +153,7 @@
                 :note="releaseNote"
                 confirm="Send payout"
                 done="Released: its lane sends it next"
-                @done="load"
+                @toggle="decide"
               />
             </div>
           </div>
@@ -365,6 +363,7 @@ async function readShortfall(payout: Row) {
       // Unread: the plain status line.
     }
   }
+  if (deciding) return;
   short.value = Array.isArray(body?.shortfalls) ? (body.shortfalls[0] ?? null) : null;
   canTopUp.value = body?.can_top_up === true;
   waitingReason.value = typeof body?.waiting_reason === "string" ? body.waiting_reason : null;
@@ -381,10 +380,17 @@ async function readShortfall(payout: Row) {
   }
 }
 
+// An open dialog belongs to a button the new state may drop, with the result: the page reads it once the dialog closes.
+let deciding = false;
+function decide(open: boolean) {
+  deciding = open;
+  if (!open) void load();
+}
+
 let opened = false;
 let again = false;
 async function load() {
-  if (!mayRead.value) return;
+  if (!mayRead.value || deciding) return;
   // A change during a read may have missed it: read once more after.
   if (loading.value) {
     again = true;
@@ -406,6 +412,7 @@ async function load() {
     });
     if (!result || result.error || !Array.isArray(result.data) || !result.data[0])
       throw new Error(result?.error || "This payout could not be found.");
+    if (deciding) return;
     now.value = Date.now();
     record.value = result.data[0];
     error.value = "";

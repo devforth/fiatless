@@ -475,6 +475,41 @@ test("Fill empty nonce says whose nonce it is, what is sent and that it is final
   assert.match(refusalShown(), /^A fill of nonce 6 is already requested\./);
 });
 
+test("a door on the payout's page shows its answer until the person closes it, though the payout moved under it", async () => {
+  for (const { door, path, result, state } of [
+    { door: FILL, path: `${TOP_UP}/fill-nonce-gap`, result: /^Asked\. Fiatless signs it/, state: "broadcast" },
+    { door: "This transaction paid it", path: `${ID}/paid-by`, result: /The payout is confirmed/, state: "confirmed" },
+    { door: UNPAID, path: `${ID}/fail`, result: /It ends as failed/, state: "failed" },
+  ]) {
+    const record = { id: ID, amount: "0.0085", _asset_symbol: "BTC", status: "broadcast", created_at: HOUR_AGO };
+    const waits = { body: { nonce_gap: { ...NONCES, withdrawal_id: TOP_UP } as unknown } };
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys: [SHOW, END],
+      params: { id: ID },
+      adminForth: () => ({ data: [{ ...record }] }),
+      routes: { [`GET /withdrawals/${ID}/shortfall`]: waits, [`POST /withdrawals/${path}`]: {} },
+    });
+    await button(page, door)!.trigger("click");
+    await settle();
+    const tick = openDialog().find('input[type="checkbox"]');
+    if (tick.exists()) await tick.setValue(true);
+    for (const field of openDialog().findAll('input[type="text"]')) await field.setValue("7".repeat(64));
+    record.status = state;
+    waits.body = { nonce_gap: { ...NONCES, empty_nonce: null, fill_nonce: "7", fill_status: "requested" } };
+    await openDialog().find("form").trigger("submit");
+    await settle();
+    window.dispatchEvent(new Event("online"));
+    await new Promise((later) => setTimeout(later, 300));
+    await settle();
+    assert.equal(posted().length, 1, door);
+    assert.match(openDialog().find('[role="status"]').text(), result, door);
+    await button(openDialog(), /^Close$/)!.trigger("click");
+    await settle();
+    assert.equal(drawn(page, door), false, `${door}: the page took what the door did once it closed`);
+    page.unmount();
+  }
+});
+
 test("the payout's page says what the fill asked for did", async () => {
   for (const [fields, says] of [
     [

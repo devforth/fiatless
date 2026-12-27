@@ -13,7 +13,7 @@
     done="Done. It ends as failed, at once or in a few minutes."
     @done="emit('done')"
     @refused="emit('refused')"
-    @toggle="reset"
+    @toggle="toggle"
   >
     <NotPaidBy v-model="otherwise" :held-by="heldBy" />
     <label class="case-dialog-check">
@@ -39,11 +39,12 @@ withDefaults(
   { heldBy: () => [], move: "" },
 );
 // refused: the payout or what is known about it may have changed.
-const emit = defineEmits<{ (e: "done"): void; (e: "refused"): void }>();
+const emit = defineEmits<{ (e: "done"): void; (e: "refused"): void; (e: "toggle", open: boolean): void }>();
 const checked = ref(false);
 const otherwise = ref<string[]>([]);
-function reset() {
+function toggle(open: boolean) {
   checked.value = false;
   otherwise.value = [];
+  emit("toggle", open);
 }
 </script>
