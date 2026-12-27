@@ -28,7 +28,10 @@ func TestTheConsoleNamesTheTransfersThatHoldAPayoutAsTheReleaseDoorReadsThem(t *
 		t.Fatal("withdrawals.ts no longer holds HELD_BY_SQL as a literal")
 	}
 	f := newRecoveryFixture(t)
-	incident := f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
+	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
+	// Paid twice in one transaction, the payout is still held by its one incident.
+	f.inTheSameTransaction(t, transfer, "tron_native_transfer", f.family.treasury, recoveryDestination, "2.5")
+	incident := f.incident(t, transfer, "outside_outflow")
 	other := uuid.New()
 	testutil.MustExec(t, f.db, `
 		INSERT INTO withdrawals (

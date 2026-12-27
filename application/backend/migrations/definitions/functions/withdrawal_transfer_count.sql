@@ -24,11 +24,11 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_count(p_withdrawal_id uuid
                COALESCE(withdrawal.source_address, signer.main_address) AS sender,
                CASE WHEN asset.amount_model = 'atomic_integer'
                     THEN withdrawal.amount * power(10::numeric, asset.decimals) END AS atomic) AS payout
+     -- Its events and their effects, each by key alone (OFFSET 0), whatever the statistics say.
      CROSS JOIN LATERAL (
         SELECT event.id, event.blockchain_id
-          FROM public.chain_events AS event
-         WHERE event.chain_transaction_id = landed.id
-           AND event.blockchain_id = landed.blockchain_id
+          FROM (SELECT * FROM public.chain_events WHERE chain_transaction_id = landed.id OFFSET 0) AS event
+         WHERE event.blockchain_id = landed.blockchain_id
            AND event.block_hash = landed.inclusion_block_hash
            AND event.status = 'canonical'
            AND event.finality IN ('confirmed', 'finalized')
@@ -37,9 +37,8 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_count(p_withdrawal_id uuid
         OFFSET 0) AS event
      CROSS JOIN LATERAL (
         SELECT 1
-          FROM public.chain_effects AS credit
-         WHERE credit.event_id = event.id
-           AND credit.blockchain_id = event.blockchain_id
+          FROM (SELECT * FROM public.chain_effects WHERE event_id = event.id OFFSET 0) AS credit
+         WHERE credit.blockchain_id = event.blockchain_id
            AND credit.chain_asset_id = withdrawal.chain_asset_id
            AND credit.kind = 'balance_delta'
            AND credit.amount = withdrawal.amount
@@ -53,9 +52,8 @@ CREATE OR REPLACE FUNCTION public.withdrawal_transfer_count(p_withdrawal_id uuid
        AND landed.succeeded
        AND (runtime.namespace = 'bip122' OR EXISTS (
             SELECT 1
-              FROM public.chain_effects AS debit
-             WHERE debit.event_id = event.id
-               AND debit.blockchain_id = event.blockchain_id
+              FROM (SELECT * FROM public.chain_effects WHERE event_id = event.id OFFSET 0) AS debit
+             WHERE debit.blockchain_id = event.blockchain_id
                AND debit.chain_asset_id = withdrawal.chain_asset_id
                AND debit.kind = 'balance_delta'
                AND debit.amount = -withdrawal.amount

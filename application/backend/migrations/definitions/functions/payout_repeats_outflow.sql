@@ -9,11 +9,22 @@ CREATE OR REPLACE FUNCTION public.payout_repeats_outflow(p_withdrawal_id uuid) R
     SELECT EXISTS (
         SELECT 1
           FROM public.withdrawals AS withdrawal
-          JOIN public.treasury_incidents AS incident
-            ON incident.blockchain_id = withdrawal.blockchain_id
-           AND incident.chain_asset_id = withdrawal.chain_asset_id
-           AND incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
-           AND NOT incident.paid_no_payout
+         -- From the payout, each step by key alone (OFFSET 0): asked of every incident, thousands of held payouts beside
+         -- as many incidents took the claim past its deadline.
+         CROSS JOIN LATERAL (
+               SELECT event_id FROM public.chain_effects
+                WHERE chain_asset_id = withdrawal.chain_asset_id AND amount = withdrawal.amount
+                  AND address IN (withdrawal.destination_address, lower(withdrawal.destination_address))
+               OFFSET 0) AS credit
+         CROSS JOIN LATERAL (
+               SELECT chain_transaction_id FROM public.chain_events WHERE id = credit.event_id OFFSET 0) AS event
+         CROSS JOIN LATERAL (
+               SELECT chain_transaction_id FROM public.treasury_incidents
+                WHERE chain_transaction_id = event.chain_transaction_id
+                  AND chain_asset_id = withdrawal.chain_asset_id AND blockchain_id = withdrawal.blockchain_id
+                  AND kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
+                  AND NOT paid_no_payout
+               OFFSET 0) AS incident
          WHERE withdrawal.id = p_withdrawal_id
            AND public.transaction_pays_payout(withdrawal.id, incident.chain_transaction_id)
            AND NOT EXISTS (

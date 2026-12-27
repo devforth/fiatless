@@ -47,8 +47,8 @@ const (
 	repeatMoves = ` FROM (SELECT incident.chain_transaction_id, incident.chain_asset_id` + RepeatIncidents + `) AS incident
 	 CROSS JOIN LATERAL (SELECT event.id FROM chain_events AS event
 	        WHERE event.chain_transaction_id = incident.chain_transaction_id OFFSET 0) AS event
-	 CROSS JOIN LATERAL (SELECT moved.amount, moved.address FROM chain_effects AS moved
-	        WHERE moved.event_id = event.id AND moved.chain_asset_id = incident.chain_asset_id OFFSET 0) AS moved`
+	  JOIN LATERAL (SELECT moved.chain_asset_id, moved.amount, moved.address FROM chain_effects AS moved
+	        WHERE moved.event_id = event.id OFFSET 0) AS moved ON moved.chain_asset_id = incident.chain_asset_id`
 )
 
 // Every claim and its mirrors: the withdrawal (alias) repeats no outflow, public.payout_repeats_outflow, asked only of

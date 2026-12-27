@@ -216,6 +216,69 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 	}
 }
 
+// After a restore that lost thousands of payouts, their merchants repeat each: 2,500 payouts held by as many incidents
+// beside 50,000 older transfers. The payout queued behind them goes out in the lane's first tick and the merchant's
+// page answers, on statistics from before the rows and on fresh ones.
+func TestAPayoutBehindThousandsOfHeldOnesIsClaimedInOneTick(t *testing.T) {
+	testutil.Budget(t)
+	testutil.StartOwnPostgres(t)
+	const held, transfers, bound = 2_500, 50_000, 5 * time.Second
+	f := newRecoveryFixture(t)
+	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
+	incident := f.incident(t, transfer, "outside_outflow")
+	testutil.MustExec(t, f.db, `ANALYZE`)
+	// Copies of the fixture's transfer, incident and payout, each with a destination of its own.
+	const destination = `'TRepeatScale' || lpad(n::text, 22, '0')`
+	for _, copied := range []struct {
+		table, own, where string
+		source            uuid.UUID
+		count             int
+	}{
+		{"chain_transactions", `'id', md5('t' || n)::uuid, 'tx_hash', md5('t' || n) || md5('h' || n)`, "id = ?",
+			transfer, transfers},
+		{"chain_events", `'id', md5('e' || n)::uuid, 'chain_transaction_id', md5('t' || n)::uuid, 'event_key', 'e' || n`,
+			"chain_transaction_id = ?", transfer, transfers},
+		{"chain_effects", `'id', gen_random_uuid(), 'event_id', md5('e' || n)::uuid, 'address',
+			CASE WHEN one.amount > 0 THEN ` + destination + ` ELSE one.address END`,
+			"event_id = (SELECT id FROM chain_events WHERE chain_transaction_id = ?)", transfer, transfers},
+		{"treasury_incidents", `'id', gen_random_uuid(), 'chain_transaction_id', md5('t' || n)::uuid`, "id = ?", incident, held},
+		{"withdrawals", `'id', gen_random_uuid(), 'external_id', 'repeat-' || n, 'destination_address', ` + destination,
+			"id = ?", f.payout, held},
+	} {
+		testutil.MustExec(t, f.db, `INSERT INTO `+copied.table+`
+			SELECT (jsonb_populate_record(one, jsonb_build_object(`+copied.own+`))).*
+			  FROM `+copied.table+` AS one, generate_series(1, ?::int) AS n WHERE `+copied.where, copied.count, copied.source)
+	}
+	behind := f.anotherPayout(t, "1", "queued")
+	for _, statistics := range []string{"from before the rows", "fresh"} {
+		if statistics == "fresh" {
+			testutil.MustExec(t, f.db, `ANALYZE`)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), bound)
+		tx := f.db.WithContext(ctx).Begin()
+		lane, err := outbound.NewStore(tx, outbound.Lane{Name: "tron", Namespace: "tron", Protocol: "tron"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease, err := (&recoveryFixture{network: f.network, lane: lane}).claim(t)
+		tx.Rollback()
+		if err != nil || lease.WithdrawalID != behind {
+			t.Errorf("statistics %s: the lane claims %s in %s (%v), want the payout behind the held ones", statistics,
+				lease.WithdrawalID, bound, err)
+		}
+		store, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.network}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := store.ListWithdrawals(ctx, repositories.WithdrawalListQuery{Limit: 100})
+		if err != nil || len(page) != 100 {
+			t.Errorf("statistics %s: the merchant's page holds %d payouts within the claim's %s (%v)", statistics, len(page),
+				bound, err)
+		}
+		cancel()
+	}
+}
+
 // A claim that read its candidate before a hold committed re-reads every hold in its write.
 func TestASharedClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
 	for name, hold := range map[string]func(t *testing.T, f *recoveryFixture, transfer uuid.UUID){
