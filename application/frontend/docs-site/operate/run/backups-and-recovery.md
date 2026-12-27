@@ -366,7 +366,8 @@ The accept moves each seed's address counter on, but it does not know how many a
   `raise-deposit-index` for it before its first customer.
 
 After the accept, an old sweep that status listed is credited to the treasury by itself where the treasury is counted;
-elsewhere press **Count** on Home.
+elsewhere press **Count** on Home. On EVM, [count each treasury asset](money-lanes.md#treasury) before you ever need a
+restore: if one never was, **Count** can refuse with `negative_gap`, until you send the treasury more than the difference.
 
 ### Recoveries the api opens by itself {#recoveries-the-api-opens}
 
