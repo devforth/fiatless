@@ -1,6 +1,7 @@
 import { button, decide, drawn, mountPage, openDialog, posted, refusalShown, settle } from "../standin/mount.js";
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const CASE = "b5b50000-0000-4000-8000-0000000000c1";
@@ -26,6 +27,11 @@ const outside = {
   detected_at: new Date().toISOString(),
 };
 const incidents = { "GET /treasury-incidents?state=open": { body: { incidents: [outside] } } };
+
+test("a case dialog's close button keeps its 44 px beside a title that wraps", () => {
+  const dialog = readFileSync(new URL("../components/CaseDialog.vue", import.meta.url), "utf8");
+  assert.match(dialog, /\n\.case-dialog-x \{\s*flex: none;\s*\}/);
+});
 
 test("a payout's case that waits for a person draws no button, only a link to the payout for whoever may open it", async () => {
   const page = await mountPage("pages/Cases.vue", {

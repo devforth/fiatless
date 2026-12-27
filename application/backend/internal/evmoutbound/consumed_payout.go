@@ -81,7 +81,7 @@ func (s *Store) consumedPayoutCandidates(
 }
 
 // Records the node's nonce at the confirmed block once it proves a stuck payout's nonce taken, and withdraws a proof a
-// newer block contradicts. Nothing moves: failing the payout is a person's call, through ops.FailConsumedPayout.
+// newer block contradicts. Nothing moves: ending the payout is a person's call, on its page.
 func (w *Worker) proveConsumedPayoutNonces(ctx context.Context) error {
 	payouts, err := w.store.consumedPayoutCandidates(ctx, w.networkIDs, w.reorgDepth)
 	if err != nil {

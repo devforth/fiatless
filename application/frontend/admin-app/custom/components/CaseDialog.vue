@@ -199,6 +199,10 @@ async function submit() {
   line-height: 28px;
   font-weight: 600;
 }
+/* A long title never narrows the 44 px target. */
+.case-dialog-x {
+  flex: none;
+}
 .case-dialog-x:hover {
   color: #e9eef4;
 }
