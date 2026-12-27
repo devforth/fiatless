@@ -224,9 +224,9 @@ func TestAPayoutBehindThousandsOfHeldOnesIsClaimedInOneTick(t *testing.T) {
 	testutil.StartOwnPostgres(t)
 	const held, transfers, deadline, bound = 2_500, 20_000, 30 * time.Second, 40 * 2_500
 	f := newRecoveryFixture(t)
+	testutil.MustExec(t, f.db, `ANALYZE`)
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
 	incident := f.incident(t, transfer, "outside_outflow")
-	testutil.MustExec(t, f.db, `ANALYZE`)
 	// Copies of the fixture's transfer, incident and payout, each with a destination of its own.
 	const destination = `'TRepeatScale' || lpad(n::text, 22, '0')`
 	for _, copied := range []struct {
