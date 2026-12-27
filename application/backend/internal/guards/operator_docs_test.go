@@ -80,6 +80,31 @@ func TestOperatorDocsNameRealThings(t *testing.T) {
 	}
 }
 
+// A restore is pasted as one block: after a step that failed, none may delete the only log or the old database, or start
+// the restored one with no recovery open.
+func TestARestoreStopsAtTheStepThatFails(t *testing.T) {
+	page, err := os.ReadFile(operatorPages + "/run/backups-and-recovery.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guarded := 0
+	for _, block := range regexp.MustCompile("(?s)```sh\n(.*?)```").FindAllStringSubmatch(string(page), -1) {
+		if !strings.Contains(block[1], "docker rm fiatless") && !strings.Contains(block[1], "docker volume rm") {
+			continue
+		}
+		guarded++
+		steps := strings.Split(strings.TrimSpace(strings.ReplaceAll(block[1], "\\\n", " ")), "\n")
+		for _, step := range steps[:len(steps)-1] {
+			if !strings.HasSuffix(step, "&&") {
+				t.Errorf("the restore goes on when this step fails: %s", strings.TrimSpace(step))
+			}
+		}
+	}
+	if guarded != 3 {
+		t.Fatalf("read %d restore blocks that delete something, want the one image's two and the local stack's", guarded)
+	}
+}
+
 func TestTheOperatorDocsCheckNamesWhatIsNotReal(t *testing.T) {
 	names := operatorNames{
 		settings: map[string]bool{"BSC_RPS": true, "ETHEREUM_WALLET_MNEMONIC": true},

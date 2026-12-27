@@ -166,57 +166,70 @@ the rest of its run line ([The one image](../install/deploy.md#one-image)) witho
 Keep it as safe as a seed.
 
 ```sh
+umask 077
 docker stop fiatless
-docker run --rm --user 0 --volumes-from fiatless -v "$PWD":/backup --entrypoint tar <image> \
-  -czf /backup/fiatless-data.tar.gz -C /var/lib/fiatless .
+docker run --rm --user 0 --volumes-from fiatless --entrypoint tar <image> -czf - -C /var/lib/fiatless . \
+  > fiatless-data.tar.gz
 docker start fiatless
 ```
 
 **Or dump the database while it runs.** The file's name keeps the time the dump started, which is its recovery point.
 
 ```sh
+umask 077
 docker exec fiatless /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_dump -h /run/fiatless -U postgres -Fc fiatless' \
   > fiatless-$(date -u +%Y%m%dT%H%M%SZ).dump
 ```
 
+The two restores below stop at the first step that fails: go on only once it works.
+
+- Write each time as `2026-12-27T03:11:41Z`: `<the copy's time>` is when you stopped the container for the copy,
+  `<the dump's start>` is the time in the dump's name.
+- Take a volume name this host does not have yet. `docker volume create` says nothing about one that exists.
+
 **Restore a volume copy** into a new volume, never over the one in use:
 
 ```sh
-docker stop fiatless
-docker volume create fiatless-data-restored
+docker stop fiatless &&
+docker volume create fiatless-data-restored &&
 docker run --rm --user 0 -v fiatless-data-restored:/var/lib/fiatless -v "$PWD":/backup:ro --entrypoint tar <image> \
-  -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless
-docker logs --since <the copy's time> fiatless 2>&1 | grep 'deposit address issued' > addresses-issued.log
-docker rm fiatless
-docker create --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
+  -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless &&
+docker logs --since <the copy's time> fiatless > old-api.log 2>&1 &&
+docker rm fiatless &&
+docker create --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image> &&
 FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the copy's time> \
-  -operator <you> -reason "volume copy of <time>"
+  -operator <you> -reason "volume copy of <time>" &&
 docker start fiatless
 ```
 
 **Restore a dump into the one image.** This is also how it moves to a new PostgreSQL major: dump with the old image,
-restore with the new one. Before the `pg_restore`, wait until `docker ps` shows `fiatless-restore` as healthy.
+restore with the new one. Prepare the new volume:
 
 ```sh
-docker volume create fiatless-data-new
+docker volume create fiatless-data-new &&
 docker run --rm --user 0 -v fiatless-data:/old:ro -v fiatless-data-new:/new --entrypoint /bin/sh <image> \
-  -c 'mkdir -p /new/secrets && cp -a /old/secrets/. /new/secrets/'
+  -c 'mkdir -p /new/secrets && cp -a /old/secrets/. /new/secrets/' &&
 docker run -d --name fiatless-restore --user 0 --network none -v fiatless-data-new:/var/lib/fiatless <image>
+```
+
+Wait until `docker ps` shows `fiatless-restore` as healthy, then restore:
+
+```sh
 docker exec -i fiatless-restore /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/secrets/postgres-password) exec pg_restore -h /run/fiatless -U postgres -d fiatless --clean --if-exists --single-transaction --exit-on-error' \
-  < fiatless-<time>.dump
-docker rm -f fiatless-restore
-docker stop fiatless
-docker logs --since <the dump's start> fiatless 2>&1 | grep 'deposit address issued' > addresses-issued.log
-docker rm fiatless
-docker create --name fiatless ... -v fiatless-data-new:/var/lib/fiatless --env-file fiatless.env <image>
+  < fiatless-<time>.dump &&
+docker rm -f fiatless-restore &&
+docker stop fiatless &&
+docker logs --since <the dump's start> fiatless > old-api.log 2>&1 &&
+docker rm fiatless &&
+docker create --name fiatless ... -v fiatless-data-new:/var/lib/fiatless --env-file fiatless.env <image> &&
 FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the dump's start> \
-  -operator <you> -reason "restore of fiatless-<time>.dump"
+  -operator <you> -reason "restore of fiatless-<time>.dump" &&
 docker start fiatless
 ```
 
-After either one, follow [Recovering after a restore](#recovering-after-a-restore), whose first step asks for the highest
-index of each network in `addresses-issued.log`. Keep the old volume until the recovery is accepted. To restore such a
-dump into your own PostgreSQL, follow [Restoring Fiatless](#restoring-fiatless).
+After either one, follow [Recovering after a restore](#recovering-after-a-restore). Its first step asks for the highest
+index of each network: `grep 'deposit address issued' old-api.log` shows them. Keep the old volume until the recovery is
+accepted. To restore such a dump into your own PostgreSQL, follow [Restoring Fiatless](#restoring-fiatless).
 
 ## The local compose stack {#the-local-compose-stack}
 
@@ -231,19 +244,19 @@ docker exec <project>-db-1 sh -c 'exec pg_dump -U "$POSTGRES_USER" -d "$POSTGRES
 To restore a dump, let `dc` stand for `docker compose -p <project> -f application/deploy/local/compose.yml` with the
 stack's own override files and `--env-file`, and `fiatless` for the stack's `POSTGRES_USER`.
 
-1. **Set the old database aside.** Remove it only after its copy opened and answered the count:
+1. **Set the old database aside.** The block removes it only after its copy opened and answered the count:
 
    ```sh
-   dc stop
-   docker volume create <project>_db_before_restore
+   dc stop &&
+   docker volume create <project>_db_before_restore &&
    docker run --rm -v <project>_fiatless_db_data:/from:ro -v <project>_db_before_restore:/to \
-     postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54 cp -a /from/. /to/
+     postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54 cp -a /from/. /to/ &&
    docker run -d --name <project>-old-db -v <project>_db_before_restore:/var/lib/postgresql \
-     postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54
-   docker exec <project>-old-db sh -c 'until pg_isready -q -h 127.0.0.1 -U fiatless; do sleep 1; done'
-   docker exec <project>-old-db psql -U fiatless -d fiatless -c 'SELECT count(*) FROM withdrawals'
-   docker rm -fv <project>-old-db
-   dc rm -f db
+     postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54 &&
+   docker exec <project>-old-db sh -c 'until pg_isready -q -h 127.0.0.1 -U fiatless; do sleep 1; done' &&
+   docker exec <project>-old-db psql -U fiatless -d fiatless -c 'SELECT count(*) FROM withdrawals' &&
+   docker rm -fv <project>-old-db &&
+   dc rm -f db &&
    docker volume rm <project>_fiatless_db_data
    ```
 
