@@ -952,8 +952,9 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 	return accepted, nil
 }
 
-// Records each transfer as a treasury outflow, per asset the treasury lost, seen by who accepted: no alert, but it holds an
-// equal payout; the treasury branch raises such rows once the recovery is accepted. An asset of a transfer that has an incident keeps it: a person may have answered it.
+// Records each transfer as a treasury outflow, per asset the treasury lost, acknowledged by who accepted: it holds an equal
+// payout and raises no alert. The treasury branch raises such rows once the recovery is accepted. An asset of a transfer
+// that has an incident keeps it: a person may have answered it.
 func recordOutflows(tx *gorm.DB, outflows []recoveryOutflow, operator string, metadata map[string]any) error {
 	for _, outflow := range outflows {
 		recorded := tx.Exec(`
