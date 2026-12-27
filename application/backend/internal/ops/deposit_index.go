@@ -101,7 +101,7 @@ func RaiseDepositIndex(ctx context.Context, db *gorm.DB, request RaiseDepositInd
 		}
 		if request.Index <= highest {
 			return &DoorRefusal{Code: DepositIndexNotAbove, Message: fmt.Sprintf(
-				"the network's seed has handed out index %d already, so enter a higher one", highest)}
+				"there is nothing to raise: the next address is already above %d", highest)}
 		}
 		_, err = raiseCounters(tx, counters, request.Index, func(entry auditEntry) error {
 			answer, err := recordDoorAudit(tx, door, person, entry)

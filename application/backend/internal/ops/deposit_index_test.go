@@ -101,6 +101,11 @@ func TestRaisingADepositIndexRaisesEveryNetworkOnItsSeed(t *testing.T) {
 	} {
 		_, err := raise(refused.network, refused.index)
 		requireRefusal(t, err, refused.code)
+		// BNB Smart Chain's own counter is at 7: the seed's is the one named.
+		if refused.code == DepositIndexNotAbove && !strings.Contains(err.Error(),
+			"there is nothing to raise: the next address is already above 8") {
+			t.Fatalf("a raise to %d under a counter of 8 says %q", refused.index, err)
+		}
 	}
 	for _, index := range []int64{0, math.MaxInt32 + 1} {
 		if _, err := raise(bsc, index); !errors.Is(err, ErrInvalidConsoleDoor) {
