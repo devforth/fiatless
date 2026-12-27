@@ -288,6 +288,19 @@ test("Take back credit says how much left by the readings, and that taking the w
   assert.match(text, /The case then closes, and no alarm shows that loss any more\./);
 });
 
+test("Take back credit offers no credit above the excess while money left by the readings: the door refuses it", async () => {
+  const page = await alarmed([EXACT, LARGER], {}, [CREDIT_KEY], "0.4");
+  await button(page, TAKE_BACK)!.trigger("click");
+  await settle();
+  await openDialog().find('input[type="text"]').setValue("the explorer shows no outflow");
+  const offered = () => button(openDialog(), "Take back")!.attributes("disabled") === undefined;
+  assert.equal(offered(), true, "the whole excess stays the way out for a wrong answer");
+  await openDialog().find("select").setValue(LARGER.id);
+  assert.equal(offered(), false);
+  assert.match(openDialog().text(), /would hide that, so it cannot be taken back: look for the outflow/);
+  assert.doesNotMatch(openDialog().text(), /A deposit gap of|goes back whole/);
+});
+
 test("Take back credit keeps the case it was opened with while the list re-reads under it", async () => {
   const credits = [EXACT, LARGER];
   const delta = { now: "-0.5" };

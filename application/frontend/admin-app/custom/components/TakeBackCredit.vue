@@ -12,6 +12,7 @@
     :note="note"
     confirm="Take back"
     done="Taken back. The next comparison shows what is left."
+    :ready="!locked"
     :send="send"
     @done="emit('done')"
   >
@@ -53,6 +54,10 @@ const chosen = computed(() => props.credits.find((credit) => credit.id === picke
 
 const money = (amount: string) => `${formatAssetAmount(amount).exact} ${props.symbol}`.trim();
 const named = (credit: GapCredit) => `${money(credit.amount)}, ${formatConsoleDateTime(credit.at) || "no date"}`;
+// The door refuses a credit above the excess while money left the address by its readings.
+const locked = computed(
+  () => !!props.lost && chosen.value.gap_after !== "0" && !chosen.value.gap_after.startsWith("-"),
+);
 // What the next comparison should find.
 const after = computed(() => {
   const left = chosen.value.gap_after;
@@ -69,9 +74,12 @@ const after = computed(() => {
 const note = computed(
   () =>
     (props.lost ? `By the address's readings ${money(props.lost)} left it in no recorded transaction. ` : "") +
-    `Only if the ledger recorded a payment this credit already covers${props.lost ? ", or the node answered wrong" : ""}: ` +
-    "check the address on an explorer first. The customer's credit goes back whole and the merchant is told. " +
-    `${after.value} It cannot be undone here.`,
+    (locked.value
+      ? "A credit larger than the amount above the chain would hide that, so it cannot be taken back: " +
+        "look for the outflow on an explorer first."
+      : `Only if the ledger recorded a payment this credit already covers${props.lost ? ", or the node answered wrong" : ""}: ` +
+        "check the address on an explorer first. The customer's credit goes back whole and the merchant is told. " +
+        `${after.value} It cannot be undone here.`),
 );
 
 async function send(reason: string): Promise<string | null> {
