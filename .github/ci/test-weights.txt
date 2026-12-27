@@ -1,5 +1,6 @@
 252 github.com/devforth/fiatless/application/backend/internal/app
 200 github.com/devforth/fiatless/application/backend/internal/ops
+184 github.com/devforth/fiatless/application/backend/internal/app/chains
 115 github.com/devforth/fiatless/application/backend/internal/server
 114 github.com/devforth/fiatless/application/backend/internal/confirmationworker
 99 github.com/devforth/fiatless/application/backend/internal/evmoutbound
@@ -11,7 +12,6 @@
 71 github.com/devforth/fiatless/application/backend/internal/chainsync/scan
 66 github.com/devforth/fiatless/application/backend/internal/treasuryreaders
 61 github.com/devforth/fiatless/application/backend/internal/schemarules
-55 github.com/devforth/fiatless/application/backend/internal/app/chains
 53 github.com/devforth/fiatless/application/backend/internal/routes/assets
 52 github.com/devforth/fiatless/application/backend/internal/bitcoinutxo
 50 github.com/devforth/fiatless/application/backend/internal/xrploutbound
