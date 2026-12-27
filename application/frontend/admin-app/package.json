@@ -28,7 +28,7 @@
   "dependencies": {
     "@adminforth/agent": "3.10.0",
     "@adminforth/completion-adapter-anthropic-messages": "1.2.7",
-    "@adminforth/completion-adapter-openai-responses": "1.1.12",
+    "@adminforth/completion-adapter-openai-responses": "2.0.27",
     "@adminforth/connector-postgres": "1.1.8",
     "@adminforth/foreign-inline-list": "1.12.2",
     "@adminforth/mcp": "3.7.1",
