@@ -8,7 +8,13 @@
       </template>
 
       <div class="space-y-3 text-sm text-consoleText">
-        <p v-if="approve">It is queued at once and sent like any other payout. It cannot be taken back once sent.</p>
+        <p v-if="approve && heldBy?.length">
+          A transfer already paid this amount to this address. Approved, the payout is queued but not sent until you say
+          whether that transfer paid it.
+        </p>
+        <p v-else-if="approve">
+          It is queued at once and sent like any other payout. It cannot be taken back once sent.
+        </p>
         <p v-else>It fails, and the merchant is told an operator rejected it.</p>
         <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5">
           <dt class="s-muted">Payout</dt>
@@ -59,7 +65,8 @@ const props = defineProps<{
   amount?: string;
   held?: string;
   destination?: string;
-  /** The hashes of the transfers Fiatless knows that paid exactly this payout: a rejection says what else they paid. */
+  /** The hashes of the transfers Fiatless knows that paid exactly this payout: they hold it, and a rejection says what
+   * else they paid. */
   heldBy?: string[];
 }>();
 // decided: approved or rejected; changed: refused, and the payout may have moved.

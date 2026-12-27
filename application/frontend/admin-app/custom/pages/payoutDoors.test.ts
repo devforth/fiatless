@@ -325,6 +325,22 @@ test("It was not paid waits for the person's word on the chain and on each trans
   ]);
 });
 
+test("Approve says that a payout a transfer looks to have paid is queued and not sent", async () => {
+  for (const held of [HELD, {}]) {
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys: [SHOW, "custom:withdrawals.approve"],
+      params: { id: ID },
+      adminForth: payout({ status: "needs_approval" }),
+      routes: shortfall(held),
+    });
+    await button(page, "Approve")!.trigger("click");
+    const text = openDialog().text();
+    assert.equal(/queued but not sent until you say\s+whether that transfer paid it/.test(text), held === HELD, text);
+    assert.equal(/sent like any other payout/.test(text), held !== HELD, text);
+    page.unmount();
+  }
+});
+
 test("Reject waits for the person's word on each transfer that looks like the payout, and sends it", async () => {
   const page = await mountPage("pages/WithdrawalDetail.vue", {
     keys: [SHOW, "custom:withdrawals.approve"],

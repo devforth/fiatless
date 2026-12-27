@@ -50,6 +50,7 @@
               approve
               :amount="`${amount.exact} ${symbol}`.trim()"
               :held="heldFor"
+              :held-by="heldHashes"
               :destination="approvalDestination"
               @decided="load"
               @changed="load"
