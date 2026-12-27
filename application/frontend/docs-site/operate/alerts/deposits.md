@@ -52,12 +52,17 @@ explorer.
 - **A credit covers a payment the ledger has recorded since.** The ledger counts that payment twice. A credit is reversed
   by itself when a decoder records its own transaction for the whole amount. Otherwise press **Take back credit** beside
   the case (`custom:deposit_gaps.credit`), and choose the credit if the address has several: the one that equals the
-  excess if one does, else the one that covers the payment. The credit goes back whole, and the merchant gets
+  excess if one does, else the one that covers the payment. When the ledger took in nothing since the credit, look for an
+  outflow in an explorer before you take it back. The credit goes back whole, and the merchant gets
   `wallet.deposit_credit_reversed`. This cannot be undone. The dialog says what the next comparison should find:
   - nothing, when the credit equals the excess: the case closes;
   - a [deposit gap](#depositgapsopen), when the credit covered more payments than are recorded: credit it. If it is
-    smaller than the dialog said, money left the address: do not credit it, and go on as below;
+    smaller than the dialog said and no payment was recorded since, money may have left the address: do not credit it,
+    and go on as below;
   - this case again with a smaller excess: go through this list again.
+- **The case says "Left by the readings".** That much left the address in no recorded transaction, or a node once answered
+  too much. Look for the outflow in an explorer. Take back a credit that equals the excess only if there is none: the case
+  then closes, and no alarm shows that money again.
 - **Money left in a transaction the ledger does not have.** Someone else signed with the address's key: treat it as
   [a leaked seed](../incidents/compromise.md#seed).
 - **Neither.** The node answered with old data, or the ledger kept something a reorg took. Compare with a second node, and
@@ -69,7 +74,7 @@ It closes by itself once the chain and the ledger agree.
 
 | Code | What to do |
 |---|---|
-| `alarm_is_not_the_credit` | It names the credit to take back instead. Or money left the address by its earlier readings, and taking this credit back would hide it: go on as for money that left |
+| `alarm_is_not_the_credit` | It names the credit to take back instead. If it names none, money left the address by its earlier readings, and taking this credit back would hide it: go on as for money that left |
 | `unnamed_spend_at_address` | Someone else signed with the address's key: treat it as [a leaked seed](../incidents/compromise.md#seed) |
 | `gap_changed`, `gap_not_open`, `credit_not_credited` | The case changed or closed, or the credit is already taken back. Look again after the next comparison |
 | `reading_orphaned`, `payout_off_chain` | As for [a credit](#depositgapsopen) |

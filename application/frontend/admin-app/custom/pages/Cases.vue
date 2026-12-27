@@ -156,20 +156,6 @@
                           @refused="refresh([row.tab])"
                         />
                       </span>
-                      <span v-else-if="row.action?.door === 'reverse'" class="cases-above">
-                        <TakeBackCredit
-                          :gap-id="String(row.record.id)"
-                          :excess="row.action.excess"
-                          :symbol="String(row.record.symbol ?? '')"
-                          :credits="row.action.credits"
-                          :facts="[
-                            { k: 'Customer', v: row.title },
-                            { k: 'Network', v: row.network },
-                          ]"
-                          @done="refresh([row.tab])"
-                          @refused="refresh([row.tab])"
-                        />
-                      </span>
                       <button
                         v-else-if="row.action"
                         type="button"
@@ -254,6 +240,18 @@
         :facts="actingFacts"
         @done="refresh([acting.tab])"
       />
+      <TakeBackCredit
+        v-else-if="acting.action.door === 'reverse'"
+        v-model:open="dialogOpen"
+        :gap-id="String(acting.record.id)"
+        :excess="acting.action.excess"
+        :lost="acting.action.lost"
+        :symbol="String(acting.record.symbol ?? '')"
+        :credits="acting.action.credits"
+        :facts="actingFacts.slice(0, 2)"
+        @done="refresh([acting.tab])"
+        @refused="refresh([acting.tab])"
+      />
     </template>
   </main>
 </template>
@@ -305,6 +303,7 @@ type Row = Record<string, unknown>;
 const LABELS = {
   ack: "Acknowledge",
   credit: "Credit",
+  reverse: "Take back credit",
 } as const;
 const SHOWS: { id: CaseShow; label: string }[] = [
   { id: "open", label: "Open" },

@@ -5,7 +5,12 @@ import { CASE_TABS, CLOSED_GAP_STATUSES, type CaseTab } from "../shared/caseKind
 import { networkTitle } from "../shared/chainHue.js";
 import { END_PAYOUT_DOOR } from "../shared/consoleDoors.js";
 import { CONSOLE_BASE_URL } from "../shared/consoleUrl.js";
-import { DEPOSIT_GAP_CREDIT_DOOR, offersDepositGapCredit, type GapCredit } from "../shared/depositGapCredit.js";
+import {
+  DEPOSIT_GAP_CREDIT_DOOR,
+  LEFT_BY_READINGS,
+  offersDepositGapCredit,
+  type GapCredit,
+} from "../shared/depositGapCredit.js";
 import { formatAssetAmount } from "../shared/exactDecimal.js";
 import { agoText } from "../shared/homeBalances.js";
 import { RUNBOOK_SECTIONS, runbookLink, type RunbookCase } from "../shared/runbooks.js";
@@ -49,7 +54,7 @@ export const CASE_HEADS: Record<CaseTab, readonly [string, string, string, strin
 export type CaseNetwork = { name: string; chain: string };
 export type CaseShow = "open" | "closed" | "all";
 export type CaseDoor = "ack" | "credit";
-type TakeBack = { door: "reverse"; excess: string; credits: GapCredit[] };
+type TakeBack = { door: "reverse"; excess: string; lost: string | null; credits: GapCredit[] };
 export type CaseFact = { k: string; v: string; copy?: string; wide?: boolean; muted?: boolean };
 export type CaseRow = {
   key: string;
@@ -371,6 +376,7 @@ export type GapOutflow = {
   kind: "counted_twice" | "spent_outside" | "ledger_counts_more";
   tx_hash: string | null;
   block?: string | null;
+  lost?: string | null;
   credits?: GapCredit[];
 };
 const OUTFLOW_STATES: Record<GapOutflow["kind"], State> = {
@@ -441,12 +447,18 @@ export function gapRows(input: {
             { k: "In the ledger", v: money(record.ledger_balance, record.symbol, "none") },
             { k: "Read at block", v: block(record.position) },
             ...(above ? [copied("Transaction", outflow?.tx_hash)] : []),
+            ...(outflow?.lost ? [{ k: LEFT_BY_READINGS, v: money(outflow.lost, record.symbol, "none") }] : []),
             ...address,
           ],
           action: credits
             ? { door: "credit" }
             : taken.length
-              ? { door: "reverse", excess: String(record.delta).replace(/^-/, ""), credits: taken }
+              ? {
+                  door: "reverse",
+                  excess: String(record.delta).replace(/^-/, ""),
+                  lost: outflow?.lost ?? null,
+                  credits: taken,
+                }
               : null,
           link: above
             ? whatToDo(outflow?.kind ?? "ledger_above_chain", input.docs)

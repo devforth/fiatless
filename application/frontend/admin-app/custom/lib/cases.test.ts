@@ -349,7 +349,12 @@ test("the ledger counts more: named by what moved the money, with its transactio
   // The address's credits: the door takes one back, for its key holder alone and while the alarm is open.
   const credits = [{ id: "c1", amount: "0.2", tx_hash: null, at: null, gap_after: "0" }];
   const twice = { kind: "counted_twice", tx_hash: null, credits };
-  assert.deepEqual(named(twice).action, { door: "reverse", excess: "0.2", credits });
+  assert.deepEqual(named(twice).action, { door: "reverse", excess: "0.2", lost: null, credits });
+  assert.equal(facts(named(twice))["Left by the readings"], undefined);
+  // What left the address by its readings is said, in the row and to the dialog.
+  const lost = named({ ...twice, kind: "ledger_counts_more", lost: "0.05" });
+  assert.deepEqual([lost.word, facts(lost)["Left by the readings"]], ["Ledger counts more", "0.05 SOL"]);
+  assert.deepEqual(lost.action, { door: "reverse", excess: "0.2", lost: "0.05", credits });
   assert.equal(named(twice).link?.href, `${RUNBOOK_BASE}/deposits#ledgerabovechain`);
   const read = { outflows: new Map([["g2", twice as never]]), addresses: new Map(), networks: new Map(), now: NOW };
   assert.equal(gapRows({ ...read, gaps: [less], viewer: OBSERVER })[0].action, null);

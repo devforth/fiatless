@@ -23,6 +23,7 @@ type consoleOutflow struct {
 	TxHash       *string    `gorm:"column:tx_hash"`
 	Block        *string    `gorm:"column:block"`
 	BlockTime    *time.Time `gorm:"column:block_time"`
+	Lost         string     `gorm:"column:lost"`
 }
 
 // The console's outflow read (api/depositGaps.ts OUTFLOW_SQL), run as the console's own role.
@@ -122,10 +123,12 @@ func TestTheConsoleNamesWhatMovedTheMoneyWhereTheLedgerCountsMore(t *testing.T) 
 		f.creditedToken(t)
 		var got []string
 		for _, row := range f.consoleOutflow(t, f.openGap(t, "ledger_above_chain", "8", "9")) {
-			got = append(got, *row.CreditID+" "+*row.CreditAmount+" "+*row.GapAfter)
+			got = append(got, *row.CreditID+" "+*row.CreditAmount+" "+*row.GapAfter+" "+row.Lost)
 		}
-		if want := []string{second.String() + " 1 0", f.incident.String() + " 3 2"}; !slices.Equal(got, want) {
-			t.Fatalf("the credits under an alarm of 1 are %q, want %q: the credit, its amount and the gap after it", got, want)
+		// The chain held 9 at the second credit and 8 at the alarm, and no transaction says where the 1 went.
+		if want := []string{second.String() + " 1 0 1", f.incident.String() + " 3 2 1"}; !slices.Equal(got, want) {
+			t.Fatalf("the credits under an alarm of 1 are %q, want %q: the credit, its amount, the gap after it and what left",
+				got, want)
 		}
 	})
 	t.Run("a spend no wallet names", func(t *testing.T) {

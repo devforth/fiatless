@@ -64,6 +64,9 @@ export function toDepositGapCreditRequest(submission: DepositGapCreditSubmission
   };
 }
 
+/** What a case and its dialog call the money that left an address in no recorded transaction, by its readings. */
+export const LEFT_BY_READINGS = "Left by the readings";
+
 /** A credit at an alarm's address: taken back, it leaves a deposit gap of gap_after, or an alarm of it below zero. */
 export type GapCredit = { id: string; amount: string; tx_hash: string | null; at: string | null; gap_after: string };
 

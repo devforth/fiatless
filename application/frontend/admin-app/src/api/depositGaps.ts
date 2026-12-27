@@ -13,11 +13,11 @@ import { creditDepositGap, reverseGapCredit, send } from "./publicApi.js";
 import { refused, route } from "./route.js";
 import { reasonOf } from "../logSafe.js";
 
-// What moved the money where the ledger counts more at a customer address (a view), the credit nearest the excess first.
-// No address.
+// What moved the money where the ledger counts more at a customer address (a view), the credit nearest the excess first,
+// and what left it in no recorded transaction. No address.
 export const OUTFLOW_SQL = `
   SELECT credit_id, credit_amount::text AS credit_amount, credit_tx_hash, credited_at, gap_after::text AS gap_after,
-         tx_hash, block_position::text AS block, block_time
+         tx_hash, block_position::text AS block, block_time, lost::text AS lost
     FROM public.deposit_gap_outflows
    WHERE deposit_gap_id = $1
    ORDER BY abs(gap_after), credited_at
@@ -29,14 +29,17 @@ export type Outflow = {
   block: string | null;
   // The block's time as the driver reads it (a Date, sent as ISO text).
   time: unknown;
+  // What left the address in no recorded transaction, by its readings; null when nothing did.
+  lost: string | null;
   credits: Record<string, unknown>[];
 };
 
 // A spend the ledger never debited first: the door takes no credit back beside one. Then a credit that is the excess
-// itself, recorded again; any other credit may still cover it.
+// itself, recorded again, unless money left by the readings; any other credit may still cover it.
 export function outflowOf(rows: Record<string, unknown>[]): Outflow {
   const text = (value: unknown) => (typeof value === "string" && value !== "" ? value : null);
   const [first] = rows;
+  const lost = first.lost === "0" ? null : text(first.lost);
   const spent = text(first.tx_hash);
   if (spent)
     return {
@@ -44,13 +47,16 @@ export function outflowOf(rows: Record<string, unknown>[]): Outflow {
       tx_hash: spent,
       block: text(first.block),
       time: first.block_time ?? null,
+      lost,
       credits: [],
     };
+  const twice = first.gap_after === "0" && lost === null;
   return {
-    kind: first.gap_after === "0" ? "counted_twice" : "ledger_counts_more",
-    tx_hash: first.gap_after === "0" ? text(first.credit_tx_hash) : null,
+    kind: twice ? "counted_twice" : "ledger_counts_more",
+    tx_hash: twice ? text(first.credit_tx_hash) : null,
     block: null,
     time: null,
+    lost,
     credits: rows
       .filter((row) => text(row.credit_id))
       .map((row) => ({

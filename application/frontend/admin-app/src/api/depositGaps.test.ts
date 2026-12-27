@@ -56,6 +56,7 @@ const credit = (fields: Row) => ({
   tx_hash: null,
   block: null,
   block_time: null,
+  lost: "0",
   ...fields,
 });
 
@@ -66,24 +67,30 @@ test("the outflow names the likeliest cause, and lists the address's credits wit
     tx_hash: HASH,
     block: null,
     time: null,
+    lost: null,
     credits: [listed, { ...listed, id: "2", tx_hash: null, gap_after: "0.75" }],
   });
   // A credit of another amount may cover the excess, or not: it is offered, and nothing is claimed.
   const other = outflowOf([credit({ gap_after: "-0.1" })]);
   assert.deepEqual([other.kind, other.tx_hash, other.credits.length], ["ledger_counts_more", null, 1]);
+  // Money left by the readings: the credit that is the excess may be right, so only the loss is claimed.
+  const left = outflowOf([credit({ lost: "0.1" })]);
+  assert.deepEqual([left.kind, left.tx_hash, left.lost, left.credits.length], ["ledger_counts_more", null, "0.1", 1]);
   // The door refuses to take a credit back beside a spend the ledger never debited: none is offered.
   assert.deepEqual(outflowOf([credit({ tx_hash: "0xother", block: "9", block_time: "t" })]), {
     kind: "spent_outside",
     tx_hash: "0xother",
     block: "9",
     time: "t",
+    lost: null,
     credits: [],
   });
-  assert.deepEqual(outflowOf([{ credit_id: null, credit_tx_hash: null, tx_hash: null }]), {
+  assert.deepEqual(outflowOf([{ credit_id: null, credit_tx_hash: null, tx_hash: null, lost: "0" }]), {
     kind: "ledger_counts_more",
     tx_hash: null,
     block: null,
     time: null,
+    lost: null,
     credits: [],
   });
 });
