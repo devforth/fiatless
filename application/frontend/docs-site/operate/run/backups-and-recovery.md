@@ -336,6 +336,9 @@ payout failed, but a transaction paid it: the customer may have got the money tw
 Two payouts of the same amount to the same address both look like the one transfer. Ask the merchant which hash it has for
 each, and press **This transaction paid it** on the one the transfer paid. The other, once approved, goes out by itself.
 
+A payout requested after the accept waits for no such approval: it goes out as soon as the other is ended. If it asks for the
+same debt again, end it first with **It was not paid**.
+
 ### The transfer paid another amount {#paid-by-hand}
 
 Someone paid the payout by hand, with more than its amount, or on Bitcoin from other coins than the treasury's. **This
