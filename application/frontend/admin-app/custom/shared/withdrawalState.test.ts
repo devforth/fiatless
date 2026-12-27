@@ -376,7 +376,8 @@ test("a held send outranks every other reason a queued payout waits", () => {
     last_error: "rpc_estimate_failed",
   });
   assert.equal(held.reason, "Sends are on hold");
-  assert.match(held.why, /release them on the Payouts page/);
+  assert.match(held.why, /None goes out until they release them on the Payouts page/);
+  assert.doesNotMatch(held.why, /It goes out once/, "an equal transfer may still hold it after the release");
   assert.equal(
     withdrawalView({ status: "queued", _sends_held: false, _waiting_reason: "needs_operator" }).reason,
     "Waiting for an operator",

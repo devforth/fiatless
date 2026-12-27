@@ -287,7 +287,7 @@ const SETTLEMENT_REFUSED = {
 // send.
 const SENDS_HELD = {
   reason: "Sends are on hold",
-  why: "An operator holds every payout send, for a backup or a drill. It goes out once they release them on the Payouts page.",
+  why: "An operator holds every payout send, for a backup or a drill. None goes out until they release them on the Payouts page.",
 };
 
 export function withdrawalView(record: Record<string, unknown>): WithdrawalView {
