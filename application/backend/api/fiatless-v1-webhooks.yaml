@@ -297,7 +297,7 @@ webhooks:
   payout.failed:
     post:
       summary: Payout failed
-      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator ended a payout that the treasury did not pay, or a confirmed one that a reorganisation undid for good, and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again; after failed_by_operator ask the operator first, because a person ended it and it may have been paid another way. A failed payout stays failed; in the rare case that a reorganisation then pays it, the operator settles it with you.
+      description: The amount did not leave, and failure.code says why, attempts_exhausted when every attempt was spent, failed_by_operator when an operator ended a payout that the treasury did not pay, or a confirmed one that a reorganisation undid for good, and rejected_by_operator when an operator rejected one that waited for approval. Create a new payout to try again; after failed_by_operator or rejected_by_operator ask the operator first, because a person ended it and it may have been paid another way. A failed payout stays failed; in the rare case that a reorganisation then pays it, the operator settles it with you.
       requestBody:
         required: true
         content:

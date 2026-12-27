@@ -3050,7 +3050,7 @@ components:
         insufficient_balance: The asset's `available` balance did not cover the payout; nothing was sent.
         attempts_exhausted: Every attempt was spent and no transaction of the payout reached the chain.
         failed_by_operator: The operator ended a payout that the treasury did not pay. Nothing it signed can land, and its amount and fee are available again. A person ended it, so ask them before you create a new payout, because it may have been paid another way.
-        rejected_by_operator: The operator rejected a payout that waited for approval.
+        rejected_by_operator: The operator rejected a payout that waited for approval. A person ended it, so ask them before you create a new payout, because it may have been paid another way.
         protocol_execution_failed: The transaction is on chain but moved nothing to the destination, such as an EVM revert; its fee was spent.
         signing_failed: The install could not sign the transaction; nothing was sent.
         network_not_wired: No payout sender runs for the network; nothing was signed or sent.

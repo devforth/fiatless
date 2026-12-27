@@ -109,7 +109,7 @@ Each status sends its event at most once per payout, so read `getPayout` for the
 |---|---|
 | `payout.needs_approval` | The install holds the payout for a person's approval; `approval_reason` says why. |
 | `payout.confirmed` | The payout arrived. |
-| `payout.failed` | Final: the amount did not leave. Read `failure.code`, `attempts_exhausted` when every attempt was spent, then create a new payout to try again. After `failed_by_operator` [ask the operator first](#a-stuck-payout-the-operator-ends). |
+| `payout.failed` | Final: the amount did not leave. Read `failure.code`, `attempts_exhausted` when every attempt was spent, then create a new payout to try again. After `failed_by_operator` or `rejected_by_operator` ask the operator first: a person ended it, and it [may have been paid another way](#a-stuck-payout-the-operator-ends). |
 
 An event's `data` holds part of what `getPayout` returns, with the same meanings: `payout_id` (its `id`), `external_id`, `network_id`, `network`, `asset_id`, `asset`, `amount`, `status`, `approval_reason` (for a payout that waited for approval), `transaction_id` (its transaction's `id`), `tx_hash`, and `failure`. `network` and `asset` are the codes `listNetworks` and `listAssets` report; two assets of one network can share a code, so `asset_id` is the asset's identity.
 
