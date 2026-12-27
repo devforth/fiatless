@@ -11,6 +11,8 @@ CREATE OR REPLACE FUNCTION public.payout_repeats_outflow(p_withdrawal_id uuid) R
           FROM public.withdrawals AS withdrawal
          -- From the payout, each step by key alone (OFFSET 0): asked of every incident, thousands of held payouts beside
          -- as many incidents took the claim past its deadline.
+         -- shortcut: reads every past credit at a shared address (35 s for 2,500 held payouts to one that took 100,000);
+         -- add the amount to idx_chain_effects_asset_address when an address holds several times that.
          CROSS JOIN LATERAL (
                SELECT event_id FROM public.chain_effects
                 WHERE chain_asset_id = withdrawal.chain_asset_id AND amount = withdrawal.amount
