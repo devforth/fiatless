@@ -818,7 +818,7 @@ func TestTheAcceptRecordsTheOtherAssetOfATransactionWithAnIncident(t *testing.T)
 	f.begin(t)
 	f.scanned(t)
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 1100000, 0)
-	f.incident(t, transfer, "outside_outflow")
+	incident := f.incident(t, transfer, "outside_outflow")
 	onToken := *f
 	onToken.native = token
 	onToken.inTheSameTransaction(t, transfer, "tron_trc20_transfer", f.family.treasury, recoveryDestination, "4")
@@ -828,6 +828,15 @@ func TestTheAcceptRecordsTheOtherAssetOfATransactionWithAnIncident(t *testing.T)
 	if got := f.scalar(t, `SELECT string_agg(amount || ' ' || (chain_asset_id = ?), ',' ORDER BY amount DESC)
 		FROM treasury_incidents WHERE chain_transaction_id = ?`, token, transfer); got != "-2.5 false,-4 true" {
 		t.Fatalf("the incidents of the transaction are %s", got)
+	}
+	// Each asset holds its own: the coin's part paid no payout, and the token's incident holds none of the coin.
+	const holds = `SELECT public.payout_repeats_outflow(?) || ' ' || (SELECT count(*) FROM public.payout_held_by(?))`
+	before := f.scalar(t, holds, f.payout, f.payout)
+	if err := f.acknowledge(t, incident, true); err != nil {
+		t.Fatal(err)
+	}
+	if after := f.scalar(t, holds, f.payout, f.payout); before != "true 1" || after != "false 0" {
+		t.Fatalf("the coin's payout is held %s, then %s, want true 1 until its incident is answered", before, after)
 	}
 }
 
