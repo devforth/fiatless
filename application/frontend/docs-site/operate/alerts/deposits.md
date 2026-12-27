@@ -61,8 +61,8 @@ explorer.
     and go on as below;
   - this case again with a smaller excess: go through this list again.
 - **The case says "Left by the readings".** That much left the address in no recorded transaction, or a node once answered
-  too much. Look for the outflow in an explorer. Take back a credit that equals the excess only if there is none: the case
-  then closes, and no alarm shows that money again.
+  too much. Look for the outflow in an explorer. Only if there is none, take back the credit that equals the excess, or
+  each credit when all of them together equal it: the case then closes, and no alarm shows that money again.
 - **Money left in a transaction the ledger does not have.** Someone else signed with the address's key: treat it as
   [a leaked seed](../incidents/compromise.md#seed).
 - **Neither.** The node answered with old data, or the ledger kept something a reorg took. Compare with a second node, and
@@ -74,7 +74,7 @@ It closes by itself once the chain and the ledger agree.
 
 | Code | What to do |
 |---|---|
-| `alarm_is_not_the_credit` | It names the credit to take back instead. If it names none, money left the address by its earlier readings, and taking this credit back would hide it: go on as for money that left |
+| `alarm_is_not_the_credit` | It names the credit to take back instead. If it names none, money left the address by its earlier readings, and taking this credit back would hide it: go on as for money that left. The same when it refuses a larger credit after you took back the smaller one it named: the larger one waits until the ledger records its other payment |
 | `unnamed_spend_at_address` | Someone else signed with the address's key: treat it as [a leaked seed](../incidents/compromise.md#seed) |
 | `gap_changed`, `gap_not_open`, `credit_not_credited` | The case changed or closed, or the credit is already taken back. Look again after the next comparison |
 | `reading_orphaned`, `payout_off_chain` | As for [a credit](#depositgapsopen) |

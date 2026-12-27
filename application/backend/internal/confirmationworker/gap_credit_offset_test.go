@@ -619,7 +619,8 @@ func TestAReversalHidesNoLossBesideACredit(t *testing.T) {
 }
 
 // A credit that is the whole excess comes back though the readings show a fall, as only that undoes a node's wrong
-// answer: alone, or beside a right credit. The wrong answer then holds no later credit. Two equal credits with nothing
+// answer: alone, or beside a right credit; and so does each of the credits that are it together. The wrong answers then
+// hold no later credit. Two equal credits with nothing
 // lost hold neither.
 func TestACreditThatIsTheWholeExcessIsTakenBack(t *testing.T) {
 	t.Parallel()
@@ -637,6 +638,15 @@ func TestACreditThatIsTheWholeExcessIsTakenBack(t *testing.T) {
 			later := f.creditGapOf(t, 95, "7.5")
 			f.walkFinds(t, 1, 95, "1.5")
 			f.takesBack(t, f.alarmAt(t, 100, "7.5", "1.5"), later, "1.5")
+		},
+		"two wrong answers, and a later credit recorded in part": func(t *testing.T, f evmCustomers) {
+			first, second := f.creditGapOf(t, 80, "3"), f.creditGapOf(t, 90, "5")
+			f.takesBack(t, f.alarmAt(t, 90, "0", "5"), first, "5")
+			f.takesBack(t, f.alarmAt(t, 90, "0", "2"), second, "2")
+			f.compareAt(t, 90, "0")
+			later := f.creditGapOf(t, 95, "4")
+			f.walkFinds(t, 1, 95, "1.5")
+			f.takesBack(t, f.alarmAt(t, 100, "4", "1.5"), later, "1.5")
 		},
 		"one of two equal credits": func(t *testing.T, f evmCustomers) {
 			credit := f.creditGapOf(t, 80, "3")

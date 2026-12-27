@@ -189,7 +189,7 @@ func ReverseGapCredit(
 			return refuse(DepositGapUncountedSpend, "before this install allocated the address, its movements that "+
 				"name no wallet spent %s more than they brought in", beforeFloor.Abs())
 		}
-		lost, err := refuseHiddenLoss(tx, refuse, *alarm, *credit, excess, credited)
+		lost, wrongAnswer, err := refuseHiddenLoss(tx, refuse, *alarm, *credit, excess, credited)
 		if err != nil {
 			return err
 		}
@@ -209,8 +209,9 @@ func ReverseGapCredit(
 				"ledger_above_chain_incident_id": alarm.ID.String(), "amount": credited.String(),
 				"blockchain_id": credit.NetworkID.String(), "deposit_wallet_id": credit.DepositWalletID.String(),
 				"chain_asset_id": credit.ChainAssetID.String(), "ledger_balance": alarm.LedgerBalance,
-				// deposit_gap_outflows reads both: they say whether the credit was a node's wrong answer.
 				"excess": excess.String(), "lost": lost.String(),
+				// deposit_gap_outflows reads it.
+				"wrong_answer": wrongAnswer,
 			},
 		})
 		if err != nil {
@@ -248,27 +249,31 @@ func ReverseGapCredit(
 }
 
 // Taking back more than the excess less what left the address in no recorded transaction would hide that it left. The
-// credit that is the whole excess comes back all the same, as nothing else undoes a node's wrong answer, unless another
-// one fits what is left of the excess. Where nothing left, a credit beside the one that is the excess stays.
+// credit that is the whole excess, or each one where all in force are it together, comes back all the same, as nothing
+// else undoes a node's wrong answers, unless another one fits what is left of the excess. Where nothing left, a credit
+// beside the one that is the excess stays.
 func refuseHiddenLoss(
 	tx *gorm.DB, refuse func(code, format string, args ...any) error, alarm, credit gapRow,
 	excess, credited ledger.ExactAmount,
-) (lost ledger.ExactAmount, err error) {
-	if err := tx.Raw(`SELECT lost::text FROM deposit_gap_outflows WHERE deposit_gap_id = ? LIMIT 1`, alarm.ID).
-		Row().Scan(&lost); err != nil {
-		return lost, fmt.Errorf("read what left the address unrecorded: %w", err)
+) (lost ledger.ExactAmount, wrongAnswer bool, err error) {
+	var every ledger.ExactAmount
+	if err := tx.Raw(`SELECT lost::text, (SELECT sum(delta)::text FROM deposit_gap_incidents
+			WHERE deposit_wallet_id = ? AND chain_asset_id = ? AND status = 'credited')
+		FROM deposit_gap_outflows WHERE deposit_gap_id = ? LIMIT 1`, credit.DepositWalletID, credit.ChainAssetID, alarm.ID).
+		Row().Scan(&lost, &every); err != nil {
+		return lost, false, fmt.Errorf("read what left the address unrecorded: %w", err)
 	}
 	rest, err := excess.Sub(lost)
 	if err != nil {
-		return lost, err
+		return lost, false, err
 	}
-	whole, left := credited.Cmp(excess) == 0, !lost.IsZero()
+	whole, left := credited.Cmp(excess) == 0 || every.Cmp(excess) == 0, !lost.IsZero()
 	switch {
 	case whole && !left, left && credited.Cmp(rest) <= 0:
-		return lost, nil
+		return lost, false, nil
 	case left && !whole:
-		return lost, refuse(GapCreditOtherAmount, "the credit is %s and the alarm counts %s above the chain, but by the "+
-			"address's readings %s left it in no recorded transaction", credited, excess, lost)
+		return lost, false, refuse(GapCreditOtherAmount, "the credit is %s and the alarm counts %s above the chain, but "+
+			"by the address's readings %s left it in no recorded transaction", credited, excess, lost)
 	}
 	var fits []struct {
 		ID     uuid.UUID `gorm:"column:id"`
@@ -279,16 +284,16 @@ func refuseHiddenLoss(
 		  AND (delta = ?::numeric OR ? AND delta < ?::numeric)
 		ORDER BY delta DESC, closed_at LIMIT 1`, credit.DepositWalletID, credit.ChainAssetID,
 		rest.String(), left, rest.String()).Scan(&fits).Error; err != nil {
-		return lost, fmt.Errorf("find the credit that fits the alarm: %w", err)
+		return lost, false, fmt.Errorf("find the credit that fits the alarm: %w", err)
 	}
 	switch {
 	case len(fits) == 0:
-		return lost, nil
+		return lost, left, nil
 	case left:
-		return lost, refuse(GapCreditOtherAmount, "by the address's readings %s left it in no recorded transaction, and "+
-			"taking back %s would hide that: reverse the credit of %s, of deposit gap %s", lost, credited, fits[0].Amount,
+		return lost, false, refuse(GapCreditOtherAmount, "by the address's readings %s left it in no recorded transaction, "+
+			"and taking back %s would hide that: reverse the credit of %s, of deposit gap %s", lost, credited, fits[0].Amount,
 			fits[0].ID)
 	}
-	return lost, refuse(GapCreditOtherAmount, "the credit of deposit gap %s is exactly the %s the alarm counts above the "+
-		"chain, this one is %s: reverse that one", fits[0].ID, excess, credited)
+	return lost, false, refuse(GapCreditOtherAmount, "the credit of deposit gap %s is exactly the %s the alarm counts above "+
+		"the chain, this one is %s: reverse that one", fits[0].ID, excess, credited)
 }

@@ -74,14 +74,13 @@ SELECT reading.id AS deposit_gap_id, credit.id AS credit_id, credit.credit_tx_ha
 	                          FROM public.deposit_gap_incidents AS gap
 	                         WHERE gap.deposit_wallet_id = reading.deposit_wallet_id
 	                           AND gap.chain_asset_id = reading.chain_asset_id AND gap.status <> 'resolved'
-	                           -- But a credit that a person took back as the whole excess though money had left by the
-	                           -- readings: a node's wrong answer, whose end is no loss of a later credit.
+	                           -- But a credit that the door took back as a node's wrong answer (refuseHiddenLoss): its
+	                           -- end is no loss of a later credit.
 	                           AND NOT EXISTS (
 	                               SELECT 1 FROM public.ledger_postings AS reversal
 	                                 JOIN public.audit_events AS taken ON taken.id = reversal.audit_event_id
 	                                WHERE reversal.id = gap.reversal_posting_id
-	                                  AND (taken.metadata ->> 'excess')::numeric = gap.delta
-	                                  AND (taken.metadata ->> 'lost')::numeric > 0)) AS seen) AS step) AS fallen
+	                                  AND taken.metadata ->> 'wrong_answer' = 'true')) AS seen) AS step) AS fallen
 	  LEFT JOIN LATERAL (
 	        SELECT spent.tx_hash, spent.inclusion_position, block.block_time
 	          FROM movement
