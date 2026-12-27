@@ -154,6 +154,7 @@ var restoredIndexEpoch = time.Date(2026, time.December, 27, 0, 0, 0, 0, time.UTC
 
 // Where the accept of a recovery puts a seed's counter. Below the line of its own moment it takes the line, which no
 // earlier accept of any copy reached; above it, a jump. The ceiling is the last index a path can hold.
+// Thin: a counter just below the line moves only to it, so a lost database already past it needs its index raised first.
 func restoredIndex(highest int64, now time.Time) int64 {
 	next := restoredIndexJump + int64(now.Sub(restoredIndexEpoch)/time.Second)
 	if highest >= next {

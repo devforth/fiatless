@@ -186,7 +186,7 @@ docker stop fiatless
 docker volume create fiatless-data-restored
 docker run --rm --user 0 -v fiatless-data-restored:/var/lib/fiatless -v "$PWD":/backup:ro --entrypoint tar <image> \
   -xzf /backup/fiatless-data.tar.gz -C /var/lib/fiatless
-docker logs fiatless 2>&1 | grep 'deposit address issued' | tail -1
+docker logs --since <the copy's time> fiatless 2>&1 | grep 'deposit address issued' > addresses-issued.log
 docker rm fiatless
 docker create --name fiatless ... -v fiatless-data-restored:/var/lib/fiatless --env-file fiatless.env <image>
 FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the copy's time> \
@@ -206,7 +206,7 @@ docker exec -i fiatless-restore /bin/sh -c 'PGPASSWORD=$(cat /var/lib/fiatless/s
   < fiatless-<time>.dump
 docker rm -f fiatless-restore
 docker stop fiatless
-docker logs fiatless 2>&1 | grep 'deposit address issued' | tail -1
+docker logs --since <the dump's start> fiatless 2>&1 | grep 'deposit address issued' > addresses-issued.log
 docker rm fiatless
 docker create --name fiatless ... -v fiatless-data-new:/var/lib/fiatless --env-file fiatless.env <image>
 FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the dump's start> \
@@ -214,8 +214,8 @@ FIATLESS_ENV_FILE=fiatless.env fiatless-cli recovery-begin -recovery-point <the 
 docker start fiatless
 ```
 
-After either one, follow [Recovering after a restore](#recovering-after-a-restore), whose first step asks for the address
-line printed before `docker rm`. Keep the old volume until the recovery is accepted. To restore such a dump into your own
+After either one, follow [Recovering after a restore](#recovering-after-a-restore), whose first step asks for the highest
+index of each network in `addresses-issued.log`. Keep the old volume until the recovery is accepted. To restore such a dump into your own
 PostgreSQL, follow [Restoring Fiatless](#restoring-fiatless).
 
 ## The local compose stack {#the-local-compose-stack}
@@ -355,8 +355,8 @@ one. If that one has not landed, the accept waits for it.
 
 The accept moves each seed's address counter on, but it does not know how many addresses were issued after the backup:
 
-- **More than 1,000,000 since the backup, or, where a recovery was accepted on this install before, more than one a second
-  since then.** Run `raise-deposit-index` first, with the highest index from the logs.
+- **A `deposit address issued` line since the backup shows a higher index than `recovery-status` lists for that
+  network.** Run `raise-deposit-index` with that index before the accept.
 - **A wallet of your own on the same seed** looks for customer addresses only a little past the last one it found. Tell it
   to look further: `recovery-accept` prints the index they now start above.
 - **A network of the lost database that first runs here after the accept** may start at the seed's first address. Run
