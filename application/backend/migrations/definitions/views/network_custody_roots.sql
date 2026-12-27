@@ -13,7 +13,7 @@ SELECT meta.id, meta.blockchain_id,
        (SELECT walk.last_error
           FROM public.wallets AS treasury
           JOIN public.history_backfill_jobs AS walk ON walk.wallet_id = treasury.id
-         WHERE treasury.meta_id = meta.id AND treasury.derivation_index = 0 AND walk.deposit_wallet_id IS NULL
+         WHERE treasury.meta_id = meta.id AND treasury.derivation_index = 0
            AND walk.status IN ('pending', 'running') AND walk.last_error IS NOT NULL
          ORDER BY walk.last_error_at DESC LIMIT 1) AS history_error
   FROM public.wallet_meta AS meta;

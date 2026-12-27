@@ -16,19 +16,21 @@ func TestTheNetworkPageReadsTheSeedsIndexAndWhyItsTreasurysHistoryTries(t *testi
 	t.Parallel()
 	f := testutil.NewCanonicalIngestFixture(t)
 	mustExec(t, f.DB, `UPDATE wallet_meta SET last_index = 3 WHERE blockchain_id = ?`, f.BlockchainID)
-	sharing, alone, unbound := uuid.New(), uuid.New(), uuid.New()
-	for network, index := range map[uuid.UUID]int{sharing: 8, alone: 11, unbound: 5} {
+	sharing, alone, elsewhere, unbound := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for network, index := range map[uuid.UUID]int{sharing: 8, alone: 11, elsewhere: 13, unbound: 5} {
 		mustExec(t, f.DB, `INSERT INTO blockchains (id, chain_id, name, symbol, network)
 			SELECT ?, chain_id, name, symbol, ? FROM blockchains WHERE id = ?`, network, network.String(), f.BlockchainID)
 		mustExec(t, f.DB, `INSERT INTO wallet_meta (id, blockchain_id, last_index) VALUES (gen_random_uuid(), ?, ?)`,
 			network, index)
 	}
-	for network, treasury := range map[uuid.UUID]string{sharing: "main_address", alone: "'0xanother'"} {
+	for network, bound := range map[uuid.UUID]string{
+		sharing: "main_address, main_derivation_path", alone: "'0xanother', main_derivation_path",
+		elsewhere: "main_address, main_derivation_path || '/1'",
+	} {
 		mustExec(t, f.DB, `
 			INSERT INTO chain_signer_bindings (blockchain_id, signer_profile, derivation_scheme, coin_type, main_address,
 			       main_derivation_path, activated_at, created_by, change_reason, created_at)
-			SELECT ?, signer_profile, derivation_scheme, coin_type, `+treasury+`, main_derivation_path, now(), created_by,
-			       change_reason, now()
+			SELECT ?, signer_profile, derivation_scheme, coin_type, `+bound+`, now(), created_by, change_reason, now()
 			  FROM chain_signer_bindings WHERE blockchain_id = ?`, network, f.BlockchainID)
 	}
 	treasury := uuid.New()
@@ -54,7 +56,8 @@ func TestTheNetworkPageReadsTheSeedsIndexAndWhyItsTreasurysHistoryTries(t *testi
 		shown[fmt.Sprint(row["blockchain_id"])] = fmt.Sprint(row["last_index"], " ", row["retry_error"])
 	}
 	for network, want := range map[uuid.UUID]string{
-		f.BlockchainID: "8 the newest try", sharing: "8 <nil>", alone: "11 <nil>", unbound: "5 <nil>",
+		f.BlockchainID: "8 the newest try", sharing: "8 <nil>", alone: "11 <nil>", elsewhere: "13 <nil>",
+		unbound: "5 <nil>",
 	} {
 		if got := shown[network.String()]; got != want {
 			t.Errorf("the page of network %s shows %q, want %q", network, got, want)
