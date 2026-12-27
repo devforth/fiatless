@@ -1035,7 +1035,7 @@ func (payout restoredPayout) sendToApproval(tx *gorm.DB, operator string, metada
 	if err := tx.Exec(`
 		UPDATE withdrawals
 		   SET status = 'needs_approval', approval_reason = ?, approved_by = NULL, approved_at = NULL,
-		       next_attempt_at = NULL, tx_hash = NULL, broadcast_at = NULL,
+		       next_attempt_at = NULL, tx_hash = NULL, broadcast_at = NULL, last_error = NULL, last_error_at = NULL,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
 		       max_attempts = max_attempts + attempt_count, updated_at = clock_timestamp()
 		 WHERE id = ?`, restoredPayoutReason, payout.ID).Error; err != nil {

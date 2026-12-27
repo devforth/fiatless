@@ -970,6 +970,9 @@ func TestTheAcceptSendsEveryUnsentPayoutToApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	spent := f.spentPayout(t)
+	// What the old database's lane last said of it: approved, its page showed that as today's reason.
+	testutil.MustExec(t, f.db, `UPDATE withdrawals SET last_error = 'treasury_nonce_drift',
+		last_error_at = clock_timestamp(), updated_at = clock_timestamp() WHERE id = ?`, approved)
 	// Claimed when the backup was taken; its worker died with the old database.
 	claimed, err := f.claim(t)
 	if err != nil {
@@ -991,7 +994,8 @@ func TestTheAcceptSendsEveryUnsentPayoutToApproval(t *testing.T) {
 		t.Fatalf("accept sent %d payouts to approval, %v; want 4", len(accepted.Plan.Payouts), err)
 	}
 	if got := f.scalar(t, `SELECT string_agg(DISTINCT status || ' ' || approval_reason || ' ' ||
-		(approved_by IS NULL AND approved_at IS NULL AND lease_owner IS NULL AND next_attempt_at IS NULL)::text, ',')
+		(approved_by IS NULL AND approved_at IS NULL AND lease_owner IS NULL AND next_attempt_at IS NULL AND
+			last_error IS NULL AND last_error_at IS NULL)::text, ',')
 		FROM withdrawals`); got != "needs_approval "+restoredPayoutReason+" true" {
 		t.Fatalf("the payouts are %s", got)
 	}
