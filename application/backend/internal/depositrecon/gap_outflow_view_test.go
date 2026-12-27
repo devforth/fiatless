@@ -25,8 +25,9 @@ const outflowViewFollows = `
 	   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
 	   AND transaction.state = 'confirmed' AND event.block_position <= reading.to_position`
 
-// The console's outflow view names the spend the credit door refuses by: its LedgerCounts verbatim, and each condition
-// of the confirmed movements it reads, each step by key. A change to either fragment needs the view's file changed too.
+// The outflow view names the spend the credit door refuses by and measures what left by what a comparison counts: its
+// LedgerCounts verbatim, and each condition of the confirmed movements it reads, each step by key. A change to either
+// fragment needs the view's file changed too.
 func TestTheGapOutflowViewReadsTheCreditDoorsUncountedSpend(t *testing.T) {
 	view, err := os.ReadFile(filepath.Join(testutil.MigrationsDir(t), "definitions", "views", "deposit_gap_outflows.sql"))
 	if err != nil {
@@ -40,12 +41,17 @@ func TestTheGapOutflowViewReadsTheCreditDoorsUncountedSpend(t *testing.T) {
 		t.Fatal("confirmedMovementsAt changed: follow it in definitions/views/deposit_gap_outflows.sql, then here")
 	}
 	definition := flat(string(view))
-	uncounted := flat("WHERE movement.amount < 0 AND movement.before_floor IS NOT TRUE AND NOT " + LedgerCounts)
-	if !strings.Contains(flat(LedgerAtGapSQL), uncounted) {
-		t.Fatal("premise: LedgerAtGapSQL no longer finds its uncounted spend this way; follow it in the view")
+	const spend = "WHERE movement.amount < 0 AND movement.before_floor IS NOT TRUE AND NOT "
+	for _, premise := range []string{spend + LedgerCounts, "sum(movement.amount) FROM (" + confirmedMovementsAt +
+		") AS movement WHERE " + LedgerCounts} {
+		if !strings.Contains(flat(LedgerAtGapSQL), flat(premise)) {
+			t.Fatalf("premise: LedgerAtGapSQL no longer reads %s; follow it in the view", flat(premise))
+		}
 	}
 	for _, rule := range []string{
-		uncounted,
+		LedgerCounts + " AS counted",
+		spend + "movement.counted AND movement.block_position <= reading.to_position",
+		"SELECT sum(movement.amount) FROM movement WHERE movement.counted AND movement.block_position <= gap.position",
 		"transaction.id AS chain_transaction_id, transaction.blockchain_id, " +
 			"event.block_position < holder.history_floor_position AS before_floor",
 		"WHERE effect.chain_asset_id = reading.chain_asset_id AND effect.address = CASE WHEN runtime.namespace = " +
@@ -56,8 +62,7 @@ func TestTheGapOutflowViewReadsTheCreditDoorsUncountedSpend(t *testing.T) {
 		"WHERE holder.id = reading.deposit_wallet_id AND effect.blockchain_id = holder.blockchain_id " +
 			"AND effect.kind IN ('balance_delta', 'fee') AND event.blockchain_id = effect.blockchain_id " +
 			"AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized') " +
-			"AND transaction.blockchain_id = event.blockchain_id AND transaction.state = 'confirmed' " +
-			"AND event.block_position <= reading.to_position",
+			"AND transaction.blockchain_id = event.blockchain_id AND transaction.state = 'confirmed')",
 	} {
 		if !strings.Contains(definition, flat(rule)) {
 			t.Errorf("deposit_gap_outflows does not read the credit door's uncounted spend:\nwant inside the view:\n%s",

@@ -568,6 +568,28 @@ func TestAReversalHidesNoLossBesideACredit(t *testing.T) {
 			}
 			f.refusesReversal(t, f.alarmAt(t, 100, "11", "2"), older, "2", "2 left it")
 		},
+		"between two equal payments, one credit the whole excess": func(t *testing.T, f evmCustomers) {
+			// 5 paid at 80 and 5 at 95, of which 1 left; the walk finds the second.
+			right, short := f.creditGapOf(t, 80, "5"), f.creditGapOf(t, 100, "9")
+			f.walkFinds(t, 1, 95, "5")
+			alarm := f.alarmAt(t, 100, "9", "5")
+			f.refusesReversal(t, alarm, right, "5", "1 left it in no recorded transaction, and taking back 5 would hide "+
+				"that: reverse the credit of 4, of deposit gap "+short.String())
+			if _, err := opstest.ReverseGapCredit(t, f.db, alarm, short, "5"); err != nil {
+				t.Fatalf("reverse the credit the door named: %v", err)
+			}
+			f.refusesReversal(t, f.alarmAt(t, 100, "9", "1"), right, "1", "1 left it")
+		},
+		"found after a credit was rightly taken back": func(t *testing.T, f evmCustomers) {
+			// 3 paid at 80, then 3 and 2 by 95, of which 1 left. The walk finds the second 3, and the 2 after the press.
+			first, second := f.creditGapOf(t, 80, "3"), f.creditGapOf(t, 100, "7")
+			f.walkFinds(t, 1, 95, "3")
+			if _, err := opstest.ReverseGapCredit(t, f.db, f.alarmAt(t, 100, "7", "3"), first, "3"); err != nil {
+				t.Fatalf("reverse the credit that is the excess: %v", err)
+			}
+			f.walkFinds(t, 2, 95, "2")
+			f.refusesReversal(t, f.alarmAt(t, 100, "7", "2"), second, "2", "1 left it")
+		},
 		"before the only credit": func(t *testing.T, f evmCustomers) {
 			// 5 paid at 80 and 2 of it gone by 90, both unseen; then 4 more at 95.
 			credit := f.creditGapOf(t, 90, "3")
@@ -579,6 +601,47 @@ func TestAReversalHidesNoLossBesideACredit(t *testing.T) {
 			t.Parallel()
 			tc(t, seedWatchedA(t))
 		})
+	}
+}
+
+// A credit that is the whole excess comes back though the readings show a fall, as only that undoes a node's wrong
+// answer: alone, or beside a right credit. The wrong answer then holds no later credit. Two equal credits with nothing
+// lost hold neither.
+func TestACreditThatIsTheWholeExcessIsTakenBack(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]func(t *testing.T, f evmCustomers){
+		"the only credit, its address drained": func(t *testing.T, f evmCustomers) {
+			credit := f.creditGapOf(t, 90, "3")
+			f.takesBack(t, f.alarmAt(t, 100, "0", "3"), credit, "3")
+		},
+		"a wrong answer beside a right credit, and a later credit recorded in part": func(t *testing.T, f evmCustomers) {
+			right, wrong := f.creditGapOf(t, 80, "2"), f.creditGapOf(t, 90, "12")
+			alarm := f.alarmAt(t, 90, "2", "10")
+			f.refusesReversal(t, alarm, right, "10", "10 left it")
+			f.takesBack(t, alarm, wrong, "10")
+			f.compareAt(t, 90, "2")
+			later := f.creditGapOf(t, 95, "7.5")
+			f.walkFinds(t, 1, 95, "1.5")
+			f.takesBack(t, f.alarmAt(t, 100, "7.5", "1.5"), later, "1.5")
+		},
+		"one of two equal credits": func(t *testing.T, f evmCustomers) {
+			credit := f.creditGapOf(t, 80, "3")
+			f.creditGapOf(t, 90, "6")
+			f.walkFinds(t, 1, 90, "3")
+			f.takesBack(t, f.alarmAt(t, 100, "6", "3"), credit, "3")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc(t, seedWatchedA(t))
+		})
+	}
+}
+
+func (f evmCustomers) takesBack(t *testing.T, alarm, credit uuid.UUID, excess string) {
+	t.Helper()
+	if _, err := opstest.ReverseGapCredit(t, f.db, alarm, credit, excess); err != nil {
+		t.Fatalf("reverse the credit under an alarm of %s: %v", excess, err)
 	}
 }
 

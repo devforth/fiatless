@@ -58,10 +58,8 @@ type gapRow struct {
 }
 
 // A gap credit a decoder later recorded again, which named no transaction or another, is reversed whole, under the
-// credit door's guards: when the ledger's excess at the address is exactly that credit, or when the credit is no more
-// than the excess less what left the address unrecorded, or nothing left and no other credit is exactly the excess, as
-// one credit can cover several payments and one alarm count several credits. The next comparison closes the alarm, or
-// reads what is left.
+// credit door's guards and refuseHiddenLoss: one credit can cover several payments and one alarm count several credits.
+// The next comparison closes the alarm, or reads what is left.
 func ReverseGapCredit(
 	ctx context.Context, db *gorm.DB, request ReverseGapCreditRequest,
 ) (reversed ReversedGapCredit, err error) {
@@ -191,10 +189,9 @@ func ReverseGapCredit(
 			return refuse(DepositGapUncountedSpend, "before this install allocated the address, its movements that "+
 				"name no wallet spent %s more than they brought in", beforeFloor.Abs())
 		}
-		if credited.Cmp(excess) != 0 {
-			if err := refuseHiddenLoss(tx, refuse, *credit, excess, credited); err != nil {
-				return err
-			}
+		lost, err := refuseHiddenLoss(tx, refuse, *alarm, *credit, excess, credited)
+		if err != nil {
+			return err
 		}
 		var offChain bool
 		if err := tx.Raw(`SELECT `+outbound.PayoutOffChain("?", "?"), network, asset).
@@ -212,6 +209,8 @@ func ReverseGapCredit(
 				"ledger_above_chain_incident_id": alarm.ID.String(), "amount": credited.String(),
 				"blockchain_id": credit.NetworkID.String(), "deposit_wallet_id": credit.DepositWalletID.String(),
 				"chain_asset_id": credit.ChainAssetID.String(), "ledger_balance": alarm.LedgerBalance,
+				// deposit_gap_outflows reads both: they say whether the credit was a node's wrong answer.
+				"excess": excess.String(), "lost": lost.String(),
 			},
 		})
 		if err != nil {
@@ -248,33 +247,48 @@ func ReverseGapCredit(
 	return reversed, nil
 }
 
-// A credit that is not the alarm's own amount comes back only as far as no money left the address unrecorded: taking
-// back more would hide that it left.
+// Taking back more than the excess less what left the address in no recorded transaction would hide that it left. The
+// credit that is the whole excess comes back all the same, as nothing else undoes a node's wrong answer, unless another
+// one fits what is left of the excess. Where nothing left, a credit beside the one that is the excess stays.
 func refuseHiddenLoss(
-	tx *gorm.DB, refuse func(code, format string, args ...any) error, credit gapRow, excess, credited ledger.ExactAmount,
-) error {
-	var lost ledger.ExactAmount
-	if err := tx.Raw(depositrecon.LostSQL, credit.DepositWalletID, credit.ChainAssetID).Row().Scan(&lost); err != nil {
-		return fmt.Errorf("read what left the address unrecorded: %w", err)
+	tx *gorm.DB, refuse func(code, format string, args ...any) error, alarm, credit gapRow,
+	excess, credited ledger.ExactAmount,
+) (lost ledger.ExactAmount, err error) {
+	if err := tx.Raw(`SELECT lost::text FROM deposit_gap_outflows WHERE deposit_gap_id = ? LIMIT 1`, alarm.ID).
+		Row().Scan(&lost); err != nil {
+		return lost, fmt.Errorf("read what left the address unrecorded: %w", err)
 	}
-	if lost.IsZero() {
-		var exact []uuid.UUID
-		if err := tx.Raw(`SELECT id FROM deposit_gap_incidents WHERE deposit_wallet_id = ? AND chain_asset_id = ?
-			AND status = 'credited' AND delta = ?::numeric LIMIT 1`, credit.DepositWalletID, credit.ChainAssetID,
-			excess.String()).Scan(&exact).Error; err != nil {
-			return fmt.Errorf("find the credit that is the alarm: %w", err)
-		}
-		if len(exact) != 0 {
-			return refuse(GapCreditOtherAmount, "the credit of deposit gap %s is exactly the %s the alarm counts "+
-				"above the chain, this one is %s: reverse that one", exact[0], excess, credited)
-		}
-		return nil
+	rest, err := excess.Sub(lost)
+	if err != nil {
+		return lost, err
 	}
-	if explained, err := excess.Sub(lost); err != nil {
-		return err
-	} else if credited.Cmp(explained) > 0 {
-		return refuse(GapCreditOtherAmount, "the credit is %s and the alarm counts %s above the chain, but by the "+
+	whole, left := credited.Cmp(excess) == 0, !lost.IsZero()
+	switch {
+	case whole && !left, left && credited.Cmp(rest) <= 0:
+		return lost, nil
+	case left && !whole:
+		return lost, refuse(GapCreditOtherAmount, "the credit is %s and the alarm counts %s above the chain, but by the "+
 			"address's readings %s left it in no recorded transaction", credited, excess, lost)
 	}
-	return nil
+	var fits []struct {
+		ID     uuid.UUID `gorm:"column:id"`
+		Amount string    `gorm:"column:amount"`
+	}
+	if err := tx.Raw(`SELECT id, trim_scale(delta)::text AS amount FROM deposit_gap_incidents
+		WHERE deposit_wallet_id = ? AND chain_asset_id = ? AND status = 'credited'
+		  AND (delta = ?::numeric OR ? AND delta < ?::numeric)
+		ORDER BY delta DESC, closed_at LIMIT 1`, credit.DepositWalletID, credit.ChainAssetID,
+		rest.String(), left, rest.String()).Scan(&fits).Error; err != nil {
+		return lost, fmt.Errorf("find the credit that fits the alarm: %w", err)
+	}
+	switch {
+	case len(fits) == 0:
+		return lost, nil
+	case left:
+		return lost, refuse(GapCreditOtherAmount, "by the address's readings %s left it in no recorded transaction, and "+
+			"taking back %s would hide that: reverse the credit of %s, of deposit gap %s", lost, credited, fits[0].Amount,
+			fits[0].ID)
+	}
+	return lost, refuse(GapCreditOtherAmount, "the credit of deposit gap %s is exactly the %s the alarm counts above the "+
+		"chain, this one is %s: reverse that one", fits[0].ID, excess, credited)
 }

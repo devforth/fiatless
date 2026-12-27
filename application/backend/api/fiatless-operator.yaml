@@ -421,8 +421,8 @@ paths:
 
         Refused with `409`:
 
-        - `alarm_is_not_the_credit`: another credit is exactly the excess, and
-          the message names it; or money left the address in no recorded
+        - `alarm_is_not_the_credit`: another credit fits the alarm, and the
+          message names it; or money left the address in no recorded
           transaction, and taking this credit back would hide that.
         - `unnamed_spend_at_address`: a spend at the address names no wallet.
         - `credit_not_credited`: the credit is not made yet, or was taken back.

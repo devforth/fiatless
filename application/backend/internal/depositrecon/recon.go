@@ -458,16 +458,6 @@ var LedgerAtGapSQL = `
 	          FROM deposit_gap_incidents AS gap WHERE gap.id = ?) AS reading
 	  LEFT JOIN LATERAL (` + ownerOf + `) AS owner ON true`
 
-// What left an address with no record: every fall of its unseen money, the chain's balance less what the ledger recorded
-// at or below that block, between its credited gaps' readings, as they were read, and the open alarm's.
-var LostSQL = `
-	SELECT sum(greatest(step.before - step.unseen, 0))::text
-	  FROM (SELECT seen.unseen, lag(seen.unseen, 1, 0::numeric) OVER (ORDER BY seen.detected_at) AS before
-	          FROM (SELECT reading.detected_at, reading.chain_balance - ` + recordedAt + ` AS unseen
-	                  FROM (SELECT gap.*, gap.position AS to_position FROM deposit_gap_incidents AS gap
-	                         WHERE gap.deposit_wallet_id = ? AND gap.chain_asset_id = ? AND gap.status <> 'resolved')
-	                       AS reading) AS seen) AS step`
-
 // A pair is comparable once the wallet's history is complete, the scanner holds its block as deep as the network's
 // policy confirms a deposit, both reads agree, nothing moved at the address in their window, and nothing at or below
 // the position still waits on a confirmation, live or walked.
