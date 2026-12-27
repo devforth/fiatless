@@ -217,12 +217,12 @@ func TestOnlyAPayoutAnOutflowPaysExactlyWaits(t *testing.T) {
 }
 
 // After a restore that lost thousands of payouts, their merchants repeat each: 2,500 payouts held by as many incidents
-// beside 50,000 older transfers. The payout queued behind them goes out in the lane's first tick and the merchant's
-// page answers, on statistics from before the rows and on fresh ones.
+// among 20,000 transfers. The merchant's page and the lane's first tick, which claims the payout queued behind
+// them, read each held payout's few movements by key, on statistics from before the rows and on fresh ones.
 func TestAPayoutBehindThousandsOfHeldOnesIsClaimedInOneTick(t *testing.T) {
 	testutil.Budget(t)
 	testutil.StartOwnPostgres(t)
-	const held, transfers, bound = 2_500, 50_000, 5 * time.Second
+	const held, transfers, deadline, bound = 2_500, 20_000, 30 * time.Second, 40 * 2_500
 	f := newRecoveryFixture(t)
 	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
 	incident := f.incident(t, transfer, "outside_outflow")
@@ -254,27 +254,34 @@ func TestAPayoutBehindThousandsOfHeldOnesIsClaimedInOneTick(t *testing.T) {
 		if statistics == "fresh" {
 			testutil.MustExec(t, f.db, `ANALYZE`)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), bound)
+		ctx, cancel := context.WithTimeout(t.Context(), deadline)
 		tx := f.db.WithContext(ctx).Begin()
+		store, err := repositories.NewSQLExternalAPIStore(tx, []uuid.UUID{f.network}, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		lane, err := outbound.NewStore(tx, outbound.Lane{Name: "tron", Namespace: "tron", Protocol: "tron"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		lease, err := (&recoveryFixture{network: f.network, lane: lane}).claim(t)
-		tx.Rollback()
-		if err != nil || lease.WithdrawalID != behind {
-			t.Errorf("statistics %s: the lane claims %s in %s (%v), want the payout behind the held ones", statistics,
-				lease.WithdrawalID, bound, err)
-		}
-		store, err := repositories.NewSQLExternalAPIStore(f.db, []uuid.UUID{f.network}, nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		before := testutil.RowsRead(t, tx, "chain_effects")
 		page, err := store.ListWithdrawals(ctx, repositories.WithdrawalListQuery{Limit: 100})
 		if err != nil || len(page) != 100 {
-			t.Errorf("statistics %s: the merchant's page holds %d payouts within the claim's %s (%v)", statistics, len(page),
-				bound, err)
+			t.Fatalf("statistics %s: the merchant's page holds %d payouts (%v), want 100", statistics, len(page), err)
 		}
+		listed := testutil.RowsRead(t, tx, "chain_effects")
+		lease, err := lane.Claim(ctx, "scale-lane", []uuid.UUID{f.network}, time.Minute, outbound.ClaimOptions{},
+			func(*gorm.DB, outbound.Lease) error { return nil })
+		if err != nil || lease.WithdrawalID != behind {
+			t.Fatalf("statistics %s: the lane claims %s (%v), want the payout behind the held ones", statistics,
+				lease.WithdrawalID, err)
+		}
+		claimed := testutil.RowsRead(t, tx, "chain_effects")
+		if listed-before > bound || claimed-listed > bound {
+			t.Errorf("statistics %s: the page reads %d movements and index entries and the claim %d, want at most %d each",
+				statistics, listed-before, claimed-listed, bound)
+		}
+		tx.Rollback()
 		cancel()
 	}
 }
