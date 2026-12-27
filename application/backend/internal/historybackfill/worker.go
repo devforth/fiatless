@@ -329,7 +329,7 @@ func (w *Worker) handleFailure(ctx context.Context, job Job, adapterErr error) e
 		if err := w.store.Retry(ctx, job, failure, delay); err != nil {
 			return err
 		}
-		// It clears by itself, so it fails no task cycle; last_error keeps it visible.
+		// It clears by itself, so it fails no task cycle; last_error keeps it visible on the network's page.
 		applog.L().Warn("history backfill retry scheduled, spending no attempt",
 			"code", failure.Code, "diagnostic", failure.Diagnostic, "job_id", job.ID,
 			"blockchain_id", job.BlockchainID, "delivery", job.DeliveryCount, "retry_in", delay.String())

@@ -26,12 +26,14 @@ const CHECKPOINT_SQL = `
 `;
 
 // One wallet_meta per network: its treasury history gates every sweep there.
-const HISTORY_SQL = `
-  SELECT id, blockchain_id, last_index,
-         history_sync_status AS status,
-         history_sync_failure_code AS failure_code,
-         history_sync_failure_message AS failure_message
-    FROM public.wallet_meta
+export const HISTORY_SQL = `
+  SELECT meta.id, meta.blockchain_id, root.last_index,
+         meta.history_sync_status AS status,
+         meta.history_sync_failure_code AS failure_code,
+         meta.history_sync_failure_message AS failure_message,
+         root.history_error AS retry_error
+    FROM public.wallet_meta AS meta
+    JOIN public.network_custody_roots AS root ON root.id = meta.id
 `;
 
 // Must match readiness.go's grace and heartbeat budget; a heartbeat row is an observation, not proof a lane still runs.

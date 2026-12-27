@@ -269,6 +269,23 @@ test("Retry is offered on a failed treasury history only with its key and only w
   );
 });
 
+test("a treasury history that keeps trying says why beside its state, and nothing else on the page changes", async () => {
+  const shown = async (retry_error: string | null) => {
+    const history = [{ id: "m", blockchain_id: NET, status: "pending", last_index: 3, retry_error }];
+    const open = await page([], { "GET /networks/status": { body: { ...status, history } } });
+    await button(open, "Details")!.trigger("click");
+    await button(open, "Technical")!.trigger("click");
+    return open.text();
+  };
+  const why = ". Retrying: history backfill failed with code history_tron_provider_unavailable";
+  const trying = await shown(why.slice(". Retrying: ".length));
+  assert.match(
+    trying,
+    /Treasury history\s*Pending\. Retrying: history backfill failed with code history_tron_provider_unavailable/,
+  );
+  assert.equal(trying.replace(why, ""), await shown(null));
+});
+
 test("Raise… beside the deposit index is offered only with the rebind key, takes a higher whole number alone, and posts it to the network's deposit-index route", async () => {
   const routes = {
     "GET /networks/status": {
@@ -276,7 +293,7 @@ test("Raise… beside the deposit index is offered only with the rebind key, tak
     },
     [`POST /networks/${NET}/deposit-index`]: refusal(
       "index_not_above_the_counter",
-      "the network's seed has handed out index 57 already, so enter a higher one",
+      "there is nothing to raise: the next address is already above 57",
     ),
   };
   const without = await page(["custom:lane_items.return"], routes);
@@ -299,8 +316,8 @@ test("Raise… beside the deposit index is offered only with the rebind key, tak
   assert.deepEqual(posted(), [
     { route: `POST /networks/${NET}/deposit-index`, body: { index: 50, reason: "the old api's log" } },
   ]);
-  // The seed's other networks may be ahead of this one: the backend's words name the index.
-  assert.match(refusalShown(), /handed out index 57 already, so enter a higher one/);
+  // Another person may have raised it meanwhile: the backend's words name the index.
+  assert.match(refusalShown(), /nothing to raise: the next address is already above 57/);
 });
 
 test("The deposit and payout switches are drawn for an enabled token only with the configure key, and post the switch", async () => {

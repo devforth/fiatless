@@ -75,6 +75,8 @@ var databaseRoleAdminReads = append(
 	"deposit_gaps",
 	// What a scanner or a history walk cannot read, for a network's page; a view, so no signer reaches the console.
 	"unreadable_transactions_waiting",
+	// A network's deposit index and why its treasury's history still tries; a view, so no read needs the bindings or jobs.
+	"network_custody_roots",
 	// Lane items set aside for an operator; no AdminForth resource, Home lists them through a gated route.
 	"lane_item_quarantine",
 	// What a Tron or EVM lane last read its treasury can fund, per asset: the Payouts page and Home say who waits.

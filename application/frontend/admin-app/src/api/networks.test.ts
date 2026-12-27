@@ -122,7 +122,7 @@ test("network status reads the live checkpoint, the treasury history, and worker
   }
   // Retry posts the row's id, and the page shows why the history failed and the deposit index.
   const history = h.queries.find(({ sql }) => /FROM public\.wallet_meta/.test(sql))!.sql;
-  for (const column of [/\bid,/, /\blast_index,/, /history_sync_failure_message AS failure_message/])
+  for (const column of [/\bid,/, /\blast_index,/, /history_sync_failure_message AS failure_message/, /AS retry_error/])
     assert.match(history, column);
 
   const withLanes = await h.get("status", ["blockchains:list", "chain_sync_checkpoints:list"]);

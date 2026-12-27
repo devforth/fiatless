@@ -397,7 +397,10 @@
                 </div>
                 <div v-if="history">
                   <dt>Treasury history</dt>
-                  <dd>{{ historyText(history.status, history.failure_code) }}</dd>
+                  <dd class="break-words">
+                    {{ historyText(history.status, history.failure_code)
+                    }}{{ history.retry_error ? `. Retrying: ${history.retry_error}` : "" }}
+                  </dd>
                 </div>
               </dl>
 
