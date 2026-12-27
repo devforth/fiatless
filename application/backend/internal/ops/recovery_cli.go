@@ -97,14 +97,18 @@ func runRecoveryAccept(ctx context.Context, db *gorm.DB, output io.Writer, args 
 	for _, payout := range accepted.Plan.PaidFailed {
 		fmt.Fprintf(output, "  tell its merchant: %s\n", payout)
 	}
-	fmt.Fprint(output, `
-Payouts, sweeps and deposit addresses resume on each lane's next tick. Tell your
-merchants a recovery happened and from which time: they receive some events
-again, and a payout they requested after the point is not in this database. Ask
-about every payout that waits for approval: one already reported paid is ended
-with "This transaction paid it", one reported failed is rejected, never approved.
-`)
-	_, err = printPayoutSendHold(db.WithContext(ctx), output)
+	fmt.Fprintln(output)
+	sendsHeld, err := printPayoutSendHold(db.WithContext(ctx), output)
+	resumed := "Payouts, sweeps and deposit addresses resume on each lane's next tick."
+	if sendsHeld {
+		resumed = "Deposit addresses are handed out again."
+	}
+	fmt.Fprintln(output, resumed+`
+Tell your merchants a recovery happened and from which time: they receive some
+events again, and a payout they requested after the point is not in this
+database. Ask about every payout that waits for approval: one already reported
+paid is ended with "This transaction paid it", one reported failed is rejected,
+never approved.`)
 	return err
 }
 
@@ -160,7 +164,7 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 				return nil
 			}
 			if sendsHeld {
-				fmt.Fprintln(out, "No recovery is open; sweeps and deposit addresses run.")
+				fmt.Fprintln(out, "No recovery is open; deposit addresses run.")
 				return nil
 			}
 			fmt.Fprintln(out, "No recovery is open; payouts, sweeps and deposit addresses run.")

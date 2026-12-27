@@ -1853,13 +1853,14 @@ func TestAnOperatorsHoldOnPayoutSendsKeepsPayoutsQueuedUntilReleased(t *testing.
 		}
 		return out
 	}
-	named := "by owner@example.test (the backup before the deploy): no lane claims a payout until it is released on " +
-		"the console's Payouts page"
-	if out := terminal("recovery-accept", "-operator", "alice", "-reason", "done"); !strings.Contains(out, named) {
+	named := "by owner@example.test (the backup before the deploy): no payout, sweep or gas top-up goes out until the " +
+		"hold is released on the console's Payouts page"
+	if out := terminal("recovery-accept", "-operator", "alice", "-reason", "done"); !strings.Contains(out, named) ||
+		strings.Contains(out, "sweeps and deposit addresses resume") {
 		t.Fatalf("the accept does not name the hold on payout sends:\n%s", out)
 	}
 	if out := terminal("recovery-status"); !strings.Contains(out, named) ||
-		!strings.Contains(out, "No recovery is open; sweeps and deposit addresses run.") {
+		!strings.Contains(out, "No recovery is open; deposit addresses run.") {
 		t.Fatalf("recovery-status after the accept:\n%s", out)
 	}
 	if err := f.approve(t, f.payout); err != nil {

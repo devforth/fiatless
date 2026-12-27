@@ -121,7 +121,7 @@ func printPayoutSendHold(db *gorm.DB, out io.Writer) (bool, error) {
 	if err != nil || !sends.Held {
 		return false, err
 	}
-	fmt.Fprintf(out, "Payout sends are held since %s by %s (%s): no lane claims a payout until it is released on "+
-		"the console's Payouts page.\n", stamp(*sends.At), *sends.By, *sends.Reason)
+	fmt.Fprintf(out, "Payout sends are held since %s by %s (%s): no payout, sweep or gas top-up goes out until the "+
+		"hold is released on the console's Payouts page.\n", stamp(*sends.At), *sends.By, *sends.Reason)
 	return true, nil
 }
