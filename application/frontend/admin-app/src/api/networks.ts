@@ -27,9 +27,10 @@ const CHECKPOINT_SQL = `
 
 // One wallet_meta per network: its treasury history gates every sweep there.
 const HISTORY_SQL = `
-  SELECT blockchain_id,
+  SELECT id, blockchain_id, last_index,
          history_sync_status AS status,
-         history_sync_failure_code AS failure_code
+         history_sync_failure_code AS failure_code,
+         history_sync_failure_message AS failure_message
     FROM public.wallet_meta
 `;
 

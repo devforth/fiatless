@@ -343,7 +343,11 @@ test("what needs a person comes worst first, each with at most one action", () =
   const lines = attentionLines(
     base({
       checkpoint: { ...live, halted_at: "2026-11-21T11:00:00Z" },
-      history: { status: "failed", failure_code: "history_enrollment_failed" },
+      history: {
+        status: "failed",
+        failure_code: "history_enrollment_failed",
+        failure_message: "Archive node required",
+      },
       shortfalls: [short],
       custody: network([
         asset({ gap_state: "negative", gap: "-0.01" }),
@@ -371,7 +375,7 @@ test("what needs a person comes worst first, each with at most one action", () =
     lines.map((line) => [line.key, line.what, line.short, line.detail, line.tone, line.href]),
     [
       ["halted", "Scanner halted", "", "Block 331,813", "bad", ""],
-      ["history", "Treasury history failed. Run history-resume to retry.", "", "", "bad", ""],
+      ["history", "Treasury history failed", "", "Archive node required", "bad", ""],
       ["short:btc", "Payout waiting", "0.0004 BTC short", "", "warn", "/payouts"],
       ["gap:btc", "Ledger counts more", "0.01 BTC", "", "bad", ""],
       ["gap:usdt", "Not counted", "12.5 USDT", "", "warn", ""],

@@ -39,6 +39,22 @@
           </div>
         </section>
 
+        <ul v-if="lifecycle.history_sync_status === 'failed'" role="list" aria-label="Needs attention" class="s-lines">
+          <AttentionLine what="History failed" :detail="failureReason(lifecycle)" :href="failureHelp" tone="bad">
+            <ReasonDoor
+              v-if="mayRetryHistory(lifecycle) && can(core.adminUser, RETRY_HISTORY_DOOR)"
+              label="Retry"
+              title="Read this address's history again?"
+              :facts="historyFacts(lifecycle.history_sync_failure_code, lifecycle.history_sync_failure_message)"
+              :path="`/wallets/${encodeURIComponent(id)}/resume-history`"
+              confirm="Retry"
+              done="Reading again"
+              :note="RETRY_NOTE"
+              @toggle="decide"
+            />
+          </AttentionLine>
+        </ul>
+
         <section v-if="holdings" aria-labelledby="customer-assets" class="s-list">
           <div class="s-list-head ledger-list-head">
             <h2 id="customer-assets" class="s-list-title">Assets</h2>
@@ -187,12 +203,6 @@
                     ><span :title="value" class="font-semibold s-num">{{ shortAddress(value) }}</span
                     ><CopyValue :value="value" what="ID" icon
                   /></template>
-                  <template v-else-if="label === 'History failure' && failureHelp"
-                    ><span class="font-semibold">{{ value }}</span>
-                    <a :href="failureHelp" target="_blank" rel="noopener noreferrer" class="s-link"
-                      >What to do</a
-                    ></template
-                  >
                   <span v-else class="font-semibold">{{ value }}</span>
                 </dd>
               </div>
@@ -210,20 +220,30 @@ import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { useCoreStore } from "@/stores/core";
 import { callAdminForthApi } from "@/utils";
+import AttentionLine from "../components/AttentionLine.vue";
 import Icon from "../components/Icon.vue";
 import ChainDot from "../components/ChainDot.vue";
 import CopyValue from "../components/CopyValue.vue";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
 import PaymentDrawer from "../components/PaymentDrawer.vue";
+import ReasonDoor from "../components/ReasonDoor.vue";
 import StatusMark from "../components/StatusMark.vue";
 import { can } from "../shared/can";
+import { RETRY_HISTORY_DOOR, RETRY_NOTE, historyFacts } from "../shared/consoleDoors";
 import { foreignKeyOf, shortAddress } from "../shared/addressDisplay";
 import { networkTitle } from "../shared/chainHue";
 import { paymentRow } from "../lib/ledgerQuery";
 import { setPageTitle } from "../lib/pageTitle";
 import { runtimeDocsUrl } from "../shared/runbooks";
-import { CUSTOMER_STATUS, customerDetails, customerStatus, failureLink } from "../shared/walletListState";
+import {
+  CUSTOMER_STATUS,
+  customerDetails,
+  customerStatus,
+  failureLink,
+  failureReason,
+  mayRetryHistory,
+} from "../shared/walletListState";
 import FlowBars from "../components/FlowBars.vue";
 import { flowChart, sumPoints } from "../lib/flowBars";
 import { addExactDecimals } from "../shared/exactDecimal";
@@ -267,19 +287,14 @@ const chain = computed(() => text(record.value?._chain_name));
 const network = computed(() => networkTitle(record.value?._chain_name, record.value?._chain_network));
 // The address is absent from the record without its key.
 const address = computed(() => text(record.value?.address));
-const mark = computed(
-  () => CUSTOMER_STATUS[customerStatus({ history_sync_status: text(record.value?.history_sync_status) || null })],
-);
+const lifecycle = computed(() => ({
+  history_sync_status: text(record.value?.history_sync_status) || null,
+  history_sync_failure_code: text(record.value?.history_sync_failure_code) || null,
+  history_sync_failure_message: text(record.value?.history_sync_failure_message) || null,
+}));
+const mark = computed(() => CUSTOMER_STATUS[customerStatus(lifecycle.value)]);
 const details = computed(() => customerDetails(record.value ?? {}));
-const failureHelp = computed(() =>
-  failureLink(
-    {
-      history_sync_status: text(record.value?.history_sync_status) || null,
-      history_sync_failure_code: text(record.value?.history_sync_failure_code) || null,
-    },
-    runtimeDocsUrl(core.config),
-  ),
-);
+const failureHelp = computed(() => failureLink(lifecycle.value, runtimeDocsUrl(core.config)));
 const payments = computed(() => records.value.map((row) => paymentRow(row, now.value)));
 const holdings = ref<Holdings | null>(null);
 const holdingsError = ref("");
@@ -373,10 +388,17 @@ const read = (resourceId: string, source: "show" | "list", filters: unknown[], l
     body: { resourceId, source, filters, sort, limit, offset: 0 },
   });
 
+// The open dialog belongs to a line the next read may drop: the page reads again once the dialog closes.
+let deciding = false;
+function decide(open: boolean) {
+  deciding = open;
+  if (!open) void load();
+}
+
 let again = false;
 // The record and its payments through the resources' own reads, so their gates and hooks apply; a failed re-read keeps the last.
 async function load() {
-  if (!mayRead.value) return;
+  if (!mayRead.value || deciding) return;
   if (loading.value) {
     again = true;
     return;

@@ -96,12 +96,13 @@ address on its node. One that was used before is marked **Used before Fiatless**
 not, and it is never swept by itself.
 
 **Start on a fresh seed.** If you cannot, raise the next index above every index the seed used, before the first
-customer address:
+customer address.
 
-   ```sh
-   fiatless raise-deposit-index -network <network_id> -index <highest used> -operator <you> \
-     -reason "<where that number comes from>"
-   ```
+### Raising the deposit index {#raise-the-deposit-index}
+
+In the console open the network, then **Details**, and press **Raise…** beside **Deposit index**. Enter the highest index
+used: the next address is handed out above it. It takes `custom:treasury.rebind`, which only `security_admin` holds at
+first, and it works while a recovery is open.
 
 It only raises, and it moves every network on that seed. To find the highest used index, derive the addresses in order
 and look each up on an explorer, well past 20 unused ones in a row.

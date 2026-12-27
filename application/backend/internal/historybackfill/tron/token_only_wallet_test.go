@@ -110,7 +110,7 @@ func TestARefusedTronHistoryAssetFailsAtOnceAndNamesTheAsset(t *testing.T) {
 	}
 	if deposit.HistorySyncFailureCode == nil || *deposit.HistorySyncFailureCode != "history_tron_asset_snapshot_invalid" ||
 		deposit.HistorySyncFailureMessage == nil || !strings.Contains(*deposit.HistorySyncFailureMessage, tokenID.String()) ||
-		!strings.Contains(*deposit.HistorySyncFailureMessage, "history-resume") {
+		!strings.Contains(*deposit.HistorySyncFailureMessage, "press Retry") {
 		t.Fatalf("wallet failure = %v / %v, want the code, the asset and the next step",
 			deposit.HistorySyncFailureCode, deposit.HistorySyncFailureMessage)
 	}

@@ -20,7 +20,7 @@ func usageCommands(t *testing.T) []string {
 		Usage, -1) {
 		commands = append(commands, match[1])
 	}
-	if len(commands) < 10 {
+	if len(commands) < 5 {
 		t.Fatalf("read %d commands from the usage text; its layout moved", len(commands))
 	}
 	return commands
@@ -59,7 +59,7 @@ func TestEveryFlagIsInTheUsageText(t *testing.T) {
 			}
 		}
 	}
-	if found < 25 {
+	if found < 10 {
 		t.Fatalf("read %d flags; the -h probe stopped working", found)
 	}
 }

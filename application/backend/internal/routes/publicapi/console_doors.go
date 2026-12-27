@@ -11,9 +11,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// The console's doors that replaced CLI commands: clearing a halt, skipping an unreadable transaction, an asset's
-// deposits and payouts, holding payout sends, sending a payout an outside transaction seemed to pay, and ending a stuck
-// payout as paid or as not paid. Each takes the person from the audit row the console wrote first, never from the key.
+// The console's doors that replaced CLI commands: clearing a halt, skipping an unreadable transaction, raising a deposit
+// index, resuming a wallet's history, an asset's deposits and payouts, holding payout sends, sending a payout an outside
+// transaction seemed to pay, and ending a stuck payout as paid or as not paid. Each takes the person from the audit row
+// the console wrote first, never from the key.
 type ConsoleDoorsHandler struct {
 	db *gorm.DB
 }
@@ -25,6 +26,8 @@ func NewConsoleDoorsHandler(db *gorm.DB) *ConsoleDoorsHandler {
 func (h *ConsoleDoorsHandler) Register(router *routes.Router) {
 	router.Handle("POST /api/v1/admin/networks/{network_id}/clear-halt", adaptError(h.ClearHalt))
 	router.Handle("POST /api/v1/admin/networks/{network_id}/skip-unreadable", adaptError(h.SkipUnreadable))
+	router.Handle("POST /api/v1/admin/networks/{network_id}/deposit-index", adaptError(h.RaiseDepositIndex))
+	router.Handle("POST /api/v1/admin/wallets/{id}/resume-history", adaptError(h.ResumeHistory))
 	router.Handle("POST /api/v1/admin/assets/{asset_id}/capability", adaptError(h.SetCapability))
 	router.Handle("GET /api/v1/admin/payout-sends", adaptError(h.PayoutSends))
 	router.Handle("POST /api/v1/admin/payout-sends", adaptError(h.SetPayoutSends))
@@ -44,6 +47,12 @@ type skipUnreadableRequest struct {
 	NothingLeftOwnAddresses bool      `json:"nothing_left_own_addresses"`
 	Reason                  string    `json:"reason"`
 	ConsoleAuditEventID     uuid.UUID `json:"console_audit_event_id"`
+}
+
+type raiseDepositIndexRequest struct {
+	Index               int64     `json:"index"`
+	Reason              string    `json:"reason"`
+	ConsoleAuditEventID uuid.UUID `json:"console_audit_event_id"`
 }
 
 type assetCapabilityRequest struct {
@@ -144,6 +153,36 @@ func (h *ConsoleDoorsHandler) SkipUnreadable(w http.ResponseWriter, r *http.Requ
 		BlockHash: payload.BlockHash, TxHash: payload.TxHash, NothingLeftOwnAddresses: payload.NothingLeftOwnAddresses,
 		Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
 	return h.answer(w, r, skipped, err)
+}
+
+func (h *ConsoleDoorsHandler) RaiseDepositIndex(w http.ResponseWriter, r *http.Request) error {
+	network, err := pathUUID(r, "network_id")
+	if err != nil {
+		return err
+	}
+	var payload raiseDepositIndexRequest
+	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
+	if err != nil {
+		return err
+	}
+	raised, err := ops.RaiseDepositIndex(r.Context(), h.db, ops.RaiseDepositIndexRequest{NetworkID: network,
+		Index: payload.Index, Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
+	return h.answer(w, r, raised, err)
+}
+
+func (h *ConsoleDoorsHandler) ResumeHistory(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var payload consoleDoorRequest
+	key, err := h.door(w, r, &payload, &payload.ConsoleAuditEventID)
+	if err != nil {
+		return err
+	}
+	resumed, err := ops.ResumeWalletHistory(r.Context(), h.db, ops.ResumeHistoryRequest{WalletID: id,
+		Operator: key, Reason: payload.Reason, ConsoleAuditEventID: payload.ConsoleAuditEventID})
+	return h.answer(w, r, resumed, err)
 }
 
 func (h *ConsoleDoorsHandler) SetCapability(w http.ResponseWriter, r *http.Request) error {

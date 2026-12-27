@@ -1,11 +1,9 @@
 package ops
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,75 +16,22 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
-func TestHistoryStatusSeparatesTheStatesThatLookIdentical(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	networkID := seedHistoryOpsNetwork(t, db)
-	pending := seedHistoryOpsWallet(t, db, networkID, "pending")
-	retrying := seedHistoryOpsWallet(t, db, networkID, "pending")
-	failed := seedHistoryOpsWallet(t, db, networkID, "failed")
-	completed := seedHistoryOpsWallet(t, db, networkID, "completed")
-	// A pending job that carries its last error waits to retry.
-	seedHistoryOpsJob(t, db, retrying, "pending", 1)
-
-	status, err := ReadHistoryStatus(context.Background(), db)
-	if err != nil {
-		t.Fatalf("read history status: %v", err)
-	}
-	var network HistoryNetworkStatus
-	for _, candidate := range status.Networks {
-		if candidate.BlockchainID == networkID {
-			network = candidate
-		}
-	}
-	if network.Pending != 2 || network.Failed != 1 || network.Completed != 1 {
-		t.Fatalf("counts = %+v, want 2 pending / 1 failed / 1 completed", network)
-	}
-	if network.Retrying != 1 {
-		t.Fatalf("retrying = %d, want 1; a wallet looping on retries reads as an "+
-			"ordinary 'pending' one and would never be investigated", network.Retrying)
-	}
-	if len(status.Failures) != 1 || status.Failures[0].DepositWalletID != failed {
-		t.Fatalf("failures = %+v, want exactly the failed wallet %s",
-			status.Failures, failed)
-	}
-	if status.Failures[0].FailureCode == "" {
-		t.Fatal("the failure carries no code; an operator cannot decide whether " +
-			"resuming would hit the same wall")
-	}
-	_ = pending
-	_ = completed
-
-	var output bytes.Buffer
-	if err := Run(context.Background(), db, Dependencies{}, &output, []string{"history"}); err != nil {
-		t.Fatalf("history command: %v", err)
-	}
-	if !strings.Contains(output.String(), failed.String()) {
-		t.Fatalf("the history command did not print the failed wallet:\n%s", output.String())
-	}
+// As the console's Retry calls it, on a console row of its own.
+func resumeHistory(t *testing.T, db *gorm.DB, wallet uuid.UUID) (ResumedHistory, error) {
+	t.Helper()
+	const reason = "archive node provisioned"
+	event := testutil.ConsoleAuditEvent(t, db, resumeHistoryConsoleAction, "wallet", wallet.String(),
+		map[string]any{"reason": reason})
+	return asRuntime(t, db, func(runtime *gorm.DB) (ResumedHistory, error) {
+		return ResumeWalletHistory(context.Background(), runtime, ResumeHistoryRequest{WalletID: wallet,
+			ConsoleDoor: ConsoleDoor{"operator:console", reason, event}})
+	})
 }
 
-// DEAD counts the wallets whose history spent its attempts: one history-resume walked again has left it.
-func TestDeadCountsOnlyWalletsWhoseHistorySpentItsAttempts(t *testing.T) {
-	db := testutil.NewPostgresDB(t)
-	networkID := seedHistoryOpsNetwork(t, db)
-	resumed := seedHistoryOpsWallet(t, db, networkID, "completed")
-	seedHistoryOpsJob(t, db, resumed, "failed", 1)
-	seedHistoryOpsJob(t, db, resumed, "completed", 2)
-	stuck := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, stuck, "failed", 1)
-	testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_sync_failure_code = 'history_backfill_attempts_exhausted'
-		WHERE id = ?`, stuck)
-	refused := seedHistoryOpsWallet(t, db, networkID, "failed")
-	seedHistoryOpsJob(t, db, refused, "failed", 1)
-
-	status, err := ReadHistoryStatus(context.Background(), db)
-	if err != nil {
-		t.Fatalf("read history status: %v", err)
-	}
-	for _, network := range status.Networks {
-		if network.BlockchainID == networkID && (network.Dead != 1 || network.Completed != 1) {
-			t.Fatalf("counts = %+v, want 1 dead (only the wallet that spent its attempts) and 1 completed", network)
-		}
+func requireRefusal(t *testing.T, err error, code string) {
+	t.Helper()
+	if refusal, ok := errors.AsType[*DoorRefusal](err); !ok || refusal.Code != code {
+		t.Fatalf("got %v, want the refusal %s", err, code)
 	}
 }
 
@@ -96,18 +41,9 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
 	seedHistoryOpsJob(t, db, walletID, "failed", 1)
 
-	result, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
-		DepositWalletID: walletID, Operator: "operator", Reason: "archive node provisioned",
-	})
-	if err != nil {
-		t.Fatalf("resume wallet history: %v", err)
-	}
-	if result.AuditEventID == uuid.Nil {
-		t.Fatal("no audit event was recorded for an operator state change")
-	}
-	if result.FailureCode != "history_evm_node_state_balance_mismatch" {
-		t.Fatalf("cleared code = %q, want the failure the operator is deciding about",
-			result.FailureCode)
+	result, err := resumeHistory(t, db, walletID)
+	if err != nil || result.NetworkID != networkID {
+		t.Fatalf("resume wallet history = %+v, %v", result, err)
 	}
 
 	var deposit models.DepositWallet
@@ -130,14 +66,48 @@ func TestResumingAFailedWalletIsAuditedAndReversesOnlyTheFailure(t *testing.T) {
 	if jobs != 1 {
 		t.Fatalf("terminal jobs = %d, want the failed generation preserved", jobs)
 	}
-	var audits int64
-	if err := db.Table("audit_events").
-		Where("action = 'history.resume' AND target_id = ?", walletID.String()).
-		Count(&audits).Error; err != nil {
-		t.Fatalf("count audit events: %v", err)
+	var cleared string
+	if err := db.Raw(`SELECT string_agg(target_type || ' ' || (before_state ->> 'history_sync_failure_code'), ',')
+		  FROM audit_events WHERE action = 'history.resume' AND target_id = ?`, walletID.String()).
+		Scan(&cleared).Error; err != nil || cleared != "deposit_wallet history_evm_node_state_balance_mismatch" {
+		t.Fatalf("the audit rows are %q (%v), want one that keeps the failure it cleared", cleared, err)
 	}
-	if audits != 1 {
-		t.Fatalf("audit events = %d, want exactly one", audits)
+}
+
+// The network page's Retry: the treasury's own failure and live job go, a customer's stay.
+func TestResumingAFailedTreasuryLeavesItsCustomersAlone(t *testing.T) {
+	db := testutil.NewPostgresDB(t)
+	networkID := seedHistoryOpsNetwork(t, db)
+	customer := seedHistoryOpsWallet(t, db, networkID, "failed")
+	seedHistoryOpsJob(t, db, customer, "pending", 1)
+	var treasury uuid.UUID
+	if err := db.Raw(`UPDATE wallet_meta SET history_sync_status = 'failed', history_sync_failure_code = 'history_test',
+		history_sync_failure_message = 'test' WHERE blockchain_id = ? RETURNING id`, networkID).Row().
+		Scan(&treasury); err != nil {
+		t.Fatal(err)
+	}
+	root := uuid.New()
+	testutil.MustExec(t, db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+		VALUES (?, ?, ?, 0, 'm/0')`, root, "treasury-"+root.String(), treasury)
+	testutil.MustExec(t, db, `
+		INSERT INTO history_backfill_jobs (id, wallet_id, blockchain_id, provider, stream, generation,
+			frozen_upper_boundary, opaque_cursor, allowlist_revision, status, max_attempts, next_attempt_at)
+		VALUES (gen_random_uuid(), ?, ?, 'test_provider', 'test_stream', 1, '{"position":1}', '{}', 1, 'pending', 10,
+			clock_timestamp())`, root, networkID)
+
+	if _, err := resumeHistory(t, db, treasury); err != nil {
+		t.Fatalf("resume the treasury's history: %v", err)
+	}
+	var states string
+	if err := db.Raw(`
+		SELECT (SELECT history_sync_status FROM wallet_meta WHERE id = @treasury) || ' ' ||
+		       (SELECT status FROM history_backfill_jobs WHERE wallet_id = @root) || ' ' ||
+		       (SELECT history_sync_status FROM deposit_wallets WHERE id = @customer) || ' ' ||
+		       (SELECT status FROM history_backfill_jobs WHERE deposit_wallet_id = @customer) || ' ' ||
+		       (SELECT target_type FROM audit_events WHERE action = 'history.resume')`,
+		map[string]any{"treasury": treasury, "root": root, "customer": customer}).Scan(&states).Error; err != nil ||
+		states != "pending cancelled failed pending main_wallet" {
+		t.Fatalf("treasury, its job, customer, its job, audit target = %s (%v)", states, err)
 	}
 }
 
@@ -151,14 +121,8 @@ func TestResumingCancelsTheStaleGenerationsLiveJobs(t *testing.T) {
 	otherID := seedHistoryOpsWallet(t, db, networkID, "pending")
 	seedHistoryOpsJob(t, db, otherID, "pending", 1)
 
-	result, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
-		DepositWalletID: walletID, Operator: "operator", Reason: "archive node provisioned",
-	})
-	if err != nil {
+	if _, err := resumeHistory(t, db, walletID); err != nil {
 		t.Fatalf("resume wallet history: %v", err)
-	}
-	if result.CancelledJobs != 1 {
-		t.Fatalf("cancelled jobs = %d, want the retry sibling", result.CancelledJobs)
 	}
 	var otherStatus string
 	if err := db.Table("history_backfill_jobs").Where("deposit_wallet_id = ?", otherID).
@@ -184,20 +148,10 @@ func TestResumingAWalletThatDidNotFailIsRefused(t *testing.T) {
 	networkID := seedHistoryOpsNetwork(t, db)
 	walletID := seedHistoryOpsWallet(t, db, networkID, "pending")
 
-	_, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
-		DepositWalletID: walletID, Operator: "operator", Reason: "guessing",
-	})
-	if !errors.Is(err, ErrHistoryNotFailed) {
-		t.Fatalf("got %v, want ErrHistoryNotFailed", err)
-	}
-	for _, missing := range []ResumeHistoryRequest{
-		{DepositWalletID: walletID, Reason: "no operator"},
-		{DepositWalletID: walletID, Operator: "operator"},
-		{Operator: "operator", Reason: "no wallet"},
-	} {
-		if _, err := ResumeWalletHistory(context.Background(), db, missing); err == nil {
-			t.Fatalf("an unaccountable resume was accepted: %+v", missing)
-		}
+	_, err := resumeHistory(t, db, walletID)
+	requireRefusal(t, err, HistoryNotFailed)
+	if _, err := resumeHistory(t, db, uuid.New()); !errors.Is(err, ErrConsoleDoorNotFound) {
+		t.Fatalf("resuming an unknown wallet = %v, want %v", err, ErrConsoleDoorNotFound)
 	}
 }
 
@@ -219,18 +173,14 @@ func TestResumingAnAddressThatFailedTheFreshnessCheckIsRefused(t *testing.T) {
 		walletID := seedHistoryOpsWallet(t, db, networkID, "failed")
 		testutil.MustExec(t, db, `UPDATE deposit_wallets SET history_sync_failure_code = ? WHERE id = ?`,
 			tc.code, walletID)
-		_, err := ResumeWalletHistory(context.Background(), db, ResumeHistoryRequest{
-			DepositWalletID: walletID, Operator: "operator", Reason: "try again",
-		})
+		_, err := resumeHistory(t, db, walletID)
 		if tc.resumable {
 			if err != nil {
 				t.Fatalf("%s: resume = %v, want it to go ahead", tc.code, err)
 			}
 			continue
 		}
-		if !errors.Is(err, ErrHistoryNeverFresh) {
-			t.Fatalf("%s: resume = %v, want ErrHistoryNeverFresh", tc.code, err)
-		}
+		requireRefusal(t, err, HistoryAddressUsedBefore)
 		var status string
 		if err := db.Table("deposit_wallets").Where("id = ?", walletID).
 			Pluck("history_sync_status", &status).Error; err != nil || status != "failed" {

@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// A history that spent its attempts counts until history-resume enrolls it again; another failure does not.
+// A history that spent its attempts counts until a retry enrolls it again; another failure does not.
 func TestAHistoryThatSpentItsAttemptsIsCountedUntilItIsResumed(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	failHistory := func(wallet moneyWallet, code string) {

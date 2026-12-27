@@ -1,11 +1,14 @@
-// The doors that take a reason: clearing a network's halt, skipping what it cannot read, a token's deposits and payouts,
-// holding payout sends, releasing a payout an outside transfer seemed to pay, and the two ends of a stuck payout.
+// The doors that take a reason: clearing a network's halt, skipping what it cannot read, trying a failed history again,
+// raising a deposit index, a token's deposits and payouts, holding payout sends, releasing a payout an outside transfer
+// seemed to pay, and the two ends of a stuck payout.
 // The dialogs and the console's routes run the same checks as the backend; the backend decides.
 import { checkCountReason } from "./treasuryCount.js";
 import { errorMessageOf, isUuid, type Validation } from "./withdrawalForm.js";
 
 export const CLEAR_HALT_DOOR = "custom:scanners.clear_halt";
 export const SKIP_UNREADABLE_DOOR = "custom:scanners.skip_unreadable";
+/** The same trust as returning a set-aside item: work that gave up tries again. */
+export const RETRY_HISTORY_DOOR = "custom:lane_items.return";
 export const CAPABILITY_DOOR = "custom:blockchains.configure";
 export const HOLD_SENDS_DOOR = "custom:payouts.hold";
 export const RELEASE_PAYOUT_DOOR = "custom:payouts.release_repeated";
@@ -31,6 +34,15 @@ export type UnreadableTransaction = { position: string; block: string; transacti
 
 export const SKIP_NOTE =
   "Try another node first. Then open the transaction in an explorer and copy its id. If it paid one of your customers, the balance check usually finds the payment within a day (later on a small Tron plan): paste the id when you credit it from Deposit gaps. The check does not cover addresses used before Fiatless, closed addresses or coins you have not enabled: look for those in the explorer now.";
+
+export const RETRY_NOTE =
+  "Correct the cause first, or the history fails again. Deposits are credited all the while; sweeps wait until the history is complete.";
+
+/** Why a history failed, as Retry shows it: the code the docs explain, and the backend's words. */
+export const historyFacts = (code: unknown, message: unknown) => [
+  { k: "Code", v: String(code ?? "—") },
+  { k: "Why", v: String(message ?? "—") },
+];
 
 // Most networks spell a hash in hex, Solana in base58.
 const CHAIN_HASH = /^[0-9A-Za-z]{32,88}$/;
@@ -63,6 +75,18 @@ export function parseSkipSubmission(networkId: unknown, body: unknown): Validati
     ok: true,
     value: { network_id, block, transaction, nothing_left_own_addresses: true, reason: reason.value },
   };
+}
+
+/** The next customer address is handed out above the index, on every network of the seed. */
+export type RaiseIndexSubmission = { network_id: string; index: number; reason: string };
+
+export function parseRaiseIndexSubmission(networkId: unknown, body: unknown): Validation<RaiseIndexSubmission> {
+  if (!isUuid(networkId)) return { ok: false, error: "A network id is required" };
+  const { index, reason: given } = inputOf(body);
+  if (typeof index !== "number" || !Number.isInteger(index) || index < 1 || index > 2_147_483_647)
+    return { ok: false, error: "Enter the index as a whole number, from 1 to 2147483647" };
+  const reason = checkCountReason(given);
+  return reason.ok ? { ok: true, value: { network_id: networkId.toLowerCase(), index, reason: reason.value } } : reason;
 }
 
 export type PaidBySubmission = { withdrawal_id: string; transaction: string; reason: string };
@@ -176,6 +200,11 @@ const REFUSALS: Record<string, string> = {
   not_waiting: "Nothing changed: the scanner no longer waits on this transaction. Reload the page.",
   transaction_is_ours:
     "Nothing changed: one of your own addresses made this transaction, so skipping it could pay twice. Use another node, or wait for a release that reads it.",
+  history_not_failed:
+    "Nothing changed: this history has not failed, or someone has already retried it. Reload the page.",
+  address_used_before:
+    "Nothing changed: this address was used before Fiatless, so no retry can prove its history. Give the customer a new address.",
+  network_hands_out_no_addresses: "Nothing changed: this network hands out no customer addresses.",
   asset_not_active: "Nothing changed: the asset is not enabled yet. Enable it first.",
   native_asset:
     "Nothing changed: the network's own coin pays every fee there, so it always takes deposits and pays out. Hold sends stops every payout.",

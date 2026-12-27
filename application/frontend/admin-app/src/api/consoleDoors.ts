@@ -6,23 +6,28 @@ import {
   END_PAYOUT_DOOR,
   HOLD_SENDS_DOOR,
   RELEASE_PAYOUT_DOOR,
+  RETRY_HISTORY_DOOR,
   SKIP_UNREADABLE_DOOR,
   capabilityDecision,
   doorRequest,
   parseCapabilitySubmission,
   parseFailPayoutSubmission,
   parsePaidBySubmission,
+  parseRaiseIndexSubmission,
   parseReasonSubmission,
   parseSendsSubmission,
   parseSkipSubmission,
   sendsDecision,
 } from "../../custom/shared/consoleDoors.js";
+import { REBIND_DOOR } from "../../custom/shared/treasuryBinding.js";
 import {
   clearNetworkHalt,
   confirmPaidPayout,
   failPayout,
   payoutSends,
+  raiseDepositIndex,
   releaseRepeatedPayout,
+  resumeHistory,
   send,
   setAssetCapability,
   setPayoutSends,
@@ -72,6 +77,37 @@ export function initConsoleDoorsApi(app: express.Application, admin: AdminForth)
         ),
       );
     },
+  });
+
+  // A customer's address, or a treasury by its wallet_meta row.
+  route(app, admin, {
+    method: "post",
+    path: "/wallets/:walletId/resume-history",
+    key: RETRY_HISTORY_DOOR,
+    parse: (req) => parseReasonSubmission(req.params?.walletId, req.body, "wallet"),
+    audit: ({ id, reason }) => ({
+      action: "history.resume",
+      targetType: "wallet",
+      targetId: id,
+      after: { reason },
+    }),
+    handle: async ({ res, value, auditEventId }) =>
+      send(res, await resumeHistory(value.id, doorRequest({ reason: value.reason }, auditEventId))),
+  });
+
+  route(app, admin, {
+    method: "post",
+    path: "/networks/:networkId/deposit-index",
+    key: REBIND_DOOR,
+    parse: (req) => parseRaiseIndexSubmission(req.params?.networkId, req.body),
+    audit: ({ network_id, ...decision }) => ({
+      action: "deposit_index.raise",
+      targetType: "blockchain",
+      targetId: network_id,
+      after: decision,
+    }),
+    handle: async ({ res, value: { network_id, ...decision }, auditEventId }) =>
+      send(res, await raiseDepositIndex(network_id, doorRequest(decision, auditEventId))),
   });
 
   route(app, admin, {

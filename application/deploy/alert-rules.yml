@@ -135,7 +135,7 @@ groups:
       - alert: HistoryBackfillJobsDead
         # A job that spent its attempts failed its wallet with
         # history_backfill_attempts_exhausted, and nothing retries it; this
-        # clears once history-resume enrolls the wallet again.
+        # clears once a Retry enrolls the wallet again.
         expr: fiatless_history_backfill_attempts_exhausted > 0
         for: 15m
         labels:

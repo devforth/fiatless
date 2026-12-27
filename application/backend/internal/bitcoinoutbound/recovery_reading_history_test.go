@@ -63,7 +63,7 @@ func (f *outboundFixture) historyPage(t *testing.T, txid string, position, sats 
 }
 
 // The network's main wallet, the treasury, with its history walk in this state.
-func (f *outboundFixture) treasuryWalk(t *testing.T, status string) uuid.UUID {
+func (f *outboundFixture) treasuryWalk(t *testing.T, status string) {
 	t.Helper()
 	meta := uuid.New()
 	testutil.SeedCustodyRoot(t, f.db, meta, f.blockchainID, f.treasury)
@@ -78,7 +78,6 @@ func (f *outboundFixture) treasuryWalk(t *testing.T, status string) uuid.UUID {
 	default:
 		mustExec(t, f.db, `UPDATE wallet_meta SET history_sync_status = ? WHERE id = ?`, status, meta)
 	}
-	return meta
 }
 
 // The treasury's history walk completes, now, as the history lane records it.
@@ -182,14 +181,14 @@ func TestTheRecoveryMempoolReadingWaitsForTheHistoryTheIngesterOwes(t *testing.T
 func TestTheRecoveryMempoolReadingWaitsForTheTreasurysHistoryWalk(t *testing.T) {
 	t.Parallel()
 	for _, walk := range []struct{ status, named string }{
-		{"pending", "the walk is pending (fiatless history shows it)"},
-		{"running", "the walk is running (fiatless history shows it)"},
-		{"failed", "the walk failed: fix its cause (fiatless history names it), then history-resume -wallet "},
+		{"pending", "the walk is pending (the network's page in the console shows it)"},
+		{"running", "the walk is running (the network's page in the console shows it)"},
+		{"failed", "the walk failed: the network's page in the console says why; fix that, then press Retry there"},
 	} {
 		t.Run(walk.status, func(t *testing.T) {
 			f := newOutboundFixture(t)
 			f.treasuryCoins(t, 3)
-			meta := f.treasuryWalk(t, walk.status)
+			f.treasuryWalk(t, walk.status)
 			if _, err := ops.BeginRecovery(context.Background(), f.db, ops.BeginRecoveryRequest{
 				RecoveryPoint: time.Now().Add(-time.Minute), Operator: "bob", Reason: "restored"}); err != nil {
 				t.Fatal(err)
@@ -204,9 +203,6 @@ func TestTheRecoveryMempoolReadingWaitsForTheTreasurysHistoryWalk(t *testing.T) 
 			}
 			named := historyOwed + ", and one may be a coin the old database spent, so that mempool reading waits: " +
 				walk.named
-			if walk.status == "failed" {
-				named += meta.String()
-			}
 			if status := f.recoveryStatus(t); !strings.Contains(status, named+"\n") {
 				t.Fatalf("recovery-status does not name the walk:\n%s", status)
 			}

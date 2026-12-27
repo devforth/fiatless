@@ -10,9 +10,11 @@ import {
   END_PAYOUT_DOOR,
   HOLD_SENDS_DOOR,
   RELEASE_PAYOUT_DOOR,
+  RETRY_HISTORY_DOOR,
   SKIP_UNREADABLE_DOOR,
   doorRefusal,
 } from "../../custom/shared/consoleDoors.js";
+import { REBIND_DOOR } from "../../custom/shared/treasuryBinding.js";
 
 const ID = "4d1f8e2a-6b3c-4a5d-9e7f-1a2b3c4d5e6f";
 const REASON = "Checked on the explorer: the node is synced again";
@@ -74,6 +76,26 @@ const DOORS: Door[] = [
     after: { block: BLOCK, transaction: TRANSACTION, nothing_left_own_addresses: true, reason: REASON },
     backendPath: `/api/v1/admin/networks/${ID}/skip-unreadable`,
     sent: { block_hash: BLOCK, tx_hash: TRANSACTION, nothing_left_own_addresses: true, reason: REASON },
+  },
+  {
+    route: "POST /wallets/:walletId/resume-history",
+    key: RETRY_HISTORY_DOOR,
+    params: { walletId: ID },
+    body: { reason: REASON },
+    action: "admin_console.history.resume",
+    targetType: "wallet",
+    after: { reason: REASON },
+    backendPath: `/api/v1/admin/wallets/${ID}/resume-history`,
+  },
+  {
+    route: "POST /networks/:networkId/deposit-index",
+    key: REBIND_DOOR,
+    params: { networkId: ID },
+    body: { index: 412, reason: REASON },
+    action: "admin_console.deposit_index.raise",
+    targetType: "blockchain",
+    after: { index: 412, reason: REASON },
+    backendPath: `/api/v1/admin/networks/${ID}/deposit-index`,
   },
   {
     route: "POST /withdrawals/:withdrawalId/release",
@@ -184,6 +206,9 @@ test("a malformed request reaches neither the audit trail nor the backend", asyn
   }
   for (const value of [undefined, false, "true", 1])
     malformed.push([skip, skip.params, { ...skip.body, nothing_left_own_addresses: value }]);
+  const raise = DOORS.find((door) => door.key === REBIND_DOOR)!;
+  for (const index of [undefined, null, "412", 0, -1, 1.5, 2_147_483_648])
+    malformed.push([raise, raise.params, { ...raise.body, index }]);
   const [paid, unpaid] = DOORS.slice(-2);
   for (const transaction of [undefined, "", "0xabc", `${TRANSACTION} ${TRANSACTION}`, 42])
     malformed.push([paid, paid.params, { ...paid.body, transaction }]);
@@ -231,7 +256,7 @@ test("who held sends is an email: payout readers see the hold, audit readers alo
 });
 
 test("every refusal the backend names reads as what to do next; anything else as the backend said it", async () => {
-  assert.equal(DOOR_REFUSAL_CODES.length, 12);
+  assert.equal(DOOR_REFUSAL_CODES.length, 15);
   for (const code of DOOR_REFUSAL_CODES) {
     assert.match(doorRefusal(409, { error: { code, message: "raw" } }), /^Nothing changed: /, code);
   }

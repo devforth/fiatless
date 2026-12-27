@@ -123,7 +123,7 @@ Before you take traffic, all of these must hold:
   halted. `no chain is enabled` is not acceptance.
 - `GET /api/v1/networks` lists `tron`, `ethereum` and `bsc`, each with `testnet` false.
 - `GET /api/v1/assets` lists the five tokens with deposits and payouts on.
-- `fiatless-cli history` shows Tron with `RETRYING` 0 and `FAILED` 0.
+- On Tron's page in the console, **Details**, then **Technical**, shows its treasury history as **Complete**.
 - From outside your network only your TLS terminator answers ([From outside](../connect/tls-proxy.md#from-outside)).
 - The database roles have no extra rights ([Roles](../connect/database.md#roles)).
 - No account on the host uses the image's uids ([The host's uids](deploy.md#host-uids)).

@@ -62,6 +62,33 @@ func TestEachDoorTakesItsOwnConsoleRowOnce(t *testing.T) {
 					return skipped.DoorAnswer, err
 				}}
 		},
+		"resume history": func(t *testing.T) auditedDoor {
+			db := testutilDB(t)
+			wallet := seedHistoryOpsWallet(t, db, seedHistoryOpsNetwork(t, db), "failed")
+			return auditedDoor{db, resumeHistoryConsoleAction, "wallet", wallet,
+				map[string]any{"reason": "the node is back"}, ErrInvalidConsoleDoor,
+				func(event uuid.UUID) (DoorAnswer, error) {
+					resumed, err := asRuntime(t, db, func(runtime *gorm.DB) (ResumedHistory, error) {
+						return ResumeWalletHistory(context.Background(), runtime, ResumeHistoryRequest{WalletID: wallet,
+							ConsoleDoor: ConsoleDoor{"operator:console", "the node is back", event}})
+					})
+					return resumed.DoorAnswer, err
+				}}
+		},
+		"raise deposit index": func(t *testing.T) auditedDoor {
+			db := testutilDB(t)
+			network := seedSeedNetwork(t, db, "Ethereum SEPOLIA", "11155111",
+				"0xdb3D8F08b815FA39900935C33A337Ac6BfbbcAbA", 5)
+			return auditedDoor{db, raiseIndexConsoleAction, "blockchain", network,
+				map[string]any{"reason": "the old log", "index": 7}, ErrInvalidConsoleDoor,
+				func(event uuid.UUID) (DoorAnswer, error) {
+					raised, err := asRuntime(t, db, func(runtime *gorm.DB) (RaisedDepositIndex, error) {
+						return RaiseDepositIndex(context.Background(), runtime, RaiseDepositIndexRequest{NetworkID: network,
+							Index: 7, ConsoleDoor: ConsoleDoor{"operator:console", "the old log", event}})
+					})
+					return raised.DoorAnswer, err
+				}}
+		},
 		"start over": func(t *testing.T) auditedDoor {
 			f := newRebindFixture(t)
 			return auditedDoor{f.db, rebindConsoleAction, "blockchain", f.network,

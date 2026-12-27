@@ -311,8 +311,8 @@ type SafeError struct {
 	// BackPressure: the provider could not answer yet, so the retry spends no attempt.
 	BackPressure bool
 	Cause        error
-	// Diagnostic reaches the task log and the job's last_error, so it is built from structured facts, never
-	// error text: a database error can echo its connection string.
+	// Diagnostic reaches the task log, the job's last_error and the console, so it is built from structured facts,
+	// never error text: a database error can echo its connection string.
 	Diagnostic string
 }
 

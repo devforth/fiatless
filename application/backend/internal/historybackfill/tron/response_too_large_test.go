@@ -61,7 +61,7 @@ func TestATronscanPagePastTheCeilingFailsTheWalletByName(t *testing.T) {
 		var safe *historybackfill.SafeError
 		if !errors.As(err, &safe) || safe.Code != "history_tron_response_too_large" || safe.Retryable ||
 			!errors.Is(err, errors.Unwrap(refusal)) || !strings.Contains(safe.Diagnostic, "TRONSCAN_BASE_URL") ||
-			!strings.Contains(safe.Diagnostic, "history-resume") {
+			!strings.Contains(safe.Diagnostic, "press Retry") {
 			t.Fatalf("got %v (diagnostic %q), want a permanent history_tron_response_too_large naming its next step",
 				err, safe.Diagnostic)
 		}

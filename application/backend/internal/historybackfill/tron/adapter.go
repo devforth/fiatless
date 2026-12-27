@@ -334,7 +334,7 @@ func verifyWalkCoverage(state cursor, page DiscoveryPage) error {
 		return historybackfill.PermanentFailure("history_tron_coverage_incomplete",
 			fmt.Errorf(
 				"Tronscan reports %d row(s) for this %s walk but ended it at row %d; the remaining history was "+
-					"never offered, so this wallet has not been read; run fiatless history-resume for it once "+
+					"never offered, so this wallet has not been read; press Retry in the console once "+
 					"Tronscan serves its whole list",
 				total, state.Phase, consumed))
 	}

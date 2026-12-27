@@ -254,6 +254,7 @@ func TestHistorySQLStoreFencesLeaseAndRedactsTerminalFailure(t *testing.T) {
 	failure := historybackfill.SafeError{
 		Code: "provider_account_disabled", PublicMessage: "History provider is unavailable for this network.",
 		Retryable: false, Cause: errors.New("secret provider response api-key=do-not-store"),
+		Diagnostic: "the provider answered HTTP 403",
 	}
 	if err := store.Fail(context.Background(), *job, failure); err != nil {
 		t.Fatalf("fail leased history job: %v", err)
@@ -272,7 +273,8 @@ func TestHistorySQLStoreFencesLeaseAndRedactsTerminalFailure(t *testing.T) {
 	}
 	if deposit.HistorySyncStatus != models.DepositHistorySyncStatusFailed ||
 		deposit.HistorySyncFailureCode == nil || *deposit.HistorySyncFailureCode != failure.Code ||
-		deposit.HistorySyncFailureMessage == nil || *deposit.HistorySyncFailureMessage != failure.PublicMessage {
+		deposit.HistorySyncFailureMessage == nil || *deposit.HistorySyncFailureMessage !=
+		"History provider is unavailable for this network: the provider answered HTTP 403" {
 		t.Fatalf("safe deposit history failure = %#v", deposit)
 	}
 }

@@ -33,31 +33,6 @@ Operator actions (each records an audit_events row):
                -operator <name>     who is accountable
                -reason <text>       what was checked, and what it showed
 
-  history      Show wallet history synchronization state per network, and the
-               wallets whose history failed. A wallet that never reaches
-               'completed' is silently skipped by every consolidation query.
-
-  history-resume
-               Return a failed wallet to the history queue. The running chain
-               module re-enqueues it at a fresh boundary and a new generation.
-               -wallet <uuid>       a wallet id printed by history: a deposit
-                                    wallet's, or a main wallet's
-               -operator <name>     who is accountable
-               -reason <text>       why the failure is safe to retry
-
-  raise-deposit-index
-               Hand out the network's next deposit address above this index,
-               and on every network that derives from the same seed and path
-               (EVM networks on one seed), whose addresses at an index are one
-               address: for a seed that handed out addresses before this
-               install, or a lost database that handed out more than
-               recovery-status shows. It only raises.
-               -network <uuid>      network id
-               -index <n>           the highest index handed out or used on
-                                    the seed
-               -operator <name>     who is accountable
-               -reason <text>       where the number comes from
-
   reanchor     Move an EVM live scanner that waits on a block its node no
                longer keeps (evm_node_state_unavailable or
                evm_node_history_unavailable), or answers past the client's
@@ -218,15 +193,6 @@ func run(ctx context.Context, db *gorm.DB, deps Dependencies, output io.Writer, 
 		return flag.ErrHelp
 	case "fill-nonce-gap":
 		return runFillNonceGap(ctx, db, output, args[1:])
-	case "raise-deposit-index":
-		return runRaiseDepositIndex(ctx, db, output, args[1:])
-	case "history":
-		if err := noFlags(args[0], output, args[1:]); err != nil {
-			return err
-		}
-		return runHistoryStatus(ctx, db, output)
-	case "history-resume":
-		return runHistoryResume(ctx, db, output, args[1:])
 	case "recovery-begin":
 		return runRecoveryBegin(ctx, db, output, args[1:])
 	case "recovery-status":

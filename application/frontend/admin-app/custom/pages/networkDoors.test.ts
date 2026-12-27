@@ -230,6 +230,79 @@ test("Start over is offered on a halted treasury binding only with the rebind ke
   );
 });
 
+test("Retry is offered on a failed treasury history only with its key and only where it can help, says why it failed, and posts to the wallet's resume-history route", async () => {
+  const META = "b5b50000-0000-4000-8000-0000000000f1";
+  const failed = (code: string) => ({
+    "GET /networks/status": {
+      body: {
+        ...status,
+        checkpoints: [],
+        history: [
+          {
+            id: META,
+            blockchain_id: NET,
+            status: "failed",
+            failure_code: code,
+            failure_message: "Wallet history stopped: 403",
+          },
+        ],
+      },
+    },
+    [`POST /wallets/${META}/resume-history`]: refusal("history_not_failed"),
+  });
+  const exhausted = failed("history_backfill_attempts_exhausted");
+  const without = await page([], exhausted);
+  assert.ok(without.text().includes("Treasury history failed"));
+  assert.ok(without.text().includes("Wallet history stopped: 403"));
+  assert.equal(drawn(without, "Retry"), false);
+  assert.equal(drawn(await page(["*"], failed("history_main_wallet_uncertifiable")), "Retry"), false);
+
+  const stopped = await page(["custom:lane_items.return"], exhausted);
+  await decide(stopped, "Retry", "the key was wrong");
+  assert.ok(openDialog().text().includes("history_backfill_attempts_exhausted"));
+  assert.deepEqual(posted(), [
+    { route: `POST /wallets/${META}/resume-history`, body: { reason: "the key was wrong" } },
+  ]);
+  assert.equal(
+    refusalShown(),
+    "Nothing changed: this history has not failed, or someone has already retried it. Reload the page.",
+  );
+});
+
+test("Raise… beside the deposit index is offered only with the rebind key, takes a higher whole number alone, and posts it to the network's deposit-index route", async () => {
+  const routes = {
+    "GET /networks/status": {
+      body: { ...status, history: [{ id: "m", blockchain_id: NET, status: "completed", last_index: 41 }] },
+    },
+    [`POST /networks/${NET}/deposit-index`]: refusal(
+      "index_not_above_the_counter",
+      "the network's seed has handed out index 57 already, so enter a higher one",
+    ),
+  };
+  const without = await page(["custom:lane_items.return"], routes);
+  await button(without, "Details")!.trigger("click");
+  assert.match(without.text(), /Deposit index\s*41/);
+  assert.equal(drawn(without, "Raise…"), false);
+
+  const open = await page(["custom:treasury.rebind"], routes);
+  await button(open, "Details")!.trigger("click");
+  await decide(open, "Raise…", "the old api's log", { confirm: "Raise" });
+  assert.ok(openDialog().text().includes("on every network of the same seed. It cannot be lowered again."));
+  for (const typed of ["", "41", "1e5", "-60", "50.5"]) {
+    await openDialog().findAll('input[type="text"]')[0].setValue(typed);
+    assert.equal(button(openDialog(), "Raise")!.attributes("disabled") !== undefined, true, `"${typed}" is no index`);
+  }
+  assert.deepEqual(posted(), []);
+  await openDialog().findAll('input[type="text"]')[0].setValue("50");
+  await openDialog().find("form").trigger("submit");
+  await settle();
+  assert.deepEqual(posted(), [
+    { route: `POST /networks/${NET}/deposit-index`, body: { index: 50, reason: "the old api's log" } },
+  ]);
+  // The seed's other networks may be ahead of this one: the backend's words name the index.
+  assert.match(refusalShown(), /handed out index 57 already, so enter a higher one/);
+});
+
 test("The deposit and payout switches are drawn for an enabled token only with the configure key, and post the switch", async () => {
   const assets = {
     [`GET /networks/${NET}/assets`]: {

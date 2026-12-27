@@ -63,8 +63,8 @@ func PermanentFailure(code string, cause error) error {
 func AssetSnapshotRefused(prefix string, asset uuid.UUID, reason string) error {
 	return &SafeError{
 		Code: prefix + "_asset_snapshot_invalid",
-		PublicMessage: fmt.Sprintf("Wallet history cannot read asset %s: %s. An operator must correct the asset, "+
-			"then resume this wallet's history with fiatless history-resume.", asset, reason),
+		PublicMessage: "Wallet history cannot read one of its assets. Correct the asset, then press Retry beside the " +
+			"failure in the console.",
 		Diagnostic: fmt.Sprintf("asset %s: %s", asset, reason),
 	}
 }

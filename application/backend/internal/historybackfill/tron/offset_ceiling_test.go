@@ -186,7 +186,7 @@ func TestAWindowTronscanCutShortIsIncomplete(t *testing.T) {
 	err := walkWindowed(t, index, testJob(t, blockchainID, 1_000_000, nil), adapter)
 	var safe *historybackfill.SafeError
 	if !errors.As(err, &safe) || safe.Code != "history_tron_coverage_incomplete" || safe.Retryable ||
-		!strings.Contains(err.Error(), "reports 12001 row(s)") || !strings.Contains(err.Error(), "history-resume") {
+		!strings.Contains(err.Error(), "reports 12001 row(s)") || !strings.Contains(err.Error(), "press Retry") {
 		t.Fatalf("a window missing a row ended %v, want a permanent coverage refusal naming the count and the next step", err)
 	}
 }

@@ -2,10 +2,7 @@ package ops
 
 import (
 	"context"
-	"errors"
-	"flag"
 	"fmt"
-	"io"
 	"math"
 	"slices"
 	"time"
@@ -48,73 +45,71 @@ func lockSharedDepositCounters(tx *gorm.DB, blockchainID uuid.UUID) ([]depositCo
 	return counters, highest, nil
 }
 
+// Why the console's raise of a deposit index refused.
 const (
 	DepositIndexNoAddresses = "network_hands_out_no_addresses"
 	DepositIndexNotAbove    = "index_not_above_the_counter"
+
+	raiseIndexConsoleAction = "admin_console.deposit_index.raise"
+	raiseIndexAuditAction   = "deposit_index.raise"
 )
 
-// Why raise-deposit-index refused: Code is stable, Message names the cause and the next step.
-type DepositIndexRefusal struct {
-	Code    string
-	Message string
-}
-
-func (r *DepositIndexRefusal) Error() string { return r.Code + ": " + r.Message }
-
-var ErrInvalidDepositIndex = errors.New("invalid deposit index raise")
-
 type RaiseDepositIndexRequest struct {
-	BlockchainID uuid.UUID
+	NetworkID uuid.UUID
 	// The highest index handed out or used on the network's seed; the next address is handed out above it.
-	Index    int64
-	Operator string
-	Reason   string
+	Index int64
+	ConsoleDoor
 }
 
 type RaisedDepositIndex struct {
-	BlockchainID uuid.UUID
-	Index        int64
-	Raised       []RaisedNetwork
+	NetworkID uuid.UUID `json:"network_id"`
+	Index     int64     `json:"index"`
+	DoorAnswer
 }
 
 type RaisedNetwork struct {
 	BlockchainID uuid.UUID
 	Name         string
 	From, To     int64
-	AuditEventID uuid.UUID
 }
 
-// raise-deposit-index: the next deposit address on the network, and on every network that shares its seed and path, is
-// handed out above the index. It only raises; one audit row per network it raised.
+// The next deposit address on the network, and on every network that shares its seed and path, is handed out above the
+// index. It only raises, during a recovery too; one audit row per network it raised.
 func RaiseDepositIndex(ctx context.Context, db *gorm.DB, request RaiseDepositIndexRequest) (RaisedDepositIndex, error) {
-	// The column is a signed int; a non-hardened derivation index stays below 2^31 too.
-	if db == nil || request.BlockchainID == uuid.Nil || request.Index < 0 || request.Index > math.MaxInt32 {
-		return RaisedDepositIndex{}, fmt.Errorf("%w: -network and an -index from 0 to %d are required",
-			ErrInvalidDepositIndex, math.MaxInt32)
-	}
-	operator, err := terminalOperator(request.Operator)
+	door, err := request.ConsoleDoor.checked()
 	if err != nil {
 		return RaisedDepositIndex{}, err
 	}
-	if err := terminalReason(request.Reason); err != nil {
-		return RaisedDepositIndex{}, err
+	// The column is a signed int; a non-hardened derivation index stays below 2^31 too.
+	if db == nil || request.NetworkID == uuid.Nil || request.Index < 1 || request.Index > math.MaxInt32 {
+		return RaisedDepositIndex{}, fmt.Errorf("%w: a network and an index from 1 to %d are required",
+			ErrInvalidConsoleDoor, math.MaxInt32)
 	}
-	raised := RaisedDepositIndex{BlockchainID: request.BlockchainID, Index: request.Index}
+	raised := RaisedDepositIndex{NetworkID: request.NetworkID, Index: request.Index}
 	err = db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		counters, highest, err := lockSharedDepositCounters(tx, request.BlockchainID)
+		counters, highest, err := lockSharedDepositCounters(tx, request.NetworkID)
+		if err != nil {
+			return err
+		}
+		person, err := ConsoleDoorActor(tx, raiseIndexConsoleAction, request.NetworkID.String(), door,
+			map[string]any{"reason": door.Reason, "index": request.Index}, raiseIndexAuditAction)
 		if err != nil {
 			return err
 		}
 		if counters == nil {
-			return &DepositIndexRefusal{Code: DepositIndexNoAddresses, Message: fmt.Sprintf(
-				"network %s hands out no deposit addresses here: nothing to raise", request.BlockchainID)}
+			return &DoorRefusal{Code: DepositIndexNoAddresses, Message: "the network hands out no deposit addresses here"}
 		}
 		if request.Index <= highest {
-			return &DepositIndexRefusal{Code: DepositIndexNotAbove, Message: fmt.Sprintf(
-				"the network's seed has handed out index %d already, so its next address is above %d: nothing "+
-					"changed; give an -index above %d to raise it", highest, request.Index, highest)}
+			return &DoorRefusal{Code: DepositIndexNotAbove, Message: fmt.Sprintf(
+				"the network's seed has handed out index %d already, so enter a higher one", highest)}
 		}
-		raised.Raised, err = raiseCounters(tx, counters, request.Index, operator, map[string]any{"reason": request.Reason})
+		_, err = raiseCounters(tx, counters, request.Index, func(entry auditEntry) error {
+			answer, err := recordDoorAudit(tx, door, person, entry)
+			if entry.TargetID == request.NetworkID.String() {
+				raised.DoorAnswer = answer
+			}
+			return err
+		})
 		return err
 	})
 	if err != nil {
@@ -124,15 +119,13 @@ func RaiseDepositIndex(ctx context.Context, db *gorm.DB, request RaiseDepositInd
 }
 
 func raiseCounters(
-	tx *gorm.DB, counters []depositCounter, index int64, operator string, metadata map[string]any,
+	tx *gorm.DB, counters []depositCounter, index int64, record func(auditEntry) error,
 ) (raised []RaisedNetwork, err error) {
 	for _, counter := range counters {
-		audit, err := recordAuditTx(tx, auditEntry{
-			Operator: operator, Action: "deposit_index.raise", TargetType: "blockchain",
-			TargetID: counter.BlockchainID.String(), Before: map[string]any{"last_index": counter.LastIndex},
-			After: map[string]any{"last_index": index}, Metadata: metadata,
-		})
-		if err != nil {
+		if err := record(auditEntry{
+			Action: raiseIndexAuditAction, TargetType: "blockchain", TargetID: counter.BlockchainID.String(),
+			Before: map[string]any{"last_index": counter.LastIndex}, After: map[string]any{"last_index": index},
+		}); err != nil {
 			return nil, err
 		}
 		if err := tx.Exec(`UPDATE wallet_meta SET last_index = ? WHERE blockchain_id = ? AND last_index < ?`,
@@ -140,7 +133,7 @@ func raiseCounters(
 			return nil, fmt.Errorf("raise the deposit index: %w", err)
 		}
 		raised = append(raised, RaisedNetwork{BlockchainID: counter.BlockchainID, Name: counter.Name,
-			From: counter.LastIndex, To: index, AuditEventID: audit})
+			From: counter.LastIndex, To: index})
 	}
 	return raised, nil
 }
@@ -181,42 +174,15 @@ func raiseRestoredIndexes(tx *gorm.DB, operator string, metadata map[string]any)
 		if err != nil {
 			return nil, err
 		}
-		shared, err := raiseCounters(tx, counters, restoredIndex(highest, now), operator, metadata)
+		shared, err := raiseCounters(tx, counters, restoredIndex(highest, now), func(entry auditEntry) error {
+			entry.Operator, entry.Metadata = operator, metadata
+			_, err := recordAuditTx(tx, entry)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
 		raised = append(raised, shared...)
 	}
 	return raised, nil
-}
-
-func runRaiseDepositIndex(ctx context.Context, db *gorm.DB, output io.Writer, args []string) error {
-	set := flag.NewFlagSet("raise-deposit-index", flag.ContinueOnError)
-	set.SetOutput(output)
-	network := set.String("network", "", "network id")
-	index := set.Int64("index", -1, "the highest index handed out or used on the seed")
-	operator := set.String("operator", "", "who is accountable")
-	reason := set.String("reason", "", "where the number comes from")
-	if err := parseFlags(set, args); err != nil {
-		return err
-	}
-	blockchainID, err := uuid.Parse(*network)
-	if err != nil {
-		return fmt.Errorf("-network must be a network uuid: %w", err)
-	}
-	raised, err := RaiseDepositIndex(ctx, db, RaiseDepositIndexRequest{
-		BlockchainID: blockchainID, Index: *index, Operator: *operator, Reason: *reason,
-	})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(output, "the next deposit address is handed out above index %d on:\n", raised.Index)
-	for _, network := range raised.Raised {
-		fmt.Fprintf(output, "  %s (%s), raised from %d; audit event %s\n", network.Name, network.BlockchainID,
-			network.From, network.AuditEventID)
-	}
-	if len(raised.Raised) > 1 {
-		fmt.Fprintln(output, "These networks derive from one seed and path: an index is one address on each.")
-	}
-	return nil
 }

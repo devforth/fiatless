@@ -42,8 +42,8 @@ func (d *TronscanDiscovery) failed(ctx context.Context, err error) error {
 		return &historybackfill.SafeError{Code: "history_tron_response_too_large", Cause: err,
 			PublicMessage: "Wallet history synchronization cannot verify this provider response.",
 			Diagnostic: fmt.Sprintf("Tronscan at TRONSCAN_BASE_URL answered a page past %d MiB or longer than "+
-				"asked, more than any page of transactions holds: point it at Tronscan's API, then run fiatless "+
-				"history-resume for this wallet", tronscan.MaxResponseBytes>>20)}
+				"asked, more than any page of transactions holds: point it at Tronscan's API, then press Retry "+
+				"beside this failure in the console", tronscan.MaxResponseBytes>>20)}
 	}
 	failure := historybackfill.BackPressure("history_tron_provider_unavailable", err)
 	failure.Diagnostic = d.unavailable
@@ -56,7 +56,7 @@ func (d *TronscanDiscovery) failed(ctx context.Context, err error) error {
 		// A path or query Tronscan does not serve is the setting, which no wait mends: it spends attempts.
 		failure.Code, failure.BackPressure = "history_tron_tronscan_misconfigured", false
 		failure.Diagnostic += ", which it does not serve: set TRONSCAN_BASE_URL to Tronscan's API base URL, " +
-			"recreate the api, then run fiatless history-resume for each wallet whose history failed"
+			"recreate the api, then press Retry beside each failed history in the console"
 	}
 	return failure
 }

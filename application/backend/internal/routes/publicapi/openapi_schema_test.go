@@ -124,6 +124,12 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"skipUnreadable": {request: skipUnreadableRequest{}, responses: map[string]any{
 		"200": ops.SkipUnreadableResult{}, "409": refusalBody{},
 	}},
+	"raiseDepositIndex": {request: raiseDepositIndexRequest{}, responses: map[string]any{
+		"200": ops.RaisedDepositIndex{}, "409": refusalBody{},
+	}},
+	"resumeHistory": {request: consoleDoorRequest{}, responses: map[string]any{
+		"200": ops.ResumedHistory{}, "409": refusalBody{},
+	}},
 	"setAssetCapability": {request: assetCapabilityRequest{}, responses: map[string]any{
 		"200": ops.AssetCapabilities{}, "409": refusalBody{},
 	}},

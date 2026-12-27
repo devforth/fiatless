@@ -144,7 +144,7 @@ export const DOORS: readonly Door[] = [
     door: "lane_items.return",
     label: "Retry a set-aside item",
     description:
-      "Tries again a payout, sweep, reconciliation case or history job that was set aside after the same failure five times in a row.",
+      "Tries again a payout, sweep, reconciliation case or history job that was set aside after the same failure five times in a row, and a wallet's history that failed.",
     risk: "high",
   },
   {
@@ -157,7 +157,7 @@ export const DOORS: readonly Door[] = [
     door: "treasury.rebind",
     label: "Start a halted network over",
     description:
-      "Removes everything held about a network whose seed derives another treasury and binds it to this seed's. Coins on the chain stay where they are; only the old seed moves them.",
+      "Removes everything held about a network whose seed derives another treasury and binds it to this seed's. Coins on the chain stay where they are; only the old seed moves them. Also raises the index the seed's next customer address is handed out above, which nothing lowers again.",
     risk: "high",
   },
   {

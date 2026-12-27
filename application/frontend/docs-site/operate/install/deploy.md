@@ -178,15 +178,15 @@ Operator commands ([CLI](../reference/cli.md)) run inside the api's container. T
 [fiatless-cli](../../../../deploy/fiatless-cli) runs one there for you:
 
 ```sh
-fiatless-cli history
+fiatless-cli recovery-status
 ```
 
 It uses the container named `fiatless`, or the one `FIATLESS_CONTAINER` names: under the production composition, set it to
 the api's container, which `docker compose ps api` shows. Without the script, use
-`docker exec -it <container> fiatless history` on the one image, and on the production composition:
+`docker exec -it <container> fiatless recovery-status` on the one image, and on the production composition:
 
 ```sh
-docker compose --env-file /path/to/operator.env -f compose.yml exec api /app/fiatless history
+docker compose --env-file /path/to/operator.env -f compose.yml exec api /app/fiatless recovery-status
 ```
 
 Some commands need the api stopped, such as `fiatless recovery-begin`. Stop it, and `fiatless-cli` runs the command in a
@@ -232,11 +232,7 @@ You set again:
 
 - **The deposit index, before the first new address.** The new database would hand out the seed's old addresses again,
   to new customers. Find the highest index used, in the old database's `wallet_meta.last_index` or your own records, and
-  raise each network past it:
-
-  ```sh
-  fiatless-cli raise-deposit-index -network <uuid> -index <n> -operator <you> -reason "<where n comes from>"
-  ```
+  raise each network past it ([Raising the deposit index](../security/custody.md#raise-the-deposit-index)).
 
 - **Tokens** ([Tokens](../run/tokens.md)).
 - **Sweep policies, fee limits and confirmation counts** you changed from the defaults.

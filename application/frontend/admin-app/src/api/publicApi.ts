@@ -45,6 +45,8 @@ export const OPERATIONS = {
   setPayoutSends: { method: "POST", path: "/admin/payout-sends" },
   clearNetworkHalt: { method: "POST", path: "/admin/networks/{network_id}/clear-halt" },
   skipUnreadable: { method: "POST", path: "/admin/networks/{network_id}/skip-unreadable" },
+  raiseDepositIndex: { method: "POST", path: "/admin/networks/{network_id}/deposit-index" },
+  resumeHistory: { method: "POST", path: "/admin/wallets/{id}/resume-history" },
   setAssetCapability: { method: "POST", path: "/admin/assets/{asset_id}/capability" },
   getPayoutApproval: { method: "GET", path: "/admin/payout-approval" },
   setPayoutApproval: { method: "POST", path: "/admin/payout-approval" },
@@ -392,6 +394,8 @@ export const READERS = {
   setPayoutSends: payoutSendsOf,
   clearNetworkHalt: doneOf,
   skipUnreadable: doneOf,
+  raiseDepositIndex: doneOf,
+  resumeHistory: doneOf,
   setAssetCapability: doneOf,
   getPayoutApproval: payoutApprovalOf,
   setPayoutApproval: payoutApprovalOf,
@@ -586,6 +590,9 @@ export const setPayoutSends = (body: Body) => call("setPayoutSends", { body });
 
 export const clearNetworkHalt = (networkId: string, body: Body) => call("clearNetworkHalt", { id: networkId, body });
 export const skipUnreadable = (networkId: string, body: Body) => call("skipUnreadable", { id: networkId, body });
+export const raiseDepositIndex = (networkId: string, body: Body) => call("raiseDepositIndex", { id: networkId, body });
+
+export const resumeHistory = (walletId: string, body: Body) => call("resumeHistory", { id: walletId, body });
 
 export const setAssetCapability = (assetId: string, body: Body) => call("setAssetCapability", { id: assetId, body });
 

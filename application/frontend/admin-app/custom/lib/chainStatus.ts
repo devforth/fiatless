@@ -41,16 +41,9 @@ export function blocksBehind(checkpoint: ChainRow): string | null {
   return `${chainPosition(lag)} ${lag === "1" ? "block" : "blocks"} behind`;
 }
 
-// history-resume cannot help: the enrollment pass fails an uncertifiable treasury again.
+// A retry cannot help: the enrollment pass fails an uncertifiable treasury again.
 export const HISTORY_UNCERTIFIABLE = "history_main_wallet_uncertifiable";
 const UNPROVABLE = "This network cannot prove the treasury's history";
-
-/** The network page's line for a failed treasury history; an alert only where history-resume can fix it. */
-export function treasuryHistoryFailure(code: unknown): { text: string; alert: boolean } {
-  return code === HISTORY_UNCERTIFIABLE
-    ? { text: `${UNPROVABLE}, so the first Count sets its starting balance.`, alert: false }
-    : { text: "Treasury history failed. Run history-resume to retry.", alert: true };
-}
 
 // How the network is, not a failure: the first Count stands in for the history.
 const unprovable = (history: unknown, code: unknown) => history === "failed" && code === HISTORY_UNCERTIFIABLE;
@@ -141,7 +134,7 @@ const FUNDING: Record<string, FundingText> = {
   needs_count: FIRST_COUNT,
   history_incomplete: {
     text: (symbol) => `${symbol} top-ups count by themselves once the treasury's history is read.`,
-    tip: "This runs by itself. If the treasury history failed, run history-resume for it.",
+    tip: "This runs by itself. If the treasury history failed, press Retry on the network's page.",
   },
   history_unproven: {
     text: FIRST_COUNT.text,

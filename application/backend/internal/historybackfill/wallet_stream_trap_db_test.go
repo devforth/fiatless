@@ -11,6 +11,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
@@ -96,15 +97,11 @@ func TestAResumedWalletCannotBeTrappedAtRunning(t *testing.T) {
 		t.Fatalf("a terminal stream failure left the wallet at %q, want failed", status)
 	}
 
-	resumed, err := ops.ResumeWalletHistory(ctx, fixture.db, ops.ResumeHistoryRequest{
-		DepositWalletID: walletID, Operator: "operator@example.com",
-		Reason: "provider outage is over",
-	})
-	if err != nil {
+	if _, err := ops.ResumeWalletHistory(ctx, fixture.db, ops.ResumeHistoryRequest{WalletID: walletID,
+		Operator: "operator:console", Reason: "provider outage is over",
+		ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, fixture.db, "admin_console.history.resume", "wallet",
+			walletID.String(), map[string]any{"reason": "provider outage is over"})}); err != nil {
 		t.Fatalf("resume the wallet: %v", err)
-	}
-	if resumed.CancelledJobs != 1 {
-		t.Fatalf("the resume cancelled %d live jobs, want the token stream's", resumed.CancelledJobs)
 	}
 	if status := walletStatus(t, fixture.db, walletID); status != "pending" {
 		t.Fatalf("resume left the wallet at %q, want pending", status)

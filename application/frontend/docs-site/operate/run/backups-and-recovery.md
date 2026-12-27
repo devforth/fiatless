@@ -94,10 +94,10 @@ back held: after its recovery is accepted, switch **Hold sends** off.
 
    For a dump, that is the time the dump started, not the time its file was finished. Until `recovery-accept`, no payout,
    sweep or new customer address goes out. Scanning, crediting and the API run.
-5. **Start the api with every network the lost database ran, and its payout lanes on.** The recovery holds their sends,
-   but they must run to look for the old database's pending ones. Each scanner reads every block since the recovery point,
-   so later deposits are credited again. If its node no longer serves those blocks, `/readyz` names the network: give it a
-   node that does.
+5. **Start the api, with every network the lost database ran and its payout lanes on, and the console.** The recovery
+   holds their sends, but they must run to look for the old database's pending ones. Each scanner reads every block since
+   the recovery point, so later deposits are credited again. If its node no longer serves those blocks, `/readyz` names
+   the network: give it a node that does.
 6. **Accept the recovery,** as [Recovering after a restore](#recovering-after-a-restore) says.
 
 ### What a recovery point loses {#what-a-recovery-point-loses}
@@ -118,7 +118,8 @@ Run each command with the newest image, and leave no api of an older release run
    know, the payouts that will wait for approval, the index new customer addresses start above, and what the accept still
    [waits for](#what-recovery-accept-waits-for). Run it again until nothing is left to wait for. Then check three things:
    - **Customer addresses.** Does a `deposit address issued` line since the backup, in the log of any api, show a higher
-     index than the one listed? Then run `raise-deposit-index` with that index first.
+     index than the one listed? Then [raise the network's index](../security/custody.md#raise-the-deposit-index) to that
+     one first. The line names the network by its id, as the list does.
    - **Bitcoin.** Look at the treasury address it prints on an explorer. Is an outgoing transaction there unconfirmed, or
      not in the list? Wait until the list shows it as confirmed.
    - **`GET /api/v1/networks`** lists every network that ran before.
@@ -317,7 +318,7 @@ it has one. It asks at every cycle while the recovery is open.
 - **The node does not answer.** The log says so with the node's error: fix or replace the node. One that just restarted
   is still loading its saved mempool, and its answers count once it has.
 - **`recovery-status` names the treasury's history walk.** A running walk ends by itself. For a failed one, fix the cause
-  `fiatless history` names, then run `history-resume -wallet <id>`.
+  the network's page in the console names, then press **Retry** there.
 
 ### A backup taken during a recovery {#backup-taken-during-a-recovery}
 
@@ -371,11 +372,11 @@ one. If that one has not landed, the accept waits for it.
 The accept moves each seed's address counter on, but it does not know how many addresses were issued after the backup:
 
 - **A `deposit address issued` line since the backup shows a higher index than `recovery-status` lists for that
-  network.** Run `raise-deposit-index` with that index before the accept.
+  network.** [Raise the network's index](../security/custody.md#raise-the-deposit-index) to that one before the accept.
 - **A wallet of your own on the same seed** looks for customer addresses only a little past the last one it found. Tell it
   to look further: `recovery-accept` prints the index they now start above.
-- **A network of the lost database that first runs here after the accept** may start at the seed's first address. Run
-  `raise-deposit-index` for it before its first customer.
+- **A network of the lost database that first runs here after the accept** may start at the seed's first address.
+  [Raise its index](../security/custody.md#raise-the-deposit-index) before its first customer.
 
 After the accept, an old sweep that status listed is credited to the treasury by itself where the treasury is counted;
 elsewhere press **Count** on Home. On EVM, [count each treasury asset](money-lanes.md#treasury) before you ever need a

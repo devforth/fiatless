@@ -3,7 +3,7 @@ import {
   chainScannerState,
   blocksBehind,
   chainPosition,
-  treasuryHistoryFailure,
+  HISTORY_UNCERTIFIABLE,
   type ChainRow,
   type ConfirmationRule,
   type NetworkStatus,
@@ -196,12 +196,13 @@ export function attentionLines(input: AttentionInput): NetworkLine[] {
       skip: item.ours ? undefined : item,
     });
   }
-  if (input.history?.status === "failed" && treasuryHistoryFailure(input.history.failure_code).alert) {
+  // One the network cannot prove is no alarm: the first Count sets its starting balance.
+  if (input.history?.status === "failed" && input.history.failure_code !== HISTORY_UNCERTIFIABLE) {
     lines.push({
       key: "history",
-      what: treasuryHistoryFailure(input.history.failure_code).text,
+      what: "Treasury history failed",
       short: "",
-      detail: "",
+      detail: String(input.history.failure_message ?? ""),
       href: "",
       tone: "bad",
     });

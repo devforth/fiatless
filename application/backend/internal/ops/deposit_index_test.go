@@ -1,7 +1,6 @@
 package ops
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -55,40 +54,38 @@ func TestRaisingADepositIndexRaisesEveryNetworkOnItsSeed(t *testing.T) {
 	bsc := seedSeedNetwork(t, db, "BNB Smart Chain TESTNET", "97", treasury, 3)
 	alone := seedSeedNetwork(t, db, "Base SEPOLIA", "84532", own, 2)
 
-	raise := func(network uuid.UUID, index int64) (string, error) {
-		var out bytes.Buffer
-		var err error
-		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			err = Run(ctx, runtime, Dependencies{}, &out, []string{"raise-deposit-index", "-network", network.String(),
-				"-index", fmt.Sprint(index), "-operator", "alice", "-reason", "the old database handed out up to 7"})
+	const reason = "the old database handed out up to 7"
+	raise := func(network uuid.UUID, index int64) (RaisedDepositIndex, error) {
+		event := testutil.ConsoleAuditEvent(t, db, raiseIndexConsoleAction, "blockchain", network.String(),
+			map[string]any{"reason": reason, "index": index})
+		return asRuntime(t, db, func(runtime *gorm.DB) (RaisedDepositIndex, error) {
+			return RaiseDepositIndex(ctx, runtime, RaiseDepositIndexRequest{NetworkID: network, Index: index,
+				ConsoleDoor: ConsoleDoor{"operator:console", reason, event}})
 		})
-		return out.String(), err
 	}
-	out, err := raise(bsc, 7)
-	if err != nil || !strings.Contains(out, "Ethereum SEPOLIA testnet ("+sepolia.String()+"), raised from 5") ||
-		!strings.Contains(out, "BNB Smart Chain TESTNET testnet ("+bsc.String()+"), raised from 3") {
-		t.Fatalf("raise = %v\n%s", err, out)
+	answer, err := raise(bsc, 7)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if got := lastIndexes(t, db, sepolia, bsc, alone); got != "7/7/2" {
 		t.Fatalf("the counters are %s, want 7/7/2: the seed's networks raised together, the other left alone", got)
 	}
-	var audits []string
+	var audits string
 	if err := db.Raw(`
-		SELECT actor_type || ' ' || actor_id || ' ' || target_type || ' ' || target_id || ' ' ||
-		       before_state::text || ' ' || after_state::text || ' ' || metadata::text
-		  FROM audit_events WHERE action = 'deposit_index.raise' ORDER BY target_id`).Scan(&audits).Error; err != nil {
+		SELECT string_agg(target_type || ' ' || target_id || ' ' || (before_state ->> 'last_index') || '>' ||
+		       (after_state ->> 'last_index') || ' ' || actor_id, ',' ORDER BY (before_state ->> 'last_index')::int)
+		  FROM audit_events WHERE action = 'deposit_index.raise' AND metadata ->> 'reason' = ?`, reason).
+		Scan(&audits).Error; err != nil {
 		t.Fatal(err)
 	}
-	want := map[uuid.UUID]string{sepolia: `{"last_index": 5}`, bsc: `{"last_index": 3}`}
-	if len(audits) != 2 {
-		t.Fatalf("%d audit rows %v, want one per network raised", len(audits), audits)
+	if want := "blockchain " + bsc.String() + " 3>7 owner@example.test,blockchain " + sepolia.String() +
+		" 5>7 owner@example.test"; audits != want {
+		t.Fatalf("the audit rows are %s, want one per network raised: %s", audits, want)
 	}
-	for network, before := range want {
-		row := "admin_user cli:alice blockchain " + network.String() + " " + before + ` {"last_index": 7} ` +
-			`{"reason": "the old database handed out up to 7"}`
-		if !strings.Contains(strings.Join(audits, "\n"), row) {
-			t.Fatalf("no audit row %q among\n%s", row, strings.Join(audits, "\n"))
-		}
+	var answered string
+	if err := db.Raw(`SELECT target_id FROM audit_events WHERE id = ?`, answer.AuditEventID).Scan(&answered).
+		Error; err != nil || answered != bsc.String() {
+		t.Fatalf("the answer names the audit row of %q (%v), want the network asked for, %s", answered, err, bsc)
 	}
 	index, err := repositories.NewSQLWalletMetaRepository(db).IncrementLastIndex(ctx, sepolia, treasury)
 	if err != nil || index != 8 {
@@ -103,9 +100,11 @@ func TestRaisingADepositIndexRaisesEveryNetworkOnItsSeed(t *testing.T) {
 		{bsc, 8, DepositIndexNotAbove}, {bsc, 6, DepositIndexNotAbove}, {uuid.New(), 9, DepositIndexNoAddresses},
 	} {
 		_, err := raise(refused.network, refused.index)
-		var refusal *DepositIndexRefusal
-		if !errors.As(err, &refusal) || refusal.Code != refused.code {
-			t.Fatalf("raise %s to %d = %v, want %s", refused.network, refused.index, err, refused.code)
+		requireRefusal(t, err, refused.code)
+	}
+	for _, index := range []int64{0, math.MaxInt32 + 1} {
+		if _, err := raise(bsc, index); !errors.Is(err, ErrInvalidConsoleDoor) {
+			t.Fatalf("a raise to %d = %v, want an invalid request: no path holds that index", index, err)
 		}
 	}
 	if got := lastIndexes(t, db, sepolia, bsc, alone); got != "8/7/2" {
@@ -181,8 +180,8 @@ func TestTheAcceptMovesEverySeedsCounter(t *testing.T) {
 		"  Ethereum SEPOLIA testnet ("+sepolia.String()+"): handed out above index 91000000 (up to 90000000 here)",
 		"  BNB Smart Chain TESTNET testnet ("+bsc.String()+"): handed out above index 91000000 (up to 90000000 here)",
 		"  Base SEPOLIA testnet ("+last.String()+"): handed out above index 2147483647 (up to 2147483637 here)",
-		`If a "deposit address issued" line since the backup, in any instance's log, shows a higher index, run `+
-			"raise-deposit-index with it first.")
+		`If a "deposit address issued" line since the backup, in any instance's log, shows a higher index, raise it `+
+			"to that one first: in the console, open the network, then Details.")
 	accept := []string{"recovery-accept", "-operator", "alice", "-reason", "read"}
 	for _, network := range []uuid.UUID{sepolia, bsc, last} {
 		accept = append(accept, "-old-evm-nonce", network.String()+"=none")

@@ -14,7 +14,7 @@ import (
 )
 
 // Kept outside the database: after a point-in-time restore the highest index these lines show is the number
-// raise-deposit-index needs, so no address handed out after the recovery point is handed out again.
+// the console's Raise takes, so no address handed out after the recovery point is handed out again.
 func TestEveryIssuedDepositAddressIsLoggedWithItsIndex(t *testing.T) {
 	db := testutil.NewPostgresDB(t)
 	blockchainID := seedBlockchains(t, db, 1)[0]

@@ -532,6 +532,8 @@ const ROUTE_KEYS = [
   ["POST /admin/api/withdrawals/:withdrawalId/fail", "custom:withdrawals.end"],
   ["POST /admin/api/networks/:networkId/clear-halt", "custom:scanners.clear_halt"],
   ["POST /admin/api/networks/:networkId/skip-unreadable", "custom:scanners.skip_unreadable"],
+  ["POST /admin/api/networks/:networkId/deposit-index", "custom:treasury.rebind"],
+  ["POST /admin/api/wallets/:walletId/resume-history", "custom:lane_items.return"],
   ["POST /admin/api/assets/:assetId/capability", "custom:blockchains.configure"],
   ["GET /admin/api/payout-sends", "withdrawals:list"],
   ["POST /admin/api/payout-sends", "custom:payouts.hold"],

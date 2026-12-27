@@ -330,9 +330,10 @@ func (f *nodeStateFixture) advance(t *testing.T) common.Hash {
 
 func (f *nodeStateFixture) resume(t *testing.T, wallet allocatedWallet) error {
 	t.Helper()
-	_, err := ops.ResumeWalletHistory(context.Background(), f.db, ops.ResumeHistoryRequest{
-		DepositWalletID: wallet.id, Operator: "node-state-test", Reason: "try the proof again",
-	})
+	_, err := ops.ResumeWalletHistory(context.Background(), f.db, ops.ResumeHistoryRequest{WalletID: wallet.id,
+		Operator: "operator:console", Reason: "try the proof again",
+		ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, f.db, "admin_console.history.resume", "wallet",
+			wallet.id.String(), map[string]any{"reason": "try the proof again"})})
 	return err
 }
 
@@ -486,8 +487,9 @@ func TestAnAddressWithAnythingAtTheScannersTipIsNotCertified(t *testing.T) {
 	}
 
 	for _, neverFresh := range []allocatedWallet{sent, delegated} {
-		if err := f.resume(t, neverFresh); !errors.Is(err, ops.ErrHistoryNeverFresh) {
-			t.Errorf("resume after %s = %v, want ops.ErrHistoryNeverFresh", neverFresh.address, err)
+		refusal, ok := errors.AsType[*ops.DoorRefusal](f.resume(t, neverFresh))
+		if !ok || refusal.Code != ops.HistoryAddressUsedBefore {
+			t.Errorf("resume after %s = %v, want %s", neverFresh.address, refusal, ops.HistoryAddressUsedBefore)
 		}
 		if status, _ := f.outcome(t, neverFresh); status != "failed" {
 			t.Errorf("a refused resume left %s at %s", neverFresh.address, status)
@@ -787,7 +789,6 @@ func TestAStateTheNodeCannotServeRetriesThenFailsByName(t *testing.T) {
 
 // A resume walks again at a later boundary: the scanner's linked deposits count, nothing is re-read.
 func TestAResumedWalletIsProvedAtItsNewBoundary(t *testing.T) {
-	ctx := context.Background()
 	f := newNodeStateFixture(t, testRuntimeConfig())
 	wallet := f.allocate(t, nil)
 	f.state.mu.Lock()
@@ -807,9 +808,7 @@ func TestAResumedWalletIsProvedAtItsNewBoundary(t *testing.T) {
 	f.node.exposeTransferBlock(t, after, transaction, receipt)
 	f.fundFrom(t, wallet.address, after, amount)
 	f.scan(t)
-	if _, err := ops.ResumeWalletHistory(ctx, f.db, ops.ResumeHistoryRequest{
-		DepositWalletID: wallet.id, Operator: "node-state-test", Reason: "the boundary was reorganised",
-	}); err != nil {
+	if err := f.resume(t, wallet); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	lookups := f.lookups.Load()

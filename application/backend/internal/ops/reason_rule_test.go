@@ -127,9 +127,14 @@ func TestEveryDoorKeepsTheSharedReasonRule(t *testing.T) {
 				Reason: reason})
 			return err
 		},
-		"history-resume": func(operator, reason string) error {
-			_, err := ResumeWalletHistory(ctx, db, ResumeHistoryRequest{DepositWalletID: id, Operator: operator,
-				Reason: reason})
+		"resume history": func(operator, reason string) error {
+			_, err := ResumeWalletHistory(ctx, db, ResumeHistoryRequest{WalletID: id,
+				ConsoleDoor: ConsoleDoor{operator, reason, id}})
+			return err
+		},
+		"raise deposit index": func(operator, reason string) error {
+			_, err := RaiseDepositIndex(ctx, db, RaiseDepositIndexRequest{NetworkID: id, Index: 1,
+				ConsoleDoor: ConsoleDoor{operator, reason, id}})
 			return err
 		},
 		"console count": func(operator, reason string) error {

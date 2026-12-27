@@ -84,13 +84,13 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:sweeps.run`: Sweep now and Auto sweep on a network's page; operator.
 - `custom:sweeps.interval`: Interval on a network's Auto sweep, how long it waits between passes; operator.
 - `custom:treasury_incidents.acknowledge`: Acknowledge money spent outside Fiatless; operator.
-- `custom:lane_items.return`: Return to lane on Home; operator.
+- `custom:lane_items.return`: Return to lane on Home, and Retry beside a failed history on a network's or a customer's page; operator.
 - `custom:webhooks.read`: see Webhooks, its Deliveries tab included; observer, merchant and operator.
 - `custom:webhooks.manage`: Add endpoint, Rotate secret, Disable and an endpoint's events on Webhooks, Send again on its Deliveries tab; merchant and operator.
 - `custom:webhooks.private_addresses`: Block private addresses and its allowed list on Webhooks; security_admin only.
 - `custom:confirmation_policy.configure`: Change beside Confirmations on a network's page; security_admin only.
 - `custom:treasury.count`: Count… and Start counting… on a network's page; security_admin only.
-- `custom:treasury.rebind`: Start this network over with this seed… on the red banner of a halted network; security_admin only.
+- `custom:treasury.rebind`: Start this network over with this seed… on the red banner of a halted network, and Raise… beside Deposit index in a network's Details; security_admin only.
 - `custom:deposit_gaps.credit`: Credit on a deposit gap; security_admin only.
 - `custom:withdrawals.end`: This transaction paid it and It was not paid, the two ends of a stuck payout, on its page; security_admin only.
 - `custom:withdrawals.approve`: Approve and Reject on a payout that waits for approval; approver.

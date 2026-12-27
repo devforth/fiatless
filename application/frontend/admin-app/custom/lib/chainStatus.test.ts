@@ -10,7 +10,6 @@ import {
   historyText,
   networkStatus,
   sweepPolicyText,
-  treasuryHistoryFailure,
   type ChainRow,
 } from "./chainStatus.js";
 import { formatConsoleDateTime } from "../shared/consoleDate.js";
@@ -161,10 +160,10 @@ test("each asset whose top-ups do not count by themselves gets one plain line an
     notes.get("history_unproven")!.tip,
     /^The node's history cannot prove the treasury's starting balance, so the first Count sets it/,
   );
-  assert.doesNotMatch(notes.get("history_unproven")!.tip, /XRPL_HISTORY_FLOOR_LEDGER|re-walk|history-resume/);
+  assert.doesNotMatch(notes.get("history_unproven")!.tip, /XRPL_HISTORY_FLOOR_LEDGER|re-walk|Retry/);
   assert.equal(notes.get("needs_count")!.text, "S top-ups count by themselves after the first Count.");
   assert.match(notes.get("over_the_cap")!.tip, /A Count of the gap covers the backlog/);
-  assert.match(notes.get("history_incomplete")!.tip, /history-resume/);
+  assert.match(notes.get("history_incomplete")!.tip, /press Retry on the network's page/);
   // Only what needs a person is a warning.
   assert.deepEqual(
     reasons.filter((reason) => notes.get(reason)!.warn),
@@ -190,7 +189,7 @@ test("an asset counted by itself says since when, and an unknown reason is never
   assert.equal(fundingNote("USDT", waiting(null), "eip155").warn, true);
 });
 
-test("a treasury history the network cannot prove is never sent to history-resume", () => {
+test("a treasury history the network cannot prove is never sent to Retry", () => {
   // The enrollment pass fails an uncertifiable treasury again, so the history is never read: the first Count opens it.
   assert.deepEqual(fundingNote("SOL", waiting("history_incomplete"), "solana", "history_main_wallet_uncertifiable"), {
     text: "SOL top-ups count by themselves after the first Count.",
@@ -200,27 +199,12 @@ test("a treasury history the network cannot prove is never sent to history-resum
   for (const failure of ["history_enrollment_failed", null, undefined]) {
     const note = fundingNote("SOL", waiting("history_incomplete"), "solana", failure);
     assert.equal(note.text, "SOL top-ups count by themselves once the treasury's history is read.", String(failure));
-    assert.match(note.tip, /history-resume/, String(failure));
+    assert.match(note.tip, /press Retry/, String(failure));
   }
   // The code decides only history_incomplete's line.
   const unproven = fundingNote("XRP", waiting("history_unproven"), "xrpl", "history_main_wallet_uncertifiable");
   assert.equal(unproven.warn, true);
   assert.match(unproven.tip, /The node's history cannot prove/);
-});
-
-test("a failed treasury history says history-resume only where it can help", () => {
-  assert.deepEqual(treasuryHistoryFailure(HISTORY_UNCERTIFIABLE), {
-    text: "This network cannot prove the treasury's history, so the first Count sets its starting balance.",
-    alert: false,
-  });
-  assert.equal(HISTORY_UNCERTIFIABLE, "history_main_wallet_uncertifiable");
-  for (const code of ["history_enrollment_failed", "history_backfill_attempts_exhausted", "", null, undefined]) {
-    assert.deepEqual(
-      treasuryHistoryFailure(code),
-      { text: "Treasury history failed. Run history-resume to retry.", alert: true },
-      String(code),
-    );
-  }
 });
 
 test("a treasury that does not count top-ups by itself says what would let it", () => {

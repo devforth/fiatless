@@ -579,10 +579,15 @@ func markHistoryFailed(tx *gorm.DB, job Job, failure SafeError, now time.Time) e
 	return nil
 }
 
+// The message is all a person reads in the console, so it carries the diagnostic too.
 func failHistoryStatus(tx *gorm.DB, subject statusRow, failure SafeError, now time.Time) (int64, error) {
+	message := failure.PublicMessage
+	if failure.Diagnostic != "" {
+		message = strings.TrimSuffix(message, ".") + ": " + failure.Diagnostic
+	}
 	return subject.update(tx, `history_sync_status = 'failed',
 			history_sync_failure_code = ?, history_sync_failure_message = ?, history_sync_completed_at = NULL`,
-		[]any{failure.Code, failure.PublicMessage}, now,
+		[]any{failure.Code, message}, now,
 		"history_sync_status IN ('pending', 'running')")
 }
 

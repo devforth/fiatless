@@ -273,15 +273,14 @@ func printTreasuriesToLookAt(tx *gorm.DB, out io.Writer) error {
 // Why a Bitcoin network's mempool reading the accept waits for has not run: the treasury's history still owes coins.
 func printTreasuryHistoryWaits(tx *gorm.DB, blockers []string, out io.Writer) error {
 	var waits []struct {
-		Name      string    `gorm:"column:name"`
-		Namespace string    `gorm:"column:namespace"`
-		Status    *string   `gorm:"column:history_sync_status"`
-		Wallet    uuid.UUID `gorm:"column:wallet"`
-		Replay    int64     `gorm:"column:replay_position"`
-		Next      int64     `gorm:"column:next_position"`
+		Name      string  `gorm:"column:name"`
+		Namespace string  `gorm:"column:namespace"`
+		Status    *string `gorm:"column:history_sync_status"`
+		Replay    int64   `gorm:"column:replay_position"`
+		Next      int64   `gorm:"column:next_position"`
 	}
 	if err := tx.Raw(`
-		SELECT blockchain.name, runtime.namespace, meta.history_sync_status, meta.id AS wallet,
+		SELECT blockchain.name, runtime.namespace, meta.history_sync_status,
 		       cursor.replay_position, cursor.next_position
 		  FROM bitcoin_utxo_ingestion_cursors AS cursor
 		  JOIN blockchains AS blockchain ON blockchain.id = cursor.blockchain_id
@@ -298,10 +297,9 @@ func printTreasuryHistoryWaits(tx *gorm.DB, blockers []string, out io.Writer) er
 		}
 		state := fmt.Sprintf("its UTXO ingester replays blocks %d to %d", wait.Replay, wait.Next)
 		if wait.Status != nil && *wait.Status == "failed" {
-			state = "the walk failed: fix its cause (fiatless history names it), then history-resume -wallet " +
-				wait.Wallet.String()
+			state = "the walk failed: the network's page in the console says why; fix that, then press Retry there"
 		} else if wait.Status != nil && *wait.Status != "completed" {
-			state = "the walk is " + *wait.Status + " (fiatless history shows it)"
+			state = "the walk is " + *wait.Status + " (the network's page in the console shows it)"
 		}
 		fmt.Fprintf(out, "  - on %s the treasury's history walk still owes coins, and one may be a coin the old "+
 			"database spent, so that mempool reading waits: %s\n", wait.Name, state)
@@ -430,6 +428,6 @@ func printRestoredIndexes(tx *gorm.DB, out io.Writer) error {
 			restoredIndex(network.Issued, now), network.Issued)
 	}
 	fmt.Fprintln(out, "  If a \"deposit address issued\" line since the backup, in any instance's log, shows a higher "+
-		"index, run raise-deposit-index with it first.")
+		"index, raise it to that one first: in the console, open the network, then Details.")
 	return nil
 }

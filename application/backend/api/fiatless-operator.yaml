@@ -1123,6 +1123,152 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/networks/{network_id}/deposit-index:
+    post:
+      operationId: raiseDepositIndex
+      tags: [Networks]
+      summary: Raise the deposit index
+      description: |
+        For the operator console. The network's next deposit address is handed
+        out above `index`, and so is the next one on every network that derives
+        from the same seed and path (EVM networks on one seed). Use it for a
+        seed that handed out addresses before this install, and for a restored
+        database whose lost original handed out more: it works while a recovery
+        is open. An index only goes up, and it cannot be lowered again.
+
+        Refused with `409` when the network hands out no deposit addresses
+        (`network_hands_out_no_addresses`) or its seed has handed out this
+        index already (`index_not_above_the_counter`). Send a `reason` and the
+        id of the audit event the console recorded for the person, a few
+        minutes ago at most, for this network, index and reason; each event
+        raises once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/NetworkIDPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RaiseDepositIndexRequest'
+      responses:
+        '200':
+          description: The index it raised to.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RaisedDepositIndex'
+              example:
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                index: 4210
+                audit_event_id: ab50dcb5-1fbf-5818-b510-d9c29c585eb3
+                console_audit_event_id: 124e6a61-1d15-53bb-ba01-40060b9f9fd9
+                by: owner@example.test
+                at: '2026-12-27T07:41:54.644491Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            The call was refused; `error.code` is
+            `network_hands_out_no_addresses` or `index_not_above_the_counter`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /admin/wallets/{id}/resume-history:
+    post:
+      operationId: resumeHistory
+      tags: [Networks]
+      summary: Retry failed history
+      description: |
+        For the operator console. Returns the failed history of a customer's
+        address, or of a network's treasury, to its queue: its lane reads it
+        again from the network's latest block. Until a history completes,
+        nothing is swept from a customer's address and the treasury's balance
+        stays partial. Fix the cause the console shows first, or it fails again.
+
+        Refused with `409` when the history has not failed
+        (`history_not_failed`), or the address was used before Fiatless, which
+        no history can undo (`address_used_before`). Send a `reason` and the id
+        of the audit event the console recorded for the person, a few minutes
+        ago at most, for this wallet and reason; each event resumes once.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConsoleDecisionRequest'
+      responses:
+        '200':
+          description: The wallet whose history it returned to the queue.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumedHistory'
+              example:
+                wallet_id: 7f2f64a1-0c0e-4a53-8b0f-0d6b2c1f9a35
+                network_id: 3a6a1d9d-e8ec-4808-a296-d6be30c8fdd3
+                audit_event_id: ab50dcb5-1fbf-5818-b510-d9c29c585eb3
+                console_audit_event_id: 124e6a61-1d15-53bb-ba01-40060b9f9fd9
+                by: owner@example.test
+                at: '2026-12-27T07:41:54.644491Z'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            The call was refused; `error.code` is `history_not_failed` or
+            `address_used_before`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refusal'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /admin/assets/{asset_id}/capability:
     post:
       operationId: setAssetCapability
@@ -4086,6 +4232,73 @@ components:
         tx_hash:
           type: string
           minLength: 1
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
+    RaiseDepositIndexRequest:
+      type: object
+      additionalProperties: false
+      required: [index, reason, console_audit_event_id]
+      properties:
+        index:
+          type: integer
+          minimum: 1
+          maximum: 2147483647
+          description: The highest index handed out or used on the network's seed.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    RaisedDepositIndex:
+      type: object
+      additionalProperties: false
+      required: [network_id, index, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        network_id:
+          type: string
+          format: uuid
+        index:
+          type: integer
+          description: The next deposit address is handed out above it.
+        audit_event_id:
+          type: string
+          format: uuid
+        console_audit_event_id:
+          type: string
+          format: uuid
+        by:
+          type: string
+          description: The person the console's audit event names.
+        at:
+          type: string
+          format: date-time
+
+    ResumedHistory:
+      type: object
+      additionalProperties: false
+      required: [wallet_id, network_id, audit_event_id, console_audit_event_id, by, at]
+      properties:
+        wallet_id:
+          type: string
+          format: uuid
+        network_id:
+          type: string
+          format: uuid
         audit_event_id:
           type: string
           format: uuid

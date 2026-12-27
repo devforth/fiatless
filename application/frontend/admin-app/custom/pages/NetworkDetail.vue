@@ -217,6 +217,17 @@
                   <span>I looked it up in a block explorer: the money did not leave any of my addresses</span>
                 </label>
               </ReasonDoor>
+              <ReasonDoor
+                v-else-if="line.key === 'history' && can(user, RETRY_HISTORY_DOOR)"
+                label="Retry"
+                title="Read the treasury's history again?"
+                :facts="historyFacts(history?.failure_code, history?.failure_message)"
+                :path="`/wallets/${encodeURIComponent(String(history?.id))}/resume-history`"
+                confirm="Retry"
+                done="Reading again"
+                :note="RETRY_NOTE"
+                @toggle="decide"
+              />
             </AttentionLine>
             <TreasuryIncidents :incidents="incidents" :show-network="false" @acknowledged="refresh('incidents')" />
           </ul>
@@ -288,6 +299,40 @@
                   /></span>
                 </dd>
               </div>
+              <div v-if="history">
+                <dt>Deposit index</dt>
+                <dd class="network-wrap">
+                  {{ history.last_index
+                  }}<ReasonDoor
+                    v-if="can(user, REBIND_DOOR)"
+                    as="link"
+                    label="Raise…"
+                    title="Raise the deposit index?"
+                    :facts="[{ k: 'Now', v: String(history.last_index) }]"
+                    :path="`/networks/${encodeURIComponent(id)}/deposit-index`"
+                    :body="{ index: Number(raiseTo) }"
+                    :unready="!/^\d+$/.test(raiseTo) || Number(raiseTo) <= Number(history.last_index)"
+                    confirm="Raise"
+                    done="Deposit index raised"
+                    note="The next customer address is handed out above this index, on every network of the same seed. It cannot be lowered again."
+                    @toggle="decide"
+                  >
+                    <template #choice>
+                      <label class="block">
+                        <span class="s-muted mb-1 block">Highest index used</span>
+                        <input
+                          v-model.trim="raiseTo"
+                          class="s-field"
+                          type="text"
+                          inputmode="numeric"
+                          autocomplete="off"
+                          autofocus
+                        />
+                      </label>
+                    </template>
+                  </ReasonDoor>
+                </dd>
+              </div>
               <div v-if="sweep">
                 <dt>Sweeping</dt>
                 <dd>{{ sweepingText(sweep) }}</dd>
@@ -352,9 +397,7 @@
                 </div>
                 <div v-if="history">
                   <dt>Treasury history</dt>
-                  <dd :title="history.status === 'failed' ? historyFailure.text : undefined">
-                    {{ historyText(history.status, history.failure_code) }}
-                  </dd>
+                  <dd>{{ historyText(history.status, history.failure_code) }}</dd>
                 </div>
               </dl>
 
@@ -483,7 +526,15 @@ import { feeLimitsText, type FeePolicy } from "../lib/feeLimits";
 import AttentionLine from "../components/AttentionLine.vue";
 import DocsText from "../components/DocsText.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
-import { CLEAR_HALT_DOOR, SKIP_NOTE, SKIP_UNREADABLE_DOOR, type UnreadableTransaction } from "../shared/consoleDoors";
+import {
+  CLEAR_HALT_DOOR,
+  RETRY_HISTORY_DOOR,
+  RETRY_NOTE,
+  SKIP_NOTE,
+  SKIP_UNREADABLE_DOOR,
+  historyFacts,
+  type UnreadableTransaction,
+} from "../shared/consoleDoors";
 import StatusMark from "../components/StatusMark.vue";
 import StepChart from "../components/StepChart.vue";
 import FlowBars from "../components/FlowBars.vue";
@@ -505,7 +556,6 @@ import {
   fundingNote,
   historyText,
   networkStatus,
-  treasuryHistoryFailure,
   type ChainRow,
 } from "../lib/chainStatus";
 import { loadSweepAssets, type SweepState } from "../shared/sweeps";
@@ -645,7 +695,6 @@ const haltFacts = computed(() => [
 ]);
 const history = computed(() => ofNetwork(status.value?.history)[0]);
 const lanes = computed(() => ofNetwork(status.value?.lanes));
-const historyFailure = computed(() => treasuryHistoryFailure(history.value?.failure_code));
 const mark = computed(() =>
   networkMark(
     status.value
@@ -1123,9 +1172,12 @@ async function refresh(part: string) {
 let deciding = false;
 // The Skip dialog's tick, asked anew each time one opens.
 const looked = ref(false);
+// The index the Raise dialog asks for.
+const raiseTo = ref("");
 function decide(open: boolean) {
   deciding = open;
   looked.value = false;
+  raiseTo.value = "";
   if (!open) void refresh("status");
 }
 

@@ -28,7 +28,7 @@ tests:
               summary: "Active deposit wallets have been stuck outside history status 'completed' for 6 hours."
               runbook: https://fiatless.devforth.io/operate/alerts/history#wallethistorynevercompletes
 
-  # A history that spent its attempts tickets after 15 minutes and clears once history-resume enrolls it again.
+  # A history that spent its attempts tickets after 15 minutes and clears once a Retry enrolls it again.
   - interval: 1m
     input_series:
       - series: 'fiatless_history_backfill_attempts_exhausted{network_id="n1", job="fiatless", instance="api-1"}'

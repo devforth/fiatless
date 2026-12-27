@@ -1,7 +1,13 @@
 <template>
   <!-- One console door that takes a reason: its button (or switch), then the shared case dialog. -->
   <span class="inline-flex">
-    <button v-if="as !== 'switch'" type="button" class="s-btn" aria-haspopup="dialog" @click="open = true">
+    <button
+      v-if="as !== 'switch'"
+      type="button"
+      :class="as === 'link' ? 's-link ml-2' : 's-btn'"
+      aria-haspopup="dialog"
+      @click="open = true"
+    >
       {{ label }}
     </button>
     <button
@@ -54,7 +60,7 @@ const props = defineProps<{
   path: `/${string}`;
   confirm: string;
   done: string;
-  as?: "button" | "switch";
+  as?: "button" | "link" | "switch";
   body?: Record<string, unknown>;
   facts?: { k: string; v: string; href?: string }[];
   note?: string;

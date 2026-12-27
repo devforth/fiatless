@@ -120,7 +120,10 @@ test("network status reads the live checkpoint, the treasury history, and worker
   for (const column of ["scanner_lag", "next_position", "observed_position", "safe_position", "finalized_position"]) {
     assert.match(checkpoint, new RegExp(`${column}::text AS ${column}`));
   }
-  assert.ok(h.queries.some(({ sql }) => /FROM public\.wallet_meta/.test(sql)));
+  // Retry posts the row's id, and the page shows why the history failed and the deposit index.
+  const history = h.queries.find(({ sql }) => /FROM public\.wallet_meta/.test(sql))!.sql;
+  for (const column of [/\bid,/, /\blast_index,/, /history_sync_failure_message AS failure_message/])
+    assert.match(history, column);
 
   const withLanes = await h.get("status", ["blockchains:list", "chain_sync_checkpoints:list"]);
   assert.deepEqual(withLanes.body.lanes, [{ task_name: "t" }]);

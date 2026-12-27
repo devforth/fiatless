@@ -28,51 +28,6 @@
             ]
           },
           {
-            "name": "history",
-            "description": "Show wallet history synchronization state per network, and the wallets whose history failed. A wallet that never reaches 'completed' is silently skipped by every consolidation query.",
-            "flags": []
-          },
-          {
-            "name": "history-resume",
-            "description": "Return a failed wallet to the history queue. The running chain module re-enqueues it at a fresh boundary and a new generation.",
-            "flags": [
-              {
-                "flag": "-wallet <uuid>",
-                "meaning": "a wallet id printed by history: a deposit wallet's, or a main wallet's"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "why the failure is safe to retry"
-              }
-            ]
-          },
-          {
-            "name": "raise-deposit-index",
-            "description": "Hand out the network's next deposit address above this index, and on every network that derives from the same seed and path (EVM networks on one seed), whose addresses at an index are one address: for a seed that handed out addresses before this install, or a lost database that handed out more than recovery-status shows. It only raises.",
-            "flags": [
-              {
-                "flag": "-network <uuid>",
-                "meaning": "network id"
-              },
-              {
-                "flag": "-index <n>",
-                "meaning": "the highest index handed out or used on the seed"
-              },
-              {
-                "flag": "-operator <name>",
-                "meaning": "who is accountable"
-              },
-              {
-                "flag": "-reason <text>",
-                "meaning": "where the number comes from"
-              }
-            ]
-          },
-          {
             "name": "reanchor",
             "description": "Move an EVM live scanner that waits on a block its node no longer keeps (evm_node_state_unavailable or evm_node_history_unavailable), or answers past the client's ceiling (evm_node_response_too_large), to a finalized block, skipping the blocks between. Refused unless the archive endpoint proves that nothing of this deployment moved in them: every tracked address has the same native balance, nonce and token balances at both ends, and no listed token's transfer touches one. Nothing in the skipped blocks is credited. Prefer a node that serves those blocks: the scanner then reads them all.",
             "flags": [

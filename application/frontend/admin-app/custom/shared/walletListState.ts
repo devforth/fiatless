@@ -17,6 +17,16 @@ export const HISTORY_FAILURE_TEXT: Record<string, string> = {
   history_evm_node_state_balance_mismatch: `The network holds a different balance at this address than Fiatless credited, so coins reached it before Fiatless did. ${NOT_SWEPT}`,
 };
 
+const USED_BEFORE = [
+  "history_address_used_before",
+  "history_evm_node_state_nonce_nonzero",
+  "history_evm_node_state_code_present",
+];
+
+/** Whether a failed history may be read again: one of an address used before Fiatless never is. */
+export const mayRetryHistory = (row: DepositLifecycle) =>
+  row.history_sync_status === "failed" && !USED_BEFORE.includes(row.history_sync_failure_code ?? "");
+
 /** The runbook section for a wallet Fiatless will not sweep by itself; none for other failures. */
 export function failureLink(row: DepositLifecycle, docs?: string): string {
   return HISTORY_FAILURE_TEXT[row.history_sync_failure_code ?? ""] ? runbookLink("used_before", docs) : "";

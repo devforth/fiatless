@@ -192,7 +192,7 @@ var metricsStateQueries = []stateCountQuery{
 	{
 		metric: "fiatless_history_backfill_attempts_exhausted",
 		help: "Customer addresses and treasuries whose history failed after its job spent every attempt, by " +
-			"network; history-resume enrolls one again.",
+			"network; Retry in the console enrolls one again.",
 		label: "network_id",
 		sql: `SELECT blockchain_id::text, count(*) FROM (
 		          SELECT blockchain_id, history_sync_status, history_sync_failure_code FROM deposit_wallets
@@ -207,7 +207,7 @@ var metricsStateQueries = []stateCountQuery{
 		help: "Active deposit wallets by history sync status; only 'completed' is ever consolidated, and " +
 			"'used_before' never is: an operator's case, not a stall.",
 		label: "status",
-		// The codes history-resume refuses (ops.ResumeWalletHistory): the address was never fresh.
+		// The codes ops.ResumeWalletHistory refuses: the address was never fresh.
 		sql: `SELECT CASE WHEN history_sync_status = 'failed' AND history_sync_failure_code IN (
 		                       'history_address_used_before', 'history_evm_node_state_nonce_nonzero',
 		                       'history_evm_node_state_code_present')

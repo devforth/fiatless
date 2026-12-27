@@ -73,6 +73,7 @@ func TestTheConsoleDoorsAnswerOverHTTP(t *testing.T) {
 	call := func(door apiHandler, method, path, body string) *httptest.ResponseRecorder {
 		request := jsonRequest(method, path, body)
 		request.SetPathValue("network_id", uuid.NewString())
+		request.SetPathValue("id", uuid.NewString())
 		return execute(t, door, withPublicAPIPrincipal(t, request))
 	}
 	held := func(event uuid.UUID) string {
@@ -117,6 +118,12 @@ func TestTheConsoleDoorsAnswerOverHTTP(t *testing.T) {
 		`{"block_hash":"b","tx_hash":"t","nothing_left_own_addresses":true,"reason":"a stranger's",
 			"console_audit_event_id":"`+uuid.NewString()+`"}`),
 		http.StatusNotFound, "resource_not_found", "public-api-test")
+	assertCodedError(t, call(handler.ResumeHistory, http.MethodPost, "/api/v1/admin/wallets/x/resume-history",
+		`{"reason":"the node is fixed","console_audit_event_id":"`+uuid.NewString()+`"}`),
+		http.StatusNotFound, "resource_not_found", "public-api-test")
+	assertCodedError(t, call(handler.RaiseDepositIndex, http.MethodPost, "/api/v1/admin/networks/x/deposit-index",
+		`{"index":7,"reason":"the old log","console_audit_event_id":"`+uuid.NewString()+`"}`),
+		http.StatusBadRequest, "invalid_request", "public-api-test")
 	assertCodedError(t, call(handler.SkipUnreadable, http.MethodPost, "/api/v1/admin/networks/x/skip-unreadable",
 		`{"block_hash":"b","tx_hash":"t","reason":"a stranger's","console_audit_event_id":"`+uuid.NewString()+`"}`),
 		http.StatusBadRequest, "invalid_request", "public-api-test")

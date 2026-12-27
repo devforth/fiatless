@@ -125,12 +125,12 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
       one(
         "Start a network over",
         "custom:treasury.rebind",
-        "Removes a halted network’s data and binds it to this seed",
+        "Removes a halted network’s data and binds it to this seed; raises a deposit index",
       ),
       one("Acknowledge incidents", "custom:treasury_incidents.acknowledge", "Closes a treasury alert"),
       one("Run a sweep", "custom:sweeps.run", "Moves customer deposits to the treasury"),
       one("Set the sweep interval", "custom:sweeps.interval", "Paces Auto sweep on a network"),
-      one("Retry set-aside items", "custom:lane_items.return", "Returns a stuck item to its queue"),
+      one("Retry set-aside items", "custom:lane_items.return", "Returns a stuck item to its queue, retries a history"),
       many("Transactions", view("wallet_transactions")),
       many("Transaction addresses", [
         ["Sender", "field:wallet_transactions.sender_address"],

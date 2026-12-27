@@ -332,13 +332,9 @@ func TestAWalletCreatedBeforeATokenAdmissionIsStillWalked(t *testing.T) {
 				t.Fatalf("premise: the rate-limited walk left %s, want failed", state)
 			}
 			revision := n.admit(t)
-			testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				if _, err := ResumeWalletHistory(context.Background(), runtime, ResumeHistoryRequest{
-					DepositWalletID: n.depositID, Operator: "history-operator", Reason: "indexer quota restored",
-				}); err != nil {
-					t.Fatalf("resume the wallet's history: %v", err)
-				}
-			})
+			if _, err := resumeHistory(t, n.db, n.depositID); err != nil {
+				t.Fatalf("resume the wallet's history: %v", err)
+			}
 			n.enroll(t)
 			n.requireWalkedAt(t, revision)
 		})

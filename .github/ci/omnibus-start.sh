@@ -289,7 +289,7 @@ down=$(line fresh 'database system is shut down' "$stopped")
     fail "the stop is not the console, the api, then PostgreSQL:
 $(logs fresh | tail -n +"$stopped")"
 [[ $(state fresh) == exited:0 ]] || fail "a stop ended the container as $(state fresh), want exited:0"
-[[ $(FIATLESS_CONTAINER=$run-fresh FIATLESS_ENV_FILE=/dev/null "$cli" history 2>&1) == *'no active deposit wallets exist yet'* ]] ||
+[[ $(FIATLESS_CONTAINER=$run-fresh FIATLESS_ENV_FILE=/dev/null "$cli" recovery-status 2>&1) == *'No recovery is open'* ]] ||
     fail "fiatless-cli did not run a command beside the stopped container's volume"
 # volume <name> <command>: a shell in the volume, as root, with nothing started.
 volume() {
@@ -313,7 +313,7 @@ separated fresh
     fail "the start followed the console's link and gave its own script away"
 echo "ok   a stop is ordered, PostgreSQL last; a restart keeps the generated secrets, each part's user and root's own" \
     "files, and shows no password; on a volume another user owns it refuses until the volume is root's"
-[[ $(FIATLESS_CONTAINER=$run-fresh "$cli" history 2>&1) == *'no active deposit wallets exist yet'* ]] ||
+[[ $(FIATLESS_CONTAINER=$run-fresh "$cli" recovery-status 2>&1) == *'No recovery is open'* ]] ||
     fail "fiatless-cli did not run a command in the running container"
 echo "ok   fiatless-cli runs a command in the running container and beside a stopped one's volume"
 

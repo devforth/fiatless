@@ -90,13 +90,9 @@ func TestAScannerHiccupNeverFailsAResumedWallet(t *testing.T) {
 			if state := n.state(t); state.Status != "failed" {
 				t.Fatalf("premise: the failing walk left %s, want failed", state)
 			}
-			testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-				if _, err := ResumeWalletHistory(context.Background(), runtime, ResumeHistoryRequest{
-					DepositWalletID: n.depositID, Operator: "history-operator", Reason: "the node is back",
-				}); err != nil {
-					t.Fatalf("resume the wallet's history: %v", err)
-				}
-			})
+			if _, err := resumeHistory(t, n.db, n.depositID); err != nil {
+				t.Fatalf("resume the wallet's history: %v", err)
+			}
 			n.scannerStale(t, true)
 			if failed := n.taskCycles(t, 2*historybackfill.DefaultEnrollmentMaxAttempts); len(failed) != 0 {
 				t.Fatalf("a stale scanner failed %d history cycle(s), first %q", len(failed), failed[0])

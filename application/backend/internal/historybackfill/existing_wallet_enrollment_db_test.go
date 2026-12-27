@@ -220,7 +220,7 @@ func TestAPermanentEnrollmentRefusalFailsTheWalletAtOnce(t *testing.T) {
 	if state.FailureMessage == nil || strings.TrimSpace(*state.FailureMessage) == "" {
 		t.Fatalf("refused wallet has no public failure message")
 	}
-	// Reset by the failed transition, or a history-resume (which only re-pends the row) would be a no-op.
+	// Reset by the failed transition, or a Retry (which only re-pends the row) would be a no-op.
 	if state.Attempts != 0 {
 		t.Fatalf("refused wallet kept %d attempts after failing", state.Attempts)
 	}
