@@ -1,5 +1,8 @@
 name: Release
 
+# Switched off for now: the push trigger below is commented out, so nothing is released. Run by hand it still builds and
+# checks the image and publishes nothing. To switch it on, create the branch stable and bring the trigger back.
+#
 # A push to main releases the next pre-release, 1.0.0-pre.1 first, when its commits since the last release hold a feat,
 # fix, perf or breaking change (.releaserc.json). A dry run of semantic-release decides it first: a push with nothing to
 # release, or one made before the repository variable DOCKERHUB_NAMESPACE and the release environment's secrets
@@ -17,8 +20,8 @@ name: Release
 # tag and its image always name the same commit. A run whose branch moved on before its tag tags nothing, and the next
 # run releases its commits.
 on:
-  push:
-    branches: [main]
+  # push:
+  #   branches: [main]
   workflow_dispatch:
 
 permissions:

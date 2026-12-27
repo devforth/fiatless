@@ -232,8 +232,8 @@ These tests and scripts hold rules no single package can. Each fails with what t
 - `.github/workflows/dependency-review.yml` runs on every pull request and fails only when the pull request itself
   adds a runtime dependency with a high or critical advisory.
 - `.github/workflows/budget.yml` runs the budget tests nightly, by hand and from a release.
-- `.github/workflows/release.yml` runs on every push to `main` and by hand, and releases as [Releases](#releases)
-  says: every job of `ci.yml`, `security.yml` and `budget.yml`, then the image built for
+- `.github/workflows/release.yml` runs by hand only while releases are switched off; once on, it releases as
+  [Releases](#releases) says: every job of `ci.yml`, `security.yml` and `budget.yml`, then the image built for
   linux/amd64 and linux/arm64, each started and scanned on a runner of its own platform, published on Docker Hub with
   each platform's SBOM and provenance and an attestation of the index. A push with nothing to release runs nothing
   else, and a run by hand builds and checks the same and publishes nothing. What an operator checks before real money
@@ -262,12 +262,15 @@ it back on gets the mails from then on.
 
 ## Releases
 
+**Releases are switched off for now:** the push trigger in `.github/workflows/release.yml` is commented out. To switch
+them on, create the branch `stable` on GitHub from any commit of `main` and bring the trigger back. Then:
+
 Every version is a pre-release for now, `1.0.0-pre.N`: it may change anything. A push to `main` releases the next one
 when its commits since the last release hold a feat, a fix, a perf or any `type!:`; docs, chore, test, refactor, build
 and ci commits release nothing. A breaking change moves `pre.N` like any other. semantic-release decides it from
 `.releaserc.json`, at the versions `.github/release/package-lock.json` pins, and commits nothing back.
 
-The branch `stable` must exist on GitHub, since semantic-release needs one release branch. It gets no commits, and joins
+semantic-release needs one release branch, which is what `stable` is for. It gets no commits, and joins
 `release.yml`'s trigger only on the day a full release, `1.0.0`, is wanted.
 
 For a release, `.github/workflows/release.yml` runs, in this order:
