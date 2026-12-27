@@ -36,8 +36,6 @@ func TestTheNetworkPageReadsTheSeedsIndexAndWhyItsTreasurysHistoryTries(t *testi
 	treasury := uuid.New()
 	mustExec(t, f.DB, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
 		SELECT ?, 'the treasury', id, 0, 'm/0' FROM wallet_meta WHERE blockchain_id = ?`, treasury, f.BlockchainID)
-	mustExec(t, f.DB, `UPDATE history_backfill_jobs SET last_error = 'a customer''s', last_error_at = now() WHERE id = ?`,
-		f.InsertHistoryJob(t, "a customer's"))
 	job := func(status, lastError string) {
 		t.Helper()
 		mustExec(t, f.DB, `
@@ -50,6 +48,8 @@ func TestTheNetworkPageReadsTheSeedsIndexAndWhyItsTreasurysHistoryTries(t *testi
 	job("pending", "an older try")
 	job("pending", "the newest try")
 	job("cancelled", "ended")
+	mustExec(t, f.DB, `UPDATE history_backfill_jobs SET last_error = 'a customer''s', last_error_at = now() WHERE id = ?`,
+		f.InsertHistoryJob(t, "a customer's"))
 
 	shown := map[string]string{}
 	for _, row := range caseRead(t, f.DB, consoleSQL(t, "api/networks.ts", "HISTORY_SQL")) {
