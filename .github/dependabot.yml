@@ -7,7 +7,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 14
+      default-days: 7
     groups:
       go-minor-and-patch:
         patterns: ["*"]
@@ -21,7 +21,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 14
+      default-days: 7
     groups:
       admin-minor-and-patch:
         patterns: ["*"]
@@ -39,7 +39,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 14
+      default-days: 7
     groups:
       docs-site-minor-and-patch:
         patterns: ["*"]
@@ -51,7 +51,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 14
+      default-days: 7
     groups:
       release-minor-and-patch:
         patterns: ["*"]
@@ -67,7 +67,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 14
+      default-days: 7
     groups:
       actions-minor-and-patch:
         patterns: ["*"]
@@ -79,7 +79,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 14
+      default-days: 7
     groups:
       docker-minor-and-patch:
         patterns: ["*"]

@@ -73,9 +73,9 @@ schema, the deploy files and CI. Anything in it that lets someone:
 - Every Go module is pinned by its `go.sum` hash; CI's actions by commit; the
   production Dockerfile's base images and CI's scanner images by digest.
   Dependabot proposes version updates for the modules, the npm packages, the
-  actions and the base images, each at least 14 days after its release, and
+  actions and the base images, each at least 7 days after its release, and
   security updates at once; the scanner images are bumped by hand.
-- A version taken by hand within those 14 days needs a security reason, and
+- A version taken by hand within those 7 days needs a security reason, and
   its merge records when it was published, whether it carries a provenance
   attestation, and a diff of the published package against its upstream tag.
 - AdminForth installs the assistant's browser packages while the image builds,
