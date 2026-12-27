@@ -132,9 +132,9 @@ Run each command with the newest image, and leave no api of an older release run
      -old-evm-nonce 7c0e8f0a-0000-4000-8000-000000000001=412
    ```
 
-   In one step it records every unknown transfer as a treasury incident, sends every unsent payout to approval, one
-   approved before the backup too, and moves the address counters on. Then payouts, sweeps and new addresses run again. A refusal names its cause and changes
-   nothing.
+   In one step it records every unknown transfer as a treasury incident, acknowledged in your name, sends every unsent
+   payout to approval, one approved before the backup too, and moves the address counters on. Then payouts, sweeps and
+   new addresses run again. A refusal names its cause and changes nothing.
 3. **Decide each payout that waits for approval,** on its page in the console. Ask the merchant first what it was told
    about the payout after the backup:
    - **Nothing, or that it was queued:** press **Approve**. If a transfer the accept recorded paid exactly this amount to
@@ -215,8 +215,8 @@ docker start fiatless
 ```
 
 After either one, follow [Recovering after a restore](#recovering-after-a-restore), whose first step asks for the highest
-index of each network in `addresses-issued.log`. Keep the old volume until the recovery is accepted. To restore such a dump into your own
-PostgreSQL, follow [Restoring Fiatless](#restoring-fiatless).
+index of each network in `addresses-issued.log`. Keep the old volume until the recovery is accepted. To restore such a
+dump into your own PostgreSQL, follow [Restoring Fiatless](#restoring-fiatless).
 
 ## The local compose stack {#the-local-compose-stack}
 
@@ -336,8 +336,8 @@ payout failed, but a transaction paid it: the customer may have got the money tw
 Two payouts of the same amount to the same address both look like the one transfer. Ask the merchant which hash it has for
 each, and press **This transaction paid it** on the one the transfer paid. The other, once approved, goes out by itself.
 
-A payout requested after the accept waits for no such approval: it goes out as soon as the other is ended. If it asks for the
-same debt again, end it first with **It was not paid**.
+A payout requested after the accept waits for no such approval: it goes out as soon as the other is ended. If it asks for
+the same debt again, end it first with **It was not paid**.
 
 ### The transfer paid another amount {#paid-by-hand}
 

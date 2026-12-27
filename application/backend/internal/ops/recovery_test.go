@@ -429,10 +429,12 @@ func TestARestoredPayoutTheChainShowsPaidWaitsForItsMerchantAndIsNeverSentAgain(
 		       (SELECT string_agg(e.event_type || ':' || COALESCE(e.payload ->> 'approval_reason', '-'), ','
 		                          ORDER BY e.occurred_at)
 		          FROM outbox_events AS e WHERE e.aggregate_id = w.id::text) || ' ' ||
-		       (SELECT string_agg(incident.kind || ' ' || trim_scale(incident.amount), ',')
+		       (SELECT string_agg(incident.kind || ' ' || trim_scale(incident.amount) || ' seen by ' ||
+		                          COALESCE(incident.acknowledged_by || ': ' || incident.acknowledgement_reason, '-'), ',')
 		          FROM treasury_incidents AS incident WHERE incident.chain_transaction_id = ?)
 		  FROM withdrawals AS w WHERE w.id = ?`, transfer, f.payout); got != "false needs_approval "+
-		restoredPayoutReason+" payout.queued:-,payout.needs_approval:"+restoredPayoutReason+" outside_outflow -3.6" {
+		restoredPayoutReason+" payout.queued:-,payout.needs_approval:"+restoredPayoutReason+
+		" outside_outflow -3.6 seen by cli:alice: read recovery-status" {
 		t.Fatalf("after the accept: %s", got)
 	}
 	if got := f.scalar(t, `SELECT string_agg(action || ' ' || actor_id, ',' ORDER BY action) FROM audit_events

@@ -952,14 +952,15 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 	return accepted, nil
 }
 
-// Records each transfer as a treasury outflow, per asset the treasury lost; the treasury branch raises the same rows once
-// the recovery is accepted. An asset of a transfer that has an incident keeps it: a person may have answered it.
+// Records each transfer as a treasury outflow, per asset the treasury lost, seen by who accepted: no alert, but it holds an
+// equal payout; the treasury branch raises such rows once the recovery is accepted. An asset of a transfer that has an incident keeps it: a person may have answered it.
 func recordOutflows(tx *gorm.DB, outflows []recoveryOutflow, operator string, metadata map[string]any) error {
 	for _, outflow := range outflows {
 		recorded := tx.Exec(`
-			INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+			INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind,
+			       acknowledged_at, acknowledged_by, acknowledgement_reason)
 			SELECT transaction.blockchain_id, transaction.id, treasury.id, effect.chain_asset_id, sum(effect.amount),
-			       'outside_outflow'
+			       'outside_outflow', clock_timestamp(), ?::text, ?::text
 			  FROM chain_transactions AS transaction
 			  JOIN chain_signer_bindings AS signer ON signer.blockchain_id = transaction.blockchain_id
 			  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = transaction.blockchain_id
@@ -975,7 +976,7 @@ func recordOutflows(tx *gorm.DB, outflows []recoveryOutflow, operator string, me
 			       SELECT 1 FROM treasury_incidents AS raised
 			        WHERE raised.chain_transaction_id = transaction.id AND raised.chain_asset_id = effect.chain_asset_id)
 			 GROUP BY transaction.blockchain_id, transaction.id, treasury.id, effect.chain_asset_id
-			HAVING sum(effect.amount) < 0`, outflow.TransactionID)
+			HAVING sum(effect.amount) < 0`, operator, metadata["reason"], outflow.TransactionID)
 		if recorded.Error != nil {
 			return fmt.Errorf("record the treasury outflow: %w", recorded.Error)
 		}
