@@ -403,7 +403,7 @@ func TestADatabaseBelowTheBaselineIsRefused(t *testing.T) {
 	mustMigrate(t, dsn, files("246_a.up.sql", "CREATE TABLE public.a (id int);"))
 	_, err := migrateOn(t, dsn, schemahead.Migrations)
 	if want := "the schema is at version 246, and this release upgrades from version 247 on: start with a new " +
-		"database"; err == nil || err.Error() != want {
+		"database (see https://fiatless.devforth.io/operate/install/deploy#new-database)"; err == nil || err.Error() != want {
 		t.Fatalf("up = %v, want %q", err, want)
 	}
 	if got := value[string](t, dsn, versionRows); got != "246 false" {
@@ -915,6 +915,11 @@ func TestAFirstRunAsAnotherRoleLeavesNothing(t *testing.T) {
 	}
 	if left := value[int](t, dsn, `SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace`); left != 0 {
 		t.Fatalf("the refused run left %d relations", left)
+	}
+	exec(t, dsn, "REVOKE CREATE ON SCHEMA public FROM "+testutil.PostgresRuntimeRole)
+	if _, err := migrateOn(t, other, schemahead.Migrations); err == nil || !strings.HasSuffix(err.Error(),
+		"the schema must be built as fiatless_schema_owner, got fiatless_runtime: correct "+migrate.DatabaseSetting) {
+		t.Fatalf("up as a role that may not create in public = %v, want both roles and the setting named", err)
 	}
 	mustMigrate(t, dsn, schemahead.Migrations)
 }

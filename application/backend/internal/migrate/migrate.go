@@ -242,7 +242,10 @@ func (r *runner) version(ctx context.Context) (int64, error) {
 func (r *runner) applyStep(ctx context.Context, step Step) error {
 	return pgx.BeginFunc(ctx, r.conn, func(tx pgx.Tx) error {
 		// In the transaction too: a first run refused as the wrong role leaves no table of that role's.
-		if _, err := tx.Exec(ctx, versionTable); err != nil {
+		if _, err := tx.Exec(ctx, versionTable); answered(err, "42501") { // insufficient_privilege
+			return fmt.Errorf("create schema_migrations: %w: the schema must be built as fiatless_schema_owner, got %s: "+
+				"correct %s", err, r.conn.Config().User, DatabaseSetting)
+		} else if err != nil {
 			return fmt.Errorf("create schema_migrations: %w", err)
 		}
 		if _, err := tx.Exec(ctx, step.Up); err != nil {
@@ -263,16 +266,16 @@ const deadlockAttempts = 10
 // transaction back whole, so it runs again.
 func (r *runner) pastDeadlocks(file string, apply func() error) error {
 	err := apply()
-	for attempt := 1; attempt < deadlockAttempts && deadlocked(err); attempt++ {
+	for attempt := 1; attempt < deadlockAttempts && answered(err, "40P01"); attempt++ {
 		fmt.Fprintf(r.out, "%s deadlocked with another session: running it again\n", file)
 		err = apply()
 	}
 	return err
 }
 
-func deadlocked(err error) bool {
+func answered(err error, code string) bool {
 	var refused *pgconn.PgError
-	return errors.As(err, &refused) && refused.Code == "40P01"
+	return errors.As(err, &refused) && refused.Code == code
 }
 
 func sqlError(file, body string, err error) error {
@@ -309,7 +312,7 @@ func (r *runner) up(ctx context.Context, set Set) error {
 	}
 	if current != nilVersion && set.index(current) < 0 {
 		return fmt.Errorf("the schema is at version %d, and this release upgrades from version %d on: start with a new "+
-			"database", current, set.Steps[0].Version)
+			"database (see https://fiatless.devforth.io/operate/install/deploy#new-database)", current, set.Steps[0].Version)
 	}
 	changed := false
 	for _, step := range set.Steps {
@@ -542,8 +545,7 @@ func (r *runner) settle(ctx context.Context, definitions []Definition, code, don
 			err := r.pastDeadlocks("definition "+definition.Path, func() error {
 				return step(context.WithoutCancel(ctx), definition)
 			})
-			var refused *pgconn.PgError
-			if errors.As(err, &refused) && refused.Code == code {
+			if answered(err, code) {
 				waiting = append(waiting, definition)
 				if first == nil {
 					first = err
