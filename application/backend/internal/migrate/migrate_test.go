@@ -776,6 +776,30 @@ func TestAViewThatReadsALaterViewWaitsForIt(t *testing.T) {
 	}
 }
 
+// The previous release's image, rolled back to on the same version, takes back a column the newer view gained; the view
+// that reads it stays, and both end as a fresh install makes them.
+func TestAViewThatLosesAColumnIsMadeAgainWithItsReaders(t *testing.T) {
+	t.Parallel()
+	older := with(twoTables,
+		"definitions/views/b_ids.sql", `CREATE OR REPLACE VIEW public.b_ids AS SELECT id FROM public.b;
+GRANT SELECT ON public.b_ids TO fiatless_admin;`,
+		"definitions/views/c_reads.sql", `CREATE OR REPLACE VIEW public.c_reads AS SELECT id FROM public.b_ids;
+GRANT SELECT ON public.c_reads TO fiatless_runtime;`)
+	newer := with(older, "definitions/views/b_ids.sql", `CREATE OR REPLACE VIEW public.b_ids AS SELECT id, id + 1 AS next FROM public.b;`)
+	const state = `SELECT string_agg(relname || ' ' || pg_get_viewdef(oid) || ' ' || coalesce(relacl::text, ''), '; ' ORDER BY relname)
+		FROM pg_class WHERE relkind = 'v' AND relnamespace = 'public'::regnamespace`
+	fresh, back := testutil.NewEmptyPostgresDatabase(t), testutil.NewEmptyPostgresDatabase(t)
+	mustMigrate(t, fresh, older)
+	mustMigrate(t, back, newer)
+	mustMigrate(t, back, older)
+	if want, got := value[string](t, fresh, state), value[string](t, back, state); got != want {
+		t.Fatalf("rolled back to, the views are %q, a fresh install's %q", got, want)
+	}
+	if out := mustMigrate(t, back, older); !strings.Contains(out, "no change") {
+		t.Fatalf("a second run said %q, want nothing left to apply", out)
+	}
+}
+
 // The errors the server answered a run with. PostgreSQL logs each as an ERROR, and on the one image its log is the
 // container's, where the quick start sends a new operator for the first password.
 type serverErrors []string

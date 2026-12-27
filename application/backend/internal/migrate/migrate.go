@@ -197,6 +197,8 @@ func lockKey(database string) int64 {
 type runner struct {
 	conn *pgx.Conn
 	out  io.Writer
+	// A view was dropped to be made again, and the views that read it with it.
+	remade bool
 }
 
 func (r *runner) lock(ctx context.Context) (func(), error) {
@@ -461,6 +463,11 @@ func (r *runner) applyDefinitions(ctx context.Context, definitions []Definition)
 	if err != nil {
 		return changed, err
 	}
+	if r.remade {
+		r.remade = false
+		_, err := r.applyDefinitions(ctx, definitions)
+		return true, err
+	}
 	shipped := map[string]bool{}
 	for _, definition := range definitions {
 		shipped[definition.Path] = true
@@ -598,7 +605,17 @@ func (r *runner) applyDefinition(ctx context.Context, definition Definition, mak
 			return fmt.Errorf("clear definition %s's comments and grants: %w", definition.Path, err)
 		}
 		// The function, then its triggers, in this one transaction: no trigger is missing between the two.
-		if _, err := tx.Exec(ctx, definition.Body); err != nil {
+		create := func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, definition.Body)
+			return err
+		}
+		var err error
+		if definition.Kind == "views" {
+			err = r.makeView(ctx, tx, definition.Object, create)
+		} else {
+			err = create(tx)
+		}
+		if err != nil {
 			return sqlError("definitions/"+definition.Path, definition.Body, err)
 		}
 		// The path names the object, or a later release could not drop it.
@@ -641,6 +658,20 @@ func (r *runner) applyDefinition(ctx context.Context, definition Definition, mak
 			definition.Path, definition.Checksum)
 		return err
 	})
+}
+
+// CREATE OR REPLACE VIEW takes no column away and renames none (invalid_table_definition): such a view is dropped and
+// made again. The previous release's image needs it when it is rolled back to on the same version.
+func (r *runner) makeView(ctx context.Context, tx pgx.Tx, view string, create func(pgx.Tx) error) error {
+	err := pgx.BeginFunc(ctx, tx, create)
+	if !answered(err, "42P16") {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "DROP VIEW "+pgx.Identifier{"public", view}.Sanitize()+" CASCADE"); err != nil {
+		return err
+	}
+	r.remade = true
+	return create(tx)
 }
 
 // written[i] says whether this transaction wrote running[i].
