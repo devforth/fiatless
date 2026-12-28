@@ -3442,6 +3442,7 @@ components:
         - webhook_endpoint_limit_reached
         - webhook_endpoint_disabled
         - webhook_delivery_not_failed
+        - payment_not_confirmed
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
         authentication_required: The key is missing or unknown; send a key the operator issued.
@@ -3459,6 +3460,7 @@ components:
         webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
         webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
+        payment_not_confirmed: A chain reorganisation took the held payment; credit nothing, and answer once `transaction.confirmed` names it again.
 
     ErrorBody:
       type: object

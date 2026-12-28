@@ -9,8 +9,8 @@ Deposits that do not reach the treasury. Payouts spend the treasury only, so a s
 ## DepositsNotSwept {#depositsnotswept}
 
 A confirmed deposit has waited six hours for a sweep. The money is safe at its address. The alert covers deposits of the
-last seven days, on networks whose **Auto sweep** is on. An address with [a payment that waits](../../held-payments.md) for
-the merchant's answer is left out, and a released payment waits from its release.
+last seven days, on networks whose **Auto sweep** is on. An address with [a payment that waits for the
+merchant's answer](payouts.md#payments-that-wait) is left out, and all its deposits then wait from the last answer.
 
 On EVM, Tron, Solana and XRPL this lists each waiting deposit with its newest sweep and what the planner last said:
 
@@ -33,6 +33,8 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
  CROSS JOIN LATERAL (
      SELECT confirmed_at, state FROM chain_transactions WHERE id = event.chain_transaction_id OFFSET 0) AS chain_tx
   JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
+  LEFT JOIN payment_holds AS own ON own.chain_transaction_id = event.chain_transaction_id
+        AND own.deposit_wallet_id = deposit.id AND own.chain_asset_id = credit.chain_asset_id
  WHERE credit.blockchain_id = '<network id>' AND credit.created_at > now() - interval '7 days'
    AND credit.wallet_id IS NOT NULL AND credit.kind = 'balance_delta' AND credit.amount > 0
    AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized') AND chain_tx.state = 'confirmed'
@@ -41,11 +43,13 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
    AND NOT EXISTS (
        SELECT 1 FROM withdrawals AS sweep
         WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
-          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.created_at > chain_tx.confirmed_at)
+          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed'
+          AND sweep.created_at > GREATEST(chain_tx.confirmed_at, own.answered_at))
    AND NOT EXISTS (
        SELECT 1 FROM sweep_verdicts AS verdict
         WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
-          AND verdict.verdict IN ('zero_balance', 'below_threshold') AND verdict.decided_at > chain_tx.confirmed_at)
+          AND verdict.verdict IN ('zero_balance', 'below_threshold')
+          AND verdict.decided_at > GREATEST(chain_tx.confirmed_at, own.answered_at))
    AND NOT EXISTS (
        SELECT 1 FROM payment_holds AS hold JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
         WHERE hold.deposit_wallet_id = deposit.id AND hold.status = 'waiting' AND payment.state <> 'reverted')
@@ -60,7 +64,7 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
 | `history_sync_status` is not `completed`, `not_checked_yet` | [WalletHistoryNeverCompletes](history.md#wallethistorynevercompletes) |
 | `used_before_fiatless` | Never swept by itself: [UsedBeforeFiatless](history.md#usedbeforefiatless) |
 | No sweep and no verdict | Nothing plans the network. Its page says why: no sweep policy for the coin, or the reason after `sweeping nothing on these networks` |
-| `payment_waits` | A payment at the address waits for the merchant's answer ([Held payments](../../held-payments.md)). Nothing to do |
+| `payment_waits` | A payment at the address waits for the merchant's answer ([the list](payouts.md#payments-that-wait)). Nothing to do |
 | `below_minimum` | The balance is under the policy's minimum. Nothing to do |
 | `in_flight`, or a sweep `queued` or `broadcast` | A sweep is on its way. `last_error` says what it waits for ([the table](#queued-sweeps)) |
 | `set_aside` | [LaneItemSetAside](payouts.md#laneitemsetaside), or [DepositKeyDerivesAnotherAddress](#depositkeyderivesanotheraddress) |

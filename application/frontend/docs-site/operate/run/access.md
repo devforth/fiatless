@@ -27,7 +27,7 @@ API_AUTH_KEYS_JSON=[{"id":"shop-backend","sha256":"<digest>","scopes":["ledger:r
 |---|---|
 | `ledger:read` | Every read of the merchant API |
 | `wallets:write` | Creating customer addresses |
-| `payouts:write` | Creating payouts. Give it only to the backend that decides payouts |
+| `payouts:write` | Creating payouts, and releasing [held payments](../../held-payments.md). Give it only to the backend that decides payouts: a key made only to release payments can send payouts too |
 | `webhooks:manage` | Webhook endpoints, their secrets and deliveries |
 | `admin:chains` | The operator routes: networks, tokens, fee limits, confirmations, payout approval |
 | `admin:sweep` | Sweep policies, Auto sweep and Sweep now |

@@ -117,6 +117,14 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 		SELECT md5(? || ':dust-effect:' || i)::uuid, ?, md5(? || ':dust-event:' || i)::uuid, 'dust:' || i || ':0', 0, ?,
 		       ?, ?, 0.000001, '1', 'balance_delta', now() - interval '1 hour'
 		  FROM generate_series(1, 20000) AS i`, seed, n.blockchainID, seed, n.assetID, wallet.walletID, wallet.address)
+	// The shop released every one of them.
+	testutil.WithTriggersDisabled(t, db, "payment_holds", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO payment_holds (
+				blockchain_id, chain_transaction_id, deposit_wallet_id, chain_asset_id, amount, status, answered_at)
+			SELECT ?, md5(? || ':dust-tx:' || i)::uuid, ?, ?, 0.000001, 'released', now() - interval '1 hour'
+			  FROM generate_series(1, 20000) AS i`, n.blockchainID, seed, wallet.depositID, n.assetID)
+	})
 	// Runs before the database's own invariant checks, which read the whole history: on these statistics, minutes.
 	t.Cleanup(func() { mustSeed(t, db, `ANALYZE`) })
 
@@ -198,6 +206,7 @@ func unsweptRunbookSQL(t *testing.T, marker string) string {
 }
 
 // The runbook's look at a deposit not swept names its wallet's newest sweep and the planner's verdict, its asset's only.
+// A sweep or a verdict from before the shop released the payment does not handle it.
 func TestTheRunbookNamesTheNewestSweepAndVerdictBehindADepositNotSwept(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	n.sweepPolicy(t)
@@ -218,10 +227,15 @@ func TestTheRunbookNamesTheNewestSweepAndVerdictBehindADepositNotSwept(t *testin
 	n.endedSweep(t, swept, n.assetID, "confirmed", 4*time.Hour)
 	n.deposit(t, dust, 5*time.Hour)
 	n.verdict(t, dust, n.assetID, "below_threshold", 4*time.Hour)
-	held := n.depositWallet(t)
-	payment := n.transaction(t, n.hash(), "confirmed", true, 5*time.Hour)
-	n.effect(t, payment, held, "balance_delta", "20", "canonical", "confirmed", 5*time.Hour)
-	testutil.HoldPayment(t, db, payment, held.depositID, n.assetID)
+	n.held(t, n.depositWallet(t), 5*time.Hour)
+	// Released since, so neither handled: both are listed, the older first.
+	sweptBefore, emptyBefore := n.depositWallet(t), n.depositWallet(t)
+	n.held(t, sweptBefore, 7*time.Hour)
+	n.endedSweep(t, sweptBefore, n.assetID, "confirmed", 2*time.Hour)
+	n.release(t, sweptBefore, time.Hour)
+	n.held(t, emptyBefore, 6*time.Hour)
+	n.verdict(t, emptyBefore, n.assetID, "zero_balance", 2*time.Hour)
+	n.release(t, emptyBefore, time.Hour)
 	query := strings.ReplaceAll(unsweptRunbookSQL(t,
 		"-- The newest sweep and planner verdict behind each deposit not swept"), "'<network id>'", "?")
 	var rows []struct {
@@ -232,9 +246,12 @@ func TestTheRunbookNamesTheNewestSweepAndVerdictBehindADepositNotSwept(t *testin
 	if err := db.Raw(query, n.blockchainID).Scan(&rows).Error; err != nil {
 		t.Fatalf("the runbook's query: %v", err)
 	}
-	if len(rows) != 1 || rows[0].Address != wallet.address || rows[0].NewestSweep == nil ||
-		*rows[0].NewestSweep != "failed sweep_stale" || rows[0].NewestVerdict == nil ||
-		!strings.HasPrefix(*rows[0].NewestVerdict, "fee_above_cap at ") {
-		t.Fatalf("the runbook's query answered %+v, want the deposit with its asset's failed sweep and verdict", rows)
+	if len(rows) != 3 || rows[0].Address != sweptBefore.address || rows[1].Address != emptyBefore.address {
+		t.Fatalf("the runbook's query answered %+v, want both released payments and the deposit", rows)
+	}
+	if row := rows[2]; row.Address != wallet.address || row.NewestSweep == nil ||
+		*row.NewestSweep != "failed sweep_stale" || row.NewestVerdict == nil ||
+		!strings.HasPrefix(*row.NewestVerdict, "fee_above_cap at ") {
+		t.Fatalf("the runbook's query answered %+v, want the deposit with its asset's failed sweep and verdict", row)
 	}
 }

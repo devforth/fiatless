@@ -374,6 +374,21 @@ func (n *moneyNetwork) verdict(t *testing.T, wallet moneyWallet, assetID uuid.UU
 		wallet.depositID, assetID, verdict, decidedAgo.Seconds())
 }
 
+// A payment confirmed ago that waits for the shop's answer.
+func (n *moneyNetwork) held(t *testing.T, wallet moneyWallet, ago time.Duration) {
+	t.Helper()
+	payment := n.transaction(t, n.hash(), "confirmed", true, ago)
+	n.effect(t, payment, wallet, "balance_delta", "20", "canonical", "confirmed", ago)
+	testutil.HoldPayment(t, n.db, payment, wallet.depositID, n.assetID)
+}
+
+// The shop released what waits at the wallet's address, ago.
+func (n *moneyNetwork) release(t *testing.T, wallet moneyWallet, ago time.Duration) {
+	t.Helper()
+	testutil.MustExec(t, n.db, `UPDATE payment_holds SET status = 'released',
+		answered_at = now() - make_interval(secs => ?) WHERE deposit_wallet_id = ?`, ago.Seconds(), wallet.depositID)
+}
+
 // A wallet history job created createdAgo; a completed or failed one ended finishedAgo before now.
 func (n *moneyNetwork) historyJob(t *testing.T, wallet moneyWallet, status string, createdAgo, finishedAgo time.Duration) {
 	t.Helper()

@@ -178,6 +178,7 @@ const BACKEND_ACTIONS = [
   "deposit_gap.credit",
   "deposit_gap.credit_reversed",
   "deposit_gap.superseded",
+  "held_payment.release",
   "fee_policy.configure",
   "api.recompose_restart",
   "webhook_endpoint.register",

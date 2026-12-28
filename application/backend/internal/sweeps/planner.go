@@ -400,6 +400,8 @@ type enrolled struct {
 	Address         string    `gorm:"column:address"`
 	HeldBy          *string   `gorm:"column:held_by"`
 	Confirmed       *string   `gorm:"column:confirmed"`
+	// The balance leaves out a credit the late pass has still to post.
+	Late bool `gorm:"column:late"`
 }
 
 func (p *Planner) planAsset(
@@ -567,6 +569,11 @@ func (p *Planner) planWallet(
 	case err != nil:
 		outcome.Reasons[ReasonWaiting]++
 		return false, p.setAside(ctx, network.ID, asset.ID, wallet.DepositWalletID, err)
+	}
+	// No verdict on a balance with money still to come: it would hold the wallet for up to a week after.
+	if wallet.Late && (plan.Verdict == VerdictZeroBalance || plan.Verdict == VerdictBelowThreshold) {
+		outcome.Reasons[ReasonWaiting]++
+		return false, nil
 	}
 	queued, reason, err := p.write(ctx, network, asset, wallet, plan, budget)
 	if quarantine.Transient(err) {

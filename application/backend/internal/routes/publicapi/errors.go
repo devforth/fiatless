@@ -32,6 +32,7 @@ const (
 	errorCodeWebhookEndpointLimitReached errorCode = "webhook_endpoint_limit_reached"
 	errorCodeWebhookEndpointDisabled     errorCode = "webhook_endpoint_disabled"
 	errorCodeWebhookDeliveryNotFailed    errorCode = "webhook_delivery_not_failed"
+	errorCodePaymentNotConfirmed         errorCode = "payment_not_confirmed"
 )
 
 type codedError struct {
@@ -101,7 +102,8 @@ func mapError(err error) *codedError {
 	// Only a code the spec's ErrorCode lists; another reads as resource_conflict.
 	var conflict *repositories.ConflictError
 	if errors.As(err, &conflict) && slices.Contains([]errorCode{errorCodeNetworkHalted,
-		errorCodeWebhookEndpointLimitReached, errorCodeWebhookEndpointDisabled, errorCodeWebhookDeliveryNotFailed},
+		errorCodeWebhookEndpointLimitReached, errorCodeWebhookEndpointDisabled, errorCodeWebhookDeliveryNotFailed,
+		errorCodePaymentNotConfirmed},
 		errorCode(conflict.Code)) {
 		return apiError(http.StatusConflict, errorCode(conflict.Code), conflict.Message, err)
 	}

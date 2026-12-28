@@ -23,7 +23,8 @@ type heldPaymentDecisionRequest struct {
 
 // The shop's answer for a payment that waits. It moves no money: the sweep lane does, as for any payment.
 func (h *Handler) DecideHeldPayment(w http.ResponseWriter, r *http.Request) error {
-	if _, err := principalFromRequest(r); err != nil {
+	principal, err := principalFromRequest(r)
+	if err != nil {
 		return err
 	}
 	if err := refuseQuery(r); err != nil {
@@ -40,7 +41,7 @@ func (h *Handler) DecideHeldPayment(w http.ResponseWriter, r *http.Request) erro
 	if request.Decision != "release" {
 		return fieldError("decision", "decision must be release", nil)
 	}
-	held, err := h.store.ReleaseHeldPayment(r.Context(), id)
+	held, err := h.store.ReleaseHeldPayment(r.Context(), id, principal.KeyID())
 	if err != nil {
 		return err
 	}

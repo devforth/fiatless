@@ -34,8 +34,9 @@ CREATE TABLE public.payment_holds (
         REFERENCES public.chain_assets (id, blockchain_id) ON DELETE RESTRICT
 );
 
-CREATE INDEX idx_payment_holds_open ON public.payment_holds (deposit_wallet_id)
-    WHERE status IN ('waiting', 'needs_approval', 'sending');
+-- An address's open holds and its last release, each by key however many it has. Not partial: the wallet's foreign key
+-- asks it for each address deleted.
+CREATE INDEX idx_payment_holds_wallet ON public.payment_holds (deposit_wallet_id, status, answered_at);
 
 GRANT SELECT, INSERT, UPDATE ON public.payment_holds TO fiatless_runtime;
 GRANT SELECT ON public.payment_holds TO fiatless_admin;

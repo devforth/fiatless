@@ -12,4 +12,4 @@
 #   cd application/backend/migrations && sha256sum $(ls *.sql | sort -t_ -k1 -n)
 # The format is plain sha256sum output, so `sha256sum -c CHECKSUMS.txt` also works.
 82cd4277d8f271e327aa50308a6ca184fa5613134c005501730f566469f369b5  247_baseline.up.sql
-57ab05e2070c646a70efb59a91651267e9e22c3e867ea19ec18febfab193a683  248_payment_holds.up.sql
+1b3cc3a30e772d8208c2dadfbce77b67ceb20f126f866ad3b8f9ff0054672363  248_payment_holds.up.sql

@@ -186,6 +186,30 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 		}
 	})
 
+	// The run left those coins because of the hold, not on purpose; one begun since the release did.
+	t.Run("a run with room begun while an address was held does not vouch for its coins", func(t *testing.T) {
+		f := newOutboundFixture(t)
+		coin, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+		f.agedCoins(t, address, 1, 400_000, 72*time.Hour, 72*time.Hour)
+		mustExec(t, f.db, `UPDATE bitcoin_utxos SET created_at = now() - interval '72 hours' WHERE id = ?`, coin)
+		f.fundDeposit(t, 22, strings.Repeat("b2", 32), 0, 600_000)
+		f.holdCoin(t, coin)
+		f.sweepCycles(t, f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}), 1)
+		begun := func(ago string) {
+			testutil.WithTriggersDisabled(t, f.db, "bitcoin_sweep_runs", func(tx *gorm.DB) {
+				mustExec(t, tx, `UPDATE bitcoin_sweep_runs SET created_at = now() - ?::interval`, ago)
+			})
+		}
+		begun("24 hours")
+		mustExec(t, f.db, `UPDATE payment_holds SET status = 'released', answered_at = now() - interval '8 hours'`)
+		f.requireBacklog(t, 8*time.Hour)
+		if owed := f.runbookBacklog(t); len(owed) != 2 {
+			t.Fatalf("the runbook lists %v, want both coins the held address kept", owed)
+		}
+		begun("7 hours")
+		f.requireBacklog(t, 0)
+	})
+
 	t.Run("a run with room begun since left the dust it did not take on purpose", func(t *testing.T) {
 		f := newOutboundFixture(t)
 		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
@@ -235,6 +259,14 @@ func TestTheDepositBacklogFitsTheScrapeUnderADustStorm(t *testing.T) {
 		       inclusion_position, inclusion_block_hash, 'confirmed', effective_policy_id, effective_policy_version,
 		       1, 1, 0, 100, now(), now(), false, now(), now()
 		  FROM chain_transactions, generate_series(1, 2000) AS i WHERE id = ?`, f.chainTxID)
+	// The shop released a payment of each at the address, before the dust: read for every coin they took 2.4 s.
+	testutil.WithTriggersDisabled(t, f.db, "payment_holds", func(tx *gorm.DB) {
+		mustExec(t, tx, `
+			INSERT INTO payment_holds (
+				blockchain_id, chain_transaction_id, deposit_wallet_id, chain_asset_id, amount, status, answered_at)
+			SELECT paid.blockchain_id, paid.id, deposit.id, ?, 0.000003, 'released', now() - interval '2 hours'
+			  FROM chain_transactions AS paid, deposit_wallets AS deposit WHERE deposit.address = ?`, f.assetID, address)
+	})
 	worker := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 20})
 	if err := worker.OpenSweep(context.Background(), f.sweepNetwork(), f.sweepSettings()); err != nil {
 		t.Fatalf("open a run: %v", err)

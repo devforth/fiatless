@@ -30,6 +30,7 @@ cause ends.
 |---|---|
 | **Sends are on hold** | Someone switched **Hold sends** on. Switch it off ([Holding payout sends](../run/backups-and-recovery.md#holding-payout-sends-for-a-planned-backup)) |
 | `treasury_funds_insufficient`, `treasury_rent_exempt_minimum_insufficient`, or the page names the treasury | Send the treasury the coin and press **Count** for it on Home. If deposits hold it, see [DepositsNotSwept](sweeps.md#depositsnotswept) |
+| The same, and payments wait for the merchant's answer | Their money does not reach the treasury. [List them](#payments-that-wait), and have the merchant release those it accepts |
 | `network_fee_above_limit` | [PayoutsOverTheFeeLimit](#payoutsoverthefeelimit) |
 | `treasury_nonce_drift` | [TreasuryNonceDrift](#treasurynoncedrift) |
 | `canonical_checkpoint_unavailable` | The scanner is behind: [ScannerBehindHead](scanners.md#scannerbehindhead) |
@@ -41,6 +42,21 @@ cause ends.
 | Nothing | The payout lane does not run or fails: [LaneFailingEveryCycle](lanes.md#lanefailingeverycycle). On EVM a sent payout or gas top-up that does not land also holds the ones behind it: [PayoutNotOnChain](#payoutnotonchain) |
 
 After you change a setting, [recreate the `api`](../install/configuration.md#apply-a-change).
+
+### Payments that wait for the merchant's answer {#payments-that-wait}
+
+With `HOLD_PAYMENTS` on, a payment stays at the customer's address until the merchant answers with its id
+([Held payments](../../held-payments.md)). Turning the setting off frees none of these:
+
+```sql
+-- The payments that wait for the merchant's answer
+SELECT hold.id, asset.blockchain_id, asset.asset_key, hold.amount, now() - hold.created_at AS age
+  FROM payment_holds AS hold
+  JOIN chain_assets AS asset ON asset.id = hold.chain_asset_id
+  JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
+ WHERE hold.status = 'waiting' AND payment.state <> 'reverted'
+ ORDER BY hold.created_at;
+```
 
 ### A stuck payout {#stuck-payout}
 

@@ -39,7 +39,7 @@ Set a credit, never add to it. Keep the amount you credited per `transaction_id`
 3. On `transaction.confirmed`, set each amount to the one its `credits` lists, and to 0 where it lists none.
 4. On `transaction.reverted`, set each amount to 0.
 
-A credit with a `held_payment_id` waits for your answer: do not credit it until you release it ([Held payments](./held-payments.md)).
+A credit with a `held_payment_id` waits for your answer: do not credit it until you release it ([Held payments](./held-payments.md)). One you already released stays credited. If you are not sure, read `held_payment.status` in `getTransaction`.
 
 A customer's balance is the sum of their amounts. Applied this way, it ends where the chain did, whatever order the events arrive in, and a payment that only waits is never left credited.
 

@@ -214,14 +214,9 @@ func TestANodeThatNeverAnswersHoldsBackNothingElse(t *testing.T) {
 	composeAttemptTimeout = time.Second
 	bitcoinURL, bitcoinUp := refusedUntilUp(t, bitcoinGenesisHandler(t, signetGenesis))
 	composeEnvironment(t, bitcoinURL)
-	reserved, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("reserve a port: %v", err)
-	}
-	address := reserved.Addr().String()
-	_ = reserved.Close()
+	tronAddress, tronListens := reservedPort(t)
 	t.Setenv("TRON_WALLET_MNEMONIC", compositionMnemonic)
-	t.Setenv("TRON_NODE_ADDRESS", address)
+	t.Setenv("TRON_NODE_ADDRESS", tronAddress)
 
 	application := composeApp(t)
 	requireComposed(t, application)
@@ -232,13 +227,10 @@ func TestANodeThatNeverAnswersHoldsBackNothingElse(t *testing.T) {
 	retry, _ := retryLeftOut(t, application, 10*time.Millisecond, 20*time.Millisecond)
 	awaitAttempts(t, application, retry, 1)
 
-	listener, err := net.Listen("tcp", address)
-	if err != nil {
-		t.Fatalf("listen on the reserved %s: %v", address, err)
-	}
 	silent := &silentTronNode{}
 	server := grpc.NewServer()
 	api.RegisterWalletServer(server, silent)
+	listener := tronListens()
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(server.Stop)
 	held := application.LeftOut().Attempts
@@ -479,9 +471,22 @@ func awaitRecompose(t *testing.T, recomposed context.Context, chain string) {
 	}
 }
 
-// Closed until up: dialling it is refused, as a node that has not started yet. The port stays bound and not listening
-// until then, so no other server on the host takes it; a reservation closed at once was handed out again and answered.
+// Closed until up: dialling it is refused, as a node that has not started yet.
 func refusedUntilUp(t *testing.T, handler http.Handler) (string, func()) {
+	t.Helper()
+	address, listens := reservedPort(t)
+	return "http://" + address, func() {
+		node := httptest.NewUnstartedServer(handler)
+		_ = node.Listener.Close()
+		node.Listener = listens()
+		node.Start()
+		t.Cleanup(node.Close)
+	}
+}
+
+// A port that refuses connections until listens. It stays bound and not listening until then, so no other server on
+// the host takes it; a reservation closed at once was handed out again and answered.
+func reservedPort(t *testing.T) (address string, listens func() net.Listener) {
 	t.Helper()
 	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 	if err != nil {
@@ -496,8 +501,9 @@ func refusedUntilUp(t *testing.T, handler http.Handler) (string, func()) {
 	if err != nil {
 		t.Fatalf("read the reserved port: %v", err)
 	}
-	address := fmt.Sprintf("127.0.0.1:%d", bound.(*syscall.SockaddrInet4).Port)
-	return "http://" + address, func() {
+	address = fmt.Sprintf("127.0.0.1:%d", bound.(*syscall.SockaddrInet4).Port)
+	return address, func() net.Listener {
+		t.Helper()
 		if err := syscall.Listen(fd, syscall.SOMAXCONN); err != nil {
 			t.Fatalf("listen on the reserved %s: %v", address, err)
 		}
@@ -505,11 +511,7 @@ func refusedUntilUp(t *testing.T, handler http.Handler) (string, func()) {
 		if err != nil {
 			t.Fatalf("serve on the reserved %s: %v", address, err)
 		}
-		node := httptest.NewUnstartedServer(handler)
-		_ = node.Listener.Close()
-		node.Listener = listener
-		node.Start()
-		t.Cleanup(node.Close)
+		return listener
 	}
 }
 

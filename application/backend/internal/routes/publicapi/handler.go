@@ -50,7 +50,7 @@ type Store interface {
 	ListWebhookDeliveries(context.Context, repositories.WebhookDeliveryListQuery) ([]repositories.WebhookDeliveryRecord, error)
 	GetWebhookDelivery(context.Context, uuid.UUID) (repositories.WebhookDeliveryDetail, error)
 	ReplayWebhookDelivery(context.Context, uuid.UUID, string) (repositories.WebhookDeliveryRecord, bool, error)
-	ReleaseHeldPayment(context.Context, uuid.UUID) (repositories.HeldPaymentRecord, error)
+	ReleaseHeldPayment(context.Context, uuid.UUID, string) (repositories.HeldPaymentRecord, error)
 }
 
 var _ Store = (*repositories.SQLExternalAPIStore)(nil)

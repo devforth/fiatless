@@ -174,11 +174,11 @@ func OpenHolds(depositWallet string) string {
 	 WHERE payment.state <> 'reverted'`
 }
 
-// HoldAnswered is when the shop answered the credit's hold: until then nothing could sweep it.
-func HoldAnswered(payment, depositWallet, asset string) string {
-	return `SELECT hold.answered_at FROM payment_holds AS hold
-	         WHERE hold.chain_transaction_id = ` + payment + ` AND hold.deposit_wallet_id = ` + depositWallet + `
-	           AND hold.chain_asset_id = ` + asset + ` OFFSET 0`
+// LastRelease is when the shop last released a payment at the deposit wallet (an SQL expression): nothing there could
+// be swept before it.
+func LastRelease(depositWallet string) string {
+	return `(SELECT max(hold.answered_at) FROM payment_holds AS hold
+	          WHERE hold.deposit_wallet_id = ` + depositWallet + ` AND hold.status = 'released')`
 }
 
 // WalletEffects reads, as effect, event and chain_tx, the wallet's effects of the asset with their events and
@@ -192,24 +192,27 @@ func WalletEffects(wallet, asset string) string {
 	         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id OFFSET 0) AS chain_tx`
 }
 
-// ConfirmedMoney is the asset's confirmed balance, by the ledger, at the customer address of alias wallet
-// (deposit_wallet_id, wallet_id, address) up to the position: its effects, a native asset's fees too, and the deposit
-// gaps an operator credited. A credit the late pass has still to post is left out: its hold and its event come with
-// its posting. The arguments are SQL expressions; spelled writes an address as the family compares it.
+// ConfirmedMoney reads one row: confirmed, the asset's confirmed balance, by the ledger, at the customer address of
+// alias wallet (deposit_wallet_id, wallet_id, address) up to the position, and late, whether it leaves a credit out. It
+// sums the address's effects, a native asset's fees too, and the deposit gaps an operator credited. A credit the late
+// pass has still to post is left out: its hold and its event come with its posting. The arguments are SQL expressions;
+// spelled writes an address as the family compares it.
 func ConfirmedMoney(wallet, asset, native, position string, spelled func(string) string) string {
-	return `(SELECT COALESCE(sum(effect.amount), 0) + COALESCE((
+	return `SELECT COALESCE(sum(effect.amount) FILTER (WHERE NOT effect.late), 0) + COALESCE((
 	           SELECT sum(gap.delta) FROM deposit_gap_incidents AS gap
 	            WHERE gap.deposit_wallet_id = ` + wallet + `.deposit_wallet_id AND gap.chain_asset_id = ` + asset + `
-	              AND gap.status = 'credited' AND gap.position <= ` + position + `), 0)
-	  FROM ` + WalletEffects(wallet+".wallet_id", asset) + `
-	 WHERE ` + spelled("effect.address") + ` = ` + spelled(wallet+".address") + `
-	   AND (effect.kind = 'balance_delta' OR ` + native + ` AND effect.kind = 'fee')
-	   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-	   AND event.block_position <= ` + position + ` AND chain_tx.state = 'confirmed'
-	   AND NOT (effect.amount > 0
-	       AND EXISTS (SELECT 1 FROM late_work_transactions AS late
-	                    WHERE late.chain_transaction_id = event.chain_transaction_id OFFSET 0)
-	       AND NOT EXISTS (SELECT 1 FROM ledger_postings AS posting WHERE posting.chain_effect_id = effect.id OFFSET 0)))`
+	              AND gap.status = 'credited' AND gap.position <= ` + position + `), 0) AS confirmed,
+	       COALESCE(bool_or(effect.late), FALSE) AS late
+	  FROM (SELECT effect.amount, effect.amount > 0
+	           AND EXISTS (SELECT 1 FROM late_work_transactions AS late
+	                        WHERE late.chain_transaction_id = event.chain_transaction_id OFFSET 0)
+	           AND NOT EXISTS (SELECT 1 FROM ledger_postings AS posting
+	                            WHERE posting.chain_effect_id = effect.id OFFSET 0) AS late
+	          FROM ` + WalletEffects(wallet+".wallet_id", asset) + `
+	         WHERE ` + spelled("effect.address") + ` = ` + spelled(wallet+".address") + `
+	           AND (effect.kind = 'balance_delta' OR ` + native + ` AND effect.kind = 'fee')
+	           AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	           AND event.block_position <= ` + position + ` AND chain_tx.state = 'confirmed' OFFSET 0) AS effect`
 }
 
 // Coins the Bitcoin treasury's history still owes the UTXO set of alias cursor's network: the main wallet's walk is not
@@ -220,12 +223,11 @@ const BitcoinTreasuryHistoryOwed = `(cursor.replay_position < cursor.next_positi
 
 // Bitcoin's deposits are coins, owed a consolidation while available at a deposit address, on a network whose lane
 // opened a run. A run begun after one arrived that signed under the 200-input limit left it out on purpose (not
-// worth its fee, history pending, a coinbase maturing); a full run did not. Ages from confirmation or the shop's release,
-// last 7 days; an address with a payment that waits for the shop owes nothing.
+// worth its fee, history pending, a coinbase maturing); a full run did not. An address with a payment that waits for the
+// shop owes nothing, and its coins age, and are left out on purpose, from its last release on. Last 7 days.
 var BitcoinUnsweptDeposits = `
 SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
-       extract(epoch FROM clock_timestamp() - min(GREATEST(creator.confirmed_at, (` +
-	HoldAnswered("coin.chain_transaction_id", "deposit.id", "lane.asset_id") + `)))) AS seconds
+       extract(epoch FROM clock_timestamp() - min(GREATEST(owed.confirmed_at, freed.at))) AS seconds
   FROM (SELECT run.blockchain_id, native.id AS asset_id, max(run.created_at) FILTER (WHERE roomy.yes) AS room_at
           FROM bitcoin_sweep_runs AS run
           JOIN chain_assets AS native ON native.blockchain_id = run.blockchain_id AND native.standard = 'native'
@@ -233,17 +235,26 @@ SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
              SELECT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS version
                              WHERE version.run_id = run.id AND version.input_count < 200) AS yes) AS roomy
          GROUP BY run.blockchain_id, native.id) AS lane
-  JOIN bitcoin_utxos AS coin ON coin.blockchain_id = lane.blockchain_id
-  JOIN deposit_wallets AS deposit ON deposit.address = coin.address AND deposit.blockchain_id = coin.blockchain_id
-  -- Fenced, by key alone: a join on the network, or a state test the confirmed index answers, let stale statistics
-  -- read every confirmed transaction once per coin.
-  CROSS JOIN LATERAL (
-      SELECT creator.confirmed_at, creator.state FROM chain_transactions AS creator
-       WHERE creator.id = coin.chain_transaction_id
-      OFFSET 0) AS creator
- WHERE coin.status = 'available' AND creator.state = 'confirmed'
-   AND coin.created_at > now() - interval '7 days'
-   AND (lane.room_at IS NULL OR coin.created_at > lane.room_at)
+ -- One row an address, so its holds are read once and not per coin.
+ CROSS JOIN LATERAL (
+      SELECT coin.address, min(creator.confirmed_at) AS confirmed_at,
+             min(creator.confirmed_at) FILTER (WHERE coin.created_at > lane.room_at) AS after_room
+        FROM bitcoin_utxos AS coin
+       -- Fenced, by key alone: a join on the network, or a state test the confirmed index answers, let stale statistics
+       -- read every confirmed transaction once per coin.
+       CROSS JOIN LATERAL (
+            SELECT creator.confirmed_at, creator.state FROM chain_transactions AS creator
+             WHERE creator.id = coin.chain_transaction_id
+            OFFSET 0) AS creator
+       WHERE coin.blockchain_id = lane.blockchain_id AND coin.status = 'available' AND creator.state = 'confirmed'
+         AND coin.created_at > now() - interval '7 days'
+       GROUP BY coin.address) AS coins
+  JOIN deposit_wallets AS deposit ON deposit.address = coins.address AND deposit.blockchain_id = lane.blockchain_id
+ CROSS JOIN LATERAL (SELECT ` + LastRelease("deposit.id") + ` AS at) AS freed
+ CROSS JOIN LATERAL (
+      SELECT CASE WHEN lane.room_at IS NULL OR freed.at > lane.room_at THEN coins.confirmed_at
+                  ELSE coins.after_room END AS confirmed_at) AS owed
+ WHERE owed.confirmed_at IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM ` + OpenHolds("deposit.id") + `)
  GROUP BY lane.blockchain_id, lane.asset_id`
 

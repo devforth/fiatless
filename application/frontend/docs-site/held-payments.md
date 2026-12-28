@@ -26,7 +26,7 @@ Payments your install announced before that are not held.
    }
    ```
 
-2. Do not credit that row yet. Store its `held_payment_id` with it, and show the payment to your customer as pending. Credit a row without a `held_payment_id` as usual.
+2. Do not credit that row yet. Store its `held_payment_id` with it, and show the payment to your customer as pending. Credit a row without a `held_payment_id` as usual. An event can arrive late or twice: a row whose `held_payment_id` you already released stays credited. If you are not sure, read `held_payment.status` in `getTransaction`, or send the release again.
 3. Ask your provider about the payment. `tx_hash` and `network` name it.
 4. When you accept the payment, call `decideHeldPayment` with that id:
 
@@ -37,7 +37,7 @@ Payments your install announced before that are not held.
    ```
 
    It answers `200` with `status: "released"`. The key needs the `payouts:write` scope.
-5. Credit the customer.
+5. After the `200`, credit the customer.
 
 After the release the install sweeps the money into the treasury like any other. A release cannot be taken back. If the call fails or you lose its answer, send it again: the same answer twice changes nothing.
 
@@ -47,14 +47,14 @@ A payment that pays two of your customers, or one customer in two assets, has on
 
 - **It waits as long as you need.** Nothing releases it by itself.
 - **Nothing leaves the customer's address,** not even other payments that arrived there. They are swept after your last answer.
-- **Your balance already counts it.** `listBalances` includes the money of payments that wait, so do not promise it in a payout.
-- **`getTransaction` shows it.** Each row of its `credits` has `held_payment`, with the `id` and a `status` of `waiting` or `released`. It is null when the credit was never held.
+- **Your balance already counts it.** `available` in `listBalances` includes payments that wait. Subtract those you have not released before you send a payout. `held` there is the money of payouts and sweeps in progress, not of held payments.
+- **`getTransaction` shows it.** Each row of its `credits` has `held_payment`, with the `id` and a `status` of `waiting` or `released`. It is null when the credit was never held. `listTransactions` with `type=payment` shows the same for every payment, so it finds one whose id you did not store.
 
-If you do not accept a payment, do not release it. The money stays at the customer's address.
+If you do not accept a payment, do not release it. The money stays at the customer's address. Nothing else that arrives at this address is swept either, so give the customer a new address under another `external_id`, or stop crediting this one.
 
 ## Rare cases
 
-- **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment, and there is nothing to answer. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
+- **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment. A release then answers `409` with `payment_not_confirmed`: credit nothing. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, and you answer then. It names it even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
 - **The payment comes back with another amount.** If you released it before, the new amount is swept without a second question. If not, it waits with the new amount.
 - **A deep reorg meets a sweep that is already signed.** If a reorg removes more blocks than the network's confirmations and takes a released payment, its sweep can still land and take the next payment at that address, one that waits. The money reaches your treasury all the same.
 - **The operator credited the money before.** An operator can credit money that no payment event reported ([Credits by an operator](./payments.md#credits-by-an-operator)). If your install later reads it as a payment, that payment waits too, though its money may already be in the treasury. Release it: that moves nothing, but the address can be swept again.

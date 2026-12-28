@@ -69,6 +69,7 @@ type fakePublicAPIStore struct {
 	deliveryQuery     repositories.WebhookDeliveryListQuery
 	replayCreated     bool
 	replayRequestedBy []string
+	releasedBy        []string
 
 	networkQuery     repositories.NetworkListQuery
 	assetQuery       repositories.AssetListQuery
@@ -243,8 +244,9 @@ func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, id uuid.UU
 	return s.webhookDelivery, s.replayCreated, s.err
 }
 
-func (s *fakePublicAPIStore) ReleaseHeldPayment(_ context.Context, id uuid.UUID) (repositories.HeldPaymentRecord, error) {
+func (s *fakePublicAPIStore) ReleaseHeldPayment(_ context.Context, id uuid.UUID, keyID string) (repositories.HeldPaymentRecord, error) {
 	s.record("ReleaseHeldPayment")
+	s.releasedBy = append(s.releasedBy, keyID)
 	return repositories.HeldPaymentRecord{ID: id, Status: "released"}, s.err
 }
 

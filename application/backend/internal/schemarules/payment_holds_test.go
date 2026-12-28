@@ -52,3 +52,22 @@ func TestAPaymentsHoldOpensWaitingKeepsItsPaymentAndEndsReleased(t *testing.T) {
 		testutil.RequireRefusal(t, db.Exec(`DELETE FROM payment_holds`).Error, "42501", "permission denied", "erase a hold")
 	})
 }
+
+// Starting a network over deletes its addresses, and each asks payment_holds by the wallet's foreign key: an index of
+// the open holds alone cannot answer it, and every network's holds were read once per address.
+func TestAWalletsForeignKeyReadsThePaymentHoldsByIndex(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	var indexed bool
+	if err := db.Raw(`
+		SELECT EXISTS (SELECT 1 FROM pg_index AS index
+		                WHERE index.indrelid = reference.conrelid AND index.indkey[0] = reference.conkey[1]
+		                  AND index.indpred IS NULL)
+		  FROM pg_constraint AS reference WHERE reference.conname = 'fk_payment_holds_wallet'`).
+		Row().Scan(&indexed); err != nil {
+		t.Fatal(err)
+	}
+	if !indexed {
+		t.Fatal("no whole index of payment_holds starts with the wallet its foreign key asks by")
+	}
+}

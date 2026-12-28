@@ -9,11 +9,11 @@ Payouts draw on one balance per asset, shared by the whole install. Read it with
 | Field | Meaning |
 |---|---|
 | `confirmed` | Confirmed money in, minus money out |
-| `held` | Held for payouts and sweeps in progress, network fees included |
+| `held` | Held for payouts and sweeps in progress, network fees included. [Held payments](./held-payments.md) are not in it |
 | `available` | `confirmed` minus `held`, less the treasury's reserve on native XRP and SOL, or `"0"` while `spendable` is `false` |
 | `spendable` | `false` while payouts cannot draw on it, such as before the first payment confirms, or while a reorg undoes a payout |
 
-`available` counts payments not yet swept into the treasury. On native XRP it also leaves out the base reserve that each deposit address paid in XRP keeps, since no sweep can move it.
+`available` counts payments not yet swept into the treasury. It also counts payments that wait for your answer: subtract those you have not released. On native XRP it also leaves out the base reserve that each deposit address paid in XRP keeps, since no sweep can move it.
 
 ## Send a payout
 
@@ -53,7 +53,7 @@ A payout's `external_id` is kept for good and unique across the install. It name
 
 ## When money is short
 
-`available` must cover the amount, and the native asset's `available` the network fee. Check `listBalances` before you send.
+`available` must cover the amount, and the native asset's `available` the network fee. Check `listBalances` before you send, and leave out payments you have not released.
 
 | Short of | What happens |
 |---|---|

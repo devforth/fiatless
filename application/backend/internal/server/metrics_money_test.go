@@ -128,18 +128,51 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (4 * time.Hour).Seconds(), ageSlack)
 	})
 
-	// Nothing at an address is swept while a payment there waits for the shop, so nothing there is owed; the released one
-	// ages from its release, not from its confirmation three days before.
+	// Nothing at an address is swept while a payment there waits for the shop, so nothing there is owed. All of it, the
+	// neighbour nobody held too, ages from the answer and not from its confirmation.
 	t.Run("a held payment closes its address until its release", func(t *testing.T) {
 		db, n := policed(t)
 		wallet := n.depositWallet(t)
 		n.deposit(t, wallet, 5*time.Hour)
-		payment := n.transaction(t, n.hash(), "confirmed", true, 72*time.Hour)
-		n.effect(t, payment, wallet, "balance_delta", "20", "canonical", "confirmed", 72*time.Hour)
-		testutil.HoldPayment(t, db, payment, wallet.depositID, n.assetID)
+		n.held(t, wallet, 72*time.Hour)
 		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
-		testutil.MustExec(t, db, `UPDATE payment_holds SET status = 'released', answered_at = clock_timestamp()`)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (5 * time.Hour).Seconds(), ageSlack)
+		n.release(t, wallet, 3*time.Hour)
+		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
+	})
+
+	// A pass that read its page before the hold stood writes its row while the payment waits: it counted none of it.
+	for name, write := range map[string]func(*testing.T, *moneyNetwork, moneyWallet, time.Duration){
+		"a sweep": func(t *testing.T, n *moneyNetwork, w moneyWallet, ago time.Duration) {
+			n.endedSweep(t, w, n.assetID, "confirmed", ago)
+		},
+		"a verdict": func(t *testing.T, n *moneyNetwork, w moneyWallet, ago time.Duration) {
+			n.verdict(t, w, n.assetID, "below_threshold", ago)
+		},
+	} {
+		t.Run(name+" from before the release does not handle a held payment, one from after it does", func(t *testing.T) {
+			db, n := policed(t)
+			wallet := n.depositWallet(t)
+			n.held(t, wallet, 72*time.Hour)
+			write(t, n, wallet, 71*time.Hour)
+			n.release(t, wallet, 8*time.Hour)
+			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (8 * time.Hour).Seconds(), ageSlack)
+			write(t, n, wallet, 7*time.Hour)
+			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+		})
+	}
+
+	// The next sweep of this asset may be days away: its money is gone already.
+	t.Run("a deposit swept before another asset was held at its address stays handled", func(t *testing.T) {
+		db, n := policed(t)
+		wallet := n.depositWallet(t)
+		n.deposit(t, wallet, 72*time.Hour)
+		n.endedSweep(t, wallet, n.assetID, "confirmed", 71*time.Hour)
+		swept := n.assetID
+		n.assetID = n.admitToken(t)
+		n.held(t, wallet, 10*time.Hour)
+		n.assetID = swept
+		n.release(t, wallet, 8*time.Hour)
+		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
 	})
 
 	// Each wallet holds one kind of evidence the ledger does not count.

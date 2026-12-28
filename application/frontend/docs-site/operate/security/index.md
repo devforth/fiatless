@@ -33,8 +33,8 @@ the production composition with an external PostgreSQL, or this image on a host 
 
 - **Your nodes.** It believes what they say ([Nodes](../connect/nodes.md#trust-model)).
 - **API keys.** A key may do what its scopes say, from any address. One with `payouts:write` sends payouts up to the
-  approval limits. One with `webhooks:manage` can register an endpoint that receives every event. The api has no rate
-  limit: set one at the proxy.
+  approval limits and releases [held payments](../../held-payments.md). One with `webhooks:manage` can register an
+  endpoint that receives every event. The api has no rate limit: set one at the proxy.
 - **Console accounts.** The seeded `operator` and `merchant` roles may create payouts. Give each person an own account
   and the smallest role ([Roles](../run/access.md#roles)).
 - **`/readyz` and the metrics.** Keep them to your own network ([Monitoring](../connect/monitoring.md#endpoints)).

@@ -76,8 +76,8 @@ var verdictHold = `(
 	              THEN LEAST(CAST(@longest AS interval), GREATEST(CAST(@quiet AS interval), verdict.decided_at - last_move.at))
 	              ELSE CAST(@quiet AS interval) END)`
 
-// A page of the asset's wallets after the cursor; manual keeps the held ones, each with why. A wallet's balance is the
-// ledger's, by its address, at the block.
+// A page of the asset's wallets after the cursor; manual keeps the held ones, each with why and no balance. A wallet's
+// balance is the ledger's, by its address, at the block.
 func (p *Planner) enrol(
 	ctx context.Context, network plannedNetwork, asset plannedAsset, block plannedBlock, after uuid.UUID, manual bool,
 ) ([]enrolled, error) {
@@ -117,10 +117,10 @@ func (p *Planner) enrolQuery(
 		     ORDER BY requested.deposit_wallet_id
 		     LIMIT @page
 		)
-		SELECT page.deposit_wallet_id, page.address, page.held_by,
-		       CASE WHEN page.held_by IS NULL THEN (` + sqlfrag.ConfirmedMoney("page", "@asset", "@native", "@position",
-		network.profile.AddressExpression) + `)::text END AS confirmed
+		SELECT page.deposit_wallet_id, page.address, page.held_by, money.confirmed::text AS confirmed, money.late
 		  FROM page
+		  LEFT JOIN LATERAL (SELECT * FROM (` + sqlfrag.ConfirmedMoney("page", "@asset", "@native", "@position",
+		network.profile.AddressExpression) + `) AS money WHERE page.held_by IS NULL OFFSET 0) AS money ON true
 		 ORDER BY page.deposit_wallet_id`, map[string]any{
 		"network": network.ID, "asset": asset.ID, "after": after, "position": block.Position, "page": plannerPage,
 		"native": asset.Token == "", "quiet": interval(p.quiet), "longest": interval(longestHold * p.quiet),

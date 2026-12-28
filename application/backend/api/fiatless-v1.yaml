@@ -831,6 +831,11 @@ paths:
 
         Sending the same answer twice is safe: the second changes nothing and
         answers the same.
+
+        If a chain reorganisation took the payment, a release answers `409`
+        with `payment_not_confirmed` until it confirms again: credit nothing.
+        The payment goes on waiting, and its next `transaction.confirmed`
+        names it again.
       x-required-scopes: [payouts:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -871,6 +876,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
         '500':
@@ -2002,7 +2009,8 @@ components:
       description: |
         The resource's state refuses the call, as for a payout `external_id`
         already used with another body. The codes are `resource_conflict`, on
-        `createWallet` `network_halted`, and on the webhook calls
+        `createWallet` `network_halted`, on `decideHeldPayment`
+        `payment_not_confirmed`, and on the webhook calls
         `webhook_endpoint_limit_reached`,
         `webhook_endpoint_disabled` and `webhook_delivery_not_failed`.
       headers:
@@ -2504,7 +2512,9 @@ components:
         held:
           allOf:
             - $ref: '#/components/schemas/ExactAmountString'
-          description: Held by payouts and sweep fees in progress.
+          description: >-
+            Held by payouts and sweep fees in progress. Payments that wait for
+            `decideHeldPayment` are not in it.
         available:
           allOf:
             - $ref: '#/components/schemas/ExactAmountString'
@@ -2514,8 +2524,9 @@ components:
             treasury's observed account reserve, or 890,880 lamports on
             Solana, which covers its rent-exempt minimum. On XRP it also
             leaves out the base reserve that each deposit address paid in XRP
-            keeps, since no sweep can move it. `0` while `spendable` is
-            `false`.
+            keeps, since no sweep can move it. It includes payments that wait
+            for `decideHeldPayment`: subtract those you have not released. `0`
+            while `spendable` is `false`.
         spendable:
           type: boolean
           description: >-
@@ -3174,6 +3185,7 @@ components:
         - webhook_endpoint_limit_reached
         - webhook_endpoint_disabled
         - webhook_delivery_not_failed
+        - payment_not_confirmed
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
         authentication_required: The key is missing or unknown; send a key the operator issued.
@@ -3191,6 +3203,7 @@ components:
         webhook_endpoint_limit_reached: The install has as many active webhook endpoints as it allows; disable one first.
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
         webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
+        payment_not_confirmed: A chain reorganisation took the held payment; credit nothing, and answer once `transaction.confirmed` names it again.
 
     ErrorBody:
       type: object

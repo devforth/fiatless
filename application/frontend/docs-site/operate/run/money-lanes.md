@@ -99,7 +99,7 @@ the passes rarer.
 - **An address used before Fiatless** is credited, but never swept by itself
   ([UsedBeforeFiatless](../alerts/history.md#usedbeforefiatless)).
 - **An address with [a held payment](../../held-payments.md)** is not swept, in any coin, until the merchant releases the
-  payment. **Sweep now** counts it as waiting for the shop.
+  payment. **Sweep now** counts it as waiting for the shop; on Bitcoin it gives no reasons.
 - **Bitcoin** has no policies. It sends its customers' coins to the treasury together, once at least
   `BITCOIN_SWEEP_MINIMUM_SAT` (100,000 sat) would arrive. Its **Auto sweep** cannot be off while its payouts are on.
 - **On XRPL and Solana** some coin must stay: a sweep never takes an XRP address below the ledger's reserve, and on

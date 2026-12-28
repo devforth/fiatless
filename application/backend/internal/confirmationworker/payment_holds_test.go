@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math/big"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
+	"github.com/devforth/fiatless/application/backend/internal/reqctx"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/sweeps"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -121,7 +123,8 @@ func TestAConfirmationHoldsEachCreditItNames(t *testing.T) {
 }
 
 // The shop reads its held payments in getTransaction and listTransactions and releases one, with the setting off by
-// then too. The same answer again changes nothing, and nobody answers for a payment that is not held.
+// then too. The same answer again changes nothing, and nobody answers for a payment that is not held. The audit log
+// names the key that released it and where from, once.
 func TestAShopReleasesAHeldPaymentOnce(t *testing.T) {
 	holdPayments(t)
 	f := seedEVMArrivalsOn(t, "11155111")
@@ -167,7 +170,8 @@ func TestAShopReleasesAHeldPaymentOnce(t *testing.T) {
 	shown("waiting", "waiting")
 	var first string
 	for round := range 2 {
-		held, err := store.ReleaseHeldPayment(t.Context(), uuid.MustParse(holds[0].ID))
+		held, err := store.ReleaseHeldPayment(reqctx.WithClient(t.Context(), "203.0.113.7:4000", "shop/1"),
+			uuid.MustParse(holds[0].ID), "shop")
 		if err != nil || held.Status != "released" || held.ID.String() != holds[0].ID {
 			t.Fatalf("release %d answered %+v (%v)", round+1, held, err)
 		}
@@ -179,9 +183,88 @@ func TestAShopReleasesAHeldPaymentOnce(t *testing.T) {
 		t.Fatalf("the second release moved answered_at from %s to %s", first, again)
 	}
 	shown("released", "waiting")
-	if _, err := store.ReleaseHeldPayment(t.Context(), uuid.New()); !errors.Is(err, repositories.ErrExternalAPINotFound) {
+	if _, err := store.ReleaseHeldPayment(t.Context(), uuid.New(), "shop"); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("releasing an unknown id: %v, want not found", err)
 	}
+	var audited []string
+	if err := f.db.Raw(`SELECT concat_ws(' ', actor_id, target_type, target_id, host(source_ip), before_state->>'status',
+		after_state->>'status') FROM audit_events WHERE action = 'held_payment.release'`).Scan(&audited).Error; err != nil {
+		t.Fatal(err)
+	}
+	if want := "operator:shop held_payment " + holds[0].ID + " 203.0.113.7 waiting released"; len(audited) != 1 ||
+		audited[0] != want {
+		t.Fatalf("the audit log holds %q, want %q alone", audited, want)
+	}
+}
+
+// A reorg took the payment: a release would have the shop credit money that is gone, so it is refused and nothing
+// changes, until the payment confirms again. An answer given before the reorg stands. The operator's runbook lists the
+// payment while the shop owes an answer for it.
+func TestAHeldPaymentOffTheChainIsNotReleased(t *testing.T) {
+	holdPayments(t)
+	n := seedDetectedNetwork(t, detectedFamilies(t)[0], 3)
+	hash := "0x" + strings.Repeat("d5", 32)
+	payment := n.pay(t, hash, 100)
+	n.check(t, 102)
+	holds := holdsOf(t, n.db, payment)
+	if len(holds) != 1 {
+		t.Fatalf("premise: holds = %+v, want one", holds)
+	}
+	store, err := repositories.NewSQLExternalAPIStore(runtimeConnection(t, n.db), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/payouts.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, query, _ := strings.Cut(string(runbook), "-- The payments that wait for the merchant's answer\n")
+	query, _, _ = strings.Cut(query, "```")
+	listed := func(when string, want bool) {
+		t.Helper()
+		var rows []struct{ ID, AssetKey, Amount string }
+		if err := n.db.Raw(query).Scan(&rows).Error; err != nil {
+			t.Fatalf("the runbook's query: %v", err)
+		}
+		if got := len(rows) == 1 && rows[0].ID == holds[0].ID && rows[0].Amount == holds[0].Amount; got != want ||
+			len(rows) > 1 {
+			t.Fatalf("the runbook lists %+v %s, want the payment %t", rows, when, want)
+		}
+	}
+	listed("while it waits", true)
+	refused := func(when string) {
+		t.Helper()
+		_, err := store.ReleaseHeldPayment(t.Context(), uuid.MustParse(holds[0].ID), "shop")
+		var conflict *repositories.ConflictError
+		if !errors.As(err, &conflict) || conflict.Code != "payment_not_confirmed" {
+			t.Fatalf("a release %s = %v, want payment_not_confirmed", when, err)
+		}
+		if now := holdsOf(t, n.db, payment); now[0] != holds[0] {
+			t.Fatalf("a release %s left the hold %+v, want %+v", when, now[0], holds[0])
+		}
+	}
+	revertThroughTheScanner(t, lateLinkFixture{db: n.db, transactionID: payment})
+	mustExec(t, n.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE id = ?`, n.blocks[100])
+	refused("of a reverted payment")
+	listed("while it is off the chain", false)
+	n.pay(t, hash, 103)
+	n.check(t, 103)
+	refused("of a payment that confirms again")
+	n.check(t, 105)
+	if credits := confirmedCredits(t, n.db, payment); len(credits) != 2 || !strings.Contains(credits[1], holds[0].ID) {
+		t.Fatalf("the confirmations told %v, want the second to name the hold again", credits)
+	}
+	release := func(when string) {
+		t.Helper()
+		if held, err := store.ReleaseHeldPayment(t.Context(), uuid.MustParse(holds[0].ID), "shop"); err != nil ||
+			held.Status != "released" {
+			t.Fatalf("a release %s answered %+v (%v)", when, held, err)
+		}
+	}
+	release("once it confirmed again")
+	listed("after its release", false)
+	revertThroughTheScanner(t, lateLinkFixture{db: n.db, transactionID: payment})
+	release("repeated after another reorg")
 }
 
 // Confirmed, reorganised out and confirmed again with another amount: one hold with one id. While it waits its amount
@@ -299,9 +382,17 @@ func (sweepsEverything) Price(_ context.Context, candidate sweeps.Candidate) (sw
 }
 
 // 6 arrive in a coin the operator enables only later. Until the late pass posts them nobody was told and no hold can
-// stand, so a planner pass in between leaves them; after it the hold does.
+// stand, so a planner pass in between leaves them, and writes no verdict that would leave them for a week; after it the
+// hold does, or with the setting off the sweep goes.
 func TestACoinEnabledLateIsNotSweptBeforeItsPaymentIsTold(t *testing.T) {
-	holdPayments(t)
+	t.Run("held", func(t *testing.T) { coinEnabledLate(t, true) })
+	t.Run("setting off", func(t *testing.T) { coinEnabledLate(t, false) })
+}
+
+func coinEnabledLate(t *testing.T, held bool) {
+	if held {
+		holdPayments(t)
+	}
 	f := seedEVMArrivalsOn(t, "11155111")
 	f.admit(t, f.second)
 	payment := f.payAt(t, 100, f.stranger, []chainevm.LogObservation{
@@ -338,10 +429,16 @@ func TestACoinEnabledLateIsNotSweptBeforeItsPaymentIsTold(t *testing.T) {
 		}
 		return outcome
 	}
-	if outcome := pass(); len(outcome.Queued) != 0 {
-		t.Fatalf("a pass before the payment is told queued %+v", outcome)
+	if outcome := pass(); len(outcome.Queued) != 0 || outcome.Reasons[sweeps.ReasonWaiting] == 0 {
+		t.Fatalf("a pass before the payment is told: %+v, want nothing queued and waiting", outcome)
 	}
 	f.drain(t, payment.Block)
+	if !held {
+		if outcome := pass(); len(outcome.Queued) != 1 {
+			t.Fatalf("a pass after the payment is told: %+v, want the sweep", outcome)
+		}
+		return
+	}
 	if holds := holdsOf(t, f.db, paid); len(holds) != 1 || holds[0].Amount != "6" {
 		t.Fatalf("the late pass left the holds %+v, want the 6", holds)
 	}
@@ -349,8 +446,6 @@ func TestACoinEnabledLateIsNotSweptBeforeItsPaymentIsTold(t *testing.T) {
 		t.Fatalf("a pass over the held payment: %+v, want payment_waits", outcome)
 	}
 	mustExec(t, f.db, `UPDATE payment_holds SET status = 'released', answered_at = clock_timestamp()`)
-	// The first pass found no money and lets the wallet be for a quiet period.
-	mustExec(t, f.db, `DELETE FROM sweep_verdicts`)
 	if outcome := pass(); len(outcome.Queued) != 1 {
 		t.Fatalf("a pass after the release: %+v, want the sweep", outcome)
 	}
@@ -368,10 +463,11 @@ func TestAPaymentOlderThanItsAddressIsHeldAsItIsTold(t *testing.T) {
 	counted := func() string {
 		t.Helper()
 		var sum string
-		if err := fixture.db.Raw(`SELECT trim_scale(`+sqlfrag.ConfirmedMoney("swept", "?", "TRUE", "9223372036854775807",
-			func(address string) string { return address })+`)::text
-			FROM (SELECT id AS deposit_wallet_id, wallet_id, address FROM deposit_wallets WHERE wallet_id = ?) AS swept`,
-			fixture.assetID, fixture.assetID, wallet).Row().Scan(&sum); err != nil {
+		if err := fixture.db.Raw(`SELECT trim_scale(money.confirmed)::text
+			FROM (SELECT id AS deposit_wallet_id, wallet_id, address FROM deposit_wallets WHERE wallet_id = ?) AS swept
+			CROSS JOIN LATERAL (`+sqlfrag.ConfirmedMoney("swept", "?", "TRUE", "9223372036854775807",
+			func(address string) string { return address })+`) AS money`,
+			wallet, fixture.assetID, fixture.assetID).Row().Scan(&sum); err != nil {
 			t.Fatal(err)
 		}
 		return sum
