@@ -218,24 +218,29 @@ func TestAReleaseSaysThatTheMoneyHadLeft(t *testing.T) {
 	for name, test := range map[string]struct {
 		// Each send since, by why it did not go; "" waits for a person.
 		sends []string
-		left  string
-		want  string
+		// Another payment held at the same address.
+		beside string
+		left   string
+		want   string
 	}{
-		"nothing sent before":                    {want: "released"},
-		"the money left":                         {sends: []string{outbound.ReasonMoneyLeft}, want: "released: money_already_left"},
-		"a backup was restored":                  {sends: []string{outbound.ReasonRestored}, want: "released: restored"},
-		"restored, then a send over a limit":     {sends: []string{outbound.ReasonRestored, ""}, want: "released: restored"},
-		"restored, then a send refused":          {sends: []string{outbound.ReasonRestored, "token_refused"}, want: "released: restored"},
-		"restored, and it had left":              {sends: []string{outbound.ReasonRestored}, left: "-5", want: "released: money_already_left"},
-		"the token refused the send":             {sends: []string{"token_refused"}, want: "released"},
-		"a send given up landed since":           {sends: []string{"every_send_refused"}, left: "-5", want: "released: money_already_left"},
-		"it left and nobody said so yet":         {left: "-5", want: "released: money_already_left"},
-		"money left that may be another payment": {left: "-3", want: "released: money_already_left"},
+		"nothing sent before":                 {want: "released"},
+		"the money left":                      {sends: []string{outbound.ReasonMoneyLeft}, want: "released: money_already_left"},
+		"a backup was restored":               {sends: []string{outbound.ReasonRestored}, want: "released: restored"},
+		"restored, then a send over a limit":  {sends: []string{outbound.ReasonRestored, ""}, want: "released: restored"},
+		"restored, then a send refused":       {sends: []string{outbound.ReasonRestored, "token_refused"}, want: "released: restored"},
+		"restored, and it had left":           {sends: []string{outbound.ReasonRestored}, left: "-5", want: "released: money_already_left"},
+		"the token refused the send":          {sends: []string{"token_refused"}, want: "released"},
+		"a send given up landed since":        {sends: []string{"every_send_refused"}, left: "-5", want: "released: money_already_left"},
+		"it left and nobody said so yet":      {left: "-5", want: "released: money_already_left"},
+		"another payment at the address left": {beside: "3", left: "-3", want: "released: money_already_left"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := seedHeldFixture(t)
 			hold := f.held(t, "5")
+			if test.beside != "" {
+				f.held(t, test.beside)
+			}
 			for _, why := range test.sends {
 				if why == "" {
 					setPayoutApproval(t, f.DB, "manual", "1", "1", "1", 1, 1)

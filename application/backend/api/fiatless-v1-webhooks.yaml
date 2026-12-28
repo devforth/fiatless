@@ -191,7 +191,7 @@ webhooks:
   held_payment.updated:
     post:
       summary: Held payment changed
-      description: A payment the install holds for your answer changed its status, by your answer, an operator's or what became of the money you sent to an address; decideHeldPayment gives the answer. On returned the address received amount_sent in tx_hash. On waiting nothing was sent, and reason says why, so answer again; look on the chain first after money_already_left or restored. Credit the customer on released when reason is null; with money_already_left or restored there, look on the chain first whose money left.
+      description: A payment the install holds for your answer changed its status, by your answer, an operator's or what became of the money you sent to an address; decideHeldPayment gives the answer. On returned the address received amount_sent in tx_hash. On waiting nothing was sent, and reason says why, so answer again; look on the chain first after money_already_left or restored. Credit the customer on released when reason is null; with money_already_left or restored there, credit nothing on this event alone and go by your own record of the payment.
       requestBody:
         required: true
         content:
@@ -756,7 +756,7 @@ components:
         reason:
           type: [string, 'null']
           minLength: 1
-          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused; on released money_already_left or restored when money had left the customer's address since, this payment's or another one's, or may have, so do not credit the customer before you looked on the chain whose it was.
+          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused; on released money_already_left or restored when money had left the customer's address since, this payment's or another one's, or may have, so go by your own record of the payment. Credit nothing if you had sent it to an address, keep or give the credit if you had released it, and ask your operator if you had not answered it.
         transaction_id:
           type: string
           format: uuid

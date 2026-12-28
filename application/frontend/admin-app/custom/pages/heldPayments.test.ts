@@ -59,7 +59,7 @@ test("Release posts the status the person saw, and the list is read again once i
   assert.equal(reads(), 2);
 });
 
-test("Release says when money has already left and the merchant must look before it credits", async () => {
+test("Release says when money has already left and the merchant's own record decides about the credit", async () => {
   const said = async (fields: Record<string, unknown>) => {
     const page = await open([payment(fields)]);
     await button(page, "Release")!.trigger("click");
@@ -84,7 +84,7 @@ test("Release says when money has already left and the merchant must look before
     const text = await said(fields);
     assert.match(text, why);
     assert.match(text, left);
-    assert.match(text, /told to look on the chain before it credits the customer/);
+    assert.match(text, /its own record of the payment decides about the credit/);
     assert.doesNotMatch(text, /next sweep/);
   }
 });

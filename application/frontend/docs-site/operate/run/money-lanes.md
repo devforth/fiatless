@@ -37,8 +37,9 @@ limits, and waits the same way when it would pass one. The console lists all of 
 wait have two buttons there, for whoever may approve a payout:
 
 - **Release**, when the merchant accepts the payment: the next sweep takes the money to the treasury. Where money
-  already left the address, this payment's or another one's, or may have, the dialog says so, and the merchant is told to
-  look on the chain before it credits the customer.
+  already left the address, this payment's or another one's, or may have, the dialog says so, and the merchant goes by its
+  own record before it credits the customer. It may ask you to
+  [compare the address's balance](./backups-and-recovery.md#compare-a-held-payment).
 - **Send…**, when it does not: the money goes to the address you type. On a payment over a limit the button is
   **Approve…**, and the money goes to the address the merchant named. The network's own coin, such as ETH, TRX or BTC,
   arrives less the network fee, and XRP also less any reserve the customer's address must keep. For SOL and for a token

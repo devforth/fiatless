@@ -50,7 +50,7 @@ Payments that confirmed before that are not held. One you know from `transaction
    }
    ```
 
-5. After the `200`, credit the customer if `reason` is null. That is the rule for every `released`. With `money_already_left` or `restored` in `reason`, credit nothing yet: money left the customer's address before, or may have. Look on the chain whose it was ([Rare cases](#rare-cases)).
+5. After the `200`, credit the customer if `reason` is null. That is the rule for every `released`. With `money_already_left` or `restored` in `reason`, credit nothing on the answer alone: [your own record of the payment decides](#release-with-a-reason).
 
 After the release the install sweeps the money into the treasury like any other. A release cannot be taken back. If the call fails or you lose its answer, send it again: the same answer twice changes nothing.
 
@@ -167,7 +167,7 @@ Answer again: name another address, name the same one, or release the payment.
 
 ## When an operator answers for you
 
-An operator of the install can release a payment or send it to an address in the console, for example when you ask them to. `held_payment.updated` then says `released` or `sending`, as after your own answer. On `released` with `reason` null, credit the customer if you have not.
+An operator of the install can release a payment or send it to an address in the console, for example when you ask them to. `held_payment.updated` then says `released` or `sending`, as after your own answer. On `released` with `reason` null, credit the customer if you have not; with a reason, [your own record decides](#release-with-a-reason).
 
 ## Rare cases
 
@@ -182,10 +182,17 @@ An operator of the install can release a payment or send it to an address in the
 - **A deep reorg meets a send.** If a reorg removes more blocks than the network's confirmations, a send that is already signed can take the next payment at that address, a failed one can still land after you answered again, and one that arrived can leave the chain for good while its status stays `returned`. No answer of yours can prevent this. Your operator sees the last one in an alert.
 - **A deep reorg meets a sweep that is already signed.** If a reorg removes more blocks than the network's confirmations and takes a released payment, its sweep can still land and take the next payment at that address, one that waits. The money reaches your treasury all the same.
 - **The operator credited the money before.** An operator can credit money that no payment event reported ([Credits by an operator](./payments.md#credits-by-an-operator)). If your install later reads it as a payment, that payment waits too, though its money may already be in the treasury. Release it: that moves nothing, but the address can be swept again.
-- **A release has `money_already_left` or `restored` in `reason`.** After this payment arrived, money left the customer's address in a transaction the install does not know, or may have. This happens mostly after the operator restored the database. The install cannot tell which payment at the address it was, so look at what left the address:
-  - It went to your treasury, or it was another payment, one you had sent to an address. This payment's money is still yours: credit the customer, or keep the credit you gave.
-  - It went to an address you had named for this payment, or to one you do not know. Credit nothing.
-
-  After `money_already_left` a send comes back as `waiting` each time, except on Bitcoin. If this payment's money is still at the customer's address, release it and send a payout instead.
-- **The operator restored the database.** An answer you gave after the backup is lost, and no event says so: send the answers you gave since then again. Give each payment the same answer as before, and never send away one you have credited. A payment that was on its way to an address comes back as `waiting` with `restored` or `money_already_left`: look on the chain first, also for a transaction that is in no block yet. If the address you named has the money, release the payment and credit nothing: that only lets the customer's address be swept again, and its `reason` stays on the release. While the operator recovers the database, every answer gets `503`. A payment that arrived after the backup comes back with a new `transaction_id` and a new `held_payment_id`: find it by its `tx_hash` and answer the new id.
+- **The operator restored the database.** An answer you gave after the backup is lost, and no event says so: send the answers you gave since then again. Give each payment the same answer as before, and never send away one you have credited. A payment that was on its way to an address comes back as `waiting` with `restored` or `money_already_left`: look on the chain first, also for a transaction that is in no block yet. If the address you named has the money, release the payment and credit nothing: that only lets the customer's address be swept again. A release can now [have a reason](#release-with-a-reason) too. While the operator recovers the database, every answer gets `503`. A payment that arrived after the backup comes back with a new `transaction_id` and a new `held_payment_id`: find it by its `tx_hash` and answer the new id.
 - **The operator turned `HOLD_PAYMENTS` off.** New payments no longer wait. Those that already wait still need your answer.
+
+### When a release has a reason {#release-with-a-reason}
+
+`money_already_left` or `restored` on a `released` payment means: after this payment arrived, money left the customer's address in a transaction the install does not know, or may have. This happens almost only after the operator restored the database. It was this payment's money or another payment's at the same address, and the install cannot tell which. So go by your own record of this payment from before the restore:
+
+| What you had answered | What to do |
+|---|---|
+| Send it to an address | Credit nothing. The money is at that address or on its way there |
+| Release it | Keep the credit, or give it if you had not. The treasury has the money |
+| Nothing yet | Ask your operator, who [compares the address's balance](./operate/run/backups-and-recovery.md#compare-a-held-payment) with the payment. Credit the customer when the money is there |
+
+To send such a payment to an address when its money is still there, release it and request a [payout](./payouts.md) instead: except on Bitcoin, a send comes back as `waiting` with `money_already_left` each time.

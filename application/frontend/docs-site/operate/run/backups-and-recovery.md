@@ -153,6 +153,18 @@ Then tell your merchants that a recovery happened, and from which time:
 - a payout they requested after it is not in this database. They may request it again once you accepted: if the old
   database paid it, the new one is held, and you see the transfer beside it.
 
+#### Whether a held payment's money is still there {#compare-a-held-payment}
+
+After a restore a merchant may ask this about a held payment it had not answered before. Compare, in the payment's coin:
+
+1. The balance of the customer's address: on the customer's page in the console, or on an explorer.
+2. What should lie there: the payments of that customer on **Held payments** that wait or are on their way, and those
+   released but not swept yet, this one among them.
+
+If the balance covers them, less network fees, the money is there: the merchant credits the customer. If it does not,
+look on an explorer where the outgoing transactions went. To the treasury: the merchant credits it too. To any other
+address: which payment that was, the merchant's own record of the address it named says.
+
 The recovery is done when `recovery-status` says that no recovery is open, `/readyz` answers `ready`, and
 [DepositGapsOpen](../alerts/deposits.md#depositgapsopen) names no gap that the restore added.
 
