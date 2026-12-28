@@ -71,7 +71,7 @@ func WaitingSweepCap(ctx context.Context, db *gorm.DB, topUpID uuid.UUID) (*big.
 
 // FreeCoin is what of the coin an address shows its token's transfer may burn: the node's, no more than the ledger
 // confirmed there, less what its open holds own. confirmed is nil with HOLD_PAYMENTS off: then no payment waits for a
-// confirmation to be held.
+// confirmation to be held, and those held before still wait.
 func FreeCoin(node, confirmed, held *big.Int) *big.Int {
 	free := new(big.Int).Set(node)
 	if confirmed != nil && confirmed.Cmp(free) < 0 {
@@ -92,8 +92,8 @@ func FreeCoin(node, confirmed, held *big.Int) *big.Int {
 func GasThere(
 	ctx context.Context, db *gorm.DB, topUpID uuid.UUID, node, fee *big.Int, spelled func(string) string,
 ) (bool, error) {
-	if node.Cmp(fee) < 0 || !HoldPayments.Load() {
-		return node.Cmp(fee) >= 0, nil
+	if node.Cmp(fee) < 0 {
+		return false, nil
 	}
 	var coin struct {
 		Confirmed string `gorm:"column:confirmed"`
@@ -119,6 +119,9 @@ func GasThere(
 	held, also := new(big.Int).SetString(coin.Held, 10)
 	if !ok || !also {
 		return false, fmt.Errorf("a gas top-up's deposit holds %q confirmed and %q held, not atomic amounts", coin.Confirmed, coin.Held)
+	}
+	if !HoldPayments.Load() {
+		confirmed = nil
 	}
 	return FreeCoin(node, confirmed, held).Cmp(fee) >= 0, nil
 }
