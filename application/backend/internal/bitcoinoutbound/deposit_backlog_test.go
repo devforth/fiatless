@@ -161,6 +161,31 @@ func TestTheDepositBacklogCountsBitcoinCoinsNoConsolidationTook(t *testing.T) {
 		}
 	})
 
+	t.Run("a held payment's address owes nothing until the release, which its age counts from", func(t *testing.T) {
+		f := newOutboundFixture(t)
+		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
+		f.agedCoins(t, address, 1, 400_000, 72*time.Hour, 72*time.Hour)
+		if err := f.sweepWorker(t, &stubNode{outcome: SendAccepted}, &stubFees{rate: 10}).
+			OpenSweep(ctx, f.sweepNetwork(), f.sweepSettings()); err != nil {
+			t.Fatalf("open a run: %v", err)
+		}
+		f.requireBacklog(t, 72*time.Hour)
+		mustExec(t, f.db, `
+			INSERT INTO payment_holds (blockchain_id, chain_transaction_id, deposit_wallet_id, chain_asset_id, amount)
+			SELECT coin.blockchain_id, coin.chain_transaction_id, deposit.id, ?, 0.004
+			  FROM bitcoin_utxos AS coin JOIN deposit_wallets AS deposit ON deposit.address = coin.address
+			 WHERE coin.address = ? ORDER BY coin.created_at LIMIT 1`, f.assetID, address)
+		f.requireBacklog(t, 0)
+		if owed := f.runbookBacklog(t); len(owed) != 0 {
+			t.Fatalf("the runbook lists %v at the held payment's address, want nothing", owed)
+		}
+		mustExec(t, f.db, `UPDATE payment_holds SET status = 'released', answered_at = now() - interval '2 hours'`)
+		f.requireBacklog(t, 2*time.Hour)
+		if owed := f.runbookBacklog(t); len(owed) != 2 {
+			t.Fatalf("after the release the runbook lists %v, want both coins", owed)
+		}
+	})
+
 	t.Run("a run with room begun since left the dust it did not take on purpose", func(t *testing.T) {
 		f := newOutboundFixture(t)
 		_, address := f.fundDeposit(t, 21, strings.Repeat("a1", 32), 0, 400_000)
@@ -239,7 +264,8 @@ func TestTheDepositBacklogFitsTheScrapeUnderADustStorm(t *testing.T) {
 			t.Fatalf("%s: the runbook's listing took %s", phase.name, elapsed)
 		}
 	}
-	// Whatever plan the statistics choose, a coin's creator is read by its key, never every confirmed transaction.
+	// Whatever plan the statistics choose, a coin's creator and a held payment are read by key, never every confirmed
+	// transaction.
 	var plan string
 	if err := f.db.Raw(`EXPLAIN (FORMAT JSON) ` + sqlfrag.BitcoinUnsweptDeposits).Row().Scan(&plan); err != nil {
 		t.Fatalf("plan the Bitcoin arm: %v", err)
@@ -252,9 +278,14 @@ func TestTheDepositBacklogFitsTheScrapeUnderADustStorm(t *testing.T) {
 	var walk func(node map[string]any)
 	walk = func(node map[string]any) {
 		if node["Relation Name"] == "chain_transactions" {
-			reads++
-			if cond, _ := node["Index Cond"].(string); !strings.Contains(cond, "id = coin.chain_transaction_id") {
-				t.Errorf("the Bitcoin arm reads chain_transactions by %q, not a coin's creator key:\n%s", cond, plan)
+			key := "id = coin.chain_transaction_id"
+			if alias, _ := node["Alias"].(string); strings.HasPrefix(alias, "payment") {
+				key = ".chain_transaction_id"
+			} else {
+				reads++
+			}
+			if cond, _ := node["Index Cond"].(string); !strings.Contains(cond, key) {
+				t.Errorf("the Bitcoin arm reads chain_transactions by %q, not by key:\n%s", cond, plan)
 			}
 		}
 		children, _ := node["Plans"].([]any)

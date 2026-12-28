@@ -21,13 +21,14 @@ const unloadableClaimCode = "withdrawal_not_admitted_for_signing"
 // A sweep that no longer loads never will: it ends unsigned and uncharged as this; the planner plans its wallet again.
 const (
 	SweepNotAdmittedCode    = "sweep_not_admitted"
-	SweepNotAdmittedMessage = "the sweep can no longer be signed as planned: its policy, its asset's sweeping or its " +
-		"treasury changed"
+	SweepNotAdmittedMessage = "the sweep can no longer be signed as planned: its policy, its asset's sweeping, its " +
+		"treasury or the money free to move at its address changed"
 )
 
 // FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
 // assetPredicate is spliced in as SQL: package-level constants only, never input.
-// A sweep signs only while its asset's policy row is enabled, locked like the asset's state: an off waits for it.
+// A sweep signs only while its asset's policy row is enabled, locked like the asset's state: an off waits for it. And
+// it takes no money held for the shop's answer.
 func ExecutionSource(assetPredicate string) string {
 	return `
 		  FROM withdrawals AS withdrawal
@@ -57,6 +58,7 @@ func ExecutionSource(assetPredicate string) string {
 		           ON policy.chain_asset_id = swept.id AND policy.blockchain_id = swept.blockchain_id AND policy.enabled
 		        WHERE swept.id = withdrawal.chain_asset_id AND swept.blockchain_id = withdrawal.blockchain_id
 		          FOR SHARE))
+		   AND ` + TakesNoHeldMoney(asWritten) + `
 		 FOR SHARE OF withdrawal, asset, signer
 		 FOR KEY SHARE OF native_asset
 	`

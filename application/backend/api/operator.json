@@ -222,6 +222,10 @@
       "default": "false"
     },
     {
+      "name": "HOLD_PAYMENTS",
+      "default": "false"
+    },
+    {
       "name": "MODE",
       "default": "testnet"
     },

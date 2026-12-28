@@ -161,6 +161,57 @@ const TreasuryLegOfAnOutsideTransfer = `effect.wallet_id IS NULL AND effect.kind
 	AND EXISTS (SELECT 1 FROM treasury_funding_networks AS treasury
 	             WHERE treasury.blockchain_id = transaction.blockchain_id AND treasury.address = effect.address)`
 
+// OpenHolds reads, as held, the deposit wallet's payments (an SQL expression) that wait for the shop's answer; one a
+// reorg took holds nothing, one confirming again does. Every automatic move from a customer address asks it, a permit
+// or an energy delegation too. Each step is by key alone (OFFSET 0), whatever the statistics say.
+func OpenHolds(depositWallet string) string {
+	return `(SELECT hold.chain_asset_id, hold.amount, hold.chain_transaction_id FROM payment_holds AS hold
+	         WHERE hold.deposit_wallet_id = ` + depositWallet + ` AND hold.status IN ('waiting', 'needs_approval', 'sending')
+	        OFFSET 0) AS held
+	 CROSS JOIN LATERAL (
+	       SELECT payment.state FROM chain_transactions AS payment WHERE payment.id = held.chain_transaction_id
+	       OFFSET 0) AS payment
+	 WHERE payment.state <> 'reverted'`
+}
+
+// HoldAnswered is when the shop answered the credit's hold: until then nothing could sweep it.
+func HoldAnswered(payment, depositWallet, asset string) string {
+	return `SELECT hold.answered_at FROM payment_holds AS hold
+	         WHERE hold.chain_transaction_id = ` + payment + ` AND hold.deposit_wallet_id = ` + depositWallet + `
+	           AND hold.chain_asset_id = ` + asset + ` OFFSET 0`
+}
+
+// WalletEffects reads, as effect, event and chain_tx, the wallet's effects of the asset with their events and
+// transactions, each by its key: a flat join read every confirmed transaction of the network once per wallet.
+func WalletEffects(wallet, asset string) string {
+	return `(SELECT effect.id, effect.amount, effect.kind, effect.address, effect.event_id FROM chain_effects AS effect
+	         WHERE effect.wallet_id = ` + wallet + ` AND effect.chain_asset_id = ` + asset + ` OFFSET 0) AS effect
+	 CROSS JOIN LATERAL (SELECT event.chain_transaction_id, event.status, event.finality, event.block_position
+	         FROM chain_events AS event WHERE event.id = effect.event_id OFFSET 0) AS event
+	 CROSS JOIN LATERAL (SELECT chain_tx.state, chain_tx.confirmed_at, chain_tx.reverted_at
+	         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id OFFSET 0) AS chain_tx`
+}
+
+// ConfirmedMoney is the asset's confirmed balance, by the ledger, at the customer address of alias wallet
+// (deposit_wallet_id, wallet_id, address) up to the position: its effects, a native asset's fees too, and the deposit
+// gaps an operator credited. A credit the late pass has still to post is left out: its hold and its event come with
+// its posting. The arguments are SQL expressions; spelled writes an address as the family compares it.
+func ConfirmedMoney(wallet, asset, native, position string, spelled func(string) string) string {
+	return `(SELECT COALESCE(sum(effect.amount), 0) + COALESCE((
+	           SELECT sum(gap.delta) FROM deposit_gap_incidents AS gap
+	            WHERE gap.deposit_wallet_id = ` + wallet + `.deposit_wallet_id AND gap.chain_asset_id = ` + asset + `
+	              AND gap.status = 'credited' AND gap.position <= ` + position + `), 0)
+	  FROM ` + WalletEffects(wallet+".wallet_id", asset) + `
+	 WHERE ` + spelled("effect.address") + ` = ` + spelled(wallet+".address") + `
+	   AND (effect.kind = 'balance_delta' OR ` + native + ` AND effect.kind = 'fee')
+	   AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
+	   AND event.block_position <= ` + position + ` AND chain_tx.state = 'confirmed'
+	   AND NOT (effect.amount > 0
+	       AND EXISTS (SELECT 1 FROM late_work_transactions AS late
+	                    WHERE late.chain_transaction_id = event.chain_transaction_id OFFSET 0)
+	       AND NOT EXISTS (SELECT 1 FROM ledger_postings AS posting WHERE posting.chain_effect_id = effect.id OFFSET 0)))`
+}
+
 // Coins the Bitcoin treasury's history still owes the UTXO set of alias cursor's network: the main wallet's walk is not
 // completed (it completes with its last walk job), or the UTXO ingester has not replayed every page imported.
 const BitcoinTreasuryHistoryOwed = `(cursor.replay_position < cursor.next_position OR EXISTS (
@@ -169,10 +220,12 @@ const BitcoinTreasuryHistoryOwed = `(cursor.replay_position < cursor.next_positi
 
 // Bitcoin's deposits are coins, owed a consolidation while available at a deposit address, on a network whose lane
 // opened a run. A run begun after one arrived that signed under the 200-input limit left it out on purpose (not
-// worth its fee, history pending, a coinbase maturing); a full run did not. Ages from confirmation, last 7 days.
-const BitcoinUnsweptDeposits = `
+// worth its fee, history pending, a coinbase maturing); a full run did not. Ages from confirmation or the shop's release,
+// last 7 days; an address with a payment that waits for the shop owes nothing.
+var BitcoinUnsweptDeposits = `
 SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
-       extract(epoch FROM clock_timestamp() - min(creator.confirmed_at)) AS seconds
+       extract(epoch FROM clock_timestamp() - min(GREATEST(creator.confirmed_at, (` +
+	HoldAnswered("coin.chain_transaction_id", "deposit.id", "lane.asset_id") + `)))) AS seconds
   FROM (SELECT run.blockchain_id, native.id AS asset_id, max(run.created_at) FILTER (WHERE roomy.yes) AS room_at
           FROM bitcoin_sweep_runs AS run
           JOIN chain_assets AS native ON native.blockchain_id = run.blockchain_id AND native.standard = 'native'
@@ -181,6 +234,7 @@ SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
                              WHERE version.run_id = run.id AND version.input_count < 200) AS yes) AS roomy
          GROUP BY run.blockchain_id, native.id) AS lane
   JOIN bitcoin_utxos AS coin ON coin.blockchain_id = lane.blockchain_id
+  JOIN deposit_wallets AS deposit ON deposit.address = coin.address AND deposit.blockchain_id = coin.blockchain_id
   -- Fenced, by key alone: a join on the network, or a state test the confirmed index answers, let stale statistics
   -- read every confirmed transaction once per coin.
   CROSS JOIN LATERAL (
@@ -190,9 +244,7 @@ SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
  WHERE coin.status = 'available' AND creator.state = 'confirmed'
    AND coin.created_at > now() - interval '7 days'
    AND (lane.room_at IS NULL OR coin.created_at > lane.room_at)
-   AND EXISTS (
-       SELECT 1 FROM deposit_wallets AS deposit
-        WHERE deposit.address = coin.address AND deposit.blockchain_id = coin.blockchain_id)
+   AND NOT EXISTS (SELECT 1 FROM ` + OpenHolds("deposit.id") + `)
  GROUP BY lane.blockchain_id, lane.asset_id`
 
 // customer_payments' rule for a credit in asset, verbatim: one of the network's wallets signed it, pays in it with no

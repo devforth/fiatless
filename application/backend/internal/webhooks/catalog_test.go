@@ -283,7 +283,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 
 	extra := exampleData(t, catalog, "payout.broadcast")
 	extra["broadcast_attempt_id"] = uuid.NewString()
-	missing := exampleData(t, catalog, "transaction.confirmed")
+	missing := exampleData(t, catalog, "transaction.detected")
 	delete(missing, "generation")
 	mistyped := exampleData(t, catalog, "transaction.reverted")
 	mistyped["generation"] = "2"
@@ -297,7 +297,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 		insertOutboxEvent(t, db, "check:valid", "payout.confirmed", "withdrawal",
 			encode(t, exampleData(t, catalog, "payout.confirmed"))),
 		insertOutboxEvent(t, db, "check:extra", "payout.broadcast", "withdrawal", encode(t, extra)),
-		insertOutboxEvent(t, db, "check:missing", "transaction.confirmed", "chain_transaction", encode(t, missing)),
+		insertOutboxEvent(t, db, "check:missing", "transaction.detected", "chain_transaction", encode(t, missing)),
 		insertOutboxEvent(t, db, "check:mistyped", "transaction.reverted", "chain_transaction", encode(t, mistyped)),
 		insertOutboxEvent(t, db, "check:renamed", "payout.queued", "withdrawal", encode(t, renamed)),
 		insertOutboxEvent(t, db, "check:amountless", "payout.confirming", "withdrawal", encode(t, amountless)),
@@ -314,7 +314,7 @@ func TestTheCheckRefusesUnknownMissingAndMistypedData(t *testing.T) {
 	}
 	want := map[string][]string{
 		"payout.broadcast (key check:extra)":        {"additional properties 'broadcast_attempt_id' not allowed"},
-		"transaction.confirmed (key check:missing)": {"missing property 'generation'"},
+		"transaction.detected (key check:missing)":  {"missing property 'generation'"},
 		"transaction.reverted (key check:mistyped)": {"at '/data/generation': got string, want integer"},
 		"payout.queued (key check:renamed)":         {"missing property 'asset_id'", "additional properties 'chain_asset_id'"},
 		"payout.confirming (key check:amountless)":  {"missing property 'amount'"},

@@ -8,6 +8,7 @@ node_modules/
 /openapi.yaml
 /api/balances.md
 /api/catalog.md
+/api/held-payments.md
 /api/index.md
 /api/keys.md
 /api/payouts.md

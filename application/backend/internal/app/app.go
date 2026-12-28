@@ -22,6 +22,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/db"
 	"github.com/devforth/fiatless/application/backend/internal/migrate"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/rates"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
@@ -136,6 +137,7 @@ func New(ctx context.Context, cfg *config.Config) (*App, error) {
 	}
 	a.RatesTasks = buildRatesTasks(a.Rates, cfg.Rates, database, chains.EnabledBlockchainIDs(a.Chains))
 	confirmationworker.ReadUSDRatesWith(usdRateReader(a.Rates, cfg.Rates))
+	outbound.HoldPayments.Store(cfg.HoldPayments)
 
 	return a, nil
 }

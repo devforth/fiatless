@@ -50,7 +50,7 @@ func TestPublicAPITransactionCarriesOwnedAmountPerAsset(t *testing.T) {
 	document := decodeJSONDocument(t, response)
 	credits, _ := json.Marshal(document["credits"])
 	if want := fmt.Sprintf(`[{"amount":"100.123456","asset":"usdt","asset_id":%q,"external_id":"customer-7",`+
-		`"usd_rate":"1.0002","wallet_id":%q}]`, tokenAssetID, walletID); string(credits) != want {
+		`"held_payment":null,"usd_rate":"1.0002","wallet_id":%q}]`, tokenAssetID, walletID); string(credits) != want {
 		t.Fatalf("transaction credits = %s, want %s", credits, want)
 	}
 	amounts, ok := document["amounts"].([]any)

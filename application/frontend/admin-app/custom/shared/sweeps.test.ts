@@ -181,9 +181,13 @@ test("Sweep now says what it queued and, most first, why the rest waits", () => 
   assert.deepEqual(
     answer(2, [
       { reason: "below_minimum", count: 3 },
+      { reason: "payment_waits", count: 2 },
       { reason: "used_before_fiatless", count: 1 },
     ]),
-    { started: "Queued 2 transfers.", reasons: "Not swept: 3 below the minimum · 1 used before Fiatless" },
+    {
+      started: "Queued 2 transfers.",
+      reasons: "Not swept: 3 below the minimum · 2 waiting for the shop's answer · 1 used before Fiatless",
+    },
   );
   assert.deepEqual(answer(1, []), { started: "Queued 1 transfer.", reasons: "" });
   assert.deepEqual(answer(0, [{ reason: "in_flight", count: 4 }]), {

@@ -133,7 +133,15 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	}
 	conditions := map[string]string{}
 	walkPlan(nodes[0]["Plan"].(map[string]any), "", func(node map[string]any, relation string) {
-		if condition, _ := node["Index Cond"].(string); condition != "" {
+		condition, _ := node["Index Cond"].(string)
+		// The payment of an open hold, beside the credit's own transaction.
+		if alias, _ := node["Alias"].(string); strings.HasPrefix(alias, "payment") && relation == "chain_transactions" {
+			if !strings.HasPrefix(condition, "(id = ") {
+				t.Fatalf("the unswept deposits read a held payment by %q, not by its key:\n%s", condition, plan)
+			}
+			return
+		}
+		if condition != "" {
 			conditions[relation] = condition
 		}
 	})
@@ -204,12 +212,16 @@ func TestTheRunbookNamesTheNewestSweepAndVerdictBehindADepositNotSwept(t *testin
 	})
 	testutil.MustExec(t, db, `INSERT INTO sweep_verdicts (deposit_wallet_id, chain_asset_id, verdict) VALUES (?, ?, ?)`,
 		wallet.depositID, n.assetID, "fee_above_cap")
-	// Handled: neither is listed.
+	// Handled, or waiting for the shop: none is listed.
 	swept, dust := n.depositWallet(t), n.depositWallet(t)
 	n.deposit(t, swept, 5*time.Hour)
 	n.endedSweep(t, swept, n.assetID, "confirmed", 4*time.Hour)
 	n.deposit(t, dust, 5*time.Hour)
 	n.verdict(t, dust, n.assetID, "below_threshold", 4*time.Hour)
+	held := n.depositWallet(t)
+	payment := n.transaction(t, n.hash(), "confirmed", true, 5*time.Hour)
+	n.effect(t, payment, held, "balance_delta", "20", "canonical", "confirmed", 5*time.Hour)
+	testutil.HoldPayment(t, db, payment, held.depositID, n.assetID)
 	query := strings.ReplaceAll(unsweptRunbookSQL(t,
 		"-- The newest sweep and planner verdict behind each deposit not swept"), "'<network id>'", "?")
 	var rows []struct {

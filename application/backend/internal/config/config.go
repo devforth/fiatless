@@ -35,6 +35,8 @@ type Config struct {
 	APIAuth  APIAuthConfig  `env:", prefix=API_AUTH_"`
 	Webhooks WebhookConfig  `env:", prefix=WEBHOOK_"`
 	Rates    RatesConfig    `env:", prefix=RATES_"`
+	// A confirmed customer payment waits at the customer's address, unswept, until the shop answers for it.
+	HoldPayments bool `env:"HOLD_PAYMENTS, default=false"`
 }
 
 // Hashed keys only; there is no disabled mode and no built-in credential.

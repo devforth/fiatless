@@ -147,7 +147,7 @@ const worded = (table: Record<string, string>, code: string | null | undefined) 
 // Why a sweep ended or waits, as its lane wrote it (the family lanes' codes).
 const SWEEP_CODES: Record<string, string> = {
   sweep_stale: "Its balance or fee moved; it is planned again",
-  sweep_not_admitted: "Its policy, its asset or the treasury changed; it is planned again",
+  sweep_not_admitted: "Its policy, asset, treasury or free money changed; it is planned again",
   deposit_account_not_found: "The address's account is not on the network",
   gas_top_up_failed: "Its gas top-up failed",
   gas_already_there: "Gas was already there",
@@ -209,6 +209,7 @@ const NOW_REASONS: Record<string, string> = {
   below_minimum: "below the minimum",
   used_before_fiatless: "used before Fiatless",
   not_checked_yet: "not checked yet",
+  payment_waits: "waiting for the shop's answer",
   in_flight: "already sweeping",
   set_aside: "set aside",
   token_refused: "token refuses",

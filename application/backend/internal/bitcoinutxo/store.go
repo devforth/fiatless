@@ -12,6 +12,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/chainhash"
 	chainbitcoin "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 type Purpose string
@@ -216,7 +217,13 @@ func availableCoins(
 		          AND deposit.status = 'active'
 		          AND deposit.history_sync_status = 'completed'
 		        WHERE wallet.address = coin.address
-		   )`
+		          -- A payment that waits for the shop's answer keeps its address, every coin of it.
+		          AND NOT EXISTS (SELECT 1 FROM ` + sqlfrag.OpenHolds("deposit.id") + `)
+		   )
+		   -- Not posted yet, so its hold may still come.
+		   AND NOT EXISTS (
+		       SELECT 1 FROM late_work_transactions AS late WHERE late.chain_transaction_id = coin.chain_transaction_id
+		       OFFSET 0)`
 	}
 	if len(sourceAddresses) > 0 {
 		query += ` AND coin.address IN ?`

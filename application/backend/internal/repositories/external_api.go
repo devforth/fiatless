@@ -332,11 +332,12 @@ type ExternalTransactionAmountRecord struct {
 	USDRate            *ledger.ExactAmount `gorm:"column:usd_rate"`
 }
 
-// What one customer address received in one asset.
+// What one customer address received in one asset, and its hold if it has one.
 type ExternalTransactionCreditRecord struct {
 	WalletID   uuid.UUID
 	ExternalID string
 	ExternalTransactionAmountRecord
+	HeldPayment *HeldPaymentRecord
 }
 
 type ExternalTransactionRecord struct {
@@ -1150,6 +1151,8 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		ExternalTransactionAmountRecord
 		WalletID   *uuid.UUID `gorm:"column:wallet_id"`
 		ExternalID *string    `gorm:"column:external_id"`
+		HoldID     *uuid.UUID `gorm:"column:hold_id"`
+		HoldStatus string     `gorm:"column:hold_status"`
 	}
 	if err := s.db.WithContext(ctx).Raw(movement+`, credited AS MATERIALIZED (
 		     SELECT chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id, SUM(amount) AS amount
@@ -1158,7 +1161,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		      GROUP BY chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id
 		     HAVING SUM(amount) > 0
 		)
-		SELECT listed_row.*,
+		SELECT listed_row.*, held.id AS hold_id, held.status AS hold_status,
 		       (SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
 		         WHERE asset.id = listed_row.chain_asset_id) AS asset,
 		       (SELECT stamp.usd_rate FROM transaction_usd_rates AS stamp
@@ -1177,6 +1180,11 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		         JOIN chain_transactions AS payment ON payment.id = paid.chain_transaction_id
 		        WHERE `+sqlfrag.OwnSpend("payment", "paid.chain_asset_id")+`
 		       ) AS listed_row
+		  LEFT JOIN LATERAL (
+		       SELECT hold.id, hold.status FROM payment_holds AS hold
+		        WHERE hold.chain_transaction_id = listed_row.chain_transaction_id
+		          AND hold.deposit_wallet_id = listed_row.wallet_id AND hold.chain_asset_id = listed_row.chain_asset_id
+		       OFFSET 0) AS held ON TRUE
 		 ORDER BY listed_row.chain_transaction_id, listed_row.wallet_id NULLS FIRST, listed_row.chain_asset_id
 	`, arguments...).Scan(&rows).Error; err != nil {
 		return fmt.Errorf("load external transaction amounts: %w", err)
@@ -1203,10 +1211,13 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			byTransaction[row.ChainTransactionID] = append(byTransaction[row.ChainTransactionID],
 				row.ExternalTransactionAmountRecord)
 		case row.Part == "credited" && !own[[2]uuid.UUID{row.ChainTransactionID, row.ChainAssetID}]:
-			creditsByTransaction[row.ChainTransactionID] = append(creditsByTransaction[row.ChainTransactionID],
-				ExternalTransactionCreditRecord{
-					WalletID: *row.WalletID, ExternalID: *row.ExternalID, ExternalTransactionAmountRecord: row.ExternalTransactionAmountRecord,
-				})
+			credit := ExternalTransactionCreditRecord{
+				WalletID: *row.WalletID, ExternalID: *row.ExternalID, ExternalTransactionAmountRecord: row.ExternalTransactionAmountRecord,
+			}
+			if row.HoldID != nil {
+				credit.HeldPayment = &HeldPaymentRecord{ID: *row.HoldID, Status: row.HoldStatus}
+			}
+			creditsByTransaction[row.ChainTransactionID] = append(creditsByTransaction[row.ChainTransactionID], credit)
 		}
 	}
 	for _, record := range records {

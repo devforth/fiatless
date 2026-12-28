@@ -93,14 +93,15 @@ type transactionAmountResponse struct {
 	USDRate *ledger.ExactAmount `json:"usd_rate"`
 }
 
-// What one customer address received in one asset.
+// What one customer address received in one asset; HeldPayment is nil for a payment that never waited.
 type transactionCreditResponse struct {
-	WalletID   uuid.UUID           `json:"wallet_id"`
-	ExternalID string              `json:"external_id"`
-	AssetID    uuid.UUID           `json:"asset_id"`
-	Asset      string              `json:"asset"`
-	Amount     ledger.ExactAmount  `json:"amount"`
-	USDRate    *ledger.ExactAmount `json:"usd_rate"`
+	WalletID    uuid.UUID            `json:"wallet_id"`
+	ExternalID  string               `json:"external_id"`
+	AssetID     uuid.UUID            `json:"asset_id"`
+	Asset       string               `json:"asset"`
+	Amount      ledger.ExactAmount   `json:"amount"`
+	USDRate     *ledger.ExactAmount  `json:"usd_rate"`
+	HeldPayment *heldPaymentResponse `json:"held_payment"`
 }
 
 type transactionResponse struct {
@@ -253,10 +254,14 @@ func toTransactionResponse(record repositories.ExternalTransactionRecord) transa
 	}
 	credits := make([]transactionCreditResponse, 0, len(record.Credits))
 	for _, credit := range record.Credits {
-		credits = append(credits, transactionCreditResponse{
+		response := transactionCreditResponse{
 			WalletID: credit.WalletID, ExternalID: credit.ExternalID, AssetID: credit.ChainAssetID, Asset: credit.Asset,
 			Amount: credit.Amount, USDRate: credit.USDRate,
-		})
+		}
+		if credit.HeldPayment != nil {
+			response.HeldPayment = new(toHeldPaymentResponse(*credit.HeldPayment))
+		}
+		credits = append(credits, response)
 	}
 	return transactionResponse{
 		ID:            record.ID,

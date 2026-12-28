@@ -265,8 +265,8 @@ func (f *plannerFixture) wallet(t *testing.T) (uuid.UUID, string) {
 	return deposit, address
 }
 
-// A confirmed transfer of amount (display units) to the wallet, in the confirmed block.
-func (f *plannerFixture) credit(t *testing.T, deposit uuid.UUID, asset uuid.UUID, amount string) {
+// A confirmed transfer of amount (display units) to the wallet, in the confirmed block, past the worker's late pass.
+func (f *plannerFixture) credit(t *testing.T, deposit uuid.UUID, asset uuid.UUID, amount string) uuid.UUID {
 	t.Helper()
 	var wallet struct {
 		ID      uuid.UUID `gorm:"column:wallet_id"`
@@ -295,6 +295,8 @@ func (f *plannerFixture) credit(t *testing.T, deposit uuid.UUID, asset uuid.UUID
 		       address, amount, raw_amount, kind, created_at)
 		VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?::numeric, ?, 'balance_delta', now())`,
 		uuid.New(), f.network, event, "planner-effect-"+key, asset, wallet.ID, wallet.Address, amount, amount)
+	testutil.MustExec(t, f.db, `DELETE FROM late_work_transactions WHERE chain_transaction_id = ?`, transaction)
+	return transaction
 }
 
 func (f *plannerFixture) planner(t *testing.T, family Family, options ...PlannerOption) *Planner {
@@ -305,6 +307,33 @@ func (f *plannerFixture) planner(t *testing.T, family Family, options ...Planner
 		t.Fatal(err)
 	}
 	return planner
+}
+
+// The seed's family over a node that shows these atomic balances, by address.
+func (f *plannerFixture) family(native, tokens map[string]*big.Int) Family {
+	switch f.seed.name {
+	case "ethereum":
+		node := newPlannerEVMNode(f.seed.treasury)
+		for address, balance := range native {
+			node.native[common.HexToAddress(address)] = balance
+		}
+		for address, balance := range tokens {
+			node.tokens[common.HexToAddress(address)] = balance
+		}
+		return f.evmFamily(node)
+	case "tron":
+		node := newPlannerTronNode()
+		node.trx, node.tokens = native, tokens
+		return f.tronFamily(node)
+	case "solana":
+		return f.solanaFamily(&plannerSolanaNode{reference: f.seed.reference, lamports: native, tokens: tokens})
+	}
+	accounts := map[string]XRPLAccount{f.seed.treasury: {BalanceDrops: 50_000_000}}
+	for address, balance := range native {
+		accounts[address] = XRPLAccount{BalanceDrops: balance.Int64(), ReserveBaseDrops: 1_000_000,
+			ReserveIncrementDrops: 200_000}
+	}
+	return f.xrplFamily(&plannerXRPLNode{reference: f.seed.reference, accounts: accounts})
 }
 
 // One withdrawals row as the planner writes it.

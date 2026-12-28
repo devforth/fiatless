@@ -35,6 +35,7 @@ var apiRoutePolicyDefinitions = []routePolicyDefinition{
 	{http.MethodGet, "/api/v1/transactions/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	// Operator read across treasury and ledger: never the merchant read scope.
 	{http.MethodGet, "/api/v1/transactions/{id}/bitcoin-flow", []apiauth.Scope{apiauth.ScopeAdminChains}},
+	{http.MethodPost, "/api/v1/held-payments/{id}/decision", []apiauth.Scope{apiauth.ScopePayoutsWrite}},
 	{http.MethodPost, "/api/v1/payouts", []apiauth.Scope{apiauth.ScopePayoutsWrite}},
 	{http.MethodGet, "/api/v1/payouts", []apiauth.Scope{apiauth.ScopeLedgerRead}},
 	{http.MethodGet, "/api/v1/payouts/{id}", []apiauth.Scope{apiauth.ScopeLedgerRead}},

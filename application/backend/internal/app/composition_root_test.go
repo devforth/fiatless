@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/config"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
@@ -138,6 +139,32 @@ func TestAConfiguredChainComposesAndRecordsItsHeartbeats(t *testing.T) {
 	}
 	if heartbeats == 0 {
 		t.Fatal("no lane recorded a heartbeat: the task runner has no database")
+	}
+}
+
+// HOLD_PAYMENTS reaches the confirmations and the claims; unset, nothing is held.
+func TestHoldPaymentsIsOffUntilItsSettingSaysOtherwise(t *testing.T) {
+	composeEnvironment(t, bitcoinGenesisNode(t, signetGenesis))
+	t.Cleanup(func() { outbound.HoldPayments.Store(false) })
+	start := func() bool {
+		t.Helper()
+		cfg, err := config.LoadConfig()
+		if err != nil {
+			t.Fatalf("load the configuration: %v", err)
+		}
+		application, err := New(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = application.Scheduler.Shutdown()
+		return outbound.HoldPayments.Load()
+	}
+	if start() {
+		t.Fatal("a start without HOLD_PAYMENTS holds payments")
+	}
+	t.Setenv("HOLD_PAYMENTS", "true")
+	if !start() {
+		t.Fatal("HOLD_PAYMENTS=true did not reach the lanes")
 	}
 }
 

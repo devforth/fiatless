@@ -64,6 +64,7 @@ const guides = [
     items: [
       { text: 'Customer addresses', link: '/customer-addresses' },
       { text: 'Payments', link: '/payments' },
+      { text: 'Held payments', link: '/held-payments' },
     ],
   },
   { text: 'Send payouts', items: [{ text: 'Payouts', link: '/payouts' }] },

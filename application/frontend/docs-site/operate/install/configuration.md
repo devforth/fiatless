@@ -43,6 +43,13 @@ with `-e`. A secret's setting can name a file instead: `NAME_FILE=/run/secrets/<
 works the same, with one exception: on mainnet a node URL must be `https://` unless it names a loopback or private
 address ([Transport](../connect/nodes.md#transport)).
 
+## HOLD_PAYMENTS {#hold-payments}
+
+With `HOLD_PAYMENTS=true`, a confirmed customer payment waits at the customer's address until the merchant releases it
+([Held payments](../../held-payments.md)). It is `false` by default. Before you turn it on, the merchant's webhook handler
+must know `held_payment_id`, or it credits a payment that still waits. Give every api the same value. Turning it off
+releases nothing: a payment that already waits still needs its answer.
+
 ## Applying a change {#apply-a-change}
 
 Every part reads its settings once, when it starts. After a change, create a new container: a restart keeps the old

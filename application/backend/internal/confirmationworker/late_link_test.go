@@ -238,8 +238,11 @@ func chainEffectPostings(t *testing.T, fixture lateLinkFixture) int {
 
 func seedConfirmedTransactionWithoutVisibility(t *testing.T) lateLinkFixture {
 	t.Helper()
-	db := testutil.NewPostgresDB(t)
+	return seedConfirmedTransactionOn(t, testutil.NewPostgresDB(t))
+}
 
+func seedConfirmedTransactionOn(t *testing.T, db *gorm.DB) lateLinkFixture {
+	t.Helper()
 	coinID, chainID, blockchainID := uuid.New(), uuid.New(), uuid.New()
 	suffix := blockchainID.String()[:8]
 	assetID := provisioning.DeriveCanonicalAssetID(blockchainID, "native")

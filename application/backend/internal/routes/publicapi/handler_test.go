@@ -243,6 +243,11 @@ func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, id uuid.UU
 	return s.webhookDelivery, s.replayCreated, s.err
 }
 
+func (s *fakePublicAPIStore) ReleaseHeldPayment(_ context.Context, id uuid.UUID) (repositories.HeldPaymentRecord, error) {
+	s.record("ReleaseHeldPayment")
+	return repositories.HeldPaymentRecord{ID: id, Status: "released"}, s.err
+}
+
 // Order matters: the withdrawal flow must read the destination descriptor before it queues.
 // Every body is checked against the spec; the store builds 202 bodies, so TestStoreBuiltBodiesMatchTheSpec checks those.
 func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
@@ -277,6 +282,9 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 		{name: "list transactions", operationID: "listTransactions", methodName: "ListTransactions", handler: func(h *Handler) apiHandler { return h.ListTransactions }, request: func() *http.Request { return httptest.NewRequest(http.MethodGet, "/api/v1/transactions", nil) }, wantStatus: http.StatusOK},
 		{name: "get transaction", operationID: "getTransaction", methodName: "GetTransaction", handler: func(h *Handler) apiHandler { return h.GetTransaction }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/transactions/"+resourceID.String(), resourceID)
+		}, wantStatus: http.StatusOK},
+		{name: "release a held payment", operationID: "decideHeldPayment", methodName: "ReleaseHeldPayment", handler: func(h *Handler) apiHandler { return h.DecideHeldPayment }, request: func() *http.Request {
+			return heldPaymentDecision(resourceID, `{"decision":"release"}`)
 		}, wantStatus: http.StatusOK},
 		{name: "create withdrawal", operationID: "createPayout", methodName: "CreateQueuedWithdrawal", preMethod: "GetWithdrawalDestinationDescriptor", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {
 			return jsonRequest(http.MethodPost, "/api/v1/payouts", fmt.Sprintf(`{"asset":%q,"amount":"1.25","destination":{"address":%q,"tag":null},"external_id":"payout-1"}`, assetID, testBitcoinSignetP2WPKH))

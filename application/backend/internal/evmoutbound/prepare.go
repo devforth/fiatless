@@ -392,6 +392,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
 		   AND withdrawal.lease_expires_at > clock_timestamp()
+		   AND `+outbound.TakesNoHeldMoney(foldedAddress)+`
 		 FOR SHARE OF configured_chain, asset, native_asset
 	`, execution.Lease.WithdrawalID, execution.BlockchainID,
 		execution.ChainAssetID, execution.Lease.Owner, execution.Lease.FencingToken).Scan(&row)

@@ -37,9 +37,11 @@ const (
 
 // Why a wallet's asset queued nothing, as Sweep now answers it.
 const (
-	ReasonBelowMinimum    = "below_minimum"
-	ReasonUsedBefore      = "used_before_fiatless"
-	ReasonNotCheckedYet   = "not_checked_yet"
+	ReasonBelowMinimum  = "below_minimum"
+	ReasonUsedBefore    = "used_before_fiatless"
+	ReasonNotCheckedYet = "not_checked_yet"
+	// A payment at the address waits for the shop's answer (HOLD_PAYMENTS).
+	ReasonPaymentWaits    = "payment_waits"
 	ReasonInFlight        = "in_flight"
 	ReasonSetAside        = "set_aside"
 	ReasonTokenRefused    = "token_refused"

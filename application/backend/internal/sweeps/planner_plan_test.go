@@ -57,9 +57,10 @@ func TestAPassReadsEachEffectsEventAndTransactionByKey(t *testing.T) {
 			}
 		}
 		walk(explained[0].Plan)
-		// The verdict's news and the balance each read all three, and the news the newest effect besides.
-		if reads["chain_effects"] < 3 || reads["chain_events"] != 2 || reads["chain_transactions"] != 2 {
-			t.Fatalf("the pass (manual %t) reads effects, events and transactions %v times, want at least 3, 2 and 2", manual, reads)
+		// The verdict's news and the balance each read all three, the news the newest effect besides, and an open hold its
+		// payment.
+		if reads["chain_effects"] < 3 || reads["chain_events"] != 2 || reads["chain_transactions"] != 3 {
+			t.Fatalf("the pass (manual %t) reads effects, events and transactions %v times, want at least 3, 2 and 3", manual, reads)
 		}
 	}
 }

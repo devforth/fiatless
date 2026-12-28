@@ -54,8 +54,8 @@ func TestActualRouterHasExactlyOnePolicyForEveryAPIMethod(t *testing.T) {
 		t.Fatalf("public route count = %d, want 3", len(publicRoutePatterns))
 	}
 
-	if len(apiRoutePolicies) != 63 {
-		t.Fatalf("policy count = %d, want 63", len(apiRoutePolicies))
+	if len(apiRoutePolicies) != 64 {
+		t.Fatalf("policy count = %d, want 64", len(apiRoutePolicies))
 	}
 	for key := range apiRoutePolicies {
 		if seen[key] != 1 {
@@ -155,7 +155,7 @@ func TestTheRouterServesThePublicSetAndRefusesTheRest(t *testing.T) {
 // sweep doors' own test is TestEverySweepOperationNeedsAdminSweepAndNoMerchantScope.
 func TestEachMoneyDoorKeepsItsExactScope(t *testing.T) {
 	for scope, doors := range map[apiauth.Scope][]string{
-		apiauth.ScopePayoutsWrite: {"/api/v1/payouts"},
+		apiauth.ScopePayoutsWrite: {"/api/v1/payouts", "/api/v1/held-payments/{id}/decision"},
 		apiauth.ScopeWalletsWrite: {"/api/v1/wallets"},
 		apiauth.ScopeAdminChains: {
 			"/api/v1/admin/payouts/{id}/approve", "/api/v1/admin/payouts/{id}/reject", "/api/v1/admin/payouts/{id}/release",

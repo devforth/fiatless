@@ -1973,7 +1973,8 @@ paths:
         customer addresses fresh at creation. Answers the sweeps and gas
         top-ups it queued, and for each reason how many customer addresses'
         assets it queued nothing for, among them `below_minimum`,
-        `used_before_fiatless`, `not_checked_yet`, `in_flight`, `set_aside`,
+        `used_before_fiatless`, `not_checked_yet`, `payment_waits` (a payment
+        there waits for the merchant's answer), `in_flight`, `set_aside`,
         `token_refused`, `treasury_refuses`, `fee_above_cap` and `waiting`
         (the node, the scanner, the network's native funds or a failed sweep's
         quiet period; a later pass asks again). A Bitcoin network answers its

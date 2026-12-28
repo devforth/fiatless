@@ -7,6 +7,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 )
@@ -49,14 +50,8 @@ const failedSweepHold = `COALESCE((
 	        ORDER BY newest.created_at DESC
 	        LIMIT 1), FALSE)`
 
-// The wallet's effects of the asset with their events and transactions, each read by its key: a flat join
-// read every confirmed transaction of the network once per wallet.
-const walletEffects = `(SELECT effect.amount, effect.kind, effect.address, effect.event_id FROM chain_effects AS effect
-	         WHERE effect.wallet_id = %s AND effect.chain_asset_id = %s OFFSET 0) AS effect
-	 CROSS JOIN LATERAL (SELECT event.chain_transaction_id, event.status, event.finality, event.block_position
-	         FROM chain_events AS event WHERE event.id = effect.event_id OFFSET 0) AS event
-	 CROSS JOIN LATERAL (SELECT chain_tx.state, chain_tx.confirmed_at, chain_tx.reverted_at
-	         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id OFFSET 0) AS chain_tx`
+// A payment at the address waits for the shop's answer, so nothing at the address moves, in any asset.
+var paymentWaits = `EXISTS (SELECT 1 FROM ` + sqlfrag.OpenHolds("deposit.id") + `)`
 
 // The wallet's verdict while it holds, else NULL. Only news since the verdict releases it: an effect, a
 // confirmation or reorg of one, a credited gap or a changed policy. A balance verdict
@@ -74,7 +69,7 @@ var verdictHold = `(
 	                         AND gap.status = 'credited')) AS at) AS last_move
 	        WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = requested.chain_asset_id
 	          AND verdict.verdict <> 'fee_payer_short' AND last_move.at <= verdict.decided_at
-	          AND NOT EXISTS (SELECT 1 FROM ` + fmt.Sprintf(walletEffects, "deposit.wallet_id", "verdict.chain_asset_id") + `
+	          AND NOT EXISTS (SELECT 1 FROM ` + sqlfrag.WalletEffects("deposit.wallet_id", "verdict.chain_asset_id") + `
 	                           WHERE chain_tx.confirmed_at > verdict.decided_at OR chain_tx.reverted_at > verdict.decided_at
 	                             AND chain_tx.confirmed_at IS NOT NULL)
 	          AND verdict.decided_at > clock_timestamp() - CASE WHEN verdict.verdict IN ('zero_balance', 'below_threshold')
@@ -98,12 +93,13 @@ func (p *Planner) enrolQuery(
 	network plannedNetwork, asset plannedAsset, block plannedBlock, after uuid.UUID, manual bool,
 ) (string, map[string]any) {
 	heldBy := `NULL::text`
-	held := ` AND ` + freshWallet + ` AND ` + notSetAside + ` AND NOT ` + addressInFlight + ` AND NOT ` +
-		failedSweepHold + ` AND ` + verdictHold + ` IS NULL`
+	held := ` AND ` + freshWallet + ` AND NOT ` + paymentWaits + ` AND ` + notSetAside + ` AND NOT ` + addressInFlight +
+		` AND NOT ` + failedSweepHold + ` AND ` + verdictHold + ` IS NULL`
 	if manual {
 		heldBy = `CASE WHEN NOT ` + freshWallet + ` AND deposit.history_sync_failure_code IS NOT DISTINCT FROM '` +
 			usedBeforeCode + `' THEN '` + ReasonUsedBefore + `'
 			  WHEN NOT ` + freshWallet + ` THEN '` + ReasonNotCheckedYet + `'
+			  WHEN ` + paymentWaits + ` THEN '` + ReasonPaymentWaits + `'
 			  WHEN NOT ` + notSetAside + ` THEN '` + ReasonSetAside + `'
 			  WHEN ` + addressInFlight + ` THEN '` + ReasonInFlight + `'
 			  WHEN ` + failedSweepHold + ` THEN '` + ReasonWaiting + `'
@@ -122,17 +118,8 @@ func (p *Planner) enrolQuery(
 		     LIMIT @page
 		)
 		SELECT page.deposit_wallet_id, page.address, page.held_by,
-		       CASE WHEN page.held_by IS NULL THEN (
-		           SELECT (COALESCE(sum(effect.amount), 0) + COALESCE((
-		                      SELECT sum(gap.delta) FROM deposit_gap_incidents AS gap
-		                       WHERE gap.deposit_wallet_id = page.deposit_wallet_id AND gap.chain_asset_id = @asset
-		                         AND gap.status = 'credited' AND gap.position <= @position), 0))::text
-		             FROM ` + fmt.Sprintf(walletEffects, "page.wallet_id", "@asset") + `
-		            WHERE ` + network.profile.AddressExpression("effect.address") + ` = ` +
-		network.profile.AddressExpression("page.address") + `
-		              AND (effect.kind = 'balance_delta' OR @native AND effect.kind = 'fee')
-		              AND event.status = 'canonical' AND event.finality IN ('confirmed', 'finalized')
-		              AND event.block_position <= @position AND chain_tx.state = 'confirmed') END AS confirmed
+		       CASE WHEN page.held_by IS NULL THEN (` + sqlfrag.ConfirmedMoney("page", "@asset", "@native", "@position",
+		network.profile.AddressExpression) + `)::text END AS confirmed
 		  FROM page
 		 ORDER BY page.deposit_wallet_id`, map[string]any{
 		"network": network.ID, "asset": asset.ID, "after": after, "position": block.Position, "page": plannerPage,

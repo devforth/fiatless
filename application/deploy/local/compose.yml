@@ -104,6 +104,7 @@ services:
       DATABASE_DSN: postgres://fiatless_runtime:${FIATLESS_RUNTIME_PASSWORD:-fiatless-runtime-local}@db:5432/${POSTGRES_DB:-fiatless}?sslmode=verify-full&sslrootcert=/run/secrets/fiatless-local/ca.pem
       WEBHOOK_SIGNING_KEY_FILE: /run/secrets/fiatless-local/webhook-signing-key
       RATES_ENABLED: ${RATES_ENABLED:-false}
+      HOLD_PAYMENTS: ${HOLD_PAYMENTS:-false}
       API_AUTH_KEYS_JSON: '[{"id":"adminforth","sha256":"207628eb5920c122474d94eb01e4edecd3927832b14b2084ee0c19645516237d","scopes":["ledger:read","wallets:write","webhooks:manage","admin:sweep","admin:chains"]}]'
     volumes:
       - fiatless_local_secrets:/run/secrets/fiatless-local:ro

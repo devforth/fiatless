@@ -39,6 +39,8 @@ Set a credit, never add to it. Keep the amount you credited per `transaction_id`
 3. On `transaction.confirmed`, set each amount to the one its `credits` lists, and to 0 where it lists none.
 4. On `transaction.reverted`, set each amount to 0.
 
+A credit with a `held_payment_id` waits for your answer: do not credit it until you release it ([Held payments](./held-payments.md)).
+
 A customer's balance is the sum of their amounts. Applied this way, it ends where the chain did, whatever order the events arrive in, and a payment that only waits is never left credited.
 
 After your install's operator restores its database to an earlier point, a payment made after that point comes again under a new `transaction_id` with the same `tx_hash`. Before you credit a `transaction_id` you have not seen, look its `tx_hash` up on its network, and move a credit you set under the old `transaction_id` to the new one rather than add a second: [Answer](./webhooks/index.md#answer) has the whole restore rule.

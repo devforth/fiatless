@@ -51,9 +51,12 @@ type dueSweep struct {
 	SunkID        *uuid.UUID `gorm:"column:sunk_id"`
 	SunkPosition  *int64     `gorm:"column:sunk_position"`
 	SunkHash      *string    `gorm:"column:sunk_hash"`
-	// Its asset's policy stands and it pays the bound treasury; else it never signs (outbound.SweepNotAdmittedCode).
+	// Its asset's policy stands, it pays the bound treasury and takes no held payment's money; else it never signs
+	// (outbound.SweepNotAdmittedCode).
 	Admitted bool `gorm:"column:admitted"`
 }
+
+func foldedAddress(address string) string { return "lower(" + address + ")" }
 
 // The source's nonce state, read as the treasury's is but fail-closed.
 func (sweep dueSweep) nonceState() treasuryNonceState {
@@ -81,7 +84,8 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		                  AND policy.blockchain_id = withdrawal.blockchain_id AND policy.enabled)
 		       AND EXISTS (SELECT 1 FROM chain_signer_bindings AS signer
 		                    WHERE signer.blockchain_id = withdrawal.blockchain_id
-		                      AND signer.main_address = withdrawal.destination_address) AS admitted
+		                      AND signer.main_address = withdrawal.destination_address)
+		       AND `+outbound.TakesNoHeldMoney(foldedAddress)+` AS admitted
 		  FROM withdrawals AS withdrawal
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id AND asset.decimals IS NOT NULL
 		  LEFT JOIN evm_account_nonce_states AS state

@@ -9,7 +9,8 @@ Deposits that do not reach the treasury. Payouts spend the treasury only, so a s
 ## DepositsNotSwept {#depositsnotswept}
 
 A confirmed deposit has waited six hours for a sweep. The money is safe at its address. The alert covers deposits of the
-last seven days, on networks whose **Auto sweep** is on.
+last seven days, on networks whose **Auto sweep** is on. An address with [a payment that waits](../../held-payments.md) for
+the merchant's answer is left out, and a released payment waits from its release.
 
 On EVM, Tron, Solana and XRPL this lists each waiting deposit with its newest sweep and what the planner last said:
 
@@ -45,6 +46,9 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
        SELECT 1 FROM sweep_verdicts AS verdict
         WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
           AND verdict.verdict IN ('zero_balance', 'below_threshold') AND verdict.decided_at > chain_tx.confirmed_at)
+   AND NOT EXISTS (
+       SELECT 1 FROM payment_holds AS hold JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
+        WHERE hold.deposit_wallet_id = deposit.id AND hold.status = 'waiting' AND payment.state <> 'reverted')
  ORDER BY chain_tx.confirmed_at
  LIMIT 50;
 ```
@@ -56,6 +60,7 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
 | `history_sync_status` is not `completed`, `not_checked_yet` | [WalletHistoryNeverCompletes](history.md#wallethistorynevercompletes) |
 | `used_before_fiatless` | Never swept by itself: [UsedBeforeFiatless](history.md#usedbeforefiatless) |
 | No sweep and no verdict | Nothing plans the network. Its page says why: no sweep policy for the coin, or the reason after `sweeping nothing on these networks` |
+| `payment_waits` | A payment at the address waits for the merchant's answer ([Held payments](../../held-payments.md)). Nothing to do |
 | `below_minimum` | The balance is under the policy's minimum. Nothing to do |
 | `in_flight`, or a sweep `queued` or `broadcast` | A sweep is on its way. `last_error` says what it waits for ([the table](#queued-sweeps)) |
 | `set_aside` | [LaneItemSetAside](payouts.md#laneitemsetaside), or [DepositKeyDerivesAnotherAddress](#depositkeyderivesanotheraddress) |
@@ -76,12 +81,14 @@ On Bitcoin, a deposit is a coin. This lists those no consolidation took; then se
 -- The Bitcoin deposit coins no consolidation took
 SELECT coin.txid, coin.vout, coin.address, coin.amount_sat, creator.confirmed_at, coin.created_at AS ingested_at
   FROM bitcoin_utxos AS coin
+  JOIN deposit_wallets AS deposit ON deposit.address = coin.address AND deposit.blockchain_id = coin.blockchain_id
  CROSS JOIN LATERAL (
      SELECT confirmed_at, state FROM chain_transactions WHERE id = coin.chain_transaction_id OFFSET 0) AS creator
  WHERE coin.blockchain_id = '<network id>' AND coin.status = 'available' AND creator.state = 'confirmed'
    AND coin.created_at > now() - interval '7 days'
-   AND EXISTS (SELECT 1 FROM deposit_wallets AS deposit
-                WHERE deposit.address = coin.address AND deposit.blockchain_id = coin.blockchain_id)
+   AND NOT EXISTS (
+       SELECT 1 FROM payment_holds AS hold JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
+        WHERE hold.deposit_wallet_id = deposit.id AND hold.status = 'waiting' AND payment.state <> 'reverted')
  ORDER BY creator.confirmed_at
  LIMIT 50;
 ```

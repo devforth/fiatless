@@ -72,6 +72,7 @@ var openAPIOperationBodies = map[string]openAPIBodies{
 	"registerWebhookEndpoint": {request: registerWebhookEndpointRequest{}, responses: map[string]any{
 		"200": webhookEndpointResponse{}, "201": webhookEndpointWithSecretResponse{},
 	}},
+	"decideHeldPayment":           {request: heldPaymentDecisionRequest{}, responses: map[string]any{"200": heldPaymentResponse{}}},
 	"listWebhookEndpoints":        {responses: map[string]any{"200": pageEnvelope[webhookEndpointResponse]{}}},
 	"updateWebhookEndpoint":       {request: webhookEndpointSettingsRequest{}, responses: map[string]any{"200": webhookEndpointResponse{}}},
 	"disableWebhookEndpoint":      {responses: map[string]any{"200": webhookEndpointResponse{}}},

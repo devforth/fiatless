@@ -30,6 +30,8 @@ tags:
     description: One balance per asset for the whole install.
   - name: Transactions
     description: Payments, payouts and sweeps on chain.
+  - name: Held payments
+    description: Confirmed payments that wait for your answer, where the install holds them.
   - name: Payouts
     description: Payouts from your treasury.
   - name: Webhooks
@@ -719,6 +721,7 @@ paths:
                         asset: btc
                         amount: '0.25'
                         usd_rate: '97015.2'
+                        held_payment: null
                     types:
                       - payment
                     status: confirmed
@@ -783,6 +786,7 @@ paths:
                     asset: btc
                     amount: '0.25'
                     usd_rate: '97015.2'
+                    held_payment: null
                 types:
                   - payment
                 status: confirmed
@@ -809,6 +813,68 @@ paths:
           $ref: '#/components/responses/InternalError'
         '503':
           $ref: '#/components/responses/ReadTimedOut'
+
+  /held-payments/{id}/decision:
+    post:
+      operationId: decideHeldPayment
+      tags: [Held payments]
+      summary: Decide held payment
+      description: |
+        Answers for a confirmed payment that waits. `release` says you accept
+        it: credit the customer, and the install sweeps the money into the
+        treasury as it sweeps any payment.
+
+        An install holds payments only while its operator turned
+        `HOLD_PAYMENTS` on. A held payment names its id as `held_payment_id`
+        in its credit in `transaction.confirmed`, and as `held_payment` in
+        `getTransaction`. Without an answer it waits, however long.
+
+        Sending the same answer twice is safe: the second changes nothing and
+        answers the same.
+      x-required-scopes: [payouts:write]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [release]
+                  description: "`release` accepts the payment."
+            example:
+              decision: release
+      responses:
+        '200':
+          description: The held payment after your answer.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPayment'
+              example:
+                id: 5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690
+                status: released
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
 
   /payouts:
     get:
@@ -2517,7 +2583,7 @@ components:
     TransactionCredit:
       type: object
       additionalProperties: false
-      required: [wallet_id, external_id, asset_id, asset, amount, usd_rate]
+      required: [wallet_id, external_id, asset_id, asset, amount, usd_rate, held_payment]
       properties:
         wallet_id:
           type: string
@@ -2540,6 +2606,30 @@ components:
           description: What this address received in this asset, always above zero; the network fee is not included.
         usd_rate:
           $ref: '#/components/schemas/TransactionUSDRate'
+        held_payment:
+          oneOf:
+            - $ref: '#/components/schemas/HeldPayment'
+            - type: 'null'
+          description: >-
+            Set where the install holds confirmed payments until you answer:
+            do not credit the customer while its `status` is `waiting`. Null
+            for a payment that never waited.
+
+    HeldPayment:
+      type: object
+      additionalProperties: false
+      required: [id, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The id `decideHeldPayment` takes, the `held_payment_id` of the payment's `transaction.confirmed`.
+        status:
+          type: string
+          enum: [waiting, released]
+          description: >-
+            `waiting` until you answer; its money stays at the customer's
+            address. `released` once you released it.
 
     TransactionType:
       type: string

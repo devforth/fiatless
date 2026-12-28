@@ -101,6 +101,8 @@ var databaseRoleAdminReads = append(
 	"deposit_wallet_accepted_assets",
 	// A network its node's plan reads cheaply, which Home and its page warn of.
 	"node_read_modes",
+	// The payments that wait for the shop's answer.
+	"payment_holds",
 )
 
 func TestDatabaseRoleBoundaryOwnsSchemaAndHasSafeRoleDefaults(t *testing.T) {

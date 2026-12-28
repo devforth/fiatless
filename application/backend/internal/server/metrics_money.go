@@ -356,11 +356,13 @@ func (c *metricsCollector) readOldestDue(running chan struct{}) {
 }
 
 // A credit is handled once a sweep of its wallet and asset created after it confirmed has confirmed, or the planner later
-// found the wallet empty or below its minimum. Each credit's event and transaction are read by id alone: on stale
+// found the wallet empty or below its minimum; at an address with a payment that waits for the shop none is owed, and a
+// released one ages from its release. Each credit's event and transaction are read by id alone: on stale
 // statistics a network's index rescanned it per credit. Bitcoin, which has no sweep policies, follows as its own arm.
 var unsweptDepositsQuery = `
 SELECT credit.blockchain_id::text AS network_id, credit.chain_asset_id::text AS asset_id,
-       extract(epoch FROM clock_timestamp() - min(chain_tx.confirmed_at)) AS seconds,` +
+       extract(epoch FROM clock_timestamp() - min(GREATEST(chain_tx.confirmed_at, (` +
+	sqlfrag.HoldAnswered("event.chain_transaction_id", "deposit.id", "credit.chain_asset_id") + `)))) AS seconds,` +
 	unsweptAutoSweep("credit.blockchain_id") + `
   FROM chain_effects AS credit
  CROSS JOIN LATERAL (
@@ -388,6 +390,7 @@ SELECT credit.blockchain_id::text AS network_id, credit.chain_asset_id::text AS 
        SELECT 1 FROM sweep_verdicts AS verdict
         WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
           AND verdict.verdict IN ('zero_balance', 'below_threshold') AND verdict.decided_at > chain_tx.confirmed_at)
+   AND NOT EXISTS (SELECT 1 FROM ` + sqlfrag.OpenHolds("deposit.id") + `)
  GROUP BY credit.blockchain_id, credit.chain_asset_id
 UNION ALL
 SELECT bitcoin.*,` + unsweptAutoSweep("bitcoin.network_id::uuid") + `

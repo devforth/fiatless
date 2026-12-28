@@ -7,7 +7,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
-	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
 )
 
@@ -73,32 +72,9 @@ func TestAPassQueuesEachFamilysRows(t *testing.T) {
 				token, tokenAddress = f.wallet(t)
 				f.credit(t, token, f.token, "9")
 			}
-			var family Family
-			sourcePays := true
-			switch seed.name {
-			case "ethereum":
-				node := newPlannerEVMNode(seed.treasury)
-				node.native[common.HexToAddress(nativeAddress)] = scale
-				node.native[common.HexToAddress(dustAddress)] = units(1e12)
-				node.tokens[common.HexToAddress(tokenAddress)] = units(9_000_000)
-				family = f.evmFamily(node)
-			case "tron":
-				node := newPlannerTronNode()
-				node.trx[nativeAddress], node.trx[dustAddress] = scale, units(1)
-				node.tokens[tokenAddress] = units(9_000_000)
-				family = f.tronFamily(node)
-			case "solana":
-				node := &plannerSolanaNode{reference: seed.reference,
-					lamports: map[string]*big.Int{nativeAddress: scale, dustAddress: units(1_000)},
-					tokens:   map[string]*big.Int{tokenAddress: units(9_000_000)}}
-				family, sourcePays = f.solanaFamily(node), false
-			case "xrpl":
-				reserve := XRPLAccount{ReserveBaseDrops: 1_000_000, ReserveIncrementDrops: 200_000}
-				source, small := reserve, reserve
-				source.BalanceDrops, small.BalanceDrops = scale.Int64(), 1
-				family = f.xrplFamily(&plannerXRPLNode{reference: seed.reference, accounts: map[string]XRPLAccount{
-					nativeAddress: source, dustAddress: small, seed.treasury: {BalanceDrops: 50_000_000}}})
-			}
+			millionth := new(big.Int).Div(scale, units(25_000_000))
+			family := f.family(map[string]*big.Int{nativeAddress: scale, dustAddress: millionth},
+				map[string]*big.Int{tokenAddress: units(9_000_000)})
 			if err := f.planner(t, family).Tick(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -107,7 +83,7 @@ func TestAPassQueuesEachFamilysRows(t *testing.T) {
 			if seed.name == "xrpl" {
 				balance.Sub(balance, units(1_000_000))
 			}
-			requireNativeSweep(t, f, rows, native, nativeAddress, balance, sourcePays)
+			requireNativeSweep(t, f, rows, native, nativeAddress, balance, seed.name != "solana")
 			if verdict := f.verdict(t, dust, f.native); verdict != string(VerdictBelowThreshold) {
 				t.Fatalf("%s: the wallet at its minimum has the verdict %q, want below_threshold", seed.name, verdict)
 			}

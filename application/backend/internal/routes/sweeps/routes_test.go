@@ -210,7 +210,8 @@ func TestSweepNowAnswersWhatThePassQueuedAndWhyTheRestWaits(t *testing.T) {
 			return sweeprules.Outcome{}, fmt.Errorf("ran network %s", id)
 		}
 		return sweeprules.Outcome{Queued: []uuid.UUID{topUp, sweep}, Reasons: map[string]int{
-			sweeprules.ReasonUsedBefore: 1, sweeprules.ReasonBelowMinimum: 3, sweeprules.ReasonInFlight: 1}}, nil
+			sweeprules.ReasonUsedBefore: 1, sweeprules.ReasonBelowMinimum: 3, sweeprules.ReasonInFlight: 1,
+			sweeprules.ReasonPaymentWaits: 1}}, nil
 	}}}
 	now := func(handler *sweeps.Handler, body string) (int, map[string]any) {
 		return serve(t, handler, http.MethodPost, "/api/v1/sweeps/sessions", body)
@@ -227,6 +228,7 @@ func TestSweepNowAnswersWhatThePassQueuedAndWhyTheRestWaits(t *testing.T) {
 	want := []any{
 		map[string]any{"reason": "below_minimum", "count": float64(3)},
 		map[string]any{"reason": "in_flight", "count": float64(1)},
+		map[string]any{"reason": "payment_waits", "count": float64(1)},
 		map[string]any{"reason": "used_before_fiatless", "count": float64(1)},
 	}
 	if got := answer["reasons"].([]any); fmt.Sprint(got) != fmt.Sprint(want) {

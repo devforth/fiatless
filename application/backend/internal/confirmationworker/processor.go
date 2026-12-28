@@ -1059,6 +1059,8 @@ type statusOutboxCredit struct {
 	AssetID    string `json:"asset_id"`
 	Asset      string `json:"asset"`
 	Amount     string `json:"amount"`
+	// The hold of a payment that waits, or waited, for the shop's answer; absent, never empty, where there is none.
+	HeldPaymentID string `json:"held_payment_id,omitempty"`
 }
 
 // Only a payment's: a confirmation that names a customer or restates one sent in its generation (its credits changed,
@@ -1094,6 +1096,9 @@ func (p *Processor) appendStatusOutbox(
 	}
 	key := "chain-transaction:" + transaction.ID.String() + ":" + string(status) + ":" + scope
 	if status == models.ChainTransactionStateConfirmed {
+		if err := holdCredits(tx, transaction, credits); err != nil {
+			return err
+		}
 		repeat, announce, err := confirmationRepeat(tx, key, transaction.ID, generation, credits)
 		if err != nil || !announce {
 			return err
@@ -1237,14 +1242,16 @@ func statusOutboxStatement(
 	}), nil
 }
 
-// The credits of the events picked, nil when none; a confirmation stores its own-spend verdicts, a detection does not.
+// The credits of the events picked, nil when none; a confirmation stores its own-spend verdicts and names each credit's
+// hold, a detection does neither.
 func paymentStatement(tx *gorm.DB, transactionID uuid.UUID, events string, store bool) ([]statusOutboxCredit, error) {
 	var rows []struct {
-		WalletID     uuid.UUID `gorm:"column:wallet_id"`
-		ExternalID   string    `gorm:"column:external_id"`
-		ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
-		Asset        string    `gorm:"column:asset"`
-		Amount       string    `gorm:"column:amount"`
+		WalletID     uuid.UUID  `gorm:"column:wallet_id"`
+		ExternalID   string     `gorm:"column:external_id"`
+		ChainAssetID uuid.UUID  `gorm:"column:chain_asset_id"`
+		Asset        string     `gorm:"column:asset"`
+		Amount       string     `gorm:"column:amount"`
+		HoldID       *uuid.UUID `gorm:"column:hold_id"`
 	}
 	inner := ownedEffectsQuery(events)
 	// Every placeholder is the transaction: the payment's events, inner's, and its stored verdicts.
@@ -1253,8 +1260,11 @@ func paymentStatement(tx *gorm.DB, transactionID uuid.UUID, events string, store
 		arguments[index] = transactionID
 	}
 	kept := sqlfrag.StoreOwnSpends("judged")
+	hold := `SELECT hold.id FROM payment_holds AS hold
+		         WHERE hold.chain_transaction_id = credited.chain_transaction_id
+		           AND hold.deposit_wallet_id = credited.wallet_id AND hold.chain_asset_id = credited.chain_asset_id`
 	if !store {
-		kept = "SELECT 1"
+		kept, hold = "SELECT 1", "NULL::uuid"
 	}
 	// Only the deposit-wallet branch owns an effect that names a wallet. Whether the payment's own wallet sent an asset is
 	// asked once per asset, not once per customer or effect, among the payment's own events, and stored for the readers
@@ -1293,12 +1303,13 @@ func paymentStatement(tx *gorm.DB, transactionID uuid.UUID, events string, store
 		)
 		SELECT credited.wallet_id, credited.external_id, credited.chain_asset_id, credited.amount::text AS amount,
 		       (SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
-		         WHERE asset.id = credited.chain_asset_id) AS asset
+		         WHERE asset.id = credited.chain_asset_id) AS asset,
+		       (%s) AS hold_id
 		  FROM credited JOIN judged USING (chain_asset_id, chain_transaction_id)
 		 WHERE NOT judged.own
 		 ORDER BY credited.wallet_id, credited.chain_asset_id
 	`, inner, sqlfrag.SentByOwnWalletAmong("payment", "paid.chain_asset_id", "payment_event"),
-		kept), arguments...).Scan(&rows).Error; err != nil {
+		kept, hold), arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 	}
 	var credits []statusOutboxCredit
@@ -1308,10 +1319,14 @@ func paymentStatement(tx *gorm.DB, transactionID uuid.UUID, events string, store
 		if err != nil {
 			return nil, fmt.Errorf("load the transaction's customer addresses: %w", err)
 		}
-		credits = append(credits, statusOutboxCredit{
+		credit := statusOutboxCredit{
 			WalletID: row.WalletID.String(), ExternalID: row.ExternalID, AssetID: row.ChainAssetID.String(),
 			Asset: row.Asset, Amount: amount.String(),
-		})
+		}
+		if row.HoldID != nil {
+			credit.HeldPaymentID = row.HoldID.String()
+		}
+		credits = append(credits, credit)
 	}
 	return credits, nil
 }
