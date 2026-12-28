@@ -36,9 +36,12 @@ export const FAILED_PAYOUTS_SQL = `
      AND (status = 'needs_approval' OR (status = 'failed' AND completed_at > now() - interval '24 hours'))
 `;
 
-// Held payments that wait for a person: the shop's answer, or an operator's approval.
+// Held payments that wait for a person: the shop's answer, or an operator's approval. One a reorg took takes neither.
 export const HELD_PAYMENTS_WAITING_SQL = `
-  SELECT count(*)::int AS n FROM public.payment_holds WHERE status IN ('waiting', 'needs_approval')
+  SELECT count(*)::int AS n
+    FROM public.payment_holds AS hold
+    JOIN public.chain_transactions AS payment ON payment.id = hold.chain_transaction_id
+   WHERE hold.status IN ('waiting', 'needs_approval') AND payment.state <> 'reverted'
 `;
 
 // This mode's live scanners that are halted, failing or stale (an unknown staleness counts). An EVM network

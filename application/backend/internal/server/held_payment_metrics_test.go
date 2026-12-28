@@ -95,6 +95,10 @@ func TestTheApprovalGaugesCountHeldPaymentsSentAway(t *testing.T) {
 		n.heldPayment(t, n.depositWallet(t), 30*time.Hour, `destination_address = '`+moneyShop+`', `+set)
 	}
 	n.heldPayment(t, n.depositWallet(t), 30*time.Hour, `answered_at = now() - interval '5 hours', reason = 'token_refused'`)
+	// A reorg took this one's payment: nobody can approve it.
+	n.heldPayment(t, n.depositWallet(t), 30*time.Hour, `destination_address = '`+moneyShop+`', status = 'needs_approval',
+		answered_at = now() - interval '6 hours', chain_transaction_id = '`+
+		n.transaction(t, n.hash(), "reverted", true, 30*time.Hour).String()+`'`)
 	rendered := renderAsRuntime(t, db, nil)
 	requireGauge(t, rendered, "fiatless_payouts_without_approval_usd_24h", 111, 0)
 	requireGauge(t, rendered, "fiatless_payouts_approved_usd_today", 30000, 0)

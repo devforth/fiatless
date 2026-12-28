@@ -170,12 +170,15 @@ const TreasuryLegOfAnOutsideTransfer = `effect.wallet_id IS NULL AND effect.kind
 func OpenHolds(depositWallet string) string {
 	return `(SELECT hold.chain_asset_id, hold.amount, hold.chain_transaction_id, hold.status FROM payment_holds AS hold
 	         WHERE hold.deposit_wallet_id = ` + depositWallet + ` AND hold.status IN ('waiting', 'needs_approval', 'sending')
-	        OFFSET 0) AS held
+	        OFFSET 0) AS held` + HeldPaymentStands
+}
+
+// HeldPaymentStands leaves out the holds of alias held whose payment a reorg took: nobody can answer them.
+const HeldPaymentStands = `
 	 CROSS JOIN LATERAL (
 	       SELECT payment.state FROM chain_transactions AS payment WHERE payment.id = held.chain_transaction_id
 	       OFFSET 0) AS payment
 	 WHERE payment.state <> 'reverted'`
-}
 
 // AnotherPaymentWaits says a payment at the deposit wallet (an SQL expression) waits for an answer: nothing there moves,
 // a payment the shop sent away neither.

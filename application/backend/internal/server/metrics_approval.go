@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"fmt"
+
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 )
 
 // The payout approval alerts' inputs (application/deploy/alert-rules.yml): a merchant's payouts and the held payments it
@@ -44,8 +46,9 @@ const payoutsAwaitingApprovalSQL = `
 	  FROM (SELECT payout.created_at AS since FROM withdrawals AS payout
 	         WHERE payout.kind = 'payout' AND payout.status = 'needs_approval'
 	        UNION ALL
-	        SELECT hold.answered_at FROM payment_holds AS hold
-	         WHERE hold.destination_address IS NOT NULL AND hold.status = 'needs_approval') AS asked`
+	        SELECT held.answered_at FROM (SELECT hold.answered_at, hold.chain_transaction_id FROM payment_holds AS hold
+	                WHERE hold.destination_address IS NOT NULL AND hold.status = 'needs_approval' OFFSET 0) AS held` +
+	sqlfrag.HeldPaymentStands + `) AS asked`
 
 // The audit actions that change what holds money back: the approval and its limits, price sources, webhook endpoints,
 // accounts and roles, an AI client's access, and confirmation and fee policy. A first start's account and seeded roles

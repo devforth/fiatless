@@ -38,11 +38,15 @@ func TestTheConsolePagesHeldPaymentsNewestFirst(t *testing.T) {
 			if status != "waiting" && status != "released" {
 				destination = new(liveTreasury)
 			}
+			payment := "detected"
+			if index == 0 {
+				payment = "reverted"
+			}
 			mustExec(t, tx, `
 				INSERT INTO payment_holds (blockchain_id, chain_transaction_id, deposit_wallet_id, chain_asset_id, amount,
 				    status, destination_address, answered_at, created_at)
 				VALUES (?, ?, ?, ?, 1, ?, ?, now(), now() - ? * interval '1 hour')`, f.blockchainID,
-				f.recordTransaction(t, tx, "detected", tronHash()), f.depositID, f.assetID, status, destination, index/(page+1))
+				f.recordTransaction(t, tx, payment, tronHash()), f.depositID, f.assetID, status, destination, index/(page+1))
 		}
 	})
 	mustExec(t, f.db, `ANALYZE payment_holds`)
@@ -74,8 +78,8 @@ func TestTheConsolePagesHeldPaymentsNewestFirst(t *testing.T) {
 	if len(waiting) != page || waiting[0]["status"] != "waiting" || waiting[0]["customer"] == nil || waiting[0]["symbol"] == nil {
 		t.Fatalf("the waiting ones are %v, want a page with their customer and coin", waiting)
 	}
-	if n := badgeCount(t, f, "HELD_PAYMENTS_WAITING_SQL"); n != "14" {
-		t.Fatalf("the badge counts %s, want the 13 waiting and the one to approve", n)
+	if n := badgeCount(t, f, "HELD_PAYMENTS_WAITING_SQL"); n != "13" {
+		t.Fatalf("the badge counts %s, want the 12 waiting on the chain and the one to approve", n)
 	}
 
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresAdminRole, func(console *gorm.DB) {
