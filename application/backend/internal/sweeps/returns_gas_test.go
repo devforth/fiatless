@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
 )
@@ -62,9 +63,14 @@ func TestATokensGasIsCoinTheLedgerConfirmed(t *testing.T) {
 						t.Fatalf("beside coin the ledger has not confirmed the treasury sends %s of gas, want the whole %s", gas, fee)
 					}
 
-					// The top-up landed and is confirmed, its transfer failed: the next pass finds that gas there.
+					// The top-up landed and is confirmed, its transfer failed: the next pass finds that gas there, above the
+					// block it reads balances at too, as once the network's confirmations were raised.
 					rows := f.rows(t)
-					f.credit(t, wallet, f.native, new(big.Rat).SetFrac(gas, f.atomic(f.native, 1)).FloatString(seed.nativeDecimals))
+					topUp := f.credit(t, wallet, f.native, new(big.Rat).SetFrac(gas, f.atomic(f.native, 1)).FloatString(seed.nativeDecimals))
+					for _, settled := range []string{`UPDATE chain_events SET block_position = 2 WHERE chain_transaction_id = ?`,
+						`DELETE FROM late_work_transactions WHERE chain_transaction_id = ?`} {
+						testutil.MustExec(t, f.db, settled, topUp)
+					}
 					for _, row := range rows {
 						f.fail(t, row.ID, "sweep_stale")
 					}

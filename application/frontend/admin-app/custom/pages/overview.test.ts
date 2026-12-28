@@ -53,6 +53,54 @@ test("Home's treasury chart: its own total at each day's close, a mark a day ope
   );
 });
 
+test("Home's Sweeps tab lists the sweeps alone: a gas top-up and a held payment sent away are none", async () => {
+  const row = (id: string, kind: string, symbol: string) => ({
+    id,
+    kind,
+    symbol,
+    network_id: "n-1",
+    asset_id: "a-1",
+    asset_key: symbol,
+    amount: "1",
+    status: "confirmed",
+    sent: true,
+    waiting_code: "",
+    failure_code: "",
+    attempt_count: 1,
+    created_at: `${days[29]}T00:00:00Z`,
+    completed_at: `${days[29]}T00:00:00Z`,
+    after_withdrawal_id: null,
+  });
+  const page = await mountPage("pages/Overview.vue", {
+    keys: ["custom:balances.read", "blockchains:show"],
+    routes: {
+      "GET /overview/treasury": {
+        body: { treasuries: [{ blockchain_id: "n-1", chain_name: "Tron", network: "NILE" }], checkpoints: [] },
+      },
+      "GET /treasury": {
+        body: {
+          networks: [
+            {
+              network_id: "n-1",
+              name: "Tron",
+              assets: [{ asset_id: "a-1", symbol: "TRX", custody: null, gap_state: "none", funding: {} }],
+            },
+          ],
+        },
+      },
+      "GET /sweeps?network_id=n-1": {
+        body: {
+          sweeps: [row("s-1", "sweep", "SWEPT"), row("s-2", "gas_top_up", "GAS"), row("s-3", "held_payment", "HELD")],
+        },
+      },
+    },
+  });
+  await button(page, "Sweeps")!.trigger("click");
+  await settle();
+  assert.match(page.text(), /SWEPT/);
+  assert.doesNotMatch(page.text(), /GAS|HELD/);
+});
+
 // A phone's plot gives 30 days under 9 px each: a mark takes a week ending today, the two oldest days joined to the
 // first week, each at least 44 px.
 test("Home's treasury marks take a week where a day would be narrower than 44 px", async () => {

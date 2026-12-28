@@ -26,7 +26,7 @@ func (c historyLate) Tasks() (rest []tasks.Task) {
 
 // The shop sent a customer's first payment back before the address was checked. That send is the install's own: the
 // address is fresh all the same, and the next payment there, released, is swept to the treasury. One more transaction
-// from the address is someone else's, and it is not swept.
+// from the address is someone else's, and it is not swept. Another address's send vouches for nobody.
 func TestAnEVMAddressStaysFreshAfterItsPaymentWasSentBack(t *testing.T) {
 	for name, usedBefore := range map[string]bool{"sent back": false, "used before Fiatless and sent back": true} {
 		t.Run(name, func(t *testing.T) {
@@ -52,6 +52,8 @@ func TestAnEVMAddressStaysFreshAfterItsPaymentWasSentBack(t *testing.T) {
 			if usedBefore {
 				node.pending[common.HexToAddress(deposit)] = evmNodeAccount{nonce: 1}
 			}
+			other := a.address(t)
+			node.pending[common.HexToAddress(other)] = evmNodeAccount{nonce: 1}
 			a.round(t)
 
 			node.pay(t, deposit, evmWei(3_000))
@@ -60,23 +62,29 @@ func TestAnEVMAddressStaysFreshAfterItsPaymentWasSentBack(t *testing.T) {
 			a.until(t, "sweep:confirmed")
 
 			a.chain = chain
-			want := "completed"
+			const used = "failed history_evm_node_state_nonce_nonzero"
+			want := map[string]string{deposit: "completed", other: used}
 			if usedBefore {
-				want = "failed history_evm_node_state_nonce_nonzero"
+				want[deposit] = used
 			}
 			node.mine()
 			var refused error
-			a.run(func(task string, err error) {
-				if strings.Contains(task, "-history-") {
-					refused = errors.Join(refused, err)
-				} else if err != nil {
-					t.Fatalf("%s: %v", task, err)
+			// Each turn checks one address.
+			for range want {
+				a.run(func(task string, err error) {
+					if strings.Contains(task, "-history-") {
+						refused = errors.Join(refused, err)
+					} else if err != nil {
+						t.Fatalf("%s: %v", task, err)
+					}
+				})
+			}
+			for address, want := range want {
+				var history string
+				if err := owner.Raw(`SELECT concat_ws(' ', history_sync_status, history_sync_failure_code) FROM deposit_wallets
+					WHERE address = ?`, address).Row().Scan(&history); err != nil || history != want {
+					t.Fatalf("the check of %s says %q (%v, %v), want %s", address, history, err, refused, want)
 				}
-			})
-			var history string
-			if err := owner.Raw(`SELECT concat_ws(' ', history_sync_status, history_sync_failure_code) FROM deposit_wallets
-				WHERE address = ?`, deposit).Row().Scan(&history); err != nil || history != want {
-				t.Fatalf("the address's check says %q (%v, %v), want %s", history, err, refused, want)
 			}
 			node.pay(t, deposit, evmWei(2_000))
 			a.answer(t, a.waiting(t, deposit, 1)[0], nil)

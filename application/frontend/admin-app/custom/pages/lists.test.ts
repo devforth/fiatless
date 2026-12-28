@@ -88,6 +88,32 @@ test("Payouts read a network chart's day, network, status and exact asset from t
   ]);
 });
 
+test("Transactions say that a stranger's address got a held payment, and nothing of any other", async () => {
+  const debit = {
+    state: "confirmed",
+    wallet_amount: "-1",
+    symbol: "TRX",
+    recipient_address: "TShopAddress0000000000000000000001",
+  };
+  const page = await mountPage("pages/Transactions.vue", {
+    keys: ["wallet_transactions:list", "field:wallet_transactions.recipient_address"],
+    adminForth: {
+      ...LISTS,
+      "/get_resource_data": {
+        data: [
+          { ...debit, id: "m-1", _held_payment: true },
+          { ...debit, id: "m-2" },
+        ],
+        total: 2,
+      },
+    },
+  });
+  assert.deepEqual(
+    page.findAll(".ledger-chip").map((chip) => chip.text()),
+    ["Held payment"],
+  );
+});
+
 test("Transactions' treasury scope reads the treasury wallets first, then lists their movements", async () => {
   await mountPage("pages/Transactions.vue", {
     keys: ["wallet_transactions:list"],
