@@ -17,7 +17,7 @@ import { refused, route, type Parsed } from "./route.js";
 
 // Newest first, each status by idx_payment_holds_listing; the names are read for one page alone.
 export const HELD_PAYMENTS_SQL = `
-  SELECT hold.id, hold.status, hold.reason, hold.amount::text AS amount, hold.destination_address, hold.destination_tag,
+  SELECT hold.id, hold.status, hold.reason, hold.restored, hold.amount::text AS amount, hold.destination_address, hold.destination_tag,
          hold.created_at, hold.created_at::text AS position, payment.state = 'confirmed' AS confirmed, payment.tx_hash,
          deposit.external_id AS customer, asset.symbol, coin.standard = 'native' AS native, chain.name AS chain_name,
          chain.network,
@@ -71,6 +71,7 @@ export function initHeldPaymentsApi(app: express.Application, admin: AdminForth)
             id: String(row.id),
             status: String(row.status),
             reason: row.reason === null ? null : String(row.reason),
+            restored: row.restored === true,
             amount: String(row.amount),
             symbol: String(row.symbol),
             native: row.native === true,

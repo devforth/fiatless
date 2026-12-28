@@ -11,6 +11,7 @@ const payment = (fields: Record<string, unknown> = {}) => ({
   id: ID,
   status: "waiting",
   reason: null,
+  restored: false,
   amount: "5.0000",
   symbol: "USDT",
   native: false,
@@ -59,22 +60,24 @@ test("Release posts the status the person saw, and the list is read again once i
 });
 
 test("Release says when the money has already left and the customer gets no credit", async () => {
-  const said = async (reason: string | null) => {
-    const page = await open([payment({ reason })]);
+  const said = async (fields: Record<string, unknown>) => {
+    const page = await open([payment(fields)]);
     await button(page, "Release")!.trigger("click");
     await settle();
     const text = openDialog().text();
     page.unmount();
     return text;
   };
-  const credited = await said("token_refused");
+  const credited = await said({ reason: "token_refused" });
   assert.match(credited, /The token refused it/);
   assert.match(credited, /next sweep takes the money to the treasury/);
-  for (const [reason, why, left] of [
-    ["money_already_left", /The money left the address/, /money has already left the customer's address/],
-    ["restored", /A backup was restored/, /money may have left .* look on the chain first/],
+  const mayHaveLeft = /money may have left .* look on the chain first/;
+  for (const [fields, why, left] of [
+    [{ reason: "money_already_left" }, /The money left the address/, /money has already left the customer's address/],
+    [{ reason: "restored", restored: true }, /A backup was restored/, mayHaveLeft],
+    [{ reason: "token_refused", restored: true }, /The token refused it/, mayHaveLeft],
   ] as const) {
-    const text = await said(reason);
+    const text = await said(fields);
     assert.match(text, why);
     assert.match(text, left);
     assert.match(text, /told not to credit the customer/);

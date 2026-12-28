@@ -14,6 +14,7 @@ const row = (fields: Record<string, unknown> = {}) => ({
   id: HOLD,
   status: "needs_approval",
   reason: "over the limit for one payout",
+  restored: true,
   amount: "12.5",
   destination_address: "rPT1Sjq2YGrBMTttX4GZHjKu9dyfzbpAYe",
   destination_tag: "7",
@@ -36,6 +37,7 @@ test("the list asks for the filter's statuses after the cursor, and the next pag
     h.call("GET /held-payments", { query, adminUser: session([LIST, ADDRESS, TAG]) });
   const first = await read({});
   assert.equal(first.body.rows.length, 10);
+  assert.equal(first.body.rows[0].restored, true);
   assert.equal(first.body.next, `${POSITION}_${HOLD}`);
   await read({ filter: "waiting", cursor: first.body.next });
   assert.deepEqual(

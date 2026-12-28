@@ -50,7 +50,7 @@
                       :path="`/held-payments/${row.id}/release`"
                       :body="{ status: row.status }"
                       :facts="row.facts"
-                      :note="releaseNote(row.reason)"
+                      :note="releaseNote(row)"
                       confirm="Release"
                       done="Released"
                       :refusals="HELD_REFUSALS"

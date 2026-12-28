@@ -210,37 +210,55 @@ func TestAnAnswerForAHeldPaymentStands(t *testing.T) {
 	}
 }
 
-// A release says when the payment's money had already left, or may have in the database that was lost: the shop credits
-// only a release with no reason. Why another send failed is no such reason, unless one landed since.
+// A release says when money had already left the address, or may have in the database that was lost, whatever the shop
+// tried between: it credits only a release with no reason. Why another send failed is no such reason, unless one landed
+// since. Which payment at the address the money was, the install cannot tell.
 func TestAReleaseSaysThatTheMoneyHadLeft(t *testing.T) {
 	t.Parallel()
 	for name, test := range map[string]struct {
-		reason string
-		left   bool
-		want   string
+		// Each send since, by why it did not go; "" waits for a person.
+		sends []string
+		left  string
+		want  string
 	}{
-		"nothing sent before":            {want: "released"},
-		"the money left":                 {reason: outbound.ReasonMoneyLeft, want: "released: money_already_left"},
-		"a backup was restored":          {reason: outbound.ReasonRestored, want: "released: restored"},
-		"the token refused the send":     {reason: "token_refused", want: "released"},
-		"a send given up landed since":   {reason: "every_send_refused", left: true, want: "released: money_already_left"},
-		"it left and nobody said so yet": {left: true, want: "released: money_already_left"},
+		"nothing sent before":                    {want: "released"},
+		"the money left":                         {sends: []string{outbound.ReasonMoneyLeft}, want: "released: money_already_left"},
+		"a backup was restored":                  {sends: []string{outbound.ReasonRestored}, want: "released: restored"},
+		"restored, then a send over a limit":     {sends: []string{outbound.ReasonRestored, ""}, want: "released: restored"},
+		"restored, then a send refused":          {sends: []string{outbound.ReasonRestored, "token_refused"}, want: "released: restored"},
+		"restored, and it had left":              {sends: []string{outbound.ReasonRestored}, left: "-5", want: "released: money_already_left"},
+		"the token refused the send":             {sends: []string{"token_refused"}, want: "released"},
+		"a send given up landed since":           {sends: []string{"every_send_refused"}, left: "-5", want: "released: money_already_left"},
+		"it left and nobody said so yet":         {left: "-5", want: "released: money_already_left"},
+		"money left that may be another payment": {left: "-3", want: "released: money_already_left"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := seedHeldFixture(t)
 			hold := f.held(t, "5")
-			if test.reason != "" {
-				testutil.MustExec(t, f.DB, `UPDATE payment_holds SET reason = ? WHERE id = ?`, test.reason, hold)
+			for _, why := range test.sends {
+				if why == "" {
+					setPayoutApproval(t, f.DB, "manual", "1", "1", "1", 1, 1)
+				}
+				if _, err := f.answer(t, hold, freshDestination(1)); err != nil {
+					t.Fatal(err)
+				}
+				if why == "" {
+					continue
+				}
+				if asked, err := outbound.AskAgain(f.DB, hold, testutil.AnsweredAt(t, f.DB, hold), why); err != nil || !asked {
+					t.Fatalf("ask again for %s: %t, %v", why, asked, err)
+				}
 			}
-			if test.left {
-				testutil.SeedCustomerPayment(t, f.DB, f.wallet, f.asset, "-5")
+			if test.left != "" {
+				testutil.SeedCustomerPayment(t, f.DB, f.wallet, f.asset, test.left)
 			}
 			f.says(t, "the release", hold, "", test.want)
 			f.says(t, "the same release again", hold, "", test.want)
 			var told string
 			if err := f.DB.Raw(`SELECT concat_ws(': ', payload->>'status', payload->>'reason') FROM outbox_events
-				WHERE event_type = 'held_payment.updated' AND payload->>'held_payment_id' = ?`, hold.String()).Row().
+				WHERE event_type = 'held_payment.updated' AND payload->>'held_payment_id' = ?
+				ORDER BY occurred_at DESC LIMIT 1`, hold.String()).Row().
 				Scan(&told); err != nil || told != test.want {
 				t.Fatalf("the event says %q (%v), want %q", told, err, test.want)
 			}

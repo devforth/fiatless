@@ -14,6 +14,8 @@ CREATE TABLE public.payment_holds (
     new_destination boolean NOT NULL DEFAULT false,
     approved_by text,
     reason text,
+    -- A recovery asked about it while it was on its way: the lost database may have sent it, whatever is answered next.
+    restored boolean NOT NULL DEFAULT false,
     answered_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     CONSTRAINT payment_holds_pkey PRIMARY KEY (id),

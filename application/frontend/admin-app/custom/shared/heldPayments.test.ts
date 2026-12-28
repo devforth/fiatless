@@ -8,6 +8,7 @@ const PAYMENT: HeldPayment = {
   id: "5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690",
   status: "waiting",
   reason: null,
+  restored: false,
   amount: "5",
   symbol: "USDT",
   native: false,

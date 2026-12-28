@@ -157,9 +157,9 @@ func (s *SQLExternalAPIStore) answerHeldPayment(
 	next["id"], next["was"] = id, held.Status
 	reason := "@reason"
 	if to == nil {
-		// Said on the release too: the shop credits only one whose money was still there.
-		reason = `CASE WHEN reason IN ('` + outbound.ReasonMoneyLeft + `', '` + outbound.ReasonRestored + `') THEN reason
-		                     WHEN ` + sqlfrag.MoneyLeft("hold") + ` THEN '` + outbound.ReasonMoneyLeft + `' END`
+		// Said on the release too, whatever the shop tried between: it credits only one whose money was still there.
+		reason = `CASE WHEN reason = '` + outbound.ReasonMoneyLeft + `' OR ` + sqlfrag.MoneyLeft("hold") + `
+		                     THEN '` + outbound.ReasonMoneyLeft + `' WHEN restored THEN '` + outbound.ReasonRestored + `' END`
 	}
 	changed := tx.Exec(`
 		UPDATE payment_holds AS hold

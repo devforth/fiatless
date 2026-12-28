@@ -88,11 +88,12 @@ func AskAgain(tx *gorm.DB, hold uuid.UUID, answered time.Time, reason string) (b
 		UPDATE payment_holds AS hold
 		   SET status = 'waiting', destination_address = NULL, destination_tag = NULL, usd_value = NULL,
 		       new_destination = FALSE, approved_by = NULL,
-		       reason = CASE WHEN `+sqlfrag.MoneyLeft("hold")+` THEN '`+ReasonMoneyLeft+`' ELSE ? END
+		       reason = CASE WHEN `+sqlfrag.MoneyLeft("hold")+` THEN '`+ReasonMoneyLeft+`' ELSE ? END,
+		       restored = restored OR ? = '`+ReasonRestored+`'
 		 WHERE hold.id = ? AND hold.status = 'sending' AND hold.answered_at = ?
 		   AND NOT EXISTS (SELECT 1 FROM withdrawals AS sent WHERE sent.payment_hold_id = hold.id AND sent.status <> 'failed')
 		   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_runs AS run WHERE run.payment_hold_id = hold.id AND run.status <> 'failed')`,
-		reason, hold, answered)
+		reason, reason, hold, answered)
 	if asked.Error != nil {
 		return false, fmt.Errorf("ask again about a held payment: %w", asked.Error)
 	}
