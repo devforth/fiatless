@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -74,7 +75,7 @@ func TestTheOffChainGaugeCountsAPaymentSentAway(t *testing.T) {
 }
 
 // Held payments sent to an address share the payout limits, so the approval gauges count them: by the answer's time,
-// while on their way or paid, and only what no person let through.
+// while on their way or paid, what no person let through apart from what one person sent or approved.
 func TestTheApprovalGaugesCountHeldPaymentsSentAway(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	payout := n.payout(t, "queued", time.Minute, 0, "")
@@ -86,6 +87,9 @@ func TestTheApprovalGaugesCountHeldPaymentsSentAway(t *testing.T) {
 		`status = 'returned', usd_value = 100, answered_at = now() - interval '23 hours 59 minutes'`,
 		`status = 'returned', usd_value = 1000, answered_at = now() - interval '24 hours 1 minute'`,
 		`status = 'sending', usd_value = 10000, answered_at = now(), approved_by = 'owner@example.test'`,
+		`status = 'returned', usd_value = 20000, answered_at = now(), approved_by = 'owner@example.test'`,
+		`status = 'returned', answered_at = now() - interval '11 minutes', approved_by = 'owner@example.test'`,
+		`status = 'sending', answered_at = now(), approved_by = 'other@example.test'`,
 		`status = 'needs_approval', usd_value = 100000, answered_at = now() - interval '2 hours'`,
 	} {
 		n.heldPayment(t, n.depositWallet(t), 30*time.Hour, `destination_address = '`+moneyShop+`', `+set)
@@ -93,6 +97,22 @@ func TestTheApprovalGaugesCountHeldPaymentsSentAway(t *testing.T) {
 	n.heldPayment(t, n.depositWallet(t), 30*time.Hour, `answered_at = now() - interval '5 hours', reason = 'token_refused'`)
 	rendered := renderAsRuntime(t, db, nil)
 	requireGauge(t, rendered, "fiatless_payouts_without_approval_usd_24h", 111, 0)
+	requireGauge(t, rendered, "fiatless_payouts_approved_usd_today", 30000, 0)
+	requireGauge(t, rendered, "fiatless_payout_approvals_by_one_person_10m", 2, 0)
+	// The owner's approval of a payout is one more by the same person.
+	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET approval_reason = 'over a limit', approved_by = 'owner@example.test',
+			approved_at = now() WHERE id = ?`, payout)
+	})
+	rendered = renderAsRuntime(t, db, nil)
+	requireGauge(t, rendered, "fiatless_payouts_approved_usd_today", 30001, 0)
+	requireGauge(t, rendered, "fiatless_payout_approvals_by_one_person_10m", 3, 0)
+	var usd float64
+	if err := db.Raw(`SELECT sum(sum) FROM (` + strings.TrimSuffix(strings.TrimSpace(
+		runbookSQL(t, "payouts.md", "-- Who approved what today")), ";") + `) AS approvals WHERE approved_by = 'owner@example.test'`).
+		Row().Scan(&usd); err != nil || usd != 30001 {
+		t.Fatalf("the runbook counts %v USD of the owner's approvals today (%v), want 30001", usd, err)
+	}
 	requireGauge(t, rendered, "fiatless_payouts_awaiting_approval", 1, 0)
 	requireGauge(t, rendered, "fiatless_payout_approval_oldest_wait_seconds", 7200, 60)
 }

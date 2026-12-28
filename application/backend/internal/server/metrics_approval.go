@@ -18,14 +18,22 @@ const payoutApprovalMetricsSQL = `
 	         WHERE hold.destination_address IS NOT NULL AND hold.status IN ('sending', 'returned')
 	           AND hold.approved_by IS NULL AND hold.answered_at > now() - interval '24 hours')`
 
-// What operators approved: by idx_withdrawals_approved, which holds approved payouts alone.
+// What operators approved, held payments they sent to an address among them: by idx_withdrawals_approved, which holds
+// approved payouts alone, and idx_payment_holds_sent.
 const payoutApprovalsSQL = `
 	SELECT (SELECT COALESCE(sum(payout.usd_value), 0) FROM withdrawals AS payout
 	         WHERE payout.kind = 'payout' AND payout.approved_at >= date_trunc('day', now(), 'UTC'))
-	           AS approved_usd_today,
+	     + (SELECT COALESCE(sum(hold.usd_value), 0) FROM payment_holds AS hold
+	         WHERE hold.destination_address IS NOT NULL AND hold.approved_by IS NOT NULL
+	           AND hold.answered_at >= date_trunc('day', now(), 'UTC')) AS approved_usd_today,
 	       (SELECT COALESCE(max(per_person.approvals), 0) FROM (
-	            SELECT count(*) AS approvals FROM withdrawals AS recent
-	             WHERE recent.kind = 'payout' AND recent.approved_at > now() - interval '10 minutes'
+	            SELECT count(*) AS approvals FROM (
+	                SELECT payout.approved_by FROM withdrawals AS payout
+	                 WHERE payout.kind = 'payout' AND payout.approved_at > now() - interval '10 minutes'
+	                UNION ALL
+	                SELECT hold.approved_by FROM payment_holds AS hold
+	                 WHERE hold.destination_address IS NOT NULL AND hold.approved_by IS NOT NULL
+	                   AND hold.answered_at > now() - interval '10 minutes') AS recent
 	             GROUP BY recent.approved_by) AS per_person) AS most_by_one_person`
 
 // The payouts and held payments waiting for an operator's approval and the oldest one's wait: by
@@ -115,10 +123,12 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 			"with no fresh rate counts nothing.",
 	}, {
 		name: "fiatless_payouts_approved_usd_today", kind: "gauge", value: approved.USDToday,
-		help: "USD of the payouts operators approved since 00:00 UTC, at the rates they were created with.",
+		help: "USD of the payouts operators approved since 00:00 UTC, and of the held payments they sent to an address, at " +
+			"the rates they were created or sent with.",
 	}, {
 		name: "fiatless_payout_approvals_by_one_person_10m", kind: "gauge", value: approved.MostByOnePerson,
-		help: "The most payouts one console user approved in the last 10 minutes.",
+		help: "The most payouts one console user approved in the last 10 minutes, held payments they sent to an address " +
+			"among them.",
 	}, {
 		name: "fiatless_payout_daily_limit_usd", kind: "gauge", value: dayLimit,
 		help: "The install's daily payout limit in USD: what 24 hours' payouts may total without approval under Auto.",

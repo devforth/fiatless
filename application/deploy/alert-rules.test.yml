@@ -635,7 +635,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: page}
             exp_annotations:
-              summary: "One console user approved 5 or more payouts in 10 minutes."
+              summary: "One console user approved 5 or more payouts or held payments in 10 minutes."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#onepersonapprovesmanypayouts
 
   # An hour is the line: a payout an hour old waits quietly, one older fires once for the install.

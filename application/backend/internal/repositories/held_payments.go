@@ -215,9 +215,11 @@ func (s *SQLExternalAPIStore) approveHeldPayment(
 	if ours {
 		return payoutApproval{}, ErrOwnDestination
 	}
+	token := networkToken{asset.NetworkID, asset.AssetKey}
 	if person != "" {
-		return payoutApproval{status: models.WithdrawalStatusQueued}, nil
+		// No limit counts it; the alerts on what people approve do.
+		_, usd, err := payoutUSDValue(ctx, tx, s.usdPrice, asset.AssetCode, token, held.Amount)
+		return payoutApproval{status: models.WithdrawalStatusQueued, usdValue: usd}, err
 	}
-	return decidePayoutApproval(ctx, tx, s.usdPrice, asset.AssetCode, networkToken{asset.NetworkID, asset.AssetKey},
-		to.Address, to.Tag, held.Amount)
+	return decidePayoutApproval(ctx, tx, s.usdPrice, asset.AssetCode, token, to.Address, to.Tag, held.Amount)
 }

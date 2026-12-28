@@ -407,22 +407,28 @@ Each payout counts at the USD value it was created with. Sweeps and gas top-ups 
 
 ## ApprovedPayoutsFarOverTheDailyLimit {#approvedpayoutsfaroverthedailylimit}
 
-Operators approved more than ten times the daily USD limit today (UTC). Read who approved what:
+Operators approved more than ten times the daily USD limit today (UTC). A [held payment](../../held-payments.md) a person
+sent to an address counts too. Read who approved what:
 
 ```sql
+-- Who approved what today
 SELECT approved_by, count(*), sum(usd_value), min(approved_at), max(approved_at)
-  FROM withdrawals
- WHERE kind = 'payout' AND approved_at >= date_trunc('day', clock_timestamp(), 'UTC')
+  FROM (SELECT approved_by, usd_value, approved_at FROM withdrawals WHERE kind = 'payout'
+        UNION ALL
+        SELECT approved_by, usd_value, answered_at FROM payment_holds
+         WHERE destination_address IS NOT NULL AND approved_by IS NOT NULL) AS approval
+ WHERE approved_at >= date_trunc('day', clock_timestamp(), 'UTC')
  GROUP BY 1;
 ```
 
-The audit log has each approval with its reason (`withdrawal.approved`). If they are not what you expect, sign that
-account out on the console's **Users** page and reset its second factor before anything else.
+The audit log has each approval with its reason (`withdrawal.approved`, and `held_payment.send` for a held payment). If
+they are not what you expect, sign that account out on the console's **Users** page and reset its second factor before
+anything else.
 
 ## OnePersonApprovesManyPayouts {#onepersonapprovesmanypayouts}
 
-One console user approved five or more payouts in ten minutes. That is a batch your team agreed on, or an account someone
-else is using. Read the approvals as above and ask the person. An approval cannot be taken back once its payout is sent.
+One console user approved five or more payouts in ten minutes, held payments sent to an address counted. That is a batch
+your team agreed on, or an account someone else is using. Read the approvals as above and ask the person. An approval cannot be taken back once its payout is sent.
 
 ## PayoutWaitsForApproval {#payoutwaitsforapproval}
 

@@ -303,7 +303,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "One console user approved 5 or more payouts in 10 minutes."
+          summary: "One console user approved 5 or more payouts or held payments in 10 minutes."
           runbook: https://fiatless.devforth.io/operate/alerts/payouts#onepersonapprovesmanypayouts
 
       - alert: PayoutWaitsForApproval

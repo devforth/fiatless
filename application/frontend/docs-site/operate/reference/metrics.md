@@ -36,9 +36,9 @@ Every metric the api exports at `GET /api/v1/admin/metrics`, with its type, its 
 | `fiatless_outbox_events_unpublished` | gauge |  | Durable events not yet fanned out to webhook deliveries. |
 | `fiatless_outbox_oldest_unpublished_seconds` | gauge |  | Age of the oldest unpublished event; 0 when the outbox is drained. |
 | `fiatless_payout_approval_oldest_wait_seconds` | gauge |  | How long the oldest payout waiting for approval has waited since it was requested; 0 when none waits. |
-| `fiatless_payout_approvals_by_one_person_10m` | gauge |  | The most payouts one console user approved in the last 10 minutes. |
+| `fiatless_payout_approvals_by_one_person_10m` | gauge |  | The most payouts one console user approved in the last 10 minutes, held payments they sent to an address among them. |
 | `fiatless_payout_daily_limit_usd` | gauge |  | The install's daily payout limit in USD: what 24 hours' payouts may total without approval under Auto. |
-| `fiatless_payouts_approved_usd_today` | gauge |  | USD of the payouts operators approved since 00:00 UTC, at the rates they were created with. |
+| `fiatless_payouts_approved_usd_today` | gauge |  | USD of the payouts operators approved since 00:00 UTC, and of the held payments they sent to an address, at the rates they were created or sent with. |
 | `fiatless_payouts_awaiting_approval` | gauge |  | Payouts, and held payments to be sent to an address, waiting for an operator's approval. |
 | `fiatless_payouts_off_chain` | gauge | `network_id` | Payouts, sweeps and gas top-ups a chain reorganisation took out of the chain after they settled, by network: confirmed payouts that have not landed again, and any other that still may. |
 | `fiatless_payouts_without_approval_usd_24h` | gauge |  | USD of the payouts created in the last 24 hours that the approval never held, held payments sent to an address among them, at the rates they were created with, USDT and USDC at 1 USD; another coin's payout with no fresh rate counts nothing. |

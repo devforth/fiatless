@@ -45,10 +45,12 @@ func (f heldFixture) press(t *testing.T, hold uuid.UUID, press *heldPress) (stri
 	return held.Status, err
 }
 
+// Its status, address, and who sent it with what it is worth in USD.
 func (f heldFixture) stands(t *testing.T, hold uuid.UUID, want string) {
 	t.Helper()
 	var got string
-	if err := f.DB.Raw(`SELECT concat_ws(' ', status, destination_address, approved_by) FROM payment_holds WHERE id = ?`,
+	if err := f.DB.Raw(`SELECT concat_ws(' ', status, destination_address, approved_by,
+		CASE WHEN approved_by IS NOT NULL THEN trim_scale(usd_value) END) FROM payment_holds WHERE id = ?`,
 		hold).Row().Scan(&got); err != nil || got != want {
 		t.Fatalf("the held payment is %q (%v), want %q", got, err, want)
 	}
@@ -85,7 +87,7 @@ func TestAPersonAnswersForTheShopInTheConsole(t *testing.T) {
 	if status, err := f.press(t, first, &heldPress{seen: "needs_approval", address: x2}); err != nil || status != "sending" {
 		t.Fatalf("the approval answers %q (%v), want sending", status, err)
 	}
-	f.stands(t, first, "sending "+x2+" owner@example.test")
+	f.stands(t, first, "sending "+x2+" owner@example.test 5000")
 	changed("a release of a payment on its way", first, heldPress{seen: "needs_approval"})
 
 	if said, err := f.answer(t, second, x1); err != nil || !strings.HasPrefix(said, "needs_approval ") {
@@ -100,6 +102,7 @@ func TestAPersonAnswersForTheShopInTheConsole(t *testing.T) {
 	if status, err := f.press(t, third, &typed); err != nil || status != "sending" {
 		t.Fatalf("a send the shop never asked for answers %q (%v), want sending", status, err)
 	}
+	f.stands(t, third, "sending "+x1+" owner@example.test 5")
 	// The send failed and the payment waits as the person saw it: the same console row sends nothing again.
 	testutil.MustExec(t, f.DB, `UPDATE payment_holds SET status = 'waiting', destination_address = NULL, approved_by = NULL
 		WHERE id = ?`, third)

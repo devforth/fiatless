@@ -107,11 +107,7 @@ func decidePayoutApproval(
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Take(&settings).Error; err != nil {
 		return payoutApproval{}, fmt.Errorf("read the payout approval settings: %w", err)
 	}
-	countsAsOneUSD := oneUSDTokens[token]
-	if countsAsOneUSD {
-		price = oneUSD
-	}
-	rate, usd, err := payoutUSDValue(ctx, tx, price, coinCode, amount)
+	rate, usd, err := payoutUSDValue(ctx, tx, price, coinCode, token, amount)
 	if err != nil {
 		return payoutApproval{}, err
 	}
@@ -128,7 +124,7 @@ func decidePayoutApproval(
 	case usd == nil:
 		return hold("no fresh USD rate for " + coinCode)
 	}
-	if !countsAsOneUSD {
+	if !oneUSDTokens[token] {
 		// A price source decides what the limits count, so a new one, or a price far below its recent ones, waits for a
 		// person.
 		var guard struct {
@@ -196,8 +192,11 @@ func decidePayoutApproval(
 
 // The coin's fresh rate and the payout's USD value at it, to the cent; nil with none, as a confirmation keeps none.
 func payoutUSDValue(
-	ctx context.Context, tx *gorm.DB, price USDPrice, coinCode string, amount ledger.ExactAmount,
+	ctx context.Context, tx *gorm.DB, price USDPrice, coinCode string, token networkToken, amount ledger.ExactAmount,
 ) (*decimal.Decimal, *decimal.Decimal, error) {
+	if oneUSDTokens[token] {
+		price = oneUSD
+	}
 	if price == nil {
 		return nil, nil, nil
 	}
