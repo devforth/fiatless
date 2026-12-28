@@ -10,10 +10,11 @@ export const SET_ASIDE_SQL = `
   SELECT q.id, q.lane, q.item_id, q.chain_asset_id, q.blockchain_id,
          chain.name AS chain_name, chain.network,
          q.failure_code, q.consecutive_failures, q.first_failed_at, q.quarantined_at,
-         (SELECT CASE WHEN moved.payment_hold_id IS NULL THEN moved.kind ELSE 'held_payment' END
-            FROM public.withdrawals AS moved WHERE q.lane = 'payout' AND moved.id = q.item_id) AS move_kind
+         CASE WHEN moved.payment_hold_id IS NULL THEN moved.kind ELSE 'held_payment' END AS move_kind,
+         moved.payment_hold_id
     FROM public.lane_item_quarantine AS q
     JOIN public.blockchains AS chain ON chain.id = q.blockchain_id
+    LEFT JOIN public.withdrawals AS moved ON q.lane = 'payout' AND moved.id = q.item_id
    WHERE q.quarantined_at IS NOT NULL
    ORDER BY q.quarantined_at DESC, q.id
    LIMIT 100

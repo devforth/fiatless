@@ -70,7 +70,11 @@ export type CaseRow = {
   at: string | null;
   closed: boolean;
   action:
-    { door: CaseDoor } | { door: "topup" | "payout"; href: string } | { door: "end"; id: string } | TakeBack | null;
+    | { door: CaseDoor }
+    | { door: "topup" | "payout"; href: string }
+    | { door: "end"; id: string; named: string }
+    | TakeBack
+    | null;
   facts: CaseFact[];
   link: { text: string; href: string } | null;
   ask: boolean;
@@ -182,14 +186,15 @@ export function payoutCaseRows(input: {
     const payout = input.payouts.get(payoutId);
     const net = networkOf(input.networks, record.blockchain_id);
     const tag = Object.hasOwn(MOVE_TAGS, String(record._move_kind)) ? MOVE_TAGS[String(record._move_kind)] : null;
-    // A sweep's case names its id under its own kind.
-    const id = copied(`${tag ?? "Payout"} ID`, payoutId);
+    // A sweep's case names its id under its own kind, a held payment's send the payment's.
+    const named = text(record._payment_hold_id) ?? payoutId;
+    const id = copied(`${tag ?? "Payout"} ID`, named);
     const base = {
       key: `reconciliation:${String(record.id)}`,
       tab: "outgoing" as const,
       record,
       tag,
-      title: tag ? payoutId.slice(0, 8) : (text(payout?.external_id) ?? `Payout ${payoutId.slice(0, 8)}`),
+      title: tag ? named.slice(0, 8) : (text(payout?.external_id) ?? `Payout ${payoutId.slice(0, 8)}`),
       networkId: net.id,
       network: net.name,
       chain: net.chain,
@@ -235,7 +240,7 @@ export function payoutCaseRows(input: {
                 href: `${CONSOLE_BASE_URL}/resource/withdrawals/show/${encodeURIComponent(payoutId)}`,
               }
             : ends
-              ? { door: "end", id: payoutId }
+              ? { door: "end", id: payoutId, named }
               : null,
           link: needs ? whatToDo("outbound_reconciliation", input.docs) : null,
         },

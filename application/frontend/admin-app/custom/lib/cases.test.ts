@@ -85,9 +85,14 @@ test("a payout's case that needs a person links to the payout, whose page ends i
   ]) {
     const row = rowOf({ ...nonceCase, _move_kind });
     assert.equal(row.tag, tag);
-    assert.deepEqual(row.action, { door: "end", id: PAYOUT });
+    assert.deepEqual(row.action, { door: "end", id: PAYOUT, named: PAYOUT });
     assert.deepEqual(row.link, runbook);
   }
+  // A held payment's send is ended by its own id, and named by the payment's, which the merchant knows.
+  const HOLD = "b5b50000-0000-4000-8000-00000004ea01";
+  const send = rowOf({ ...nonceCase, _move_kind: "held_payment", _payment_hold_id: HOLD });
+  assert.deepEqual(send.action, { door: "end", id: PAYOUT, named: HOLD });
+  assert.deepEqual([send.title, send.facts.at(-1)?.k, send.facts.at(-1)?.copy], ["b5b50000", "Held payment ID", HOLD]);
   // Who may not open the payout, or end one, reads the runbook.
   for (const row of [rowOf(nonceCase, OBSERVER), rowOf({ ...exhausted, _move_kind: "sweep" }, OBSERVER)]) {
     assert.equal(row.action, null);
@@ -414,7 +419,7 @@ test("a sweep's case waits among the payouts' with its kind as a tag, its end an
   });
   assert.deepEqual(
     [held.tab, held.title, held.tag, held.amount, held.word, held.action],
-    ["outgoing", "5e0c7a1b", "Sweep", "—", "Needs you", { door: "end", id: SWEEP }],
+    ["outgoing", "5e0c7a1b", "Sweep", "—", "Needs you", { door: "end", id: SWEEP, named: SWEEP }],
   );
   assert.deepEqual(held.link, {
     text: "What to do",

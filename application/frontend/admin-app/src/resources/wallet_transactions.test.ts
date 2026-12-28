@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AfterDataSourceResponseFunction } from "adminforth";
-import transactions, { annotateOwnWallet } from "./wallet_transactions.js";
+import transactions, { HELD_PAYMENT_SENDS_TO_SQL, annotateOwnWallet } from "./wallet_transactions.js";
 import { HELD_PAYMENT_ANNOTATION, OWN_WALLET_ANNOTATION } from "../../custom/shared/addressDisplay.js";
 import { TOPIC_KEYS } from "../../custom/shared/liveTopics.js";
 
@@ -137,6 +137,37 @@ test("the list and the page mark what took a held payment to its address and nam
     assert.ok(unread.every((row) => row[HELD_PAYMENT_ANNOTATION] !== true));
     assert.equal(unread[0].recipient_address, "TContract");
   }
+});
+
+test("a search by address finds a held payment's send too, whose transaction names the token's contract", async () => {
+  const [, search] = [transactions("testnet").hooks?.list?.beforeDatasourceRequest].flat();
+  const asked = (fields: string[]) => [
+    { field: "state", operator: "eq", value: "confirmed" },
+    { operator: "or", subFilters: fields.map((field) => ({ field, operator: "ilike", value: "TShop" })) },
+  ];
+  const ask = async (filters: unknown[], query: (sql: string, values: unknown[]) => Promise<unknown>) => {
+    const adminforth = { resource: () => ({ dataConnector: { client: { query } } }) };
+    return search!({ query: { filters }, adminforth } as unknown as Parameters<NonNullable<typeof search>>[0]);
+  };
+  const sends = async (sql: string, values: unknown[]) => {
+    assert.deepEqual([sql, values], [HELD_PAYMENT_SENDS_TO_SQL, ["TShop"]]);
+    return { rows: [{ id: "t1" }, { id: "t4" }] };
+  };
+  const found = asked(["tx_hash", "recipient_address"]);
+  assert.deepEqual(await ask(found, sends), { ok: true });
+  assert.deepEqual(found[1].subFilters?.slice(2), [
+    { field: "chain_transaction_id", operator: "in", value: ["t1", "t4"] },
+  ]);
+  const none = asked(["tx_hash", "recipient_address"]);
+  await ask(none, async () => ({ rows: [] }));
+  assert.equal(none[1].subFilters?.length, 2, "no empty IN");
+  // The viewer may not read a recipient.
+  const withheld = asked(["tx_hash"]);
+  await ask(withheld, async () => assert.fail("read the addresses of a session that may not"));
+  const down = async () => {
+    throw new Error("database down");
+  };
+  assert.equal((await ask(asked(["recipient_address"]), down)).ok, false, "a search that cannot look says so");
 });
 
 test("a movement's own wallet address reaches its page only for a session that may read wallet addresses", async () => {

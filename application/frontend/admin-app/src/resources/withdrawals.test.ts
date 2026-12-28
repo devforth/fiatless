@@ -200,6 +200,7 @@ test("a case of a sweep or a gas top-up carries its kind; a payout's carries non
     { id: "c2", withdrawal_id: "w-top-up" },
     { id: "c3", withdrawal_id: "w-payout" },
     { id: "c4", withdrawal_id: null },
+    { id: "c5", withdrawal_id: "w-held" },
   ];
   let asked: unknown[] = [];
   const kinds = consoleWith(async (sql: string, ...params: unknown[]) => {
@@ -208,16 +209,27 @@ test("a case of a sweep or a gas top-up carries its kind; a payout's carries non
     return {
       rows: [
         { withdrawal_id: "w-sweep", kind: "sweep" },
-        { withdrawal_id: "w-top-up", kind: "gas_top_up" },
+        { withdrawal_id: "w-top-up", kind: "gas_top_up", payment_hold_id: null },
+        { withdrawal_id: "w-held", kind: "held_payment", payment_hold_id: "h-1" },
       ],
     };
   });
   assert.deepEqual(await annotateMoveKinds({ response: cases, adminforth: kinds } as never), { ok: true });
   assert.deepEqual(
-    cases.map((row) => row._move_kind),
-    ["sweep", "gas_top_up", null, null],
+    cases.map((row) => [row._move_kind, row._payment_hold_id]),
+    [
+      ["sweep", null],
+      ["gas_top_up", null],
+      [null, null],
+      [null, null],
+      ["held_payment", "h-1"],
+    ],
   );
-  assert.deepEqual(asked, [[["w-sweep", "w-top-up", "w-payout"]]], "each withdrawal once, none for a case without one");
+  assert.deepEqual(
+    asked,
+    [[["w-sweep", "w-top-up", "w-payout", "w-held"]]],
+    "each withdrawal once, none for a case without one",
+  );
   assert.match(MOVE_KIND_SQL, /AND w\.kind <> 'payout'/);
   for (const phase of ["list", "show"] as const)
     assert.equal(reconciliation.hooks?.[phase]?.afterDatasourceResponse, annotateMoveKinds);

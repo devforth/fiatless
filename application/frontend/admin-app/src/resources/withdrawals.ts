@@ -49,10 +49,11 @@ export const TREASURY_SHORT_SQL = `
      AND w.amount > headroom.fundable AND w.amount <= headroom.covered
      AND headroom.read_at > clock_timestamp() - interval '5 minutes'`;
 
-// A case of a sweep, a gas top-up or a held payment's send says so (Cases' tag): only the kind leaves, under the case's own
-// gate.
+// A case of a sweep, a gas top-up or a held payment's send says so (Cases' tag): only the kind and the held payment's id
+// leave, under the case's own gate.
 export const MOVE_KIND_SQL = `
-  SELECT w.id::text AS withdrawal_id, CASE WHEN w.payment_hold_id IS NULL THEN w.kind ELSE 'held_payment' END AS kind
+  SELECT w.id::text AS withdrawal_id, CASE WHEN w.payment_hold_id IS NULL THEN w.kind ELSE 'held_payment' END AS kind,
+         w.payment_hold_id::text AS payment_hold_id
     FROM public.withdrawals AS w
    WHERE w.id = ANY($1::uuid[]) AND w.kind <> 'payout'`;
 
@@ -62,10 +63,14 @@ export const annotateMoveKinds: AfterDataSourceResponseFunction = async ({ respo
   if (ids.length === 0) return { ok: true };
   try {
     const moves = await adminforth.resource("withdrawals").dataConnector.client.query(MOVE_KIND_SQL, [ids]);
-    const kinds = new Map<string, string>(
-      moves.rows.map((move: { withdrawal_id: string; kind: string }) => [move.withdrawal_id, move.kind]),
+    const kinds = new Map<string, { kind: string; payment_hold_id?: string | null }>(
+      moves.rows.map((move: { withdrawal_id: string; kind: string }) => [move.withdrawal_id, move]),
     );
-    for (const row of rows) row._move_kind = kinds.get(foreignKeyOf(row, "withdrawal_id") ?? "") ?? null;
+    for (const row of rows) {
+      const move = kinds.get(foreignKeyOf(row, "withdrawal_id") ?? "");
+      row._move_kind = move?.kind ?? null;
+      row._payment_hold_id = move?.payment_hold_id ?? null;
+    }
   } catch (error: unknown) {
     // Fails closed: without the read a sweep's case would read as a payout's.
     console.error(`case kind read failed: ${reasonOf(error)}`);

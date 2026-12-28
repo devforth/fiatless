@@ -1,5 +1,10 @@
 import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
-import type { AdminForthResourceInput, AfterDataSourceResponseFunction, IAdminForth } from "adminforth";
+import type {
+  AdminForthResourceInput,
+  AfterDataSourceResponseFunction,
+  BeforeDataSourceRequestFunction,
+  IAdminForth,
+} from "adminforth";
 
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import {
@@ -51,6 +56,39 @@ async function annotateHeldPayments(rows: Record<string, unknown>[], adminforth:
     if ("recipient_address" in row) row.recipient_address = sent.get(id) ?? row.recipient_address;
   }
 }
+
+// The newest thousand: a search for less than an address matches them all.
+export const HELD_PAYMENT_SENDS_TO_SQL = `
+  SELECT sent.chain_transaction_id::text AS id
+    FROM public.withdrawals AS sent
+   WHERE sent.payment_hold_id IS NOT NULL AND sent.chain_transaction_id IS NOT NULL
+     AND sent.destination_address ILIKE '%' || $1 || '%'
+   ORDER BY sent.created_at DESC
+   LIMIT 1000`;
+
+type SubFilter = { field?: string; operator: string; value?: unknown; subFilters?: SubFilter[] };
+
+// The search finds a held payment's send by the address its row shows. AdminForth has refused the recipient's filter
+// already where the session may not read it.
+export const searchHeldPaymentSends: BeforeDataSourceRequestFunction = async ({ query, adminforth }) => {
+  const filters: SubFilter[] = Array.isArray(query?.filters) ? query.filters : [];
+  for (const { subFilters } of filters) {
+    const recipient = subFilters?.find((filter) => filter.field === "recipient_address");
+    if (!subFilters || !recipient) continue;
+    try {
+      const client = adminforth.resource("wallets").dataConnector.client;
+      const { rows } = await client.query(HELD_PAYMENT_SENDS_TO_SQL, [recipient.value]);
+      const value = rows.map((sent: { id: string }) => sent.id);
+      if (value.length > 0)
+        subFilters.push({ field: "chain_transaction_id", operator: AdminForthFilterOperators.IN, value });
+    } catch (error: unknown) {
+      // Without them the search would answer that the money never went there.
+      console.error(`held payment search failed: ${reasonOf(error)}`);
+      return { ok: false, error: "Transactions are unavailable" };
+    }
+  }
+  return { ok: true };
+};
 
 const annotateMovements: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
@@ -162,7 +200,7 @@ export default (mode: AdminRuntimeMode): AdminForthResourceInput => ({
   // The list is custom/pages/Transactions.vue, the show page custom/pages/TransactionDetail.vue: both read through these hooks.
   hooks: {
     list: {
-      beforeDatasourceRequest: filterByNetworkMode(mode),
+      beforeDatasourceRequest: [filterByNetworkMode(mode), searchHeldPaymentSends],
       afterDatasourceResponse: annotateMovements,
     },
     show: {

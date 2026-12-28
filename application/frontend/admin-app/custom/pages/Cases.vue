@@ -151,7 +151,7 @@
                         <FailPayout
                           :withdrawal-id="row.action.id"
                           :move="row.tag ?? ''"
-                          :facts="[{ k: row.tag ?? '', v: row.action.id }]"
+                          :facts="[{ k: row.tag ?? '', v: row.action.named }]"
                           @done="refresh([row.tab])"
                           @refused="refresh([row.tab])"
                         />

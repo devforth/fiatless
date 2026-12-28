@@ -168,17 +168,30 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 	})
 	mustExec(t, f.db, `INSERT INTO lane_item_quarantine (lane, item_id, blockchain_id, failure_code, consecutive_failures,
 		first_failed_at, quarantined_at) VALUES ('payout', ?, ?, 'x', 5, now(), now())`, send, f.blockchainID)
-	named := func(want string) {
+	named := func(want string, hold any) {
 		t.Helper()
 		cases := asConsole(t, f.db, consoleSQL(t, "resources/withdrawals.ts", "MOVE_KIND_SQL"), "{"+send.String()+"}")
 		aside := asConsole(t, f.db, consoleSQL(t, "api/quarantine.ts", "SET_ASIDE_SQL"))
-		if len(cases) != 1 || cases[0]["kind"] != want || len(aside) != 1 || aside[0]["move_kind"] != want {
-			t.Fatalf("its case reads %v and its set-aside item %v, want %s", cases, aside, want)
+		if len(cases) != 1 || cases[0]["kind"] != want || cases[0]["payment_hold_id"] != hold ||
+			len(aside) != 1 || aside[0]["move_kind"] != want || aside[0]["payment_hold_id"] != hold {
+			t.Fatalf("its case reads %v and its set-aside item %v, want %s of %v", cases, aside, want, hold)
+		}
+	}
+	// The search by an address, a part of it or its other case too.
+	found := func(text string, want int) {
+		t.Helper()
+		rows := asConsole(t, f.db, consoleSQL(t, "resources/wallet_transactions.ts", "HELD_PAYMENT_SENDS_TO_SQL"), text)
+		if len(rows) != want || want == 1 && rows[0]["id"] != f.chainTxID.String() {
+			t.Fatalf("the search for %q finds %v, want %d", text, rows, want)
 		}
 	}
 	marked("a held payment's send", true, "tb1qshop")
-	named("held_payment")
+	named("held_payment", hold.String())
+	found("tb1qshop", 1)
+	found("TB1QSH", 1)
+	found("tb1qother", 0)
 	of("withdrawals", send, nil)
 	marked("a sweep", false, nil)
-	named("sweep")
+	named("sweep", nil)
+	found("tb1qshop", 0)
 }

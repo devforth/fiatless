@@ -49,6 +49,29 @@ test("a payout's case that waits for a person draws no button, only a link to th
   assert.equal(without.text().includes("Open payout"), false);
 });
 
+test("a held payment's case is ended by its send's id and names the payment's own", async () => {
+  const hold = "b5b50000-0000-4000-8000-00000004ea01";
+  const id = waitingCase.withdrawal_id;
+  const page = await mountPage("pages/Cases.vue", {
+    keys: [RECONCILIATION, "withdrawals:show", "custom:withdrawals.end"],
+    adminForth: reconciliation([{ ...waitingCase, _move_kind: "held_payment", _payment_hold_id: hold }]),
+    routes: { [`POST /withdrawals/${id}/fail`]: { body: { status: "failed" } } },
+  });
+  await button(page, "It was not paid")!.trigger("click");
+  await settle();
+  assert.match(openDialog().text(), /End this held payment as/);
+  assert.deepEqual([openDialog().text().includes(hold), openDialog().text().includes(id)], [true, false]);
+  await openDialog().find('input[type="checkbox"]').setValue(true);
+  await openDialog().find('input[type="text"]').setValue("another transaction took its nonce");
+  await openDialog().find("form").trigger("submit");
+  await settle();
+  assert.deepEqual(
+    posted().map((call) => call.route),
+    [`POST /withdrawals/${id}/fail`],
+  );
+  page.unmount();
+});
+
 test("a sweep's or a gas top-up's case that waits for a person is ended where it is listed, only with the key", async () => {
   const id = waitingCase.withdrawal_id;
   for (const _move_kind of ["sweep", "gas_top_up"]) {

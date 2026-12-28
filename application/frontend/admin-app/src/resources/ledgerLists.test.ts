@@ -70,6 +70,6 @@ test("transaction counterparty keeps the source fields gated and network hooks i
     assert.equal((column.showIn as { list?: unknown })?.list, false);
   }
   assert.equal(resource.columns.find((column) => column.name === "counterparty")?.virtual, true);
-  assert.equal(typeof resource.hooks?.list?.beforeDatasourceRequest, "function");
-  assert.equal(typeof resource.hooks?.show?.beforeDatasourceRequest, "function");
+  for (const phase of ["list", "show"] as const)
+    assert.equal(typeof [resource.hooks?.[phase]?.beforeDatasourceRequest].flat()[0], "function");
 });

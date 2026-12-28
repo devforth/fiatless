@@ -14,7 +14,7 @@
       v-if="isMove(item) && can(core.adminUser, END_PAYOUT_DOOR)"
       :withdrawal-id="item.item_id"
       :move="LANES[item.move_kind ?? '']"
-      :facts="[{ k: LANES[item.move_kind ?? ''], v: item.item_id }]"
+      :facts="[{ k: LANES[item.move_kind ?? ''], v: item.payment_hold_id ?? item.item_id }]"
       @done="emit('changed')"
       @refused="emit('changed')"
     />
@@ -48,6 +48,8 @@ type SetAside = {
   quarantined_at: string;
   /** payout, sweep, gas_top_up or held_payment for the payout lane's items. */
   move_kind?: string | null;
+  /** The held payment a held_payment sends: item_id is the send's own. */
+  payment_hold_id?: string | null;
 };
 
 const LANES: Record<string, string> = {

@@ -388,10 +388,11 @@ test("a set-aside payout links to its page, which ends it; a sweep or a held pay
     consecutive_failures: 5,
     quarantined_at: HOUR_AGO,
   };
+  const HOLD = "b5b50000-0000-4000-8000-00000004ea01";
   const listed = (move_kind: string, keys: string[]) =>
     mountPage("components/SetAsideItems.vue", {
       keys: [SHOW, ...keys],
-      props: { items: [{ ...item, move_kind }] },
+      props: { items: [{ ...item, move_kind, payment_hold_id: move_kind === "held_payment" ? HOLD : null }] },
       routes: { [`POST /withdrawals/${ID}/fail`]: { body: { status: "failed" } } },
     });
   const own = await listed("payout", [END]);
@@ -404,6 +405,7 @@ test("a set-aside payout links to its page, which ends it; a sweep or a held pay
   await button(held, UNPAID)!.trigger("click");
   await settle();
   assert.match(openDialog().text(), /End this held payment as not paid\?.*the merchant is told/s);
+  assert.deepEqual([openDialog().text().includes(HOLD), openDialog().text().includes(ID)], [true, false]);
   held.unmount();
   const sweep = await listed("sweep", [END]);
   assert.equal(sweep.html().includes("/resource/withdrawals/show/"), false, "a sweep links to a page it has not");
