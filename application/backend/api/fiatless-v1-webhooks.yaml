@@ -191,7 +191,7 @@ webhooks:
   held_payment.updated:
     post:
       summary: Held payment changed
-      description: A payment the install holds for your answer changed its status, by your answer, an operator's or what became of the money you sent to an address; decideHeldPayment gives the answer. On returned the address received amount_sent in tx_hash. On waiting nothing was sent, and reason says why, so answer again; look on the chain first after money_already_left or restored. Credit the customer on released when reason is null; with money_already_left or restored there, credit nothing on this event alone and go by your own record of the payment.
+      description: A payment the install holds for your answer changed its status, by your answer, an operator's or what became of the money you sent to an address; decideHeldPayment gives the answer. On returned the address received amount_sent in tx_hash. On waiting nothing was sent, and reason says why, so answer again; look on the chain first after money_already_left, restored, coins_not_available or coins_spent_elsewhere. Credit the customer on released when reason is null; with money_already_left or restored there, credit nothing on this event alone and go by your own record of the payment, as reason says.
       requestBody:
         required: true
         content:
@@ -705,9 +705,9 @@ components:
           format: uuid
           description: >-
             Only on a credit the install holds, or held, for your answer: do not credit the customer until you released
-            it with decideHeldPayment, and its reason is null. It stays on the credit after your answer, and
-            getTransaction says whether it still waits. A credit of transaction.confirmed without it is ready to credit; transaction.detected never carries
-            it.
+            it with decideHeldPayment, and when the answer has a reason then, only as that reason says. It stays on the
+            credit after your answer, and getTransaction says whether it still waits. A credit of transaction.confirmed
+            without it is ready to credit; transaction.detected never carries it.
 
     HeldPaymentEvent:
       allOf:
@@ -756,7 +756,7 @@ components:
         reason:
           type: [string, 'null']
           minLength: 1
-          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused; on released money_already_left or restored when money had left the customer's address since, this payment's or another one's, or may have, so go by your own record of the payment. Credit nothing if you had sent it to an address, keep or give the credit if you had released it, and ask your operator if you had not answered it.
+          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused; on released money_already_left or restored when money had left the customer's address since, this payment's or another one's, or may have, as after your operator restored the database. Then go by your last answer from before the restore, never by this release. If you had released it, keep or give the credit. If you had sent it to an address, look on the chain, and credit nothing when that address has the money or it is on its way there. If it never got there, or you had not answered, ask your operator, and credit only when the money is still at the customer's address or in the treasury.
         transaction_id:
           type: string
           format: uuid

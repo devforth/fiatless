@@ -155,7 +155,8 @@ Then tell your merchants that a recovery happened, and from which time:
 
 #### Whether a held payment's money is still there {#compare-a-held-payment}
 
-After a restore a merchant may ask this about a held payment it had not answered before. Compare, in the payment's coin:
+After a restore a merchant may ask this about a held payment it had not answered before, or had sent to an address that
+never got it. Compare, in the payment's coin:
 
 1. The balance of the customer's address: on the customer's page in the console, or on an explorer.
 2. What should lie there: the payments of that customer on **Held payments** that wait or are on their way, and those
