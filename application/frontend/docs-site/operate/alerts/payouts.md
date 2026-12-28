@@ -428,16 +428,21 @@ anything else.
 ## OnePersonApprovesManyPayouts {#onepersonapprovesmanypayouts}
 
 One console user approved five or more payouts in ten minutes, held payments sent to an address counted. That is a batch
-your team agreed on, or an account someone else is using. Read the approvals as above and ask the person. An approval cannot be taken back once its payout is sent.
+your team agreed on, or an account someone else is using. Read the approvals as above and ask the person. An approval
+cannot be taken back once its payout is sent.
 
 ## PayoutWaitsForApproval {#payoutwaitsforapproval}
 
-A payout has waited over an hour for approval, and the merchant's customer waits with it. Open the console's **Payouts**
-page on **To approve**, read why it waits, and approve or reject it.
+A payout, or a [held payment](../../held-payments.md) the merchant sends to an address, has waited over an hour for
+approval, and the merchant's customer waits with it. The console's menu shows which:
+
+- **Payouts**, on **To approve**: read why it waits, and approve or reject it.
+- **Held payments**, on **To approve**: **Approve…** sends the money to the address the merchant named. **Release** keeps
+  it: the merchant accepts the payment after all, so ask the merchant first.
 
 Many at once, from one merchant key (`requested_by`) or to new destinations, is what the limits are there to stop: a
-leaked key. Reject them, switch the **Payout approval** page to **All manual** and rotate that key
-([Compromise](../incidents/compromise.md)).
+leaked key. Reject the payouts, and leave the held payments as they are: nothing moves until a person answers. Switch the
+**Payout approval** page to **All manual** and rotate that key ([Compromise](../incidents/compromise.md#api-key)).
 
 ## SecurityControlChanged {#securitycontrolchanged}
 

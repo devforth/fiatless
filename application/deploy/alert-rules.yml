@@ -311,7 +311,7 @@ groups:
         labels:
           severity: ticket
         annotations:
-          summary: "A payout has waited more than an hour for an operator's approval."
+          summary: "A payout or a held payment has waited more than an hour for an operator's approval."
           runbook: https://fiatless.devforth.io/operate/alerts/payouts#payoutwaitsforapproval
 
       # Any change to what holds money back pages, so a stolen session or key that disarms one is seen at once.

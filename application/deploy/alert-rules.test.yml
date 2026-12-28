@@ -653,7 +653,7 @@ tests:
         exp_alerts:
           - exp_labels: {severity: ticket}
             exp_annotations:
-              summary: "A payout has waited more than an hour for an operator's approval."
+              summary: "A payout or a held payment has waited more than an hour for an operator's approval."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#payoutwaitsforapproval
 
   # A day is the line: a held payment a day old waits quietly, one older fires once for its network.
