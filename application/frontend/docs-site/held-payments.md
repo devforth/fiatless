@@ -103,7 +103,7 @@ You can send a payment you do not accept straight from the customer's address, f
    }
    ```
 
-It is sent once, and never more than the payment brought. The network fee of a native coin, such as TRX, ETH or BTC, comes out of the amount. For a token, and for SOL, the install pays it.
+It is sent once, and never more than the payment brought. The network fee of a native coin, such as TRX, ETH or BTC, comes out of the amount. For a token, and for SOL, the install pays it, and on Solana it may also pay to open the receiver's token account. So do not send a very small token payment back automatically: it can cost you more than the payment is worth. Let a person decide about those.
 
 Once the status is `sending`, `returned` or `released`, another answer gets `409`. The same answer twice changes nothing.
 
