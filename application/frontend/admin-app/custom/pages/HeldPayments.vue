@@ -50,7 +50,7 @@
                       :path="`/held-payments/${row.id}/release`"
                       :body="{ status: row.status }"
                       :facts="row.facts"
-                      note="The merchant is told, and the next sweep takes the money to the treasury. This cannot be taken back."
+                      :note="releaseNote(row.reason)"
                       confirm="Release"
                       done="Released"
                       @done="load"
@@ -140,7 +140,7 @@ import { shortAddress } from "../shared/addressDisplay";
 import { consoleGet } from "../shared/api";
 import { can } from "../shared/can";
 import { formatAssetAmount } from "../shared/exactDecimal";
-import { HELD_FILTERS, HELD_PAGE, heldRow, type HeldPage, type HeldPayment } from "../shared/heldPayments";
+import { HELD_FILTERS, HELD_PAGE, heldRow, releaseNote, type HeldPage, type HeldPayment } from "../shared/heldPayments";
 import { APPROVE_PAYOUT_DOOR } from "../shared/payoutApproval";
 import { usesDestinationTag } from "../shared/withdrawalForm";
 
@@ -179,6 +179,7 @@ const rows = computed(() =>
         { k: "Customer", v: payment.customer },
         { k: "Network", v: row.network },
         { k: "Payment", v: shortAddress(payment.tx_hash), href: payment.tx_url ?? undefined },
+        ...(payment.reason ? [{ k: "Why it waits", v: row.why }] : []),
         ...(destination ? [{ k: "To", v: destination.address }] : []),
         ...(destination && destination.tag !== null ? [{ k: "Tag", v: String(destination.tag) }] : []),
       ],

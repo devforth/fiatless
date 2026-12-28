@@ -57,6 +57,30 @@ test("Release posts the status the person saw, and the list is read again once i
   assert.equal(reads(), 2);
 });
 
+test("Release says when the money has already left and the customer gets no credit", async () => {
+  const said = async (reason: string | null) => {
+    const page = await open([payment({ reason })]);
+    await button(page, "Release")!.trigger("click");
+    await settle();
+    const text = openDialog().text();
+    page.unmount();
+    return text;
+  };
+  const credited = await said("token_refused");
+  assert.match(credited, /The token refused it/);
+  assert.match(credited, /next sweep takes the money to the treasury/);
+  for (const [reason, why, left] of [
+    ["money_already_left", /The money left the address/, /money has already left the customer's address/],
+    ["restored", /A backup was restored/, /money may have left .* look on the chain first/],
+  ] as const) {
+    const text = await said(reason);
+    assert.match(text, why);
+    assert.match(text, left);
+    assert.match(text, /told not to credit the customer/);
+    assert.doesNotMatch(text, /next sweep/);
+  }
+});
+
 test("Send… waits for an address and asks an XRPL payment's tag", async () => {
   const path = `/held-payments/${ID}/send` as const;
   const tron = await open([payment()], ANSWER, { [`POST ${path}`]: { body: {} } });

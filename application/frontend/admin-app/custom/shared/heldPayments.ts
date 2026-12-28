@@ -57,6 +57,16 @@ const REASONS: Record<string, string> = {
 };
 export const HELD_REASON_CODES = Object.keys(REASONS);
 
+const NO_CREDIT = "The merchant is told not to credit the customer. This cannot be taken back.";
+
+/** What a release does. With these two reasons it stays on the payment, and the merchant credits nothing. */
+export const releaseNote = (reason: string | null) =>
+  reason === "money_already_left"
+    ? `The money has already left the customer's address. ${NO_CREDIT}`
+    : reason === "restored"
+      ? `The money may have left before the backup was restored: look on the chain first. ${NO_CREDIT}`
+      : "The merchant is told, and the next sweep takes the money to the treasury. This cannot be taken back.";
+
 type Mark = { word: string; tone: "good" | "warn" | "ok"; icon: "check" | "clock" | "warning" };
 const MARKS: Record<string, Mark> = {
   waiting: { word: "Waiting", tone: "warn", icon: "warning" },

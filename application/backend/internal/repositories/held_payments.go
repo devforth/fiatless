@@ -8,6 +8,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
@@ -154,10 +155,16 @@ func (s *SQLExternalAPIStore) answerHeldPayment(
 	// The database's own time, after the lock: a send that failed before this answer is older than it. The same answer to
 	// a payment that waits for a person moves nothing.
 	next["id"], next["was"] = id, held.Status
+	reason := "@reason"
+	if to == nil {
+		// Said on the release too: the shop credits only one whose money was still there.
+		reason = `CASE WHEN reason IN ('` + outbound.ReasonMoneyLeft + `', '` + outbound.ReasonRestored + `') THEN reason
+		                     WHEN ` + sqlfrag.MoneyLeft("hold") + ` THEN '` + outbound.ReasonMoneyLeft + `' END`
+	}
 	changed := tx.Exec(`
-		UPDATE payment_holds
+		UPDATE payment_holds AS hold
 		   SET status = @status, destination_address = @address, destination_tag = @tag, usd_value = @usd,
-		       new_destination = FALSE, approved_by = @person, reason = @reason, answered_at = clock_timestamp()
+		       new_destination = FALSE, approved_by = @person, reason = `+reason+`, answered_at = clock_timestamp()
 		 WHERE id = @id AND status = @was
 		   AND (status, destination_address, destination_tag) IS DISTINCT FROM (@status, @address, @tag)`, next)
 	if changed.Error != nil {

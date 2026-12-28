@@ -821,10 +821,11 @@ paths:
       summary: Decide held payment
       description: |
         Answers for a confirmed payment that waits. `release` says you accept
-        it: credit the customer, and the install sweeps the money into the
-        treasury as it sweeps any payment. `send` says you do not: the money
-        goes from the customer's address straight to the address you name,
-        once, and you credit nothing.
+        it: credit the customer once it is `released` with `reason` null, and
+        the install sweeps the money into the treasury as it sweeps any
+        payment. `send` says you do not: the money goes from the customer's
+        address straight to the address you name, once, and you credit
+        nothing.
 
         An install holds payments only while its operator turned
         `HOLD_PAYMENTS` on. A held payment names its id as `held_payment_id`
@@ -2685,8 +2686,8 @@ components:
             - type: 'null'
           description: >-
             Set where the install holds confirmed payments until you answer:
-            credit the customer only once its `status` is `released`. Null
-            for a payment that never waited.
+            credit the customer only once its `status` is `released` and its
+            `reason` is null. Null for a payment that never waited.
 
     HeldPayment:
       type: object
@@ -2734,7 +2735,10 @@ components:
             `coins_not_available` or `coins_spent_elsewhere`, or the send's own
             failure code. Before you answer after `money_already_left`,
             `restored` or either Bitcoin code, look on the chain whether the
-            address has the money.
+            address has the money. On `released`, null for a payment to
+            credit; `money_already_left` or `restored` for one whose money had
+            left the customer's address, or may have: do not credit the
+            customer.
           examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less, destination_token_account_unusable, coins_not_available, coins_spent_elsewhere]
 
     TransactionType:

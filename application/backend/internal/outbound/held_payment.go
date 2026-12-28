@@ -56,6 +56,8 @@ const (
 	ReasonMoneyLeft      = "money_already_left"
 	ReasonBroughtLess    = "payment_brought_less"
 	ReasonAmountBelowFee = "amount_below_fee"
+	// A backup was restored: the lost database may have sent it.
+	ReasonRestored = "restored"
 )
 
 // EndReturn ends a held payment's send as paid, once one of its sends is confirmed. The hold is locked first, so the

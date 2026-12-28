@@ -755,11 +755,7 @@ func paidFailedPayouts(tx *gorm.DB, hold RecoveryHold, outflows []recoveryOutflo
 const restoredPayoutReason = "a backup was restored, and the merchant must say whether this payout was already reported " +
 	"paid or failed"
 
-const (
-	backupRestoredCode = "backup_restored"
-	// The shop sees it: look on the chain for the address it named before it answers again.
-	restoredHeldPaymentReason = "restored"
-)
+const backupRestoredCode = "backup_restored"
 
 type restoredPayout struct {
 	ID           uuid.UUID  `gorm:"column:id"`
@@ -990,7 +986,7 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			return fmt.Errorf("end the restored Bitcoin runs of held payments: %w", err)
 		}
 		for _, held := range plan.HeldPayments {
-			if err := outbound.AskAgain(tx, held.ID, held.AnsweredAt, restoredHeldPaymentReason); err != nil {
+			if err := outbound.AskAgain(tx, held.ID, held.AnsweredAt, outbound.ReasonRestored); err != nil {
 				return err
 			}
 			asked = append(asked, held.ID.String())

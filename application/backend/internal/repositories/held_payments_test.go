@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/repositories/repositoriestest"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -206,6 +207,44 @@ func TestAnAnswerForAHeldPaymentStands(t *testing.T) {
 	conflict("a send of a released payment", "resource_conflict", err)
 	if _, err = f.answer(t, uuid.New(), shop); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("a send of an unknown id = %v, want not found", err)
+	}
+}
+
+// A release says when the payment's money had already left, or may have in the database that was lost: the shop credits
+// only a release with no reason. Why another send failed is no such reason, unless one landed since.
+func TestAReleaseSaysThatTheMoneyHadLeft(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct {
+		reason string
+		left   bool
+		want   string
+	}{
+		"nothing sent before":            {want: "released"},
+		"the money left":                 {reason: outbound.ReasonMoneyLeft, want: "released: money_already_left"},
+		"a backup was restored":          {reason: outbound.ReasonRestored, want: "released: restored"},
+		"the token refused the send":     {reason: "token_refused", want: "released"},
+		"a send given up landed since":   {reason: "every_send_refused", left: true, want: "released: money_already_left"},
+		"it left and nobody said so yet": {left: true, want: "released: money_already_left"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := seedHeldFixture(t)
+			hold := f.held(t, "5")
+			if test.reason != "" {
+				testutil.MustExec(t, f.DB, `UPDATE payment_holds SET reason = ? WHERE id = ?`, test.reason, hold)
+			}
+			if test.left {
+				testutil.SeedCustomerPayment(t, f.DB, f.wallet, f.asset, "-5")
+			}
+			f.says(t, "the release", hold, "", test.want)
+			f.says(t, "the same release again", hold, "", test.want)
+			var told string
+			if err := f.DB.Raw(`SELECT concat_ws(': ', payload->>'status', payload->>'reason') FROM outbox_events
+				WHERE event_type = 'held_payment.updated' AND payload->>'held_payment_id' = ?`, hold.String()).Row().
+				Scan(&told); err != nil || told != test.want {
+				t.Fatalf("the event says %q (%v), want %q", told, err, test.want)
+			}
+		})
 	}
 }
 

@@ -191,7 +191,7 @@ webhooks:
   held_payment.updated:
     post:
       summary: Held payment changed
-      description: A payment the install holds for your answer changed its status, by your answer, an operator's or what became of the money you sent to an address; decideHeldPayment gives the answer. On returned the address received amount_sent in tx_hash. On waiting nothing was sent, and reason says why, so answer again; look on the chain first after money_already_left or restored. Credit the customer only for a payment you released.
+      description: A payment the install holds for your answer changed its status, by your answer, an operator's or what became of the money you sent to an address; decideHeldPayment gives the answer. On returned the address received amount_sent in tx_hash. On waiting nothing was sent, and reason says why, so answer again; look on the chain first after money_already_left or restored. Credit the customer only on released, and only when reason is null.
       requestBody:
         required: true
         content:
@@ -705,8 +705,8 @@ components:
           format: uuid
           description: >-
             Only on a credit the install holds, or held, for your answer: do not credit the customer until you released
-            it with decideHeldPayment. It stays on the credit after your answer, and getTransaction says whether it still
-            waits. A credit of transaction.confirmed without it is ready to credit; transaction.detected never carries
+            it with decideHeldPayment, and its reason is null. It stays on the credit after your answer, and
+            getTransaction says whether it still waits. A credit of transaction.confirmed without it is ready to credit; transaction.detected never carries
             it.
 
     HeldPaymentEvent:
@@ -756,7 +756,7 @@ components:
         reason:
           type: [string, 'null']
           minLength: 1
-          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused.
+          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused; on released money_already_left or restored when the money had left the customer's address, or may have, so do not credit the customer.
         transaction_id:
           type: string
           format: uuid
