@@ -10,7 +10,7 @@ This is off by default. While it is off, no payment waits and you can skip this 
 2. If your endpoint has an `events` list, add `held_payment.updated` to it. Without it you never hear that a send arrived or failed, or that an operator answered for you.
 3. Set `HOLD_PAYMENTS=true` on the api and create its container again ([Configuration](./operate/install/configuration.md#hold-payments)).
 
-Payments your install announced before that are not held.
+Payments that confirmed before that are not held. One you know from `transaction.detected` alone is.
 
 ## Check a payment, then release it
 
@@ -109,7 +109,7 @@ Once the status is `sending`, `returned` or `released`, another answer gets `409
 
 ### When an operator must approve
 
-An address you name counts against the install's [payout limits](./payouts.md#when-a-payout-waits-for-approval). Over one of them the answer is `needs_approval`, and nothing is sent yet:
+An address you name counts against the install's [payout limits](./payouts.md#when-a-payout-waits-for-approval). Over one of them, or when the coin has no fresh USD price, the answer is `needs_approval`, and nothing is sent yet:
 
 ```json
 {
@@ -177,7 +177,7 @@ An operator of the install can release a payment or send it to an address in the
 - **An XRPL address keeps its reserve.** The network lets no account go below its base reserve, 1 XRP when this was written. So the first payment to a customer's address arrives without it, and the next ones whole, less the fee.
 - **A Solana address keeps nothing or a minimum.** If the send would leave the customer's address less SOL than the network's rent-exempt minimum, a part of a thousandth of a SOL, that minimum stays there and the send is smaller by the difference. An address new to Solana cannot receive less SOL than the minimum either: such a send fails as `node_refuses_the_transfer`.
 - **A send failed on the chain.** It still paid its network fee. For a native coin the next send takes that fee out of the money at the customer's address, so less can arrive.
-- **You answered again after a failed send.** The next one can wait up to an hour.
+- **A send can wait up to an hour.** It does after a send that failed, and when another payment arrived at the address just before it left.
 - **A Bitcoin payment in many outputs.** One send takes the payment's 200 largest outputs at the customer's address and leaves out those worth less than their own fee. `amount_sent` is what arrived. What stays is swept into the treasury.
 - **A deep reorg meets a send.** If a reorg removes more blocks than the network's confirmations, a send that is already signed can take the next payment at that address, a failed one can still land after you answered again, and one that arrived can leave the chain for good while its status stays `returned`. No answer of yours can prevent this. Your operator sees the last one in an alert.
 - **A deep reorg meets a sweep that is already signed.** If a reorg removes more blocks than the network's confirmations and takes a released payment, its sweep can still land and take the next payment at that address, one that waits. The money reaches your treasury all the same.

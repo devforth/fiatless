@@ -839,8 +839,9 @@ paths:
         still change it.
 
         A `send` counts against the install's payout limits as a payout of the
-        same amount. Within them it answers `sending`; over them it answers
-        `needs_approval`, with the limit in `reason`, and an operator decides.
+        same amount. Within them it answers `sending`; over them, or while the
+        coin has no fresh USD price, it answers `needs_approval`, with the
+        cause in `reason`, and an operator decides.
         `held_payment.updated` tells you each change after your answer. When
         the money could not be sent, the payment is `waiting` again with a
         `reason`, and you answer again.
