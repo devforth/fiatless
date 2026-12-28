@@ -44,14 +44,7 @@ var (
 		Message: "another answer stands: getTransaction shows it, and the money moves by it"}
 	// ErrOwnDestination refuses to send a held payment to an address of the install.
 	ErrOwnDestination = errors.New("the destination is an address of this install")
-	errNoReturnsYet   = &FieldError{Field: "decision", Err: ErrAssetUnavailable,
-		Message: "a held payment of this network can only be released"}
 )
-
-// The networks whose lane sends a held payment to an address.
-func sendsHeldPayments(chainCode string) bool {
-	return chainCode != "bitcoin"
-}
 
 type heldPaymentRow struct {
 	Status        string             `gorm:"column:status"`
@@ -200,9 +193,6 @@ func (s *SQLExternalAPIStore) approveHeldPayment(
 	asset, err := loadWithdrawalAsset(tx, held.AssetID, s.enabledNetworkIDs, s.runtimeAssetCapabilities)
 	if err != nil {
 		return payoutApproval{}, err
-	}
-	if !sendsHeldPayments(asset.ChainCode) {
-		return payoutApproval{}, errNoReturnsYet
 	}
 	column := func(name string) string { return name + ` = @address` }
 	if chainFamily(asset.ChainCode) == evmFamily {

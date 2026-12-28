@@ -67,13 +67,19 @@ func (w *Worker) SweepTasks(network SweepNetwork, settings SweepSettings) []task
 	}
 }
 
-// The scheduled open: nothing while a person has the network's auto sweep off.
+// The held payments' runs first, then the scheduled open.
 func (w *Worker) OpenSweep(
 	ctx context.Context, network SweepNetwork, settings SweepSettings,
 ) error {
 	if w == nil || ctx == nil {
 		return ErrInvalidWorker
 	}
+	return errors.Join(w.store.moveReturns(ctx, network.BlockchainID, w.config.Owner),
+		w.openScheduled(ctx, network, settings))
+}
+
+// Nothing while a person has the network's auto sweep off.
+func (w *Worker) openScheduled(ctx context.Context, network SweepNetwork, settings SweepSettings) error {
 	off, err := w.store.AutoSweepOff(ctx, network.BlockchainID)
 	if err != nil {
 		return err
@@ -143,7 +149,7 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 	if err != nil {
 		return err
 	}
-	if run.ReservationID == nil {
+	if run.ReservationID == nil && run.PaymentHoldID == nil {
 		retired, err := w.store.RetireSweepBelowMinimum(ctx, *run, settings.MinimumSweepSat)
 		if err != nil {
 			return errors.Join(err, w.releaseSweep(ctx, *run, "coins_unread", SweepWaited))
@@ -191,9 +197,17 @@ func (w *Worker) SweepNext(ctx context.Context, settings SweepSettings) error {
 
 	prepared, err := w.store.PrepareSweep(ctx, *run, w.signer, feeRate, policy)
 	if err != nil {
-		// Neither took a reservation, so the claim can go straight back.
-		if errors.Is(err, bitcoinutxo.ErrNothingToConsolidate) ||
-			errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) {
+		// None took a reservation, so the claim can go straight back; a held payment's run ends, and its shop is asked.
+		nothing := errors.Is(err, bitcoinutxo.ErrNothingToConsolidate)
+		notWorth := errors.Is(err, bitcoinutxo.ErrNotWorthSweeping)
+		switch {
+		case errors.Is(err, ErrReturnWaits):
+			return w.releaseSweep(ctx, *run, "held_payment_waits", SweepWaited)
+		case run.PaymentHoldID != nil && nothing:
+			return failUnsignedSweep(w.store.db.WithContext(ctx), *run, heldCoinsNotAvailable)
+		case run.PaymentHoldID != nil && notWorth:
+			return failUnsignedSweep(w.store.db.WithContext(ctx), *run, outbound.ReasonAmountBelowFee)
+		case nothing || notWorth:
 			return w.releaseSweep(ctx, *run, "nothing_worth_sweeping", SweepWaited)
 		}
 		// A cut is not a failure; a run whose signing committed unseen keeps its reservation, and the release refuses.

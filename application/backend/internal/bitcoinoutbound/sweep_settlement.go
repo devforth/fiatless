@@ -45,10 +45,11 @@ func (s *Store) LinkSweepTransaction(
 			TransactionID   uuid.UUID `gorm:"column:transaction_id"`
 			TxHash          string    `gorm:"column:tx_hash"`
 			TreasuryAddress string    `gorm:"column:treasury_address"`
+			Return          bool      `gorm:"column:return"`
 		}
 		result := tx.Raw(`
 			SELECT run.id AS run_id, intent.id AS intent_id,
-			       run.blockchain_id, run.reservation_id, run.treasury_address,
+			       run.blockchain_id, run.reservation_id, run.treasury_address, run.payment_hold_id IS NOT NULL AS return,
 			       transaction.id AS transaction_id, transaction.tx_hash
 			  FROM bitcoin_sweep_runs AS run
 			 -- Each step by key alone (OFFSET 0), the transaction as the first at or after its unique key: on stale
@@ -130,9 +131,12 @@ func (s *Store) LinkSweepTransaction(
 				candidate.TransactionID, candidate.BlockchainID,
 				candidate.TxHash, address, false, owner))
 		}
-		rows = append(rows, sweepLinkRow(candidate.RunID, candidate.IntentID,
-			candidate.TransactionID, candidate.BlockchainID,
-			candidate.TxHash, candidate.TreasuryAddress, true, owner))
+		// A held payment's run pays the shop's address: that money is not ours any more.
+		if !candidate.Return {
+			rows = append(rows, sweepLinkRow(candidate.RunID, candidate.IntentID,
+				candidate.TransactionID, candidate.BlockchainID,
+				candidate.TxHash, candidate.TreasuryAddress, true, owner))
+		}
 
 		if err := tx.Table("bitcoin_sweep_transaction_links").
 			Create(rows).Error; err != nil {
@@ -183,7 +187,7 @@ func (s *Store) SettleSweep(
 			   -- And the linked version is what spent them: a reorged version's link outlives a malleated twin.
 			   AND EXISTS (
 			       SELECT 1 FROM bitcoin_sweep_transaction_links AS link
-			        WHERE link.run_id = run.id AND link.is_treasury
+			        WHERE link.run_id = run.id AND (link.is_treasury OR run.payment_hold_id IS NOT NULL)
 			          AND EXISTS (
 			              SELECT 1 FROM bitcoin_utxos AS coin
 			               WHERE coin.spent_by_reservation_id = run.reservation_id

@@ -279,23 +279,21 @@ func TestAPersonSendsAHeldPaymentPastTheLimits(t *testing.T) {
 	f.pay(t, "1000", freshDestination(3)).want(t, "a payout of the whole budget after it", "queued", "")
 }
 
-// Bitcoin, whose lane sends no held payment yet, refuses the address and keeps the question; the other families take it,
-// XRPL with its tag.
+// Solana and XRPL take a send too, XRPL with its tag.
 func TestAHeldPaymentOfAnotherFamilyIsAnswered(t *testing.T) {
 	t.Parallel()
 	for chain, test := range map[string]struct {
-		namespace, address string
-		tag, anotherTag    *int64
+		address         string
+		tag, anotherTag *int64
 	}{
-		"bitcoin": {namespace: "bip122", address: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"},
-		"solana":  {namespace: "solana", address: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"},
-		"xrpl":    {namespace: "xrpl", address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH", tag: new(int64(7)), anotherTag: new(int64(8))},
+		"solana": {address: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"},
+		"xrpl":   {address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH", tag: new(int64(7)), anotherTag: new(int64(8))},
 	} {
 		t.Run(chain, func(t *testing.T) {
 			t.Parallel()
 			db := testutil.NewPostgresDB(t)
 			paid := testutil.SeedExternalAssetFixture(t, db, chain, new(8), ledger.AmountModelAtomicInteger)
-			testutil.SeedRuntimeIdentity(t, db, paid.NetworkID, test.namespace, "1")
+			testutil.SeedRuntimeIdentity(t, db, paid.NetworkID, chain, "1")
 			testutil.SeedConfirmationPolicy(t, db, paid.NetworkID, 1)
 			testutil.MustExec(t, db, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
 				VALUES (gen_random_uuid(), ?, 7, 'held-7', 'held-6', now(), 'canonical')`, paid.NetworkID)
@@ -305,15 +303,6 @@ func TestAHeldPaymentOfAnotherFamilyIsAnswered(t *testing.T) {
 			send := func(tag *int64) (repositories.HeldPaymentRecord, error) {
 				return f.store.AnswerHeldPayment(t.Context(), hold,
 					&repositories.HeldPaymentDestination{Address: test.address, Tag: tag}, "shop", nil)
-			}
-			if chain == "bitcoin" {
-				var refused *repositories.FieldError
-				if _, err := send(nil); !errors.As(err, &refused) || refused.Field != "decision" ||
-					!errors.Is(err, repositories.ErrAssetUnavailable) {
-					t.Fatalf("a send = %v, want the decision refused", err)
-				}
-				f.says(t, "a release", hold, "", "released")
-				return
 			}
 			held, err := send(test.tag)
 			if err != nil || held.Status != "sending" || held.Destination.Address != test.address ||

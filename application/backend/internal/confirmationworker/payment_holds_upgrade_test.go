@@ -31,6 +31,7 @@ func migrationsBeforeHolds(t *testing.T) fs.FS {
 		t.Fatal(err)
 	}
 	for _, added := range []string{"248_payment_holds.up.sql", "249_held_payment_returns.up.sql",
+		"250_bitcoin_held_payment_returns.up.sql",
 		"definitions/functions/protect_payment_hold.sql", "definitions/functions/held_payment.sql",
 		"definitions/functions/append_held_payment_event.sql", "definitions/functions/payout_limit_window.sql",
 		"definitions/views/deposit_gap_outflows.sql"} {
@@ -43,7 +44,8 @@ func migrationsBeforeHolds(t *testing.T) fs.FS {
 }
 
 // A database of the baseline with a payment confirmed, posted and told is upgraded. Its late work announces nothing and
-// holds nothing, with the setting off or on; a coin of the same payment that is told only now is held.
+// holds nothing, with the setting off or on; a coin of the same payment that is told only now is held. A Bitcoin
+// consolidation in flight keeps its network's one slot.
 func TestAPaymentToldBeforeTheUpgradeIsNeitherToldAgainNorHeld(t *testing.T) {
 	dsn := testutil.NewEmptyPostgresDatabase(t)
 	up := func(migrations fs.FS) {
@@ -90,7 +92,18 @@ func TestAPaymentToldBeforeTheUpgradeIsNeitherToldAgainNorHeld(t *testing.T) {
 		  JOIN coins AS coin ON coin.id = asset.coin_id
 		 WHERE payment.id = ?`, fixture.depositAddress, fixture.assetID, fixture.transactionID)
 
+	consolidation := func() error {
+		return db.Exec(`INSERT INTO bitcoin_sweep_runs (id, blockchain_id, chain_asset_id, treasury_address, next_attempt_at,
+			created_by) VALUES (gen_random_uuid(), ?, ?, 'treasury', now(), 'upgrade-test')`, fixture.blockchainID,
+			fixture.assetID).Error
+	}
+	if err := consolidation(); err != nil {
+		t.Fatal(err)
+	}
+
 	up(schemahead.Migrations)
+	testutil.RequireRefusal(t, consolidation(), "23505", "uq_bitcoin_sweep_runs_in_flight",
+		"a second consolidation beside the upgraded one")
 	pass := func() (events, holds int) {
 		t.Helper()
 		mustExec(t, db, `INSERT INTO late_work_transactions (chain_transaction_id, blockchain_id) VALUES (?, ?)

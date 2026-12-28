@@ -35,6 +35,8 @@ type SweepRun struct {
 	Owner           string
 	FencingToken    int64
 	ReservationID   *uuid.UUID
+	// The held payment it sends to the address its shop named, TreasuryAddress then.
+	PaymentHoldID *uuid.UUID
 }
 
 type PreparedSweep struct {
@@ -75,18 +77,8 @@ func (s *Store) OpenSweep(
 	}
 	runID := uuid.New()
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// A run out of attempts that holds no coins gives the network's only slot back.
-		if err := tx.Exec(`
-			UPDATE bitcoin_sweep_runs
-			   SET status = 'failed', failure_code = 'attempts_exhausted', next_attempt_at = NULL,
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       updated_at = clock_timestamp()
-			 WHERE blockchain_id = ? AND reservation_id IS NULL
-			   AND attempt_count >= max_attempts
-			   AND (status = 'queued' OR
-			        (status = 'signing' AND lease_expires_at <= clock_timestamp()))
-		`, network.BlockchainID).Error; err != nil {
-			return fmt.Errorf("retire an exhausted Bitcoin consolidation: %w", err)
+		if err := retireExhaustedSweeps(tx, network.BlockchainID); err != nil {
+			return err
 		}
 		if reaches, err := bitcoinutxo.ConsolidationReaches(
 			tx, network.BlockchainID, network.TreasuryAddress, minimumSat); err != nil || !reaches {
@@ -114,6 +106,23 @@ func (s *Store) OpenSweep(
 	return runID, nil
 }
 
+// A run out of attempts that holds no coins gives the network's only slot back, and a held payment's its answer.
+func retireExhaustedSweeps(db *gorm.DB, networkID uuid.UUID) error {
+	if err := db.Exec(`
+		UPDATE bitcoin_sweep_runs
+		   SET status = 'failed', failure_code = 'attempts_exhausted', next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       updated_at = clock_timestamp()
+		 WHERE blockchain_id = ? AND reservation_id IS NULL
+		   AND attempt_count >= max_attempts
+		   AND (status = 'queued' OR
+		        (status = 'signing' AND lease_expires_at <= clock_timestamp()))
+	`, networkID).Error; err != nil {
+		return fmt.Errorf("retire an exhausted Bitcoin consolidation: %w", err)
+	}
+	return nil
+}
+
 // No row reads as on.
 func (s *Store) AutoSweepOff(ctx context.Context, networkID uuid.UUID) (bool, error) {
 	if s == nil || s.db == nil || ctx == nil {
@@ -139,7 +148,7 @@ func (s *Store) SweepIntervalHeld(ctx context.Context, networkID uuid.UUID) (boo
 		    SELECT 1
 		      FROM chain_sweep_switches AS pace
 		      JOIN bitcoin_sweep_runs AS run ON run.blockchain_id = pace.blockchain_id
-		     WHERE pace.blockchain_id = ? AND pace.interval_minutes IS NOT NULL
+		     WHERE pace.blockchain_id = ? AND pace.interval_minutes IS NOT NULL AND run.payment_hold_id IS NULL
 		       AND run.created_at > clock_timestamp() - make_interval(mins => pace.interval_minutes))`, networkID).
 		Scan(&held).Error; err != nil {
 		return false, fmt.Errorf("read the network's auto sweep interval: %w", err)
@@ -159,23 +168,31 @@ func (s *Store) RetireSweepBelowMinimum(ctx context.Context, run SweepRun, minim
 		if err != nil || reaches {
 			return err
 		}
-		result := tx.Exec(`
-			UPDATE bitcoin_sweep_runs
-			   SET status = 'failed', failure_code = 'below_sweep_minimum', next_attempt_at = NULL,
-			       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
-			       attempt_count = GREATEST(attempt_count - 1, 0), updated_at = clock_timestamp()
-			 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ? AND reservation_id IS NULL`,
-			run.ID, run.FencingToken)
-		if result.Error != nil {
-			return fmt.Errorf("retire the Bitcoin consolidation below its minimum: %w", result.Error)
-		}
-		if result.RowsAffected != 1 {
-			return ErrSweepConflict
+		if err := failUnsignedSweep(tx, run, "below_sweep_minimum"); err != nil {
+			return err
 		}
 		retired = true
 		return nil
 	})
 	return retired, err
+}
+
+// Ends the claimed run, which signed nothing, with its attempt refunded.
+func failUnsignedSweep(db *gorm.DB, run SweepRun, code string) error {
+	result := db.Exec(`
+		UPDATE bitcoin_sweep_runs
+		   SET status = 'failed', failure_code = ?, next_attempt_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       attempt_count = GREATEST(attempt_count - 1, 0), updated_at = clock_timestamp()
+		 WHERE id = ? AND status = 'signing' AND lease_fencing_token = ? AND reservation_id IS NULL`,
+		code, run.ID, run.FencingToken)
+	if result.Error != nil {
+		return fmt.Errorf("end the unsigned Bitcoin consolidation as %s: %w", code, result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return ErrSweepConflict
+	}
+	return nil
 }
 
 type SweepNetwork struct {
@@ -210,6 +227,7 @@ func (s *Store) ClaimSweep(
 			TreasuryAddress string     `gorm:"column:treasury_address"`
 			Fence           int64      `gorm:"column:lease_fencing_token"`
 			ReservationID   *uuid.UUID `gorm:"column:reservation_id"`
+			PaymentHoldID   *uuid.UUID `gorm:"column:payment_hold_id"`
 		}
 		// Also retakes `signing` under a lapsed lease, and `broadcast` once a resend is due and nothing landed.
 		// Signed coins never go back unproven, so a run holding them is re-driven past its budget.
@@ -233,7 +251,7 @@ func (s *Store) ClaimSweep(
 			                  ORDER BY attempt.started_at DESC, attempt.id DESC
 			                  LIMIT 1), FALSE) AS free
 			        FROM bitcoin_sweep_runs AS candidate
-			       WHERE candidate.blockchain_id IN ?
+			       WHERE candidate.blockchain_id IN ? AND candidate.status IN ('queued', 'signing', 'broadcast')
 			         -- The send hold holds sweeps too, as the recovery hold does.
 			         AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
 			         AND (
@@ -259,6 +277,9 @@ func (s *Store) ClaimSweep(
 			                     AND landed.state <> 'reverted'
 			                   WHERE version.run_id = candidate.id))
 			         )
+			         -- A held payment that may not leave yet keeps no other run waiting.
+			         AND (candidate.payment_hold_id IS NULL OR candidate.reservation_id IS NOT NULL
+			              OR `+sqlfrag.BitcoinReturnMayGo("candidate")+`)
 			       ORDER BY candidate.created_at
 			       LIMIT 1
 			         FOR UPDATE SKIP LOCKED
@@ -266,7 +287,7 @@ func (s *Store) ClaimSweep(
 			 WHERE target.id = picked.id
 			 RETURNING target.id, target.blockchain_id,
 			           target.chain_asset_id, target.treasury_address,
-			           target.lease_fencing_token, target.reservation_id
+			           target.lease_fencing_token, target.reservation_id, target.payment_hold_id
 		`, owner, leaseDuration.Seconds(), sweepNodeNotReady, networkIDs).Scan(&claimed)
 		if result.Error != nil {
 			return fmt.Errorf("claim a Bitcoin consolidation: %w", result.Error)
@@ -277,7 +298,7 @@ func (s *Store) ClaimSweep(
 		run = &SweepRun{
 			ID: claimed.ID, BlockchainID: claimed.BlockchainID, ChainAssetID: claimed.ChainAssetID,
 			TreasuryAddress: claimed.TreasuryAddress, Owner: owner,
-			FencingToken: claimed.Fence, ReservationID: claimed.ReservationID,
+			FencingToken: claimed.Fence, ReservationID: claimed.ReservationID, PaymentHoldID: claimed.PaymentHoldID,
 		}
 		return nil
 	})
@@ -319,7 +340,8 @@ func (policy SweepPolicy) validate(signer *TreasurySigner, run SweepRun) error {
 		return fmt.Errorf(
 			"%w: a provider is required to open a send attempt", ErrInvalidSweepPlan)
 	}
-	if signer.TreasuryAddress() != run.TreasuryAddress {
+	// A held payment's run pays the address its answer names, read as it is signed (heldCoins).
+	if run.PaymentHoldID == nil && signer.TreasuryAddress() != run.TreasuryAddress {
 		return fmt.Errorf(
 			"%w: the signer holds %s but the run sweeps to %s",
 			ErrInvalidSweepPlan, signer.TreasuryAddress(), run.TreasuryAddress)
@@ -335,8 +357,15 @@ func (s *Store) signSweep(
 	if err != nil {
 		return PreparedSweep{}, fmt.Errorf("%w: %v", ErrInvalidSweepPlan, err)
 	}
+	var held *bitcoinutxo.HeldCoins
+	if run.PaymentHoldID != nil {
+		policy.MinimumSweepSat = 0
+		if held, err = heldCoins(tx, run.ID); err != nil {
+			return PreparedSweep{}, err
+		}
+	}
 	reservation, err := s.sweepReservation(
-		tx, run, treasuryScript, feeRateSatPerVByte, policy)
+		tx, run, treasuryScript, feeRateSatPerVByte, policy, held)
 	if err != nil {
 		return PreparedSweep{}, err
 	}
@@ -472,7 +501,7 @@ func (s *Store) RedriveSweep(
 		// Only dearer than every version: the same rate would sign the same bytes, and a cheaper one cannot replace them.
 		if feeRateSatPerVByte > latest.TopRate && (latest.Refused || latest.Stale) {
 			repriced, err := s.signSweep(tx, run, signer, feeRateSatPerVByte, policy)
-			if !errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) {
+			if !errors.Is(err, bitcoinutxo.ErrNotWorthSweeping) && !errors.Is(err, ErrReturnWaits) {
 				prepared = repriced
 				return err
 			}
@@ -499,7 +528,7 @@ func (s *Store) RedriveSweep(
 
 func (s *Store) sweepReservation(
 	tx *gorm.DB, run SweepRun, treasuryScript []byte,
-	feeRateSatPerVByte int64, policy SweepPolicy,
+	feeRateSatPerVByte int64, policy SweepPolicy, held *bitcoinutxo.HeldCoins,
 ) (*bitcoinutxo.Reservation, error) {
 	if run.ReservationID == nil {
 		reservation, err := bitcoinutxo.ReserveConsolidationTx(
@@ -507,6 +536,7 @@ func (s *Store) sweepReservation(
 				BlockchainID: run.BlockchainID, TreasuryScript: treasuryScript, TreasuryAddress: run.TreasuryAddress,
 				FeeRateSatPerVByte: feeRateSatPerVByte,
 				MinimumSweepSat:    policy.MinimumSweepSat,
+				Held:               held,
 				Owner:              run.Owner,
 			})
 		if err != nil {

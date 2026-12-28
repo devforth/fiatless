@@ -52,7 +52,8 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
           AND verdict.decided_at > GREATEST(chain_tx.confirmed_at, own.answered_at))
    AND NOT EXISTS (
        SELECT 1 FROM payment_holds AS hold JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
-        WHERE hold.deposit_wallet_id = deposit.id AND hold.status = 'waiting' AND payment.state <> 'reverted')
+        WHERE hold.deposit_wallet_id = deposit.id AND hold.status NOT IN ('released', 'returned')
+          AND payment.state <> 'reverted')
  ORDER BY chain_tx.confirmed_at
  LIMIT 50;
 ```
@@ -92,7 +93,8 @@ SELECT coin.txid, coin.vout, coin.address, coin.amount_sat, creator.confirmed_at
    AND coin.created_at > now() - interval '7 days'
    AND NOT EXISTS (
        SELECT 1 FROM payment_holds AS hold JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
-        WHERE hold.deposit_wallet_id = deposit.id AND hold.status = 'waiting' AND payment.state <> 'reverted')
+        WHERE hold.deposit_wallet_id = deposit.id AND hold.status NOT IN ('released', 'returned')
+          AND payment.state <> 'reverted')
  ORDER BY creator.confirmed_at
  LIMIT 50;
 ```
@@ -154,7 +156,7 @@ A Bitcoin consolidation has waited two hours without being sent. One run is in f
 the treasury until it ends, and payouts stop once the treasury's coins are spent.
 
 ```sql
-SELECT run.id, run.status, run.attempt_count, run.max_attempts, run.failure_code,
+SELECT run.id, run.payment_hold_id, run.status, run.attempt_count, run.max_attempts, run.failure_code,
        intent.txid, intent.fee_rate_sat_per_vbyte, attempt.status, attempt.started_at
   FROM bitcoin_sweep_runs AS run
   LEFT JOIN bitcoin_sweep_intents AS intent ON intent.run_id = run.id
@@ -163,6 +165,8 @@ SELECT run.id, run.status, run.attempt_count, run.max_attempts, run.failure_code
  ORDER BY intent.created_at, attempt.started_at;
 ```
 
+- **A `payment_hold_id`.** The run is no consolidation: it sends that [held payment](../../held-payments.md) to the address
+  the merchant named, holds up no other run and does not count for this alert.
 - **No `txid`.** Nothing is signed. The node does not answer or gives no fee estimate: fix it. Or its estimate is above
   `BITCOIN_OUTBOUND_MAX_FEE_RATE` ([PayoutsOverTheFeeLimit](payouts.md#payoutsoverthefeelimit)): the run goes out once it
   falls. Neither costs the run anything.

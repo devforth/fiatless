@@ -135,7 +135,7 @@ Run each command with the newest image, and leave no api of an older release run
 
    In one step it records every unknown transfer as a treasury incident, acknowledged in your name, sends every unsent
    payout to approval, one approved before the backup too, asks the merchant again about each held payment that was on its
-   way to an address, and moves the address counters on. Then payouts, sweeps and new addresses run again. A refusal names its cause and changes nothing.
+   way to an address, except a Bitcoin one already signed, which goes on, and moves the address counters on. Then payouts, sweeps and new addresses run again. A refusal names its cause and changes nothing.
 3. **Decide each payout that waits for approval,** on its page in the console. Ask the merchant first what it was told
    about the payout after the backup:
    - **Nothing, or that it was queued:** press **Approve**. If a transfer the accept recorded paid exactly this amount to
@@ -294,7 +294,7 @@ A send of the old database may still land. The accept waits until none can, by t
 | Every one | Its scanner has read the first 5 minutes of blocks after the recovery opened, and each transfer the restored database did not know is confirmed |
 | Solana, XRPL | Also 183 blocks, or 21 ledgers, made after those minutes |
 | EVM, with a payout still to send | The payout lane has seen that no send of the old database is pending. Keep `EVM_OUTBOUND_ENABLED` on |
-| Bitcoin, with any payout, sent or not, or once its payout lane has read the mempool | The payout lane has seen the same in its node's mempool, at a block the scanner here has read too, and every transaction it saw there is in such a block. Keep `BITCOIN_OUTBOUND_ENABLED` on |
+| Bitcoin, with any payout or held payment to send, sent or not, or once its payout lane has read the mempool | The payout lane has seen the same in its node's mempool, at a block the scanner here has read too, and every transaction it saw there is in such a block. Keep `BITCOIN_OUTBOUND_ENABLED` on |
 | EVM, with a pending treasury transaction ([TreasuryNonceDrift](../alerts/payouts.md#treasurynoncedrift)) | It landed, or the nodes dropped it |
 
 A queued Tron, Solana or XRPL payout whose earlier send could still land holds the accept too, for minutes, until that
@@ -306,16 +306,16 @@ scanner has caught up. If a recovery command runs for minutes, run
 
 ### A Bitcoin send still in the mempool {#bitcoin-mempool-reading}
 
-A Bitcoin send never expires. The payout lane asks the node which transactions in its mempool spend the treasury's coins,
-with `gettxspendingprevout` and `getmempoolinfo`: Bitcoin Core 24 or later, and both in the RPC user's `rpcwhitelist` if
-it has one. It asks at every cycle while the recovery is open.
+A Bitcoin send never expires. The payout lane asks the node which transactions in its mempool spend the treasury's coins
+or a held payment's, with `gettxspendingprevout` and `getmempoolinfo`: Bitcoin Core 24 or later, and both in the RPC
+user's `rpcwhitelist` if it has one. It asks at every cycle while the recovery is open.
 
 - **`recovery-accept` refuses right after a new block.** An answer counts only while the scanner here holds the node's
   newest block: a transaction that just left the mempool is in that block. Wait for the scanner and run it again.
 - **Before the accept, look at the treasury address on an explorer** for an unconfirmed outgoing transaction, and wait
   for one until it confirms. A node that crashed, was replaced or keeps no mempool shows none, so nothing here waits for
   it. `recovery-status` prints the address.
-- **`recovery-status` names a transaction.** The old database sent it, for a payout this one may not hold. The accept
+- **`recovery-status` names a transaction.** The old database sent it, for a payout or a held payment this one may not hold. The accept
   waits until it confirms, also when the node shows it no more. If its network does not run here, run it until its scanner
   has read that block. One with a fee too low for today can wait two weeks, until the nodes drop it, and every network's
   payouts wait with it. When no node or explorer has it any more, run `recovery-begin` again: it starts the readings over.

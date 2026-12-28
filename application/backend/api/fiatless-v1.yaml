@@ -844,9 +844,10 @@ paths:
         the money could not be sent, the payment is `waiting` again with a
         `reason`, and you answer again.
 
-        `send` works on every network but Bitcoin, where it answers `422` with
-        `asset_unavailable`. An address of the install itself, a customer's or
-        the treasury's, answers `422` with `destination_not_allowed`.
+        An address of the install itself, a customer's or the treasury's,
+        answers `422` with `destination_not_allowed`. While the install's
+        payouts of the asset are off, `send` answers `422` with
+        `asset_unavailable`.
 
         If a chain reorganisation took the payment, an answer is refused with
         `409` `payment_not_confirmed` until it confirms again: credit nothing.
@@ -2729,11 +2730,12 @@ components:
             On `waiting`, why an earlier send did not happen, as a code:
             `money_already_left`, `payment_brought_less`, `amount_below_fee`,
             `node_refuses_the_transfer`, `token_refused`,
-            `destination_token_account_unusable`, `restored` or the send's own
-            failure code. Before you answer after
-            `money_already_left` or `restored`, look on the chain whether the
+            `destination_token_account_unusable`, `restored`, on Bitcoin
+            `coins_not_available` or `coins_spent_elsewhere`, or the send's own
+            failure code. Before you answer after `money_already_left`,
+            `restored` or either Bitcoin code, look on the chain whether the
             address has the money.
-          examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less, destination_token_account_unusable]
+          examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less, destination_token_account_unusable, coins_not_available, coins_spent_elsewhere]
 
     TransactionType:
       type: string

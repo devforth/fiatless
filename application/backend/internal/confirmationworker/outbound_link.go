@@ -22,7 +22,8 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 		// A run another version settled links too: a reorg took that one, and the coins keep it as their spender.
 		{"Bitcoin consolidation", `
 			WITH run AS (
-			    SELECT run.id AS run_id, intent.id AS intent_id, run.reservation_id, run.treasury_address
+			    SELECT run.id AS run_id, intent.id AS intent_id, run.reservation_id, run.treasury_address,
+			           run.payment_hold_id
 			      FROM bitcoin_sweep_intents AS intent
 			      JOIN bitcoin_sweep_runs AS run ON run.id = intent.run_id AND run.blockchain_id = intent.blockchain_id
 			     WHERE intent.blockchain_id = ? AND intent.txid = ? AND run.status IN ('signing', 'broadcast', 'confirmed')
@@ -50,7 +51,8 @@ func linkOwnOutbound(tx *gorm.DB, transaction *models.ChainTransaction, linkedBy
 			 CROSS JOIN LATERAL (
 			     SELECT swept.address, FALSE AS is_treasury FROM swept
 			     UNION ALL
-			     SELECT linkable.treasury_address, TRUE) AS owned
+			     -- A held payment's run pays the shop's address instead.
+			     SELECT linkable.treasury_address, TRUE WHERE linkable.payment_hold_id IS NULL) AS owned
 			ON CONFLICT DO NOTHING`,
 			[]any{network, hash, network, id, network, now, id, network, hash, linkedBy}},
 		// As the EVM payout lane links one: the confirmation guard needs the visibility row at COMMIT.

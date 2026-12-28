@@ -48,7 +48,6 @@ var (
 		"internal/ops/recovery.go":                      5, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2)
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
-		"internal/repositories/held_payments.go":        1, // sendsHeldPayments: the family whose lane sends none to an address yet
 		"internal/sqlfrag/sqlfrag.go":                   1,
 		"internal/sweeps/profile.go":                    8, // the sweep families by namespace: namespace and stream
 		"internal/treasurycustody/evaluate.go":          2,

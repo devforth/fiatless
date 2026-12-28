@@ -371,7 +371,8 @@ func treasuryLoss(tx *gorm.DB, transactionID uuid.UUID) ([]string, error) {
 // Each network as the open recovery shows it: its live scanners whatever its family's state, those behind the recovery's
 // first minutes, whether the payout lane's reading counts and whether there is one, the old database's transactions it
 // saw in a mempool that no block here holds, any treasury nonce drift seen since the hold opened that no landed send
-// explains, and whether it holds a payout not yet sent, not yet final or any. One ? for the hold.
+// explains, and whether it holds a payout not yet sent, not yet final or any, a held Bitcoin payment's run too. One ? for
+// the hold.
 var recoveryNetworksSQL = `
 	SELECT blockchain.id AS blockchain_id, blockchain.name AS network, COALESCE(runtime.namespace, '') AS namespace,
 	       family.is_active AS active, count(checkpoint.id) AS streams,
@@ -417,7 +418,9 @@ var recoveryNetworksSQL = `
 	                           AND proof.retired_at IS NULL)), '') AS drift,
 	       COALESCE(payouts.unsent, FALSE) AS unsent, payouts.blockchain_id IS NOT NULL AS unsettled,
 	       EXISTS (SELECT 1 FROM withdrawals AS payout
-	                WHERE payout.blockchain_id = blockchain.id AND payout.kind = 'payout') AS payouts
+	                WHERE payout.blockchain_id = blockchain.id AND payout.kind = 'payout') OR
+	       EXISTS (SELECT 1 FROM bitcoin_sweep_runs AS run
+	                WHERE run.blockchain_id = blockchain.id AND run.payment_hold_id IS NOT NULL) AS payouts
 	  FROM recovery_holds AS hold
 	 CROSS JOIN blockchains AS blockchain
 	  JOIN chains AS family ON family.id = blockchain.chain_id
@@ -539,9 +542,10 @@ var pendingSendReadings = map[string]string{
 		"payout there is not yet sent: it checks it at every cycle while the recovery is open, with " +
 		"EVM_OUTBOUND_ENABLED on and its node answering; a transaction still in the mempool keeps it waiting " +
 		"(TreasuryNonceDrift)",
-	bitcoinNamespace: "the Bitcoin payout lane has not yet read the node's mempool for the treasury's coins on %s " +
-		"since the recovery opened, at a block its scanner here has read too: it reads it at every cycle while the recovery is " +
-		"open, with BITCOIN_OUTBOUND_ENABLED on (right after a new block, wait for the scanner), once its " +
+	bitcoinNamespace: "the Bitcoin payout lane has not yet read the node's mempool for the coins of the treasury and of " +
+		"the held payments on %s since the recovery opened, at a block its scanner here has read too: it reads it at every " +
+		"cycle while the recovery is open, with BITCOIN_OUTBOUND_ENABLED on (right after a new block, wait for the " +
+		"scanner), once its " +
 		"scanner has read past the recovery's first " + recoveryReadMargin + ", its UTXO ingester holds every " +
 		"transaction of the network's addresses mined before then, and the treasury's history walk " +
 		"owes no coin (recovery-status names what it still owes), from a node that answers " +
@@ -608,6 +612,10 @@ func planRecovery(tx *gorm.DB, hold RecoveryHold) (plan recoveryPlan, err error)
 		 WHERE hold.status = 'sending' AND NOT EXISTS (
 		       SELECT 1 FROM withdrawals AS sent
 		        WHERE sent.payment_hold_id = hold.id AND sent.status <> 'failed' AND sent.id <> ALL(?::uuid[]))
+		   -- A signed Bitcoin run stays: its lane sends the same bytes.
+		   AND NOT EXISTS (
+		       SELECT 1 FROM bitcoin_sweep_runs AS run
+		        WHERE run.payment_hold_id = hold.id AND run.status <> 'failed' AND run.reservation_id IS NOT NULL)
 		 ORDER BY blockchain.name, hold.answered_at, hold.id`, sqlfrag.TextArray(ended)).
 		Scan(&plan.HeldPayments).Error; err != nil {
 		return recoveryPlan{}, fmt.Errorf("read the held payments sent to an address: %w", err)
@@ -929,6 +937,11 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			 ORDER BY id FOR UPDATE`).Error; err != nil {
 			return fmt.Errorf("lock the restored payouts: %w", err)
 		}
+		if err := tx.Exec(`
+			SELECT 1 FROM bitcoin_sweep_runs
+			 WHERE payment_hold_id IS NOT NULL AND status IN ('queued', 'signing') ORDER BY id FOR UPDATE`).Error; err != nil {
+			return fmt.Errorf("lock the restored Bitcoin runs of held payments: %w", err)
+		}
 		plan, err := planRecovery(tx, *hold)
 		if err != nil {
 			return err
@@ -966,6 +979,14 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			if err := send.endUnsent(tx, operator); err != nil {
 				return err
 			}
+		}
+		if err := tx.Exec(`
+			UPDATE bitcoin_sweep_runs
+			   SET status = 'failed', failure_code = ?, next_attempt_at = NULL, lease_owner = NULL,
+			       lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = clock_timestamp()
+			 WHERE payment_hold_id IS NOT NULL AND status IN ('queued', 'signing') AND reservation_id IS NULL`,
+			backupRestoredCode).Error; err != nil {
+			return fmt.Errorf("end the restored Bitcoin runs of held payments: %w", err)
 		}
 		for _, held := range plan.HeldPayments {
 			if err := outbound.AskAgain(tx, held.ID, restoredHeldPaymentReason); err != nil {

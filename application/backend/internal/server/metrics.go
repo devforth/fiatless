@@ -219,7 +219,7 @@ var metricsStateQueries = []stateCountQuery{
 		metric: "fiatless_bitcoin_sweep_runs",
 		help:   "Bitcoin consolidation runs by status; withdrawals spend the treasury, so a stalled run blocks payouts.",
 		label:  "status",
-		sql:    `SELECT status, count(*) FROM bitcoin_sweep_runs GROUP BY status`,
+		sql:    `SELECT status, count(*) FROM bitcoin_sweep_runs WHERE payment_hold_id IS NULL GROUP BY status`,
 	},
 	{
 		metric: "fiatless_deposit_gap_incidents_open",

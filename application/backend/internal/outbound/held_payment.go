@@ -65,7 +65,8 @@ func EndReturn(tx *gorm.DB, hold uuid.UUID) error {
 	if err := tx.Exec(`
 		UPDATE payment_holds AS hold SET status = 'returned'
 		 WHERE hold.id = ? AND hold.status = 'sending'
-		   AND EXISTS (SELECT 1 FROM withdrawals AS sent WHERE sent.payment_hold_id = hold.id AND sent.status = 'confirmed')`,
+		   AND (EXISTS (SELECT 1 FROM withdrawals AS sent WHERE sent.payment_hold_id = hold.id AND sent.status = 'confirmed')
+		        OR EXISTS (SELECT 1 FROM bitcoin_sweep_runs AS run WHERE run.payment_hold_id = hold.id AND run.status = 'confirmed'))`,
 		hold).Error; err != nil {
 		return fmt.Errorf("end a held payment's send: %w", err)
 	}
@@ -84,7 +85,8 @@ func AskAgain(tx *gorm.DB, hold uuid.UUID, reason string) error {
 		       new_destination = FALSE, approved_by = NULL,
 		       reason = CASE WHEN `+sqlfrag.MoneyLeft("hold")+` THEN '`+ReasonMoneyLeft+`' ELSE ? END
 		 WHERE hold.id = ? AND hold.status = 'sending'
-		   AND NOT EXISTS (SELECT 1 FROM withdrawals AS sent WHERE sent.payment_hold_id = hold.id AND sent.status <> 'failed')`,
+		   AND NOT EXISTS (SELECT 1 FROM withdrawals AS sent WHERE sent.payment_hold_id = hold.id AND sent.status <> 'failed')
+		   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_runs AS run WHERE run.payment_hold_id = hold.id AND run.status <> 'failed')`,
 		reason, hold).Error; err != nil {
 		return fmt.Errorf("ask again about a held payment: %w", err)
 	}

@@ -108,7 +108,7 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 
 	err := func() error {
 		candidates, err := lockAvailableCoins(
-			tx, request.BlockchainID, request.SourceAddresses, nil, false, candidateWindow)
+			tx, request.BlockchainID, request.SourceAddresses, nil, false, candidateWindow, nil)
 		if err != nil {
 			return err
 		}
@@ -147,9 +147,10 @@ func ReserveTx(tx *gorm.DB, request ReserveRequest) (*Reservation, error) {
 }
 
 // depositWalletsOnly: a main-wallet coin produces no debit when swept, so the treasury would be credited twice.
+// held narrows the coins to one payment's, and waits for one another transaction holds: skipped, it would read as gone.
 func lockAvailableCoins(
 	tx *gorm.DB, blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string,
-	depositWalletsOnly bool, limit int,
+	depositWalletsOnly bool, limit int, held *HeldCoins,
 ) ([]Candidate, error) {
 	var rows []struct {
 		ID           uuid.UUID `gorm:"column:id"`
@@ -159,9 +160,12 @@ func lockAvailableCoins(
 		ScriptPubKey []byte    `gorm:"column:script_pubkey"`
 		AmountSat    int64     `gorm:"column:amount_sat"`
 	}
-	query, arguments := availableCoins(blockchainID, sourceAddresses, excludeAddresses, depositWalletsOnly, limit)
-	if err := tx.Raw(query+`
-		   FOR UPDATE OF coin SKIP LOCKED`, arguments...).Scan(&rows).Error; err != nil {
+	query, arguments := availableCoins(blockchainID, sourceAddresses, excludeAddresses, depositWalletsOnly, limit, held)
+	query += ` FOR UPDATE OF coin`
+	if held == nil {
+		query += ` SKIP LOCKED`
+	}
+	if err := tx.Raw(query, arguments...).Scan(&rows).Error; err != nil {
 		return nil, fmt.Errorf("lock available bitcoin coins: %w", err)
 	}
 	candidates := make([]Candidate, 0, len(rows))
@@ -177,7 +181,7 @@ func lockAvailableCoins(
 // Whether the coins a consolidation would take now, as ReserveConsolidationTx selects them, reach minimumSat before
 // its fee: below it no fee rate makes the run worth sending, so none opens.
 func ConsolidationReaches(tx *gorm.DB, blockchainID uuid.UUID, treasuryAddress string, minimumSat int64) (bool, error) {
-	query, arguments := availableCoins(blockchainID, nil, []string{treasuryAddress}, true, maxSelectedInputs)
+	query, arguments := availableCoins(blockchainID, nil, []string{treasuryAddress}, true, maxSelectedInputs, nil)
 	var reaches bool
 	if err := tx.Raw(`SELECT COALESCE(sum(coin.amount_sat), 0) >= ? FROM (`+query+`) AS coin`,
 		append([]any{minimumSat}, arguments...)...).Scan(&reaches).Error; err != nil {
@@ -188,6 +192,7 @@ func ConsolidationReaches(tx *gorm.DB, blockchainID uuid.UUID, treasuryAddress s
 
 func availableCoins(
 	blockchainID uuid.UUID, sourceAddresses, excludeAddresses []string, depositWalletsOnly bool, limit int,
+	held *HeldCoins,
 ) (string, []any) {
 	// Addresses compare exactly (base58check and bech32 are case-significant).
 	// Skips coins whose creating tx was reverted: nothing retires them, and spending one wedges the lane.
@@ -232,6 +237,10 @@ func availableCoins(
 	if len(excludeAddresses) > 0 {
 		query += ` AND coin.address NOT IN ?`
 		arguments = append(arguments, excludeAddresses)
+	}
+	if held != nil {
+		query += ` AND coin.address = ? AND coin.txid = ?`
+		arguments = append(arguments, held.Address, held.TxID)
 	}
 	query += `
 		 ORDER BY coin.amount_sat DESC, coin.id
@@ -457,7 +466,16 @@ type ConsolidationRequest struct {
 	FeeRateSatPerVByte int64
 	MinimumSweepSat    int64
 
+	// Set for a held payment on its way to the address its shop named (TreasuryAddress): only its own coins go.
+	Held *HeldCoins
+
 	Owner string
+}
+
+// The coins one payment made at a customer address.
+type HeldCoins struct {
+	TxID    string `gorm:"column:tx_hash"`
+	Address string `gorm:"column:address"`
 }
 
 // Excludes treasury coins: sweeping them pays a fee to move nothing and locks coins a withdrawal needs.
@@ -478,8 +496,8 @@ func ReserveConsolidationTx(
 	}
 
 	// At most one transaction's inputs, largest first: the rest wait for the next run.
-	candidates, err := lockAvailableCoins(
-		tx, request.BlockchainID, nil, []string{request.TreasuryAddress}, true, maxSelectedInputs)
+	candidates, err := lockAvailableCoins(tx, request.BlockchainID, nil, []string{request.TreasuryAddress},
+		request.Held == nil, maxSelectedInputs, request.Held)
 	if err != nil {
 		return nil, err
 	}

@@ -223,26 +223,42 @@ func MoneyLeft(hold string) string {
 	                              WHERE moved.id = intent.withdrawal_id OFFSET 0) AS moved
 	               WHERE intent.blockchain_id = spent.blockchain_id
 	                 AND moved.payment_hold_id IS DISTINCT FROM ` + hold + `.id)
-	          AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS intent
-	                           WHERE intent.blockchain_id = spent.blockchain_id AND intent.txid = spent.tx_hash OFFSET 0))`
+	          AND NOT EXISTS (
+	              SELECT 1 FROM (SELECT intent.run_id FROM bitcoin_sweep_intents AS intent
+	                              WHERE intent.blockchain_id = spent.blockchain_id AND intent.txid = spent.tx_hash
+	                             OFFSET 0) AS intent
+	               CROSS JOIN LATERAL (SELECT run.payment_hold_id FROM bitcoin_sweep_runs AS run
+	                              WHERE run.id = intent.run_id OFFSET 0) AS run
+	               WHERE run.payment_hold_id IS DISTINCT FROM ` + hold + `.id))`
 }
 
 // ReturnMayGo says alias withdrawal, a held payment on its way to the address the shop named, may leave now: the answer
 // stands and names this address and tag, the payment is confirmed and still brings at least this much, no more than was
-// held, the money has not left, and no other payment at the address waits. OpenHolds calls its own rows hold, so the
-// answer has another name.
+// held, the money has not left, and no other payment at the address waits.
 func ReturnMayGo(withdrawal string) string {
+	return answerStands(withdrawal+".payment_hold_id", withdrawal+".destination_address", withdrawal+".destination_tag", `
+	          AND `+withdrawal+`.amount <= answer.amount AND `+withdrawal+`.amount <= `+HeldCredit("answer")+`
+	          AND NOT `+MoneyLeft("answer"))
+}
+
+// BitcoinReturnMayGo asks the same for alias run, a Bitcoin sweep run of a held payment. How much goes, and whether it
+// left, its coins say: they are the payment's own outputs.
+func BitcoinReturnMayGo(run string) string {
+	return answerStands(run+".payment_hold_id", run+".treasury_address", "NULL", "")
+}
+
+// OpenHolds calls its own rows hold, so the answer has another name.
+func answerStands(hold, address, tag, also string) string {
 	return `EXISTS (
 	       SELECT 1
-	         FROM (SELECT * FROM payment_holds AS one WHERE one.id = ` + withdrawal + `.payment_hold_id
+	         FROM (SELECT * FROM payment_holds AS one WHERE one.id = ` + hold + `
 	               OFFSET 0) AS answer
 	        CROSS JOIN LATERAL (SELECT payment.state FROM chain_transactions AS payment
 	                WHERE payment.id = answer.chain_transaction_id OFFSET 0) AS payment
 	        WHERE answer.status = 'sending' AND payment.state = 'confirmed'
-	          AND answer.destination_address = ` + withdrawal + `.destination_address
-	          AND answer.destination_tag IS NOT DISTINCT FROM ` + withdrawal + `.destination_tag
-	          AND ` + withdrawal + `.amount <= answer.amount AND ` + withdrawal + `.amount <= ` + HeldCredit("answer") + `
-	          AND NOT ` + MoneyLeft("answer") + ` AND NOT ` + AnotherPaymentWaits("answer.deposit_wallet_id") + `)`
+	          AND answer.destination_address = ` + address + `
+	          AND answer.destination_tag IS NOT DISTINCT FROM ` + tag + also + ` AND NOT ` +
+		AnotherPaymentWaits("answer.deposit_wallet_id") + `)`
 }
 
 // LastRelease is when the shop last answered for a payment at the deposit wallet (an SQL expression) that waits no
@@ -308,6 +324,7 @@ SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
          CROSS JOIN LATERAL (
              SELECT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS version
                              WHERE version.run_id = run.id AND version.input_count < 200) AS yes) AS roomy
+         WHERE run.payment_hold_id IS NULL
          GROUP BY run.blockchain_id, native.id) AS lane
  -- One row an address, so its holds are read once and not per coin.
  CROSS JOIN LATERAL (
@@ -324,7 +341,14 @@ SELECT lane.blockchain_id::text AS network_id, lane.asset_id::text AS asset_id,
          AND coin.created_at > now() - interval '7 days'
        GROUP BY coin.address) AS coins
   JOIN deposit_wallets AS deposit ON deposit.address = coins.address AND deposit.blockchain_id = lane.blockchain_id
- CROSS JOIN LATERAL (SELECT ` + LastRelease("deposit.id") + ` AS at) AS freed
+ CROSS JOIN LATERAL (
+      -- One sent away held its address until its run ended, not until its answer.
+      SELECT GREATEST(` + LastRelease("deposit.id") + `, (
+                 SELECT max(sent.updated_at)
+                   FROM (SELECT hold.id FROM payment_holds AS hold
+                          WHERE hold.deposit_wallet_id = deposit.id AND hold.status = 'returned' OFFSET 0) AS hold
+                  CROSS JOIN LATERAL (SELECT run.updated_at FROM bitcoin_sweep_runs AS run
+                          WHERE run.payment_hold_id = hold.id AND run.status = 'confirmed' OFFSET 0) AS sent)) AS at) AS freed
  CROSS JOIN LATERAL (
       SELECT CASE WHEN lane.room_at IS NULL OR freed.at > lane.room_at THEN coins.confirmed_at
                   ELSE coins.after_room END AS confirmed_at) AS owed

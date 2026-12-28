@@ -96,3 +96,21 @@ func TestTheApprovalGaugesCountHeldPaymentsSentAway(t *testing.T) {
 	requireGauge(t, rendered, "fiatless_payouts_awaiting_approval", 1, 0)
 	requireGauge(t, rendered, "fiatless_payout_approval_oldest_wait_seconds", 7200, 60)
 }
+
+// The consolidation alerts are about the network's one run into the treasury: a held Bitcoin payment on its way to the
+// shop's address is none.
+func TestTheConsolidationGaugeLeavesHeldPaymentsOut(t *testing.T) {
+	db, n := evmMoneyNetwork(t)
+	hold := n.heldPayment(t, n.depositWallet(t), time.Hour,
+		`status = 'sending', destination_address = '`+moneyShop+`', answered_at = now()`)
+	const series = `fiatless_bitcoin_sweep_runs{status="queued"}`
+	for _, holdID := range []*uuid.UUID{&hold, nil} {
+		testutil.MustExec(t, db, `INSERT INTO bitcoin_sweep_runs (id, blockchain_id, chain_asset_id, treasury_address,
+			next_attempt_at, created_by, payment_hold_id) VALUES (gen_random_uuid(), ?, ?, ?, now(), 'gauge-test', ?)`,
+			n.blockchainID, n.assetID, moneyShop, holdID)
+		if holdID != nil {
+			requireNoGauge(t, renderAsRuntime(t, db, nil), series)
+		}
+	}
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
+}

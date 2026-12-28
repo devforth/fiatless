@@ -74,7 +74,8 @@ func OpenConsolidations(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (
 	var open []uuid.UUID
 	err := db.WithContext(ctx).Raw(`
 		SELECT id FROM bitcoin_sweep_runs
-		 WHERE blockchain_id = ? AND status IN ('queued', 'signing', 'broadcast')`, networkID).Scan(&open).Error
+		 WHERE blockchain_id = ? AND status IN ('queued', 'signing', 'broadcast') AND payment_hold_id IS NULL`,
+		networkID).Scan(&open).Error
 	return open, err
 }
 
@@ -108,7 +109,7 @@ func ReadSweeps(ctx context.Context, db *gorm.DB, networkID uuid.UUID, limit int
 }
 
 // Bitcoin's runs, each with its newest signed version's amount, fee and transaction once it has one.
-// shortcut: no listing index, as at most one run opens per open interval; add one if runs ever open faster.
+// shortcut: no listing index, as a run opens per open interval and per held payment sent away; add one if those are many.
 func ReadConsolidations(ctx context.Context, db *gorm.DB, networkID uuid.UUID, limit int) ([]Sweep, error) {
 	var runs []struct {
 		Sweep
@@ -172,8 +173,8 @@ func ReadSweepAssets(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]S
 	return assets, err
 }
 
-// The newest confirmed sweep into the treasury, by idx_withdrawals_last_sweep, or confirmed run: a network runs one at a
-// time.
+// The newest confirmed sweep into the treasury, by idx_withdrawals_last_sweep, or confirmed run: a network runs one into
+// it at a time.
 func ReadSweepState(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (SweepState, error) {
 	var state SweepState
 	err := db.WithContext(ctx).Raw(`
@@ -186,7 +187,7 @@ func ReadSweepState(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (Swee
 		               AND sweep.payment_hold_id IS NULL
 		             ORDER BY sweep.completed_at DESC LIMIT 1),
 		           (SELECT run.updated_at FROM bitcoin_sweep_runs AS run
-		             WHERE run.blockchain_id = ? AND run.status = 'confirmed'
+		             WHERE run.blockchain_id = ? AND run.status = 'confirmed' AND run.payment_hold_id IS NULL
 		             ORDER BY run.updated_at DESC LIMIT 1)) AS last_sweep_at
 	`, networkID, networkID, networkID, networkID).Scan(&state).Error
 	return state, err

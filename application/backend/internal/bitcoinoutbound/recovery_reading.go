@@ -108,8 +108,9 @@ var mempoolReadingBudget = LeaseDuration / 4
 // Reserved first: during a hold a coin only goes back from reserved to available, so a resumed reading passes none by.
 var mempoolReadingStatuses = []string{"reserved", "available"}
 
-// Where a reading cut short resumes: past the clean pages it read for the hold, over the treasury walk and at the
-// node's tip it began on. A restart reads from the first coin.
+// Where a reading cut short resumes: past the clean pages it read for the recovery, over the treasury walk and at the
+// node's tip it began on; the status after the treasury's two is the held payments' coins. A restart reads from the
+// first coin.
 type MempoolPosition struct {
 	hold   uuid.UUID
 	walked int64
@@ -182,13 +183,29 @@ const treasuryCoinPage = `
 	         ORDER BY coin.amount_sat DESC, coin.id LIMIT ?)) AS page
 	 ORDER BY amount_sat DESC, id LIMIT ?`
 
+// The same for the coins of the payments that wait for their shop or are on their way to its address: the old database
+// may have sent one there. Reserved or not in one pass.
+const heldCoinPage = `
+	SELECT coin.id, coin.txid, coin.vout, coin.amount_sat
+	  FROM (SELECT chain_transaction_id, deposit_wallet_id FROM payment_holds
+	         WHERE blockchain_id = ? AND status IN ('waiting', 'needs_approval', 'sending') OFFSET 0) AS hold
+	 CROSS JOIN LATERAL (
+	       SELECT tx_hash FROM chain_transactions WHERE id = hold.chain_transaction_id OFFSET 0) AS payment
+	 CROSS JOIN LATERAL (SELECT address FROM deposit_wallets WHERE id = hold.deposit_wallet_id OFFSET 0) AS deposit
+	 CROSS JOIN LATERAL (
+	       SELECT id, txid, vout, amount_sat FROM bitcoin_utxos
+	        WHERE blockchain_id = ? AND txid = payment.tx_hash AND address = deposit.address
+	          AND status IN ('reserved', 'available') OFFSET 0) AS coin
+	 WHERE coin.amount_sat < ? OR coin.amount_sat = ? AND coin.id > ?
+	 ORDER BY coin.amount_sat DESC, coin.id LIMIT ?`
+
 // Records the open recovery's reading for the network, in place of its last one, once its UTXO ingester has passed the
-// recovery's first minutes, the treasury's history owes no coin, and no treasury coin is spent in the node's mempool by
-// a transaction no intent here names; returns such a transaction instead, and keeps the hash of each one met: the
-// recovery stays open until a block here holds it, though the node may show it no more. The reading carries the node's
-// tip, the same before and after its calls: the accept counts it while that block is canonical here, so a transaction is
-// in the mempool, seen, or in a block the scanner read. A non-nil from resumes the reading where an earlier one stopped
-// and keeps where this one stops.
+// recovery's first minutes, the treasury's history owes no coin, and no coin of the treasury or of a held payment is
+// spent in the node's mempool by a transaction no intent here names; returns such a transaction instead, and keeps the
+// hash of each one met: the recovery stays open until a block here holds it, though the node may show it no more. The
+// reading carries the node's tip, the same before and after its calls: the accept counts it while that block is
+// canonical here, so a transaction is in the mempool, seen, or in a block the scanner read. A non-nil from resumes the
+// reading where an earlier one stopped and keeps where this one stops.
 func (s *Store) ReadRecoveryMempool(
 	ctx context.Context, networkID uuid.UUID, reader MempoolReader, from *MempoolPosition,
 ) (string, error) {
@@ -236,18 +253,23 @@ func (s *Store) ReadRecoveryMempool(
 	}
 	treasury := due[0].Treasury
 	answered := 0
-	for ; at.status < len(mempoolReadingStatuses); at.status, at.amount, at.id = at.status+1, math.MaxInt64, uuid.Nil {
+	for ; at.status <= len(mempoolReadingStatuses); at.status, at.amount, at.id = at.status+1, math.MaxInt64, uuid.Nil {
 		for {
-			page, status := at.pageSize(), mempoolReadingStatuses[at.status]
+			page := at.pageSize()
+			query, args := heldCoinPage, []any{networkID, networkID, at.amount, at.amount, at.id, page}
+			if at.status < len(mempoolReadingStatuses) {
+				status := mempoolReadingStatuses[at.status]
+				query, args = treasuryCoinPage, []any{networkID, treasury, status, at.amount, at.id, page,
+					networkID, treasury, status, at.amount, page, page}
+			}
 			var coins []struct {
 				ID     uuid.UUID `gorm:"column:id"`
 				TxID   string    `gorm:"column:txid"`
 				Vout   uint32    `gorm:"column:vout"`
 				Amount int64     `gorm:"column:amount_sat"`
 			}
-			if err := db.Raw(treasuryCoinPage, networkID, treasury, status, at.amount, at.id, page,
-				networkID, treasury, status, at.amount, page, page).Scan(&coins).Error; err != nil {
-				return "", fmt.Errorf("read the treasury's coins: %w", err)
+			if err := db.Raw(query, args...).Scan(&coins).Error; err != nil {
+				return "", fmt.Errorf("read the treasury's and the held payments' coins: %w", err)
 			}
 			if len(coins) == 0 {
 				break
@@ -262,7 +284,7 @@ func (s *Store) ReadRecoveryMempool(
 				if answered == 0 && ctx.Err() != nil && from != nil {
 					from.page = max(1, page/2)
 				}
-				return "", fmt.Errorf("read the node's mempool for the treasury's coins: %w", err)
+				return "", fmt.Errorf("read the node's mempool for the treasury's and the held payments' coins: %w", err)
 			}
 			answered++
 			if len(spenders) > 0 {
