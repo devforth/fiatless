@@ -15,6 +15,8 @@ const (
 	// The shop's own answers are recorded under the same two.
 	releaseHeldPaymentAuditAction = "held_payment.release"
 	sendHeldPaymentAuditAction    = "held_payment.send"
+	// A person lets a send over a limit go to the address the shop named.
+	approveHeldPaymentAuditAction = "held_payment.approve"
 )
 
 // A person's answer for a held payment, in the shop's place.
@@ -41,6 +43,9 @@ func HeldPaymentPerson(request HeldPaymentAnswerRequest) (func(*gorm.DB) (string
 		var tag *int64
 		if request.To != nil {
 			consoleAction, auditAction = sendHeldPaymentConsoleAction, sendHeldPaymentAuditAction
+			if request.Status == "needs_approval" {
+				auditAction = approveHeldPaymentAuditAction
+			}
 			address, tag = &request.To.Address, request.To.Tag
 			answer["address"], answer["tag"] = address, tag
 			after = map[string]any{"status": "sending", "destination": address, "tag": tag}

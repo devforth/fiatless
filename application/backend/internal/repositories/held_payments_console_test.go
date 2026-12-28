@@ -119,7 +119,7 @@ func TestAPersonAnswersForTheShopInTheConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got, want := strings.Join(told, "\n"), strings.Join([]string{
-		"owner@example.test held_payment.send needs_approval sending " + x2,
+		"owner@example.test held_payment.approve needs_approval sending " + x2,
 		"owner@example.test held_payment.release needs_approval released",
 		"owner@example.test held_payment.send waiting sending " + x1,
 	}, "\n"); got != want {

@@ -421,8 +421,8 @@ SELECT approved_by, count(*), sum(usd_value), min(approved_at), max(approved_at)
  GROUP BY 1;
 ```
 
-The audit log has each approval with its reason (`withdrawal.approved`, and `held_payment.send` for a held payment). If
-they are not what you expect, sign that account out on the console's **Users** page and reset its second factor before
+The audit log has each approval with its reason (`withdrawal.approved`; for a held payment `held_payment.approve`, or
+`held_payment.send` where the person named the address). If they are not what you expect, sign that account out on the console's **Users** page and reset its second factor before
 anything else.
 
 ## OnePersonApprovesManyPayouts {#onepersonapprovesmanypayouts}
