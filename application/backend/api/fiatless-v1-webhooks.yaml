@@ -705,7 +705,7 @@ components:
           format: uuid
           description: >-
             Only on a credit the install holds, or held, for your answer: do not credit the customer until you released
-            it with decideHeldPayment, and when the answer has a reason then, only as that reason says. It stays on the
+            it with decideHeldPayment. If the answer then has a reason, credit only as that field says. It stays on the
             credit after your answer, and getTransaction says whether it still waits. A credit of transaction.confirmed
             without it is ready to credit; transaction.detected never carries it.
 
@@ -756,7 +756,7 @@ components:
         reason:
           type: [string, 'null']
           minLength: 1
-          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused; on released money_already_left or restored when money had left the customer's address since, this payment's or another one's, or may have, as after your operator restored the database. Then go by your last answer from before the restore, never by this release. If you had released it, keep or give the credit. If you had sent it to an address, look on the chain, and credit nothing when that address has the money or it is on its way there. If it never got there, or you had not answered, ask your operator, and credit only when the money is still at the customer's address or in the treasury.
+          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused; on released money_already_left or restored when money had left the customer's address since, this payment's or another one's, or may have. This happens after your operator restored the database. Then go by your last answer from before the restore, never by this release. If you had released it, keep or give the credit. If you had sent it to an address, look on the chain, and credit nothing when that address has the money or it is on its way there. If it never got there, or you had not answered, ask your operator, and credit only when the money is still at the customer's address or in the treasury.
         transaction_id:
           type: string
           format: uuid

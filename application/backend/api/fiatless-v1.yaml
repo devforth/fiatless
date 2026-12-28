@@ -2688,8 +2688,8 @@ components:
             - type: 'null'
           description: >-
             Set where the install holds confirmed payments until you answer:
-            credit the customer only once its `status` is `released`, and
-            when its `reason` is not null then, only as `reason` says. Null for
+            credit the customer only once its `status` is `released`. If its
+            `reason` is not null then, credit only as that field says. Null for
             a payment that never waited.
 
     HeldPayment:
@@ -2741,13 +2741,13 @@ components:
             address has the money. On `released`, null for a payment to
             credit. `money_already_left` or `restored` there says that money
             had left the customer's address since, this payment's or another
-            one's, or may have, as after your operator restored the database.
-            Credit nothing on this answer alone: go by your last answer from
-            before the restore, never by this release. If you had released
-            it, keep or give the credit. If you had sent it to an address,
-            look on the chain, and credit nothing when that address has the
-            money or it is on its way there. If it never got there, or you
-            had not answered, ask your operator, and credit only when the
+            one's, or may have. This happens after your operator restored the
+            database. Credit nothing on this answer alone: go by your last
+            answer from before the restore, never by this release. If you had
+            released it, keep or give the credit. If you had sent it to an
+            address, look on the chain, and credit nothing when that address
+            has the money or it is on its way there. If it never got there, or
+            you had not answered, ask your operator, and credit only when the
             money is still at the customer's address or in the treasury.
           examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less, destination_token_account_unusable, coins_not_available, coins_spent_elsewhere]
 
