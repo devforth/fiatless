@@ -44,7 +44,9 @@ wait have two buttons there, for whoever may approve a payout:
   the treasury pays the fee.
 
 Neither can be taken back, and the merchant hears of both. No limit applies to what you send yourself, and it takes
-[a code](access.md#a-code-for-each-change).
+[a code](access.md#a-code-for-each-change). A send goes out from the customer's address, as a sweep does: the network's
+page lists it among the sweeps as **Held payment sent to an address**, and **Transactions** marks its address
+**Held payment**.
 
 The limits are in USD and count only the payouts that went out without approval. USDT and USDC count as 1 USD
 ([which ones](#one-usd-tokens)). Any other coin needs a fresh price, so without [rates](../connect/rates.md) its payouts
