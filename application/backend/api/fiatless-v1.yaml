@@ -2737,9 +2737,10 @@ components:
             failure code. Before you answer after `money_already_left`,
             `restored` or either Bitcoin code, look on the chain whether the
             address has the money. On `released`, null for a payment to
-            credit; `money_already_left` or `restored` for one whose money had
-            left the customer's address, or may have: do not credit the
-            customer.
+            credit. `money_already_left` or `restored` there says that money
+            had left the customer's address since, this payment's or another
+            one's, or may have: do not credit the customer before you looked
+            on the chain whose it was.
           examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less, destination_token_account_unusable, coins_not_available, coins_spent_elsewhere]
 
     TransactionType:

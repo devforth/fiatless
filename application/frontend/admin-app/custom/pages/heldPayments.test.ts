@@ -59,7 +59,7 @@ test("Release posts the status the person saw, and the list is read again once i
   assert.equal(reads(), 2);
 });
 
-test("Release says when the money has already left and the customer gets no credit", async () => {
+test("Release says when money has already left and the merchant must look before it credits", async () => {
   const said = async (fields: Record<string, unknown>) => {
     const page = await open([payment(fields)]);
     await button(page, "Release")!.trigger("click");
@@ -73,14 +73,18 @@ test("Release says when the money has already left and the customer gets no cred
   assert.match(credited, /next sweep takes the money to the treasury/);
   const mayHaveLeft = /money may have left .* look on the chain first/;
   for (const [fields, why, left] of [
-    [{ reason: "money_already_left" }, /The money left the address/, /money has already left the customer's address/],
+    [
+      { reason: "money_already_left" },
+      /Money left the address/,
+      /Money has already left the customer's address, this payment's or another one's/,
+    ],
     [{ reason: "restored", restored: true }, /A backup was restored/, mayHaveLeft],
     [{ reason: "token_refused", restored: true }, /The token refused it/, mayHaveLeft],
   ] as const) {
     const text = await said(fields);
     assert.match(text, why);
     assert.match(text, left);
-    assert.match(text, /told not to credit the customer/);
+    assert.match(text, /told to look on the chain before it credits the customer/);
     assert.doesNotMatch(text, /next sweep/);
   }
 });

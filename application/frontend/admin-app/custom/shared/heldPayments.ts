@@ -45,7 +45,7 @@ export type HeldPayment = {
 export type HeldPage = { rows: HeldPayment[]; next: string | null };
 
 const REASONS: Record<string, string> = {
-  money_already_left: "The money left the address",
+  money_already_left: "Money left the address",
   payment_brought_less: "It came back smaller",
   amount_below_fee: "Not worth its network fee",
   node_refuses_the_transfer: "The address refused it",
@@ -61,14 +61,15 @@ const REASONS: Record<string, string> = {
 };
 export const HELD_REASON_CODES = Object.keys(REASONS);
 
-const NO_CREDIT = "The merchant is told not to credit the customer. This cannot be taken back.";
+const LOOK_FIRST =
+  "The merchant is told to look on the chain before it credits the customer. This cannot be taken back.";
 
-/** What a release does. In the first two cases it says so to the merchant, who credits nothing. */
+/** What a release does. In the first two cases it says so to the merchant, and the install cannot tell whose money left. */
 export const releaseNote = ({ reason, restored }: Pick<HeldPayment, "reason" | "restored">) =>
   reason === "money_already_left"
-    ? `The money has already left the customer's address. ${NO_CREDIT}`
+    ? `Money has already left the customer's address, this payment's or another one's. ${LOOK_FIRST}`
     : restored
-      ? `The money may have left before the backup was restored: look on the chain first. ${NO_CREDIT}`
+      ? `The money may have left before the backup was restored: look on the chain first. ${LOOK_FIRST}`
       : "The merchant is told, and the next sweep takes the money to the treasury. This cannot be taken back.";
 
 /** What a send takes out of the amount: the install pays it for a token, and on Solana for SOL too. */
