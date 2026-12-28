@@ -852,6 +852,7 @@ paths:
 
         If a chain reorganisation took the payment, an answer is refused with
         `409` `payment_not_confirmed` until it confirms again: credit nothing.
+        A release you repeat still answers `200` then.
         The payment goes on waiting, and its next `transaction.confirmed`
         names it again. While the operator restores the database every answer
         is `503`; send it again later.

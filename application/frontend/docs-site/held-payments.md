@@ -7,7 +7,8 @@ This is off by default. While it is off, no payment waits and you can skip this 
 ## Turn it on
 
 1. Teach your webhook handler `held_payment_id`, as the next section shows. A handler that does not know it credits the customer at once.
-2. Set `HOLD_PAYMENTS=true` on the api and create its container again ([Configuration](./operate/install/configuration.md#hold-payments)).
+2. If your endpoint has an `events` list, add `held_payment.updated` to it. Without it you never hear that a send arrived or failed, or that an operator answered for you.
+3. Set `HOLD_PAYMENTS=true` on the api and create its container again ([Configuration](./operate/install/configuration.md#hold-payments)).
 
 Payments your install announced before that are not held.
 
@@ -171,7 +172,7 @@ An operator of the install can release a payment or send it to an address in the
 ## Rare cases
 
 - **Payouts of the asset are off.** To name an address then gets `422` with `asset_unavailable`. A release still works. An address of the install itself, a customer's or the treasury's, gets `422` with `destination_not_allowed`.
-- **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment. An answer then gets `409` with `payment_not_confirmed`: credit nothing. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, and you answer then. It names it even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
+- **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment. An answer to a payment you had not released then gets `409` with `payment_not_confirmed`. A release you repeat still gets `200`, so credit nothing while the newest event of the transaction is `transaction.reverted`. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, and you answer then. It names it even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
 - **The payment comes back with another amount.** If you released it before, the new amount is swept without a second question. If not, it waits with the new amount.
 - **An XRPL address keeps its reserve.** The network lets no account go below its base reserve, 1 XRP when this was written. So the first payment to a customer's address arrives without it, and the next ones whole, less the fee.
 - **A Solana address keeps nothing or a minimum.** If the send would leave the customer's address less SOL than the network's rent-exempt minimum, a part of a thousandth of a SOL, that minimum stays there and the send is smaller by the difference. An address new to Solana cannot receive less SOL than the minimum either: such a send fails as `node_refuses_the_transfer`.
