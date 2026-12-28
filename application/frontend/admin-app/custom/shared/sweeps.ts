@@ -2,7 +2,8 @@ import { ConsoleError, consoleGet, consolePost } from "./api.js";
 
 /**
  * A row of GET /admin/api/sweeps: a sweep, a gas top-up, a Bitcoin consolidation run or a held payment on its way to the
- * address named for it, newest first. No address or hash leaves the console (src/api/sweeps.ts SWEEP_FIELDS): sent says whether its transaction exists.
+ * address named for it, newest first. No address or hash leaves the console (src/api/sweeps.ts SWEEP_FIELDS): sent says
+ * whether its transaction exists.
  */
 export type SweepRow = {
   id: string;
