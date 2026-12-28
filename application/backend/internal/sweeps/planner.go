@@ -429,6 +429,8 @@ type enrolled struct {
 	Confirmed       *string   `gorm:"column:confirmed"`
 	// The balance leaves out a credit the late pass has still to post.
 	Late bool `gorm:"column:late"`
+	// The coin a token's transfer may burn there (confirmedCoin).
+	Coin *string `gorm:"column:coin"`
 }
 
 func (p *Planner) planAsset(
@@ -577,6 +579,9 @@ func (p *Planner) planWallet(
 	holding.Source = wallet.Address
 	candidate := Candidate{Holding: holding, Native: asset.Token == ""}
 	candidate.Confirmed, err = confirmedAtomic(wallet.Confirmed, asset.Decimals)
+	if err == nil {
+		candidate.Coin, err = network.coinAtomic(wallet.Coin)
+	}
 	var plan Plan
 	if err == nil {
 		plan, err = family.Price(ctx, candidate)
@@ -639,6 +644,13 @@ func confirmedAtomic(raw *string, decimals int) (*big.Int, error) {
 		return nil, ErrBalanceProjection
 	}
 	return atomic, nil
+}
+
+func (network plannedNetwork) coinAtomic(coin *string) (*big.Int, error) {
+	if coin == nil {
+		return nil, nil
+	}
+	return confirmedAtomic(coin, network.NativeDecimals)
 }
 
 var ErrBalanceProjection = errors.New("a deposit wallet's confirmed balance is negative or finer than its asset")

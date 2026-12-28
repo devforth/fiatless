@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math/big"
 
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -65,4 +67,58 @@ func WaitingSweepCap(ctx context.Context, db *gorm.DB, topUpID uuid.UUID) (*big.
 		return nil, false, fmt.Errorf("the sweep a gas top-up pays for caps its fee at %q", caps[0])
 	}
 	return cap, true, nil
+}
+
+// FreeCoin is what of the coin an address shows its token's transfer may burn: the node's, no more than the ledger
+// confirmed there, less what its open holds own. confirmed is nil with HOLD_PAYMENTS off: then no payment waits for a
+// confirmation to be held.
+func FreeCoin(node, confirmed, held *big.Int) *big.Int {
+	free := new(big.Int).Set(node)
+	if confirmed != nil && confirmed.Cmp(free) < 0 {
+		free.Set(confirmed)
+	}
+	if held != nil {
+		free.Sub(free, held)
+	}
+	if free.Sign() < 0 {
+		free.SetInt64(0)
+	}
+	return free
+}
+
+// GasThere says whether node, the coin the deposit of gas top-up topUpID shows, covers fee, its waiting sweep's cap,
+// with coin nobody waits for: a payment may have landed there since the plan. spelled writes an address as the lane's
+// family compares it.
+func GasThere(
+	ctx context.Context, db *gorm.DB, topUpID uuid.UUID, node, fee *big.Int, spelled func(string) string,
+) (bool, error) {
+	if node.Cmp(fee) < 0 || !HoldPayments.Load() {
+		return node.Cmp(fee) >= 0, nil
+	}
+	var coin struct {
+		Confirmed string `gorm:"column:confirmed"`
+		Held      string `gorm:"column:held"`
+	}
+	found := db.WithContext(ctx).Raw(`
+		SELECT trunc(money.confirmed * power(10::numeric, coin.decimals))::text AS confirmed,
+		       trunc(COALESCE((SELECT sum(held.amount) FROM `+sqlfrag.OpenHolds("topped.deposit_wallet_id")+`
+		                          AND held.chain_asset_id = coin.id), 0) * power(10::numeric, coin.decimals))::text AS held
+		  FROM (SELECT deposit.id AS deposit_wallet_id, deposit.wallet_id, deposit.address, deposit.blockchain_id
+		          FROM withdrawals AS sweep JOIN deposit_wallets AS deposit ON deposit.id = sweep.source_wallet_id
+		         WHERE sweep.after_withdrawal_id = ? AND sweep.kind = 'sweep' AND sweep.status = 'queued' LIMIT 1) AS topped
+		  JOIN chain_assets AS coin ON coin.blockchain_id = topped.blockchain_id AND coin.standard = 'native'
+		 CROSS JOIN LATERAL (`+sqlfrag.ConfirmedMoney("topped", "coin.id", "TRUE", sqlfrag.AnyPosition, spelled)+`) AS money`,
+		topUpID).Scan(&coin)
+	if found.Error != nil {
+		return false, fmt.Errorf("read whose coin a gas top-up's deposit holds: %w", found.Error)
+	}
+	if found.RowsAffected != 1 {
+		return false, nil
+	}
+	confirmed, ok := new(big.Int).SetString(coin.Confirmed, 10)
+	held, also := new(big.Int).SetString(coin.Held, 10)
+	if !ok || !also {
+		return false, fmt.Errorf("a gas top-up's deposit holds %q confirmed and %q held, not atomic amounts", coin.Confirmed, coin.Held)
+	}
+	return FreeCoin(node, confirmed, held).Cmp(fee) >= 0, nil
 }

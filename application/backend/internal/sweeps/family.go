@@ -11,6 +11,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
+	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 
@@ -25,16 +26,8 @@ type Candidate struct {
 	Holding
 	Confirmed *big.Int
 	Native    bool
-	// The coin of held payments at the source, theirs alone: a token's fee is topped up instead of taken from it.
-	HeldCoin *big.Int
-}
-
-// What of the source's coin may pay a token's fee.
-func (c Candidate) freeCoin(native *big.Int) *big.Int {
-	if c.HeldCoin == nil {
-		return native
-	}
-	return new(big.Int).Sub(native, Lower(native, c.HeldCoin))
+	// What the ledger confirmed of the source's coin, nil with HOLD_PAYMENTS off, and what its held payments own of it.
+	Coin, HeldCoin *big.Int
 }
 
 // A family prices a candidate off the database: it reads its node and answers a plan or an answered verdict, a
@@ -122,7 +115,7 @@ func (f EVMFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 		return Plan{}, nodeError(err)
 	}
 	// The node's, by address: a top-up's credit at a token-only address names no wallet.
-	h.Ceiling, h.NativeCeiling = Lower(c.Confirmed, token), c.freeCoin(native)
+	h.Ceiling, h.NativeCeiling = Lower(c.Confirmed, token), outbound.FreeCoin(native, c.Coin, c.HeldCoin)
 	plan, err := PriceERC20(ctx, f.Node, f.Network, h, wallClock)
 	if evmoutbound.IsTokenRefusal(err) {
 		return Plan{Verdict: VerdictTokenRefused}, nil
@@ -187,7 +180,7 @@ func (f TronFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	if err != nil {
 		return Plan{}, nodeError(err)
 	}
-	h.NativeCeiling = c.freeCoin(native)
+	h.NativeCeiling = outbound.FreeCoin(native, c.Coin, c.HeldCoin)
 	plan, err := PriceTronTRC20(ctx, f.Node, f.Network, f.FeeLimitSun, h, wallClock)
 	switch {
 	case errors.Is(err, ErrTronTokenLegOverTheFeeLimit):

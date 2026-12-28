@@ -106,6 +106,10 @@ func (p *Planner) enrolQuery(
 			  ELSE ` + verdictHold + ` END`
 		held = ""
 	}
+	coin := ""
+	if asset.Token != "" {
+		coin = network.confirmedCoin("page", "page.held_by IS NULL")
+	}
 	return `
 		WITH page AS MATERIALIZED (
 		    SELECT deposit.id AS deposit_wallet_id, deposit.wallet_id, deposit.address, ` + heldBy + ` AS held_by
@@ -117,7 +121,7 @@ func (p *Planner) enrolQuery(
 		     ORDER BY requested.deposit_wallet_id
 		     LIMIT @page
 		)
-		SELECT page.deposit_wallet_id, page.address, page.held_by, money.confirmed::text AS confirmed, money.late
+		SELECT page.deposit_wallet_id, page.address, page.held_by, money.confirmed::text AS confirmed, money.late` + coin + `
 		  FROM page
 		  LEFT JOIN LATERAL (SELECT * FROM (` + sqlfrag.ConfirmedMoney("page", "@asset", "@native", "@position",
 		network.profile.AddressExpression) + `) AS money WHERE page.held_by IS NULL OFFSET 0) AS money ON true
@@ -125,6 +129,18 @@ func (p *Planner) enrolQuery(
 		"network": network.ID, "asset": asset.ID, "after": after, "position": block.Position, "page": plannerPage,
 		"native": asset.Token == "", "quiet": interval(p.quiet), "longest": interval(longestHold * p.quiet),
 	}
+}
+
+// The column coin: what the ledger confirmed of the network's coin at alias wallet, never below zero, for the rows where
+// asked. No column with HOLD_PAYMENTS off, or where no token's transfer burns the source's coin.
+func (network plannedNetwork) confirmedCoin(wallet, asked string) string {
+	if !outbound.HoldPayments.Load() || !network.profile.SourcePaysTokenFee {
+		return ""
+	}
+	return `,
+		       CASE WHEN ` + asked + ` THEN (SELECT GREATEST(coin.confirmed, 0) FROM (` + sqlfrag.ConfirmedMoney(wallet,
+		`'`+network.NativeID.String()+`'::uuid`, "TRUE", sqlfrag.AnyPosition, network.profile.AddressExpression) + `) AS coin)
+		       END::text AS coin`
 }
 
 func interval(period time.Duration) string {

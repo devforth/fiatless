@@ -282,6 +282,9 @@ func WalletEffects(wallet, asset string) string {
 	         FROM chain_transactions AS chain_tx WHERE chain_tx.id = event.chain_transaction_id OFFSET 0) AS chain_tx`
 }
 
+// AnyPosition is ConfirmedMoney's position for all the ledger has confirmed by now.
+const AnyPosition = "9223372036854775807"
+
 // ConfirmedMoney reads one row: confirmed, the asset's confirmed balance, by the ledger, at the customer address of
 // alias wallet (deposit_wallet_id, wallet_id, address) up to the position, and late, whether it leaves a credit out. It
 // sums the address's effects, a native asset's fees too, and the deposit gaps an operator credited. A credit the late

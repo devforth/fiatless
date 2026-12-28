@@ -75,6 +75,7 @@ type requestedReturn struct {
 	BroughtLess     bool      `gorm:"column:brought_less"`
 	Confirmed       *string   `gorm:"column:confirmed"`
 	Late            bool      `gorm:"column:late"`
+	Coin            *string   `gorm:"column:coin"`
 	HeldCoin        string    `gorm:"column:held_coin"`
 }
 
@@ -127,7 +128,8 @@ func (p *Planner) returnsQuery(network plannedNetwork, block plannedBlock) (stri
 		       (SELECT trim_scale(COALESCE(sum(held.amount * (
 		               SELECT power(10::numeric, coin.decimals) FROM chain_assets AS coin
 		                WHERE coin.id = held.chain_asset_id AND coin.standard = 'native')), 0))::text
-		          FROM ` + sqlfrag.OpenHolds("ready.deposit_wallet_id") + `) AS held_coin
+		          FROM ` + sqlfrag.OpenHolds("ready.deposit_wallet_id") + `) AS held_coin` +
+		network.confirmedCoin("ready", "NOT ready.native") + `
 		  FROM ready
 		 CROSS JOIN LATERAL (` + sqlfrag.ConfirmedMoney("ready", "ready.chain_asset_id", "ready.native", "@position",
 		network.profile.AddressExpression) + `) AS money
@@ -194,15 +196,19 @@ func (p *Planner) priceReturn(
 	if retain.Sign() < 0 {
 		retain.SetInt64(0)
 	}
-	coin, parsed := new(big.Int).SetString(held.HeldCoin, 10)
+	heldCoin, parsed := new(big.Int).SetString(held.HeldCoin, 10)
 	if !parsed {
 		return Plan{}, fmt.Errorf("the address holds %q of the coin for its payments, not an atomic amount", held.HeldCoin)
+	}
+	coin, err := network.coinAtomic(held.Coin)
+	if err != nil {
+		return Plan{}, err
 	}
 	return p.families[network.ID].Price(ctx, Candidate{
 		Source: held.Address, Treasury: network.Treasury, Destination: held.Destination,
 		BlockHash: block.Hash, BlockPosition: block.Position, Minimum: new(big.Int), Retain: retain,
 		Token: held.Token, TokenDecimals: held.Decimals,
-		Confirmed: confirmed, Native: held.Token == "", HeldCoin: coin,
+		Confirmed: confirmed, Native: held.Token == "", Coin: coin, HeldCoin: heldCoin,
 	})
 }
 

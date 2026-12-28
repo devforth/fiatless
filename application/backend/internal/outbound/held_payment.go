@@ -38,7 +38,7 @@ func TakesNoHeldMoney(spelled func(string) string) string {
 	             FROM (SELECT deposit.id AS deposit_wallet_id, deposit.wallet_id, deposit.address
 	                     FROM deposit_wallets AS deposit WHERE deposit.id = withdrawal.source_wallet_id OFFSET 0) AS swept
 	            CROSS JOIN LATERAL (` + sqlfrag.ConfirmedMoney("swept", "withdrawal.chain_asset_id", "asset.standard = 'native'",
-		"9223372036854775807", spelled) + `) AS money)
+		sqlfrag.AnyPosition, spelled) + `) AS money)
 	       AND NOT EXISTS (
 	           SELECT 1 FROM (SELECT * FROM withdrawals WHERE source_wallet_id = withdrawal.source_wallet_id
 	                             AND kind = 'sweep' AND status IN ('confirmed', 'failed') OFFSET 0) AS earlier
@@ -48,7 +48,8 @@ func TakesNoHeldMoney(spelled func(string) string) string {
 	              AND (settled_on.state <> 'reverted' OR ` + MayLandAgain("earlier") + `)) END)`
 }
 
-func asWritten(address string) string { return address }
+// AsWritten spells an address of a family that has one spelling.
+func AsWritten(address string) string { return address }
 
 // Why a held payment the shop sent to an address waits for its answer again, where the send says none of its own.
 const (

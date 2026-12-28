@@ -243,7 +243,10 @@ func (w *Worker) gasAlreadyThere(ctx context.Context, execution Execution) (bool
 	if err == nil && trx == nil {
 		err = errors.New("the Tron node returned no balance of a gas top-up's deposit")
 	}
-	return err == nil && trx.Cmp(cap) >= 0, err
+	if err != nil {
+		return false, err
+	}
+	return outbound.GasThere(ctx, w.store.db, execution.Lease.WithdrawalID, trx, cap, outbound.AsWritten)
 }
 
 // The scanner's newest block to sign under (ScannedReference); false defers the claim, with no error when the scanner

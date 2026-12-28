@@ -317,7 +317,7 @@ func (w *Worker) gasAlreadyThere(ctx context.Context, network Network, execution
 	if err != nil || native == nil {
 		return false, cmp.Or(err, errors.New("the node returned no balance of a gas top-up's deposit"))
 	}
-	return native.Cmp(cap) >= 0, nil
+	return outbound.GasThere(ctx, w.store.db, execution.Lease.WithdrawalID, native, cap, foldedAddress)
 }
 
 // Holds, nonce and signature in one transaction, then the send; never signs twice.

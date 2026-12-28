@@ -20,20 +20,24 @@ type ProtocolProfile struct {
 	BurnAddress     string
 	// Gates planning; a wrong stream joins no row and selects nothing, silently.
 	CheckpointStream string
+	// A token's transfer burns the source's own coin; elsewhere the treasury pays, or there are no tokens.
+	SourcePaysTokenFee bool
 }
 
 var EIP155Profile = ProtocolProfile{
-	Namespace:        "eip155",
-	FoldAddressCase:  true,
-	BurnAddress:      "0x0000000000000000000000000000000000000000",
-	CheckpointStream: "live:evm:canonical:v1",
+	Namespace:          "eip155",
+	FoldAddressCase:    true,
+	BurnAddress:        "0x0000000000000000000000000000000000000000",
+	CheckpointStream:   "live:evm:canonical:v1",
+	SourcePaysTokenFee: true,
 }
 
 var TronProfile = ProtocolProfile{
-	Namespace:        "tron",
-	FoldAddressCase:  false,
-	BurnAddress:      "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
-	CheckpointStream: "live:tron:canonical:v1",
+	Namespace:          "tron",
+	FoldAddressCase:    false,
+	BurnAddress:        "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb",
+	CheckpointStream:   "live:tron:canonical:v1",
+	SourcePaysTokenFee: true,
 }
 
 var SolanaProfile = ProtocolProfile{

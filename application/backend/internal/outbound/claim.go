@@ -59,7 +59,7 @@ func ExecutionSource(assetPredicate string) string {
 		           ON policy.chain_asset_id = swept.id AND policy.blockchain_id = swept.blockchain_id AND policy.enabled
 		        WHERE swept.id = withdrawal.chain_asset_id AND swept.blockchain_id = withdrawal.blockchain_id
 		          FOR SHARE))
-		   AND ` + TakesNoHeldMoney(asWritten) + `
+		   AND ` + TakesNoHeldMoney(AsWritten) + `
 		 FOR SHARE OF withdrawal, asset, signer
 		 FOR KEY SHARE OF native_asset
 	`
