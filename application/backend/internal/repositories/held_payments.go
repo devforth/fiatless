@@ -198,6 +198,10 @@ func (s *SQLExternalAPIStore) approveHeldPayment(
 	ctx context.Context, tx *gorm.DB, held heldPaymentRow, to HeldPaymentDestination, person string,
 ) (payoutApproval, error) {
 	asset, err := loadWithdrawalAsset(tx, held.AssetID, s.enabledNetworkIDs, s.runtimeAssetCapabilities)
+	if errors.Is(err, unknownPayoutAsset) {
+		// This request names no asset.
+		err = ErrAssetUnavailable
+	}
 	if err != nil {
 		return payoutApproval{}, err
 	}

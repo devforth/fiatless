@@ -248,6 +248,28 @@ func TestAReleaseSaysThatTheMoneyHadLeft(t *testing.T) {
 	}
 }
 
+// A send the network cannot pay names the member of the request that is wrong, as a payout does; an asset that is off
+// names none, since this request has no asset.
+func TestARefusedAddressOfAHeldPaymentIsNamed(t *testing.T) {
+	t.Parallel()
+	f := seedHeldFixture(t)
+	hold := f.held(t, "5")
+	refused := func(to repositories.HeldPaymentDestination, field string, want error) {
+		t.Helper()
+		_, err := f.store.AnswerHeldPayment(t.Context(), hold, &to, "shop", nil)
+		named, _ := errors.AsType[*repositories.FieldError](err)
+		if !errors.Is(err, want) || (named == nil) != (field == "") || (named != nil && named.Field != field) {
+			t.Fatalf("a send to %+v = %v, want %v on %q", to, err, want, field)
+		}
+	}
+	good := freshDestination(1)
+	refused(repositories.HeldPaymentDestination{Address: good[:len(good)-1]}, "destination.address", repositories.ErrExternalAPIInvalid)
+	refused(repositories.HeldPaymentDestination{Address: good, Tag: new(int64(7))}, "destination.tag", repositories.ErrExternalAPIInvalid)
+	testutil.MustExec(t, f.DB, `UPDATE chain_assets SET state = 'quarantined', deposit_enabled = FALSE, withdraw_enabled = FALSE,
+		reason_code = 'off' WHERE id = ?`, f.asset)
+	refused(repositories.HeldPaymentDestination{Address: good}, "", repositories.ErrAssetUnavailable)
+}
+
 // Two answers at once: the second waits for the first and then finds it standing.
 func TestTwoAnswersForAHeldPaymentLeaveOne(t *testing.T) {
 	t.Parallel()

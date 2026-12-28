@@ -1872,7 +1872,9 @@ func validateWithdrawalDestination(asset withdrawalAsset, params CreateWithdrawa
 		Tag:             params.DestinationTag,
 	})
 	if err != nil {
-		return withdrawaldestination.Result{}, fmt.Errorf("%w: invalid withdrawal destination: %v", ErrExternalAPIInvalid, err)
+		field := withdrawaldestination.Field(err)
+		return withdrawaldestination.Result{}, &FieldError{Field: field, Message: "invalid request field: " + field,
+			Err: fmt.Errorf("%w: invalid withdrawal destination: %v", ErrExternalAPIInvalid, err)}
 	}
 	return validated, nil
 }

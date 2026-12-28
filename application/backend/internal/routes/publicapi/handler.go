@@ -408,7 +408,7 @@ func (h *Handler) CreateWithdrawal(w http.ResponseWriter, r *http.Request) error
 		Tag:             request.Destination.Tag,
 	})
 	if err != nil {
-		return invalidField(destinationField(err), err)
+		return invalidField(withdrawaldestination.Field(err), err)
 	}
 	stored, err := h.store.CreateQueuedWithdrawal(r.Context(), repositories.CreateWithdrawalParams{
 		AssetID:            assetID,
@@ -698,18 +698,4 @@ func parseNonzeroUUID(raw string) (uuid.UUID, error) {
 
 func invalidField(field string, cause error) error {
 	return fieldError(field, "invalid request field: "+field, cause)
-}
-
-// The member of the request's destination a refusal is about.
-func destinationField(err error) string {
-	switch {
-	case errors.Is(err, withdrawaldestination.ErrTagNotAllowed), errors.Is(err, withdrawaldestination.ErrInvalidTag):
-		return "destination.tag"
-	case errors.Is(err, withdrawaldestination.ErrInvalidAddress), errors.Is(err, withdrawaldestination.ErrWrongNetwork),
-		errors.Is(err, withdrawaldestination.ErrUnsupportedType), errors.Is(err, withdrawaldestination.ErrInvalidChecksum),
-		errors.Is(err, withdrawaldestination.ErrUnsafeDestination):
-		return "destination.address"
-	default:
-		return "destination"
-	}
 }

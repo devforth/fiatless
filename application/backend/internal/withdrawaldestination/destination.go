@@ -39,6 +39,20 @@ var (
 	ErrInvalidTag           = errors.New("invalid destination tag")
 )
 
+// Field names the member of a request's destination that a refusal of Validate is about.
+func Field(err error) string {
+	switch {
+	case errors.Is(err, ErrTagNotAllowed), errors.Is(err, ErrInvalidTag):
+		return "destination.tag"
+	case errors.Is(err, ErrInvalidAddress), errors.Is(err, ErrWrongNetwork),
+		errors.Is(err, ErrUnsupportedType), errors.Is(err, ErrInvalidChecksum),
+		errors.Is(err, ErrUnsafeDestination):
+		return "destination.address"
+	default:
+		return "destination"
+	}
+}
+
 func allZero(value []byte) bool {
 	for _, item := range value {
 		if item != 0 {
