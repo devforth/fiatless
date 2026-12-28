@@ -70,7 +70,7 @@ test("Release says when money has already left and the merchant's own record dec
   };
   const credited = await said({ reason: "token_refused" });
   assert.match(credited, /The token refused it/);
-  assert.match(credited, /next sweep takes the money to the treasury/);
+  assert.match(credited, /next sweep takes what is still at the customer's address to the treasury/);
   const mayHaveLeft = /money may have left .* look on the chain first/;
   for (const [fields, why, left] of [
     [

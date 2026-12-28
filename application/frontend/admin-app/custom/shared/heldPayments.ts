@@ -64,13 +64,13 @@ export const HELD_REASON_CODES = Object.keys(REASONS);
 const OWN_RECORD =
   "The merchant is told, and its own record of the payment decides about the credit. This cannot be taken back.";
 
-/** What a release does. In the first two cases it says so to the merchant, and the install cannot tell whose money left. */
+/** What a release does. The merchant hears the first two cases too; the release itself can still find that money left. */
 export const releaseNote = ({ reason, restored }: Pick<HeldPayment, "reason" | "restored">) =>
   reason === "money_already_left"
     ? `Money has already left the customer's address, this payment's or another one's. ${OWN_RECORD}`
     : restored
       ? `The money may have left before the backup was restored: look on the chain first. ${OWN_RECORD}`
-      : "The merchant is told, and the next sweep takes the money to the treasury. This cannot be taken back.";
+      : "The merchant is told, and the next sweep takes what is still at the customer's address to the treasury. This cannot be taken back.";
 
 /** What a send takes out of the amount: the install pays it for a token, and on Solana for SOL too. */
 export const sendLess = ({ native, chain }: Pick<HeldPayment, "native" | "chain">) =>

@@ -36,9 +36,10 @@ A [held payment](../../held-payments.md) the merchant sends to an address counts
 limits, and waits the same way when it would pass one. The console lists all of them under **Held payments**. Those that
 wait have two buttons there, for whoever may approve a payout:
 
-- **Release**, when the merchant accepts the payment: the next sweep takes the money to the treasury. Where money
-  already left the address, this payment's or another one's, or may have, the dialog says so, and the merchant goes by its
-  own record before it credits the customer. It may ask you to
+- **Release**, when the merchant accepts the payment: the next sweep takes what is still at the customer's address to the
+  treasury. After a restored backup the money may have left before, this payment's or another one's. The dialog says so
+  when Fiatless knows it already. If the release finds it out, the payment then reads **Released**, **Money left the
+  address**. The merchant is told the same and goes by its own record before it credits the customer. It may ask you to
   [compare the address's balance](./backups-and-recovery.md#compare-a-held-payment).
 - **Send…**, when it does not: the money goes to the address you type. On a payment over a limit the button is
   **Approve…**, and the money goes to the address the merchant named. The network's own coin, such as ETH, TRX or BTC,
