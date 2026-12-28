@@ -21,7 +21,7 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
        (SELECT sweep.status || coalesce(' ' || coalesce(sweep.failure_code, sweep.last_error), '')
           FROM withdrawals AS sweep
          WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
-           AND sweep.kind = 'sweep'
+           AND sweep.kind = 'sweep' AND sweep.payment_hold_id IS NULL
          ORDER BY sweep.created_at DESC LIMIT 1) AS newest_sweep,
        (SELECT verdict.verdict || ' at ' || verdict.decided_at
           FROM sweep_verdicts AS verdict
@@ -43,13 +43,14 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
    AND NOT EXISTS (
        SELECT 1 FROM withdrawals AS sweep
         WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
-          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed'
+          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.payment_hold_id IS NULL
           AND sweep.created_at > GREATEST(chain_tx.confirmed_at, own.answered_at))
    AND NOT EXISTS (
        SELECT 1 FROM sweep_verdicts AS verdict
         WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
           AND verdict.verdict IN ('zero_balance', 'below_threshold')
           AND verdict.decided_at > GREATEST(chain_tx.confirmed_at, own.answered_at))
+   AND own.status IS DISTINCT FROM 'returned'
    AND NOT EXISTS (
        SELECT 1 FROM payment_holds AS hold JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
         WHERE hold.deposit_wallet_id = deposit.id AND hold.status NOT IN ('released', 'returned')

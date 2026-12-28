@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -21,6 +23,24 @@ func unsweptSeries(n *moneyNetwork) string { return unsweptSeriesWith(n, "on") }
 func unsweptSeriesWith(n *moneyNetwork, autoSweep string) string {
 	return fmt.Sprintf(`fiatless_deposit_unswept_seconds{asset_id="%s",auto_sweep="%s",network="%s",network_id="%s"}`,
 		n.assetID, autoSweep, n.code(), n.blockchainID)
+}
+
+// The gauge ages the oldest deposit owed a sweep, nothing at 0, and the runbook of its alert lists that one first.
+func requireUnswept(t *testing.T, db *gorm.DB, n *moneyNetwork, age float64) {
+	t.Helper()
+	if age == 0 {
+		requireNoGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n))
+	} else {
+		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), age, ageSlack)
+	}
+	listed := strings.TrimSuffix(strings.TrimSpace(strings.ReplaceAll(runbookSQL(t, "alerts/sweeps.md",
+		"-- The newest sweep and planner verdict behind each deposit not swept"), "'<network id>'", "?")), ";")
+	var oldest float64
+	if err := db.Raw(`SELECT COALESCE(extract(epoch FROM clock_timestamp() - min(GREATEST(listed.confirmed_at, `+
+		sqlfrag.LastRelease("listed.deposit_wallet_id")+`))), 0) FROM (`+listed+`) AS listed`, n.blockchainID).
+		Row().Scan(&oldest); err != nil || math.Abs(oldest-age) > ageSlack {
+		t.Fatalf("the runbook's oldest deposit is %.0f s old (%v), the gauge says %.0f", oldest, err, age)
+	}
 }
 
 // A control deposit an hour old that nothing handles, so each case's value says whether its own deposit counted.
@@ -35,7 +55,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 	t.Run("a confirmed deposit no sweep has looked at is aged from its confirmation", func(t *testing.T) {
 		db, n := policed(t)
 		n.deposit(t, n.depositWallet(t), 3*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
+		requireUnswept(t, db, n, (3 * time.Hour).Seconds())
 	})
 
 	// Still aged, labelled off, so DepositsNotSwept leaves out a network a person stopped sweeping.
@@ -53,9 +73,9 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 	t.Run("a policy row switched off owes nothing", func(t *testing.T) {
 		db, n := policed(t)
 		testutil.MustExec(t, db, `UPDATE chain_sweep_policies SET enabled = false WHERE chain_asset_id = ?`, n.assetID)
-		requireNoGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n))
+		requireUnswept(t, db, n, 0)
 		testutil.MustExec(t, db, `UPDATE chain_sweep_policies SET enabled = true WHERE chain_asset_id = ?`, n.assetID)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+		requireUnswept(t, db, n, time.Hour.Seconds())
 	})
 
 	for name, handle := range map[string]func(*testing.T, *moneyNetwork, moneyWallet){
@@ -74,7 +94,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 			wallet := n.depositWallet(t)
 			n.deposit(t, wallet, 3*time.Hour)
 			handle(t, n, wallet)
-			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+			requireUnswept(t, db, n, time.Hour.Seconds())
 		})
 	}
 
@@ -107,7 +127,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 			wallet := n.depositWallet(t)
 			n.deposit(t, wallet, 3*time.Hour)
 			leave(t, n, wallet)
-			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
+			requireUnswept(t, db, n, (3 * time.Hour).Seconds())
 		})
 	}
 
@@ -118,14 +138,14 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		n.deposit(t, wallet, 4*time.Hour)
 		n.endedSweep(t, wallet, n.assetID, "confirmed", 3*time.Hour)
 		n.deposit(t, wallet, 2*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (2 * time.Hour).Seconds(), ageSlack)
+		requireUnswept(t, db, n, (2 * time.Hour).Seconds())
 	})
 
 	t.Run("the oldest unhandled deposit is the one reported", func(t *testing.T) {
 		db, n := policed(t)
 		n.deposit(t, n.depositWallet(t), 4*time.Hour)
 		n.deposit(t, n.depositWallet(t), 2*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (4 * time.Hour).Seconds(), ageSlack)
+		requireUnswept(t, db, n, (4 * time.Hour).Seconds())
 	})
 
 	// Nothing at an address is swept while a payment there waits for the shop, so nothing there is owed. All of it, the
@@ -135,9 +155,9 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		wallet := n.depositWallet(t)
 		n.deposit(t, wallet, 5*time.Hour)
 		n.held(t, wallet, 72*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+		requireUnswept(t, db, n, time.Hour.Seconds())
 		n.release(t, wallet, 3*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (3 * time.Hour).Seconds(), ageSlack)
+		requireUnswept(t, db, n, (3 * time.Hour).Seconds())
 	})
 
 	// A pass that read its page before the hold stood writes its row while the payment waits: it counted none of it.
@@ -155,9 +175,9 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 			n.held(t, wallet, 72*time.Hour)
 			write(t, n, wallet, 71*time.Hour)
 			n.release(t, wallet, 8*time.Hour)
-			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (8 * time.Hour).Seconds(), ageSlack)
+			requireUnswept(t, db, n, (8 * time.Hour).Seconds())
 			write(t, n, wallet, 7*time.Hour)
-			requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+			requireUnswept(t, db, n, time.Hour.Seconds())
 		})
 	}
 
@@ -172,7 +192,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		n.held(t, wallet, 10*time.Hour)
 		n.assetID = swept
 		n.release(t, wallet, 8*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+		requireUnswept(t, db, n, time.Hour.Seconds())
 	})
 
 	// Each wallet holds one kind of evidence the ledger does not count.
@@ -186,7 +206,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 			"balance_delta", "20", "canonical", "provisional", 5*time.Hour)
 		n.effect(t, n.transaction(t, n.hash(), "confirming", true, 5*time.Hour), n.depositWallet(t),
 			"balance_delta", "20", "canonical", "confirmed", 5*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+		requireUnswept(t, db, n, time.Hour.Seconds())
 	})
 
 	// Alone, with no control: its confirmation time is NULL, which min() would skip beside any other deposit.
@@ -195,7 +215,7 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 		n.sweepPolicy(t)
 		n.effect(t, n.transaction(t, n.hash(), "confirming", true, 3*time.Hour), n.depositWallet(t),
 			"balance_delta", "20", "canonical", "confirmed", 3*time.Hour)
-		requireNoGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n))
+		requireUnswept(t, db, n, 0)
 	})
 
 	t.Run("only a credit is owed", func(t *testing.T) {
@@ -204,19 +224,19 @@ func TestTheUnsweptGaugeAgesADepositNoSweepHasHandled(t *testing.T) {
 			"balance_delta", "-20", "canonical", "confirmed", 5*time.Hour)
 		n.effect(t, n.transaction(t, n.hash(), "confirmed", true, 5*time.Hour), n.depositWallet(t),
 			"utxo_created", "20", "canonical", "confirmed", 5*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+		requireUnswept(t, db, n, time.Hour.Seconds())
 	})
 
 	t.Run("a deposit older than the window is not read", func(t *testing.T) {
 		db, n := policed(t)
 		n.deposit(t, n.depositWallet(t), 8*24*time.Hour)
-		requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), time.Hour.Seconds(), ageSlack)
+		requireUnswept(t, db, n, time.Hour.Seconds())
 	})
 
 	t.Run("an asset with no sweep policy is not reported", func(t *testing.T) {
 		db, n := evmMoneyNetwork(t)
 		n.deposit(t, n.depositWallet(t), 3*time.Hour)
-		requireNoGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n))
+		requireUnswept(t, db, n, 0)
 	})
 }
 

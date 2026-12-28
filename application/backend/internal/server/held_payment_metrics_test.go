@@ -52,9 +52,9 @@ func TestTheUnsweptGaugeOwesNoSweepOfAPaymentSentAway(t *testing.T) {
 	hold := n.heldPayment(t, wallet, 3*time.Hour,
 		`status = 'returned', destination_address = '`+moneyShop+`', answered_at = now() - interval '150 minutes'`)
 	n.paidSend(t, hold, n.transaction(t, n.hash(), "confirmed", true, time.Hour), 2*time.Hour)
-	requireNoGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n))
+	requireUnswept(t, db, n, 0)
 	n.deposit(t, wallet, 4*time.Hour)
-	requireGauge(t, renderAsRuntime(t, db, nil), unsweptSeries(n), (150 * time.Minute).Seconds(), ageSlack)
+	requireUnswept(t, db, n, (150 * time.Minute).Seconds())
 }
 
 // A paid send a reorg took is a payment the chain does not hold: the gauge that names such payouts names it.
