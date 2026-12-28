@@ -315,6 +315,9 @@ test("a subject is its kind and the name the viewer may read, else a short id", 
     "User c20999dd",
   );
   assert.equal(subjectOf({ target_type: "payout_sends", target_id: "every network" }, names), "Payouts every network");
+  // The console's own row and the install's name one held payment by one word.
+  for (const target_type of ["payment_hold", "held_payment"])
+    assert.equal(subjectOf({ target_type, target_id: "h-1" }, names), "Held payment h-1");
   assert.equal(subjectOf({}, names), "—");
 });
 

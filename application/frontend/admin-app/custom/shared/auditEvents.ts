@@ -378,6 +378,7 @@ const KINDS: Record<string, string> = {
   webhook_endpoint: "Webhook",
   webhook_delivery: "Webhook delivery",
   webhook_private_addresses: "Private addresses",
+  payment_hold: "Held payment",
   assistant_session: "Assistant session",
   recovery_hold: "Recovery",
 };
