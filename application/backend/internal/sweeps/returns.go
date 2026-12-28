@@ -54,9 +54,16 @@ func (p *Planner) followReturns(ctx context.Context, networkID uuid.UUID) error 
 }
 
 func (p *Planner) askAgain(ctx context.Context, networkID, hold uuid.UUID, answered time.Time, reason string) error {
-	applog.L().Warn("a held payment did not reach the address the shop named: it waits for a new answer",
-		"network_id", networkID, "held_payment_id", hold, "reason", reason)
-	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return outbound.AskAgain(tx, hold, answered, reason) })
+	var asked bool
+	err := p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) (err error) {
+		asked, err = outbound.AskAgain(tx, hold, answered, reason)
+		return err
+	})
+	if err == nil && asked {
+		applog.L().Warn("a held payment did not reach the address the shop named: it waits for a new answer",
+			"network_id", networkID, "held_payment_id", hold, "reason", reason)
+	}
+	return err
 }
 
 // A held payment the shop sent to an address, with its address's whole confirmed balance of the coin.

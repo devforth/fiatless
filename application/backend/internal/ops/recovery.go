@@ -986,7 +986,7 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			return fmt.Errorf("end the restored Bitcoin runs of held payments: %w", err)
 		}
 		for _, held := range plan.HeldPayments {
-			if err := outbound.AskAgain(tx, held.ID, held.AnsweredAt, outbound.ReasonRestored); err != nil {
+			if _, err := outbound.AskAgain(tx, held.ID, held.AnsweredAt, outbound.ReasonRestored); err != nil {
 				return err
 			}
 			asked = append(asked, held.ID.String())

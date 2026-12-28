@@ -52,14 +52,19 @@ func followReturns(db *gorm.DB, networkID uuid.UUID) error {
 	}
 	var failed []error
 	for _, send := range settled {
-		failed = append(failed, db.Transaction(func(tx *gorm.DB) error {
+		var asked bool
+		err := db.Transaction(func(tx *gorm.DB) (err error) {
 			if send.Paid {
 				return outbound.EndReturn(tx, send.HoldID)
 			}
+			asked, err = outbound.AskAgain(tx, send.HoldID, send.AnsweredAt, send.Code)
+			return err
+		})
+		if err == nil && asked {
 			applog.L().Warn("a held payment did not reach the address the shop named: it waits for a new answer",
 				"network_id", networkID, "held_payment_id", send.HoldID, "reason", send.Code)
-			return outbound.AskAgain(tx, send.HoldID, send.AnsweredAt, send.Code)
-		}))
+		}
+		failed = append(failed, err)
 	}
 	return errors.Join(failed...)
 }

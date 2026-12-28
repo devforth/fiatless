@@ -756,9 +756,9 @@ func TestAnEarlierConsolidationIsNotTheMoneyLeft(t *testing.T) {
 }
 
 // The shop heard of the failed run and named another address while a second process read the same run: its late verdict
-// leaves the new answer.
+// leaves the new answer, and the log does not say otherwise. Not parallel: it takes the process's log.
 func TestALateReadingOfAFailedReturnLeavesANewerAnswer(t *testing.T) {
-	t.Parallel()
+	logs := captureLogs(t)
 	f := newOutboundFixture(t)
 	held := f.sentToTheShop(t, 21, 400_000)
 	if err := openReturns(f.db, f.blockchainID, "test"); err != nil {
@@ -769,6 +769,9 @@ func TestALateReadingOfAFailedReturnLeavesANewerAnswer(t *testing.T) {
 	other, _ := taprootAddress(t, testKey(98))
 	testutil.AnswerAnewDuring(t, f.db, held.hold, other, func() error { return followReturns(f.db, f.blockchainID) })
 	f.wantReturn(t, "after the late verdict", held.hold, "sending: failed every_send_refused")
+	if strings.Contains(logs.String(), "waits for a new answer") {
+		t.Fatalf("the log says that the payment on its way waits:\n%s", logs)
+	}
 }
 
 // A return whose run cannot open keeps no consolidation waiting.
@@ -806,7 +809,8 @@ func TestAHeldPaymentHasOneRunAtATime(t *testing.T) {
 	for name, end := range map[string]func() error{
 		"told as paid": func() error { return outbound.EndReturn(f.db, first.hold) },
 		"asked again": func() error {
-			return outbound.AskAgain(f.db, first.hold, testutil.AnsweredAt(t, f.db, first.hold), "early")
+			_, err := outbound.AskAgain(f.db, first.hold, testutil.AnsweredAt(t, f.db, first.hold), "early")
+			return err
 		},
 	} {
 		if err := end(); err != nil {

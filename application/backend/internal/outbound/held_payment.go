@@ -77,13 +77,14 @@ func EndReturn(tx *gorm.DB, hold uuid.UUID) error {
 	return nil
 }
 
-// AskAgain makes a held payment whose every send failed wait for a new answer, saying why. answered is the time of the
-// answer the reason belongs to: one given since stays. The answer's own columns go, but for its time.
-func AskAgain(tx *gorm.DB, hold uuid.UUID, answered time.Time, reason string) error {
+// AskAgain makes a held payment whose every send failed wait for a new answer, saying why, and answers whether it did:
+// one that arrived since stays. answered is the time of the answer the reason belongs to: one given since stays too. The
+// answer's own columns go, but for its time.
+func AskAgain(tx *gorm.DB, hold uuid.UUID, answered time.Time, reason string) (bool, error) {
 	if err := lockHold(tx, hold); err != nil {
-		return err
+		return false, err
 	}
-	if err := tx.Exec(`
+	asked := tx.Exec(`
 		UPDATE payment_holds AS hold
 		   SET status = 'waiting', destination_address = NULL, destination_tag = NULL, usd_value = NULL,
 		       new_destination = FALSE, approved_by = NULL,
@@ -91,10 +92,11 @@ func AskAgain(tx *gorm.DB, hold uuid.UUID, answered time.Time, reason string) er
 		 WHERE hold.id = ? AND hold.status = 'sending' AND hold.answered_at = ?
 		   AND NOT EXISTS (SELECT 1 FROM withdrawals AS sent WHERE sent.payment_hold_id = hold.id AND sent.status <> 'failed')
 		   AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_runs AS run WHERE run.payment_hold_id = hold.id AND run.status <> 'failed')`,
-		reason, hold, answered).Error; err != nil {
-		return fmt.Errorf("ask again about a held payment: %w", err)
+		reason, hold, answered)
+	if asked.Error != nil {
+		return false, fmt.Errorf("ask again about a held payment: %w", asked.Error)
 	}
-	return nil
+	return asked.RowsAffected == 1, nil
 }
 
 func lockHold(tx *gorm.DB, hold uuid.UUID) error {

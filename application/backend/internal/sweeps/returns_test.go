@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"log/slog"
 	"math/big"
 	"strings"
 	"testing"
@@ -511,9 +512,13 @@ func TestAFailedSendIsPlannedAgainOnlyIfNothingLeft(t *testing.T) {
 	}
 }
 
-// The row settles after the pass read it and before the pass plans: its own transaction is no money somebody took.
+// The row settles after the pass read it and before the pass plans: its own transaction is no money somebody took, and
+// the log does not say so either. Not parallel: it takes the process's log.
 func TestASendThatSettlesDuringThePassIsNotAskedAgain(t *testing.T) {
-	t.Parallel()
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
 	ctx := context.Background()
 	f := newPlannerFixture(t, tronPlannerSeed())
 	wallet, address := f.wallet(t)
@@ -543,6 +548,9 @@ func TestASendThatSettlesDuringThePassIsNotAskedAgain(t *testing.T) {
 	}
 	if got := f.held(t, payment); got != "sending/"+tronShopAddress {
 		t.Fatalf("a send that settled during the pass left the payment %s, want sending", got)
+	}
+	if strings.Contains(logs.String(), "waits for a new answer") {
+		t.Fatalf("the log says that the payment that arrived waits:\n%s", logs.String())
 	}
 	if err := planner.followReturns(ctx, f.network); err != nil {
 		t.Fatal(err)

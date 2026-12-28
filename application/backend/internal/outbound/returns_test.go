@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,25 +199,25 @@ func TestASendEndsOnlyAsItsRowsEnded(t *testing.T) {
 		t.Helper()
 		answered := testutil.AnsweredAt(t, f.db, hold)
 		for what, end := range map[string]struct {
-			run  func(*gorm.DB) error
+			run  func(*gorm.DB) (bool, error)
 			want string
 		}{
-			"paid":        {func(tx *gorm.DB) error { return EndReturn(tx, hold) }, wantPaid},
-			"asked again": {func(tx *gorm.DB) error { return AskAgain(tx, hold, answered, "token_refused") }, wantAsked},
-			"asked again about an earlier answer": {func(tx *gorm.DB) error {
+			"paid":        {func(tx *gorm.DB) (bool, error) { return false, EndReturn(tx, hold) }, wantPaid},
+			"asked again": {func(tx *gorm.DB) (bool, error) { return AskAgain(tx, hold, answered, "token_refused") }, wantAsked},
+			"asked again about an earlier answer": {func(tx *gorm.DB) (bool, error) {
 				return AskAgain(tx, hold, answered.Add(-time.Microsecond), "token_refused")
 			}, sending},
 		} {
 			tx := f.db.Begin()
-			err := end.run(tx)
+			asked, err := end.run(tx)
 			var got string
 			if err == nil {
 				err = tx.Raw(`SELECT concat_ws('/', status, destination_address, reason) FROM payment_holds WHERE id = ?`, hold).
 					Row().Scan(&got)
 			}
 			tx.Rollback()
-			if err != nil || got != end.want {
-				t.Fatalf("%s: the held payment is %s (%v), want %s", what, got, err, end.want)
+			if err != nil || got != end.want || asked != strings.HasPrefix(got, "waiting/") {
+				t.Fatalf("%s: the held payment is %s (%v), want %s; it answers asked: %t", what, got, err, end.want, asked)
 			}
 		}
 	}
@@ -294,7 +295,7 @@ func TestASendSaysWhatReachedTheAddress(t *testing.T) {
 			if err := EndReturn(f.db, hold); err != nil {
 				t.Fatal(err)
 			}
-			if err := AskAgain(f.db, hold, testutil.AnsweredAt(t, f.db, hold), ProtocolExecutionFailed); err != nil {
+			if _, err := AskAgain(f.db, hold, testutil.AnsweredAt(t, f.db, hold), ProtocolExecutionFailed); err != nil {
 				t.Fatal(err)
 			}
 			if got := f.text(t, `SELECT concat_ws(' ', held->>'status', held->>'amount_sent', held->>'reason')
@@ -328,7 +329,7 @@ func TestASendThatLandedAfterItFailedSaysTheMoneyLeft(t *testing.T) {
 		testutil.MustExec(t, tx, `UPDATE withdrawals SET status = 'failed', failure_code = 'expired', failure_message = 'test',
 			next_attempt_at = NULL, completed_at = clock_timestamp() WHERE id = ?`, id)
 	})
-	if err := f.db.Transaction(func(tx *gorm.DB) error { return AskAgain(tx, hold, testutil.AnsweredAt(t, f.db, hold), "expired") }); err != nil {
+	if _, err := AskAgain(f.db, hold, testutil.AnsweredAt(t, f.db, hold), "expired"); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.heldPayment(t, hold); got != "waiting/"+ReasonMoneyLeft {
@@ -349,7 +350,10 @@ func TestALateVerdictDoesNotAskAboutASendQueuedMeanwhile(t *testing.T) {
 	f.sendRow(t, queueing, hold, "5")
 	late, answered := make(chan error, 1), testutil.AnsweredAt(t, f.db, hold)
 	go func() {
-		late <- f.db.Transaction(func(tx *gorm.DB) error { return AskAgain(tx, hold, answered, "node_refuses_the_transfer") })
+		late <- f.db.Transaction(func(tx *gorm.DB) error {
+			_, err := AskAgain(tx, hold, answered, "node_refuses_the_transfer")
+			return err
+		})
 	}()
 	deadline := time.Now().Add(20 * time.Second)
 	for f.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {
