@@ -106,8 +106,13 @@ start() {
         [[ $status == healthy || $status == exited ]] && break
         sleep 2
     done
-    logs=$(docker logs "$run-admin" 2>&1)
-    if [[ $status != healthy ]] || ! grep -q 'Skipping AdminForth SPA bundling' <<<"$logs"; then
+    # Docker writes the log on its own time: a healthy console's line, printed before it listens, can still be missing.
+    for _ in $(seq 30); do
+        logs=$(docker logs "$run-admin" 2>&1)
+        [[ $status == healthy && $logs != *'Skipping AdminForth SPA bundling'* ]] || break
+        sleep 1
+    done
+    if [[ $status != healthy || $logs != *'Skipping AdminForth SPA bundling'* ]]; then
         printf 'FAIL %s: the console is %s; it must serve the SPA it shipped, offline:\n%s\n' "$name" "$status" \
             "$(tail -n 40 <<<"$logs")" >&2
         return 1
