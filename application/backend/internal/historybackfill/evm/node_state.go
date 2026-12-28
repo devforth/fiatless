@@ -9,6 +9,7 @@ import (
 	chainevm "github.com/devforth/fiatless/application/backend/internal/chainsync/evm"
 	"github.com/devforth/fiatless/application/backend/internal/historybackfill"
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -20,7 +21,7 @@ import (
 const (
 	nodeStateUnavailableCode = "history_evm_node_state_unavailable"
 	nodeStateUnservableCode  = "history_evm_node_state_unservable"
-	// A nonce or code never returns to zero, so no later walk can make that address fresh.
+	// Someone else's transaction or code never goes away, so no later walk can make that address fresh.
 	NodeStateNonceNonzeroCode = "history_evm_node_state_nonce_nonzero"
 	NodeStateCodePresentCode  = "history_evm_node_state_code_present"
 )
@@ -43,6 +44,8 @@ type stateAsset struct {
 type scannerTip struct {
 	position int64
 	hash     common.Hash
+	// The install's own transactions from the wallet that landed at or below the tip: a payment sent back.
+	sent uint64
 }
 
 // Only an address this deployment allocated has a floor: nothing on chain predates it.
@@ -108,10 +111,10 @@ func (a *Adapter) prove(
 		gethrpc.BlockNumberOrHashWithHash(tip.hash, true)); err != nil {
 		return nodeStateUnavailable(err)
 	}
-	// Nonces only grow: zero at C means the address never sent, before B or since.
-	if nonce != 0 {
+	// Nonces only grow: one above our own sends at C means someone else sent from the address, before B or since.
+	if uint64(nonce) > tip.sent {
 		return nodeStateRefused(NodeStateNonceNonzeroCode,
-			fmt.Errorf("%s has nonce %d at block %d", wallet, nonce, tip.position))
+			fmt.Errorf("%s has nonce %d at block %d, %d of them ours", wallet, nonce, tip.position, tip.sent))
 	}
 	code, err := a.state.CodeAtCanonicalHash(ctx, account, tip.hash)
 	if err != nil {
@@ -159,13 +162,14 @@ func assetIDs(assets []stateAsset) []uuid.UUID {
 	return ids
 }
 
-// Only what is credited to this wallet counts. One statement, so the tip and the sums are one snapshot.
+// Only what is credited to this wallet counts. One statement, so the tip, our sends and the sums are one snapshot.
 func (a *Adapter) credited(
 	ctx context.Context, job historybackfill.Job, wallet string, assets []stateAsset,
 ) (scannerTip, map[uuid.UUID]string, error) {
 	var rows []struct {
 		Position     int64      `gorm:"column:position"`
 		Hash         string     `gorm:"column:hash"`
+		Sent         uint64     `gorm:"column:sent"`
 		ChainAssetID *uuid.UUID `gorm:"column:chain_asset_id"`
 		Amount       *string    `gorm:"column:amount"`
 	}
@@ -175,7 +179,12 @@ func (a *Adapter) credited(
 			  FROM chain_sync_checkpoints
 			 WHERE blockchain_id = ? AND stream = ? AND last_block_hash IS NOT NULL
 		)
-		SELECT tip.position, tip.hash, credited.chain_asset_id, credited.amount
+		SELECT tip.position, tip.hash, credited.chain_asset_id, credited.amount,
+		       (SELECT count(*)
+		          FROM evm_account_nonce_states AS state
+		          JOIN evm_nonce_allocations AS allocation ON allocation.nonce_state_id = state.id
+		         WHERE state.blockchain_id = ? AND state.address = ?
+		           AND `+sqlfrag.OwnNonceLanded("tip.position")+`) AS sent
 		  FROM tip
 		  LEFT JOIN LATERAL (
 			SELECT effect.chain_asset_id, SUM(effect.amount)::text AS amount
@@ -188,7 +197,7 @@ func (a *Adapter) credited(
 			   AND event.status = 'canonical' AND event.block_position <= tip.position
 			 GROUP BY effect.chain_asset_id
 		  ) AS credited ON true
-	`, job.BlockchainID, chainevm.Stream, job.BlockchainID, wallet, job.WalletID,
+	`, job.BlockchainID, chainevm.Stream, job.BlockchainID, wallet, job.BlockchainID, wallet, job.WalletID,
 		assetIDs(assets)).Scan(&rows).Error; err != nil {
 		return scannerTip{}, nil, fmt.Errorf("read the scanner's tip and the wallet's credited effects: %w", err)
 	}
@@ -205,7 +214,7 @@ func (a *Adapter) credited(
 			credited[*row.ChainAssetID] = *row.Amount
 		}
 	}
-	return scannerTip{position: rows[0].Position, hash: common.HexToHash(hash)}, credited, nil
+	return scannerTip{position: rows[0].Position, hash: common.HexToHash(hash), sent: rows[0].Sent}, credited, nil
 }
 
 // Whether the scanner read a block above the wallet's floor without the internal transfers of some transaction.
