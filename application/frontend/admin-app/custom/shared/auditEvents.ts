@@ -270,7 +270,7 @@ const LABELS: Record<string, string> = {
   "admin_console.held_payments.release": "Asked to release a held payment",
   "admin_console.held_payments.send": "Asked to send a held payment",
   "held_payment.release": "Released a held payment",
-  "held_payment.send": "Sent a held payment to an address",
+  "held_payment.send": "Named an address for a held payment",
   "admin_console.assistant.ask": "Asked the assistant",
   "admin_console.assistant.read": "Read data through the assistant",
   "admin_console.mcp.read": "Read data through an AI client",
