@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -111,7 +112,8 @@ func TestTheConsolePagesHeldPaymentsNewestFirst(t *testing.T) {
 	})
 }
 
-// The transactions list marks what took a held payment to its address, by a lane's send or a Bitcoin run, and no sweep.
+// The transactions list marks what took a held payment to its address, by a lane's send or a Bitcoin run, and no sweep;
+// Bitcoin's list of runs names it too.
 func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 	t.Parallel()
 	f := seedConsolidation(t)
@@ -136,6 +138,14 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	marked("a consolidation", false)
+	listed := func(want string) {
+		t.Helper()
+		runs, err := ops.ReadConsolidations(t.Context(), f.db, f.blockchainID, 1)
+		if err != nil || len(runs) != 1 || runs[0].Kind != want {
+			t.Fatalf("the network page lists %+v (%v), want the run as a %s", runs, err, want)
+		}
+	}
+	listed("consolidation")
 	of := func(table string, id uuid.UUID, hold *uuid.UUID) {
 		testutil.WithTriggersDisabled(t, f.db, table, func(tx *gorm.DB) {
 			mustExec(t, tx, `UPDATE `+table+` SET payment_hold_id = ? WHERE id = ?`, hold, id)
@@ -143,6 +153,7 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 	}
 	of("bitcoin_sweep_runs", f.runID, &hold)
 	marked("a held payment's run", true)
+	listed("held_payment")
 	of("bitcoin_sweep_runs", f.runID, nil)
 
 	var send uuid.UUID
