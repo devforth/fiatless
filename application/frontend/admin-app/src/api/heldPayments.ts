@@ -19,7 +19,8 @@ import { refused, route, type Parsed } from "./route.js";
 export const HELD_PAYMENTS_SQL = `
   SELECT hold.id, hold.status, hold.reason, hold.amount::text AS amount, hold.destination_address, hold.destination_tag,
          hold.created_at, hold.created_at::text AS position, payment.state = 'confirmed' AS confirmed, payment.tx_hash,
-         deposit.external_id AS customer, asset.symbol, chain.name AS chain_name, chain.network,
+         deposit.external_id AS customer, asset.symbol, coin.standard = 'native' AS native, chain.name AS chain_name,
+         chain.network,
          chain.explorer_url, family.code AS chain_code
     FROM unnest($1::text[]) AS wanted (status)
    CROSS JOIN LATERAL (
@@ -30,6 +31,7 @@ export const HELD_PAYMENTS_SQL = `
     JOIN public.chain_transactions AS payment ON payment.id = hold.chain_transaction_id
     JOIN public.deposit_wallets AS deposit ON deposit.id = hold.deposit_wallet_id
     JOIN public.chain_asset_symbols AS asset ON asset.chain_asset_id = hold.chain_asset_id
+    JOIN public.chain_asset_deployments AS coin ON coin.chain_asset_id = hold.chain_asset_id
     JOIN public.blockchains AS chain ON chain.id = hold.blockchain_id
     JOIN public.chains AS family ON family.id = chain.chain_id
    ORDER BY hold.created_at DESC, hold.id DESC
@@ -71,6 +73,7 @@ export function initHeldPaymentsApi(app: express.Application, admin: AdminForth)
             reason: row.reason === null ? null : String(row.reason),
             amount: String(row.amount),
             symbol: String(row.symbol),
+            native: row.native === true,
             customer: String(row.customer ?? ""),
             network: String(row.chain_name),
             network_kind: String(row.network),

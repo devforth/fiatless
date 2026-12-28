@@ -421,13 +421,15 @@ export const READERS = {
   setWebhookPrivateAddresses: privateAddressesOf,
 } satisfies Record<Operation, (body: Json) => Body>;
 
-/** The console's refusal: the backend's code and words (and why a Count's position is not settled), else its status. */
+/** The console's refusal: the backend's code and words, the request field it names (and why a Count's position is not
+ * settled), else its status. */
 export function refusalOf(operation: Operation, status: number, body: Json): Body {
   const error = body?.error;
   if (error === null || typeof error !== "object") return { error: `The backend answered ${status}` };
   const message =
     typeof error.message === "string" && error.message !== "" ? error.message : `The backend answered ${status}`;
   const refusal: Body = { code: typeof error.code === "string" ? error.code : null, message };
+  if (status !== 409 && typeof error.field === "string") refusal.field = error.field;
   if ("rule" in OPERATIONS[operation] && status === 409 && typeof error.not_settled_reason === "string") {
     refusal.rule = error.not_settled_reason;
   }

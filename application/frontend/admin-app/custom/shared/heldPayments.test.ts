@@ -10,6 +10,7 @@ const PAYMENT: HeldPayment = {
   reason: null,
   amount: "5",
   symbol: "USDT",
+  native: false,
   customer: "8842",
   network: "Tron",
   network_kind: "MAINNET",

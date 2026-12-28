@@ -252,12 +252,14 @@ const REFUSALS: Record<string, string> = {
     "Nothing changed: no outside transfer holds this payout. Reload the page to see why it waits.",
 };
 
-/** A door's refusal in words; any other answer as the backend or the route said it. */
-export function doorRefusal(status: number, body: unknown): string {
+/** A door's refusal in words, its own by code or by the request field it names; any other answer as the backend or the
+ * route said it. */
+export function doorRefusal(status: number, body: unknown, own: Record<string, string> = {}): string {
   const error = (body as { error?: unknown } | null)?.error;
-  if (status === 409 && error !== null && typeof error === "object") {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === "string" && Object.hasOwn(REFUSALS, code)) return REFUSALS[code];
+  if (error !== null && typeof error === "object") {
+    const { code, field } = error as { code?: unknown; field?: unknown };
+    for (const key of [code, field]) if (typeof key === "string" && Object.hasOwn(own, key)) return own[key];
+    if (status === 409 && typeof code === "string" && Object.hasOwn(REFUSALS, code)) return REFUSALS[code];
   }
   return errorMessageOf(body, status);
 }

@@ -75,8 +75,9 @@ func TestTheConsolePagesHeldPaymentsNewestFirst(t *testing.T) {
 		t.Fatalf("two pages list %v, want %v", got, want)
 	}
 	waiting := read("{waiting}", "infinity", last)
-	if len(waiting) != page || waiting[0]["status"] != "waiting" || waiting[0]["customer"] == nil || waiting[0]["symbol"] == nil {
-		t.Fatalf("the waiting ones are %v, want a page with their customer and coin", waiting)
+	if len(waiting) != page || waiting[0]["status"] != "waiting" || waiting[0]["customer"] == nil || waiting[0]["symbol"] == nil ||
+		waiting[0]["native"] != true {
+		t.Fatalf("the waiting ones are %v, want a page with their customer and coin, the network's own", waiting)
 	}
 	if n := badgeCount(t, f, "HELD_PAYMENTS_WAITING_SQL"); n != "13" {
 		t.Fatalf("the badge counts %s, want the 12 waiting on the chain and the one to approve", n)

@@ -53,6 +53,7 @@
                       :note="releaseNote(row.reason)"
                       confirm="Release"
                       done="Released"
+                      :refusals="HELD_REFUSALS"
                       @done="load"
                       @refused="load"
                       @toggle="hold"
@@ -64,11 +65,12 @@
                       :path="`/held-payments/${row.id}/send`"
                       :body="{ status: row.status, address, tag }"
                       :facts="row.facts"
-                      :note="SEND_NOTE"
-                      :what="sendText(row.sum, address.trim(), tag)"
+                      :note="sendNote(row)"
+                      :what="sendText(row, address.trim(), tag)"
                       :unready="address.trim() === ''"
                       confirm="Send"
                       done="On its way"
+                      :refusals="HELD_REFUSALS"
                       @done="load"
                       @refused="load"
                       @toggle="hold"
@@ -98,10 +100,11 @@
                       :path="`/held-payments/${row.id}/send`"
                       :body="{ status: row.status, address: row.destination.address, tag: row.destination.tag }"
                       :facts="row.facts"
-                      :note="SEND_NOTE"
-                      :what="sendText(row.sum, row.destination.address, row.destination.tag)"
+                      :note="sendNote(row)"
+                      :what="sendText(row, row.destination.address, row.destination.tag)"
                       confirm="Send"
                       done="On its way"
+                      :refusals="HELD_REFUSALS"
                       @done="load"
                       @refused="load"
                       @toggle="hold"
@@ -140,12 +143,18 @@ import { shortAddress } from "../shared/addressDisplay";
 import { consoleGet } from "../shared/api";
 import { can } from "../shared/can";
 import { formatAssetAmount } from "../shared/exactDecimal";
-import { HELD_FILTERS, HELD_PAGE, heldRow, releaseNote, type HeldPage, type HeldPayment } from "../shared/heldPayments";
+import {
+  HELD_FILTERS,
+  HELD_PAGE,
+  HELD_REFUSALS,
+  heldRow,
+  releaseNote,
+  sendLess,
+  type HeldPage,
+  type HeldPayment,
+} from "../shared/heldPayments";
 import { APPROVE_PAYOUT_DOOR } from "../shared/payoutApproval";
 import { usesDestinationTag } from "../shared/withdrawalForm";
-
-const SEND_NOTE =
-  "It is sent once, straight from the customer's address. The payout limits do not apply. This cannot be taken back.";
 
 // The routes enforce the keys; here they only decide what is drawn and asked for.
 const core = useCoreStore();
@@ -164,8 +173,10 @@ const now = ref(Date.now());
 const address = ref("");
 const tag = ref("");
 
-const sendText = (sum: string, to: string, tagged: string | number | null) =>
-  `Send ${sum} to ${to}${tagged === null || tagged === "" ? "" : `, tag ${tagged}`}`;
+const sendNote = (row: HeldPayment) =>
+  `It is sent once, straight from the customer's address${sendLess(row)}. The payout limits do not apply. This cannot be taken back.`;
+const sendText = (row: HeldPayment & { sum: string }, to: string, tagged: string | number | null) =>
+  `Send ${row.sum}${sendLess(row)}${sendLess(row) && ","} to ${to}${tagged === null || tagged === "" ? "" : `, tag ${tagged}`}`;
 
 const rows = computed(() =>
   payments.value.map((payment) => {

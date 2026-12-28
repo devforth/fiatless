@@ -335,6 +335,10 @@ test("a refusal is the backend's envelope on every route; anything else is its s
     }),
     { error: { code: "not_settled", message: "wait", rule: "movement_unconfirmed" } },
   );
+  const wrongAddress = { code: "invalid_request", message: "invalid request field", field: "destination.address" };
+  assert.deepEqual(refusalOf("answerHeldPayment", 400, { error: wrongAddress, request_id: "r1" }), {
+    error: wrongAddress,
+  });
   assert.deepEqual(
     refusalOf("listRates", 401, {
       error: { code: "authentication_required", message: "authentication required" },

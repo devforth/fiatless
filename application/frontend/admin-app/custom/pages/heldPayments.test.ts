@@ -13,6 +13,7 @@ const payment = (fields: Record<string, unknown> = {}) => ({
   reason: null,
   amount: "5.0000",
   symbol: "USDT",
+  native: false,
   customer: "8842",
   network: "Tron",
   network_kind: "MAINNET",
@@ -111,6 +112,45 @@ test("Send… waits for an address and asks an XRPL payment's tag", async () => 
       },
     },
   ]);
+});
+
+test("a send of the network's own coin says what it takes out of the amount, and a token's says nothing of it", async () => {
+  for (const [fields, less] of [
+    [{}, ""],
+    [{ native: true, symbol: "TRX" }, ", less the network fee"],
+    [{ native: true, symbol: "SOL", chain: "solana" }, ""],
+    [{ native: true, symbol: "XRP", chain: "xrpl" }, ", less the network fee and any reserve the account must keep"],
+  ] as const) {
+    for (const waits of [{}, { status: "needs_approval", destination: { address: TRON, tag: null } }]) {
+      const page = await open([payment({ ...fields, ...waits })]);
+      await button(page, "destination" in waits ? "Approve…" : "Send…")!.trigger("click");
+      await settle();
+      assert.ok(openDialog().text().includes(`straight from the customer's address${less}. The payout`), less);
+      page.unmount();
+    }
+  }
+});
+
+test("a refusal of an answer is written for the operator, not for the shop's developer", async () => {
+  const refused = async (status: number, error: Record<string, unknown>) => {
+    const page = await open([payment()], ANSWER, {
+      [`POST /held-payments/${ID}/release`]: { status, body: { error: { message: "raw", ...error } } },
+    });
+    await decide(page, "Release", "the check passed");
+    const said = refusalShown();
+    page.unmount();
+    return said;
+  };
+  assert.match(await refused(409, { code: "resource_conflict" }), /someone has already answered this payment/);
+  assert.match(await refused(409, { code: "payment_not_confirmed" }), /reorganisation took this payment/);
+  assert.match(
+    await refused(422, { code: "destination_not_allowed", field: "destination.address" }),
+    /belongs to Fiatless/,
+  );
+  assert.match(await refused(422, { code: "asset_unavailable" }), /payouts of this coin are off/);
+  assert.match(await refused(503, { code: "service_unavailable" }), /Finish the recovery/);
+  assert.match(await refused(400, { code: "invalid_request", field: "destination.address" }), /Check every character/);
+  assert.match(await refused(400, { code: "invalid_request" }), /raw \(invalid_request\)/);
 });
 
 test("Approve… names the whole destination, in its dialog and in the code's", async () => {

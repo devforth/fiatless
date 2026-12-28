@@ -39,7 +39,9 @@ wait have two buttons there, for whoever may approve a payout:
 - **Release**, when the merchant accepts the payment: the next sweep takes the money to the treasury. On a payment whose
   money already left the address, or may have, the dialog says so, and the merchant is told not to credit it.
 - **Send…**, when it does not: the money goes to the address you type. On a payment over a limit the button is
-  **Approve…**, and the money goes to the address the merchant named.
+  **Approve…**, and the money goes to the address the merchant named. The network's own coin, such as ETH, TRX or BTC,
+  arrives less the network fee, and XRP also less any reserve the customer's address must keep. For SOL and for a token
+  the treasury pays the fee.
 
 Neither can be taken back, and the merchant hears of both. No limit applies to what you send yourself, and it takes
 [a code](access.md#a-code-for-each-change).

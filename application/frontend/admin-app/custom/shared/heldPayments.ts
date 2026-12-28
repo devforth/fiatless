@@ -26,6 +26,8 @@ export type HeldPayment = {
   reason: string | null;
   amount: string;
   symbol: string;
+  /** The network's own coin, which pays the network fee of its own transfer. */
+  native: boolean;
   customer: string;
   network: string;
   network_kind: string;
@@ -66,6 +68,29 @@ export const releaseNote = (reason: string | null) =>
     : reason === "restored"
       ? `The money may have left before the backup was restored: look on the chain first. ${NO_CREDIT}`
       : "The merchant is told, and the next sweep takes the money to the treasury. This cannot be taken back.";
+
+/** What a send takes out of the amount: the install pays it for a token, and on Solana for SOL too. */
+export const sendLess = ({ native, chain }: Pick<HeldPayment, "native" | "chain">) =>
+  !native || chain === "solana"
+    ? ""
+    : chain === "xrpl"
+      ? ", less the network fee and any reserve the account must keep"
+      : ", less the network fee";
+
+/** What the backend may refuse here, by its code or the field it names: its own words are for a shop's developer. */
+export const HELD_REFUSALS: Record<string, string> = {
+  resource_conflict: "Nothing changed: someone has already answered this payment. Reload the page.",
+  payment_not_confirmed:
+    "Nothing changed: a chain reorganisation took this payment. It can be answered once it confirms again.",
+  destination_not_allowed:
+    "Nothing changed: this address belongs to Fiatless, a customer's or the treasury's. Enter another one.",
+  asset_unavailable:
+    "Nothing changed: payouts of this coin are off, so it cannot be sent. Turn them on on the network's page first.",
+  service_unavailable:
+    "Nothing changed: a restored database waits for its recovery. Finish the recovery, then answer again.",
+  "destination.address": "Nothing changed: this address cannot take this coin on this network. Check every character.",
+  "destination.tag": "Nothing changed: addresses on this network have no destination tag.",
+};
 
 type Mark = { word: string; tone: "good" | "warn" | "ok"; icon: "check" | "clock" | "warning" };
 const MARKS: Record<string, Mark> = {
