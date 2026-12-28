@@ -1542,10 +1542,13 @@ test("the read bounds join a resource's own read hooks, never replace them: wall
   const resource = config.resources.find(
     (candidate) => (candidate.resourceId ?? candidate.table) === "wallet_transactions",
   );
-  for (const phase of ["list", "show"]) {
+  // The bounds, then the network fence, then the list's own search.
+  for (const [phase, count] of [
+    ["list", 3],
+    ["show", 2],
+  ] as const) {
     const hooks = resource?.hooks?.[phase]?.beforeDatasourceRequest as unknown[] | undefined;
-    // The bounds, then the network fence.
-    assert.equal(hooks?.length, 2, `installing the bounds replaced wallet_transactions' ${phase} fence`);
+    assert.equal(hooks?.length, count, `installing the bounds replaced wallet_transactions' ${phase} fence`);
     assert.equal(hooks?.[0], readBoundsGuard);
   }
 });
