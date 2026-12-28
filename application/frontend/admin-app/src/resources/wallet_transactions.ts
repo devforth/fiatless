@@ -22,13 +22,14 @@ import { reasonOf } from "../logSafe.js";
 // On failure rows are marked unresolved, not bare: bare would show our own treasury as an external party.
 const addressColumns = ["sender_address", "recipient_address"] as const;
 
-// Each by its key: a send the lane linked, and on Bitcoin any version of the run that landed.
+// Each by its key: a send the lane linked, with the address it paid, and on Bitcoin any version of the run that landed,
+// whose recipient the transaction names itself.
 export const HELD_PAYMENT_SENDS_SQL = `
-  SELECT sent.chain_transaction_id::text AS id
+  SELECT sent.chain_transaction_id::text AS id, sent.destination_address AS address
     FROM public.withdrawals AS sent
    WHERE sent.chain_transaction_id = ANY($1::uuid[]) AND sent.payment_hold_id IS NOT NULL
   UNION
-  SELECT landed.id::text
+  SELECT landed.id::text, NULL
     FROM public.chain_transactions AS landed
     JOIN public.bitcoin_sweep_intents AS version
       ON version.blockchain_id = landed.blockchain_id AND version.txid = landed.tx_hash
@@ -40,8 +41,15 @@ async function annotateHeldPayments(rows: Record<string, unknown>[], adminforth:
   if (ids.length === 0) return;
   const client = adminforth.resource("wallets").dataConnector.client;
   const { rows: sends } = await client.query(HELD_PAYMENT_SENDS_SQL, [ids]);
-  const sent = new Set(sends.map((send: { id: string }) => send.id));
-  for (const row of rows) row[HELD_PAYMENT_ANNOTATION] = sent.has(foreignKeyOf(row, "chain_transaction_id"));
+  const sent = new Map<string | null, string | null>(
+    sends.map((send: { id: string; address: string | null }) => [send.id, send.address]),
+  );
+  for (const row of rows) {
+    const id = foreignKeyOf(row, "chain_transaction_id");
+    row[HELD_PAYMENT_ANNOTATION] = sent.has(id);
+    // A token's transaction names the token's contract, Solana's names nobody. A withheld recipient has no key here.
+    if ("recipient_address" in row) row.recipient_address = sent.get(id) ?? row.recipient_address;
+  }
 }
 
 const annotateMovements: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {

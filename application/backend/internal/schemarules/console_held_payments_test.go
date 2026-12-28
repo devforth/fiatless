@@ -112,8 +112,8 @@ func TestTheConsolePagesHeldPaymentsNewestFirst(t *testing.T) {
 	})
 }
 
-// The transactions list marks what took a held payment to its address, by a lane's send or a Bitcoin run, and no sweep;
-// Bitcoin's list of runs names it too.
+// The transactions list marks what took a held payment to its address, by a lane's send, which names that address, or a
+// Bitcoin run, and no sweep; Bitcoin's list of runs names it too.
 func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 	t.Parallel()
 	f := seedConsolidation(t)
@@ -124,11 +124,11 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 			SELECT ?, blockchain_id, ?, ?, id, 1, 'sending', 'tb1qshop', now() FROM chain_assets
 			 WHERE blockchain_id = ? AND standard = 'native'`, hold, f.chainTxID, wallet, f.blockchainID)
 	})
-	marked := func(what string, want bool) {
+	marked := func(what string, want bool, address any) {
 		t.Helper()
 		rows := asConsole(t, f.db, consoleSQL(t, "resources/wallet_transactions.ts", "HELD_PAYMENT_SENDS_SQL"),
 			"{"+f.chainTxID.String()+"}", "{"+f.chainTxID.String()+"}")
-		if got := len(rows) == 1 && rows[0]["id"] == f.chainTxID.String(); got != want || len(rows) > 1 {
+		if got := len(rows) == 1 && rows[0]["id"] == f.chainTxID.String() && rows[0]["address"] == address; got != want || len(rows) > 1 {
 			t.Fatalf("the transaction of %s is marked by %v, want %t", what, rows, want)
 		}
 	}
@@ -137,7 +137,7 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 		inputCount: f.inputCount, inputTotalSat: f.totalSat, treasurySat: 995_000, feeSat: 5_000, vsize: 400}); err != nil {
 		t.Fatal(err)
 	}
-	marked("a consolidation", false)
+	marked("a consolidation", false, nil)
 	listed := func(want string) {
 		t.Helper()
 		runs, err := ops.ReadConsolidations(t.Context(), f.db, f.blockchainID, 1)
@@ -152,7 +152,7 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 		})
 	}
 	of("bitcoin_sweep_runs", f.runID, &hold)
-	marked("a held payment's run", true)
+	marked("a held payment's run", true, nil)
 	listed("held_payment")
 	of("bitcoin_sweep_runs", f.runID, nil)
 
@@ -162,7 +162,7 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 		mustExec(t, tx, `UPDATE withdrawals SET status = 'confirmed', next_attempt_at = NULL, tx_hash = ?, chain_transaction_id = ?,
 			broadcast_at = now(), completed_at = clock_timestamp() WHERE id = ?`, strings.Repeat("33", 32), f.chainTxID, send)
 	})
-	marked("a held payment's send", true)
+	marked("a held payment's send", true, "tb1qshop")
 	of("withdrawals", send, nil)
-	marked("a sweep", false)
+	marked("a sweep", false, nil)
 }
