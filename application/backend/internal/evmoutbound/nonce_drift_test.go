@@ -548,6 +548,40 @@ func TestANodeThatHangsAtANewerConfirmedBlockLeavesTheHoldNamedAndFresh(t *testi
 	}
 }
 
+// A gate whose own read fails while the node answers the cursor's nonce holds the network for that error alone: no nonce
+// drifted, so nothing is recorded or named as one.
+func TestAReadThatFailsAtTheCursorsNonceRecordsNoDrift(t *testing.T) {
+	t.Parallel()
+	for name, failing := range map[string]int{"the answers above both counts": 1, "the answer past the cursor": 2} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := newNonceGate(t, proofTip, 1, &fakeOutboundNode{nonce: 1, canonicalNonce: 1})
+			asRuntime(t, g.preparationFixture, map[uuid.UUID]NodeRPC{g.blockchainID: g.rpc}, func(worker *Worker) {
+				lost, reads := errors.New("the database went away"), 0
+				if err := worker.store.db.Callback().Row().Before("gorm:row").Register("test:lose-a-kept-answer", func(tx *gorm.DB) {
+					if strings.Contains(tx.Statement.SQL.String(), "proof.account_nonce >") {
+						if reads++; reads == failing {
+							_ = tx.AddError(lost)
+						}
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := worker.ProcessNext(t.Context()); !errors.Is(err, lost) || strings.Contains(err.Error(), "drift") {
+					t.Fatalf("the tick failed with %v, want the lost read alone", err)
+				}
+				if state := payoutState(t, g.preparationFixture, g.payout); state != "queued/0/-/0/0" || len(g.node.sent) != 0 {
+					t.Fatalf("the payout is %s after %d sends, want it queued, unnamed and unsent", state, len(g.node.sent))
+				}
+				if err := worker.ProcessNext(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			})
+			g.requireSent(1)
+		})
+	}
+}
+
 // Under the lock the preparation refuses a nonce an answer kept since the gate read shows taken, at a canonical block,
 // a count-only one included (the sweep's consumed legs keep those); an answer that shows only lower nonces taken, or
 // one at a block a rewind orphaned, signs.

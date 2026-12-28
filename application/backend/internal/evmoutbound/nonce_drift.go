@@ -324,14 +324,15 @@ func (w *Worker) readTreasuryNonce(ctx context.Context, state treasuryNonceState
 	}
 	nonce := treasuryNonce{pending: pending}
 	if err := w.supersedeKeptAnswers(readContext, network, treasury, state, max(pending, cursor)); err != nil {
-		return nonce, true, err
+		// Its error holds the network; a nonce at or below the cursor has not drifted.
+		return nonce, pending > cursor, err
 	}
 	if pending <= cursor {
 		db := w.store.db.WithContext(ctx)
 		// An answer kept earlier showing the cursor's nonce taken holds whatever the node answers now, unread included.
 		kept, err := KeptAnswerPast(db, state.BlockchainID, state.Treasury, cursor)
 		if err != nil {
-			return nonce, true, err
+			return nonce, false, err
 		}
 		if kept != nil {
 			warnStalePendingNonce(state.BlockchainID, pending, kept.Nonce, kept.BlockPosition)
