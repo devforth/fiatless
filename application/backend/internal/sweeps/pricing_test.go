@@ -9,6 +9,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/evmoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
@@ -213,6 +214,11 @@ func (n *fakeSolanaNode) NetworkReference(context.Context) (string, error) {
 func (n *fakeSolanaNode) TokenAccountRentLamports(context.Context, string, string) (int64, error) {
 	n.calls++
 	return n.rent, nil
+}
+
+func (n *fakeSolanaNode) Treasury(context.Context, string) (solanaoutbound.TreasuryBalance, error) {
+	n.calls++
+	return solanaoutbound.TreasuryBalance{RentExemptLamports: 890_880, TokenAccountRentLamports: 2_039_280}, nil
 }
 
 // validSolanaNativePlan's conservation: the treasury pays the fee as fee payer, so ceiling = retain + amount, and the

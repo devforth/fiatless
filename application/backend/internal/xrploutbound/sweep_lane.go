@@ -30,8 +30,8 @@ const depositNotFoundCode = "deposit_account_not_found"
 // The ledger's XRP cannot hold the sweep's fee: the payouts' failure code, here a wait.
 const insufficientBalanceCode = "insufficient_balance"
 
-// Only a due sweep is named waiting on the treasury: a deferred or spent one keeps why its last attempt ended.
-var dueSweep = ` AND ` + outbound.Due("candidate")
+// Only a due sweep to the treasury is named waiting on it: a deferred or spent one keeps why its last attempt ended.
+var dueSweep = ` AND candidate.payment_hold_id IS NULL AND ` + outbound.Due("candidate")
 
 // The treasury's AccountRoot flags a sweep, which carries no destination tag and no preauthorization, cannot pass.
 const (
@@ -141,7 +141,7 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 			return err
 		}
 		filter += `
-			          AND ` + refused + ` IS NULL`
+			          AND (candidate.payment_hold_id IS NOT NULL OR ` + refused + ` IS NULL)`
 	}
 	execution, err := w.store.claim(ctx, w.config.Owner, w.config.NetworkIDs, w.config.LeaseDuration, filter)
 	if errors.Is(err, ErrNoWork) {
@@ -192,6 +192,11 @@ func (w *SweepWorker) sign(ctx context.Context, execution Execution, reserve Net
 		logSequenceHold(lease.WithdrawalID)
 		return nil
 	}
+	if execution.HeldPayment {
+		if refused, err := w.shopsAddressRefuses(ctx, execution, reserve); refused || err != nil {
+			return err
+		}
+	}
 	signer, err := w.keys.Signer(ctx, outbound.DepositKey{
 		WalletID: *execution.SourceWalletID, DerivationPath: execution.DerivationPath, Address: execution.SourceAddress,
 	})
@@ -212,6 +217,30 @@ func (w *SweepWorker) sign(ctx context.Context, execution Execution, reserve Net
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.config.RetryDelay, w.node.Submit)
 	return err
+}
+
+// What the treasury is asked before every sweep, asked of the address the shop named: a refusal ends the send unsigned
+// under the payouts' code for it.
+func (w *SweepWorker) shopsAddressRefuses(ctx context.Context, execution Execution, reserve NetworkReserve) (
+	bool, error,
+) {
+	account, readErr := w.node.AccountState(ctx, execution.DestinationAddress)
+	if execution.DestinationTag != nil {
+		account.Flags &^= lsfRequireDestTag
+	}
+	refused, err := TreasuryRefusal(account.Flags, readErr, execution.AmountDrops, reserve.BaseDrops)
+	if err != nil {
+		return true, errors.Join(fmt.Errorf("read the XRPL account a held payment goes to: %w", err),
+			w.deferClaim(ctx, execution.Lease, "rpc_estimate_failed"))
+	}
+	if refused == "" {
+		return false, nil
+	}
+	refusal := destinationRefusals[map[string]string{
+		TreasuryUnfunded: "tecNO_DST_INSUF_XRP", TreasuryNeedsTag: "tecDST_TAG_NEEDED", TreasuryNeedsAuth: "tecNO_PERMISSION",
+	}[refused]]
+	return true, w.store.FailUnsignedClaim(ctx, execution.Lease, refusal.code,
+		refusal.message+", so it was not signed and paid no fee")
 }
 
 // A signing that committed nothing goes back, waits or ends, by why.

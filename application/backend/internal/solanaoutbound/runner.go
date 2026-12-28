@@ -126,23 +126,13 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 
 	request := SigningRequest{FeeLamports: w.config.FeeLamports, ProviderID: w.config.ProviderID, Treasury: &treasury}
 	// Asked before the blockhash: the lookup is slow and the blockhash is perishable.
-	if execution.Mint != "" {
-		var missing bool
-		if err = w.node.DestinationOwner(ctx, execution.DestinationAddress); err == nil {
-			_, missing, err = w.node.DestinationAccountRent(ctx, execution.DestinationAddress, execution.Mint)
-		}
-		if err != nil {
-			read := fmt.Errorf("read the Solana destination token account: %w", err)
-			// Unusable is an answer and spends the attempt; unknown is back-pressure and does not.
-			if errors.Is(err, ErrDestinationAccountUnusable) {
-				return errors.Join(read, w.release(ctx, execution.Lease, "destination_token_account_unusable"))
-			}
-			return errors.Join(read, w.deferClaim(ctx, execution.Lease, "destination_token_account_unknown"))
-		}
-		if missing {
-			// The whole minimum, never the shortfall read: the recipient can empty its own prefunded address first.
-			request.DestinationAccountRentLamports = int64(treasury.TokenAccountRentLamports) //nolint:gosec // G115: rentExempt held it to maxRentLamports
-		}
+	request.DestinationAccountRentLamports, err = openingRent(ctx, w.node, *execution, treasury)
+	switch {
+	// Unusable is an answer and spends the attempt; unknown is back-pressure and does not.
+	case errors.Is(err, ErrDestinationAccountUnusable):
+		return errors.Join(err, w.release(ctx, execution.Lease, destinationUnusableCode))
+	case err != nil:
+		return errors.Join(err, w.deferClaim(ctx, execution.Lease, destinationUnknownCode))
 	}
 	if passed, err := w.dryRun(ctx, *execution, request); !passed {
 		return err
@@ -187,6 +177,31 @@ func (w *Worker) ProcessNext(ctx context.Context) error {
 	}
 	_, err = w.store.Broadcast(ctx, prepared, w.node.Send)
 	return err
+}
+
+const (
+	destinationUnusableCode = "destination_token_account_unusable"
+	destinationUnknownCode  = "destination_token_account_unknown"
+)
+
+// What the treasury pays to open the token account at an address of others: nothing where it stands, else the whole
+// minimum, never the shortfall read, since its owner can empty a prefunded address first.
+func openingRent(ctx context.Context, node Node, execution Execution, treasury TreasuryBalance) (int64, error) {
+	if execution.Mint == "" {
+		return 0, nil
+	}
+	missing := false
+	err := node.DestinationOwner(ctx, execution.DestinationAddress)
+	if err == nil {
+		_, missing, err = node.DestinationAccountRent(ctx, execution.DestinationAddress, execution.Mint)
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read the Solana destination token account: %w", err)
+	}
+	if !missing {
+		return 0, nil
+	}
+	return int64(treasury.TokenAccountRentLamports), nil //nolint:gosec // G115: rentExempt held it to maxRentLamports
 }
 
 // A transfer the node would include and fail burns its fee for nothing, so it fails unsigned instead.
@@ -282,7 +297,7 @@ func judgeDryRun(failure any, tokenTransfer int) dryRunAnswer {
 			}
 		}
 		// Account 0 is the fee payer, the treasury: below its rent floor.
-		if rent, ok := failure["InsufficientFundsForRent"].(map[string]any); ok && fmt.Sprint(rent["account_index"]) == "0" {
+		if shortOfRent(failure, 0) {
 			return dryRunShortOfSOL
 		}
 		for kind := range failure {
@@ -292,6 +307,13 @@ func judgeDryRun(failure any, tokenTransfer int) dryRunAnswer {
 		}
 	}
 	return dryRunRefuses
+}
+
+// Whether the transaction would leave this account of its list below the rent-exempt minimum.
+func shortOfRent(failure any, account int) bool {
+	kinds, _ := failure.(map[string]any)
+	rent, ok := kinds["InsufficientFundsForRent"].(map[string]any)
+	return ok && fmt.Sprint(rent["account_index"]) == strconv.Itoa(account)
 }
 
 // The treasury's account for every mint a due payout sends; a mint that will not parse is left out, so held back. A

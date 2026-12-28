@@ -54,9 +54,9 @@ If you do not accept a payment, do not release it. Send its money away, as the n
 
 ## Send the money to an address
 
-On EVM networks and Tron you can send a payment you do not accept straight from the customer's address, for example back to the customer. On the other networks this answers `422` with `asset_unavailable`.
+You can send a payment you do not accept straight from the customer's address, for example back to the customer. On Bitcoin this answers `422` with `asset_unavailable`.
 
-1. Ask the customer for the address. Do not take the one the payment came from: an exchange often sends from an address where it credits nobody.
+1. Ask the customer for the address, and on XRPL for its destination tag, which goes into `destination` as `tag`. Do not take the one the payment came from: an exchange often sends from an address where it credits nobody.
 2. Call `decideHeldPayment` with it:
 
    ```sh
@@ -69,14 +69,18 @@ On EVM networks and Tron you can send a payment you do not accept straight from 
 3. Never credit this payment.
 4. Wait for `held_payment.updated` with `status: "returned"`. `amount_sent` is what the address received, and `tx_hash` the transaction.
 
-It is sent once, and never more than the payment brought. The network fee of a native coin, such as TRX or ETH, comes out of the amount. For a token the install pays it.
+It is sent once, and never more than the payment brought. The network fee of a native coin, such as TRX or ETH, comes out of the amount. For a token, and for SOL, the install pays it.
 
 If the event says `waiting`, the money did not arrive. `reason` says why, and you answer again: name another address, name the same one, or release the payment.
 
 | `reason` | What happened |
 |---|---|
 | `token_refused`, `node_refuses_the_transfer` | The address or the token refused the transfer. Name another address |
-| `amount_below_fee` | The payment is not worth its network fee |
+| `destination_tag_required` | The XRPL address takes only payments with a destination tag. Ask the customer for it |
+| `destination_refuses_the_sender` | The XRPL address takes payments only from senders it authorized. Name another address |
+| `destination_account_below_reserve` | The XRPL address has no account yet, and the payment is too small to create one. Name one that has |
+| `destination_token_account_unusable` | The Solana address cannot receive this token. Name another address |
+| `amount_below_fee` | The payment is not worth its network fee, or the customer's address must keep all of it |
 | `money_already_left` | Money left the customer's address outside this install's records. Look on the chain first whether the address you named has it |
 | `restored` | The operator restored the database. See [Rare cases](#rare-cases) |
 | `payment_brought_less` | The payment came back from a reorg with less than it brought before |
@@ -88,6 +92,8 @@ Once the status is `sending`, `returned` or `released`, another answer gets `409
 
 - **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment. An answer then gets `409` with `payment_not_confirmed`: credit nothing. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, and you answer then. It names it even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
 - **The payment comes back with another amount.** If you released it before, the new amount is swept without a second question. If not, it waits with the new amount.
+- **An XRPL address keeps its reserve.** The network lets no account go below its base reserve, 1 XRP when this was written. So the first payment to a customer's address arrives without it, and the next ones whole, less the fee.
+- **A Solana address keeps nothing or a minimum.** If the send would leave the customer's address less SOL than the network's rent-exempt minimum, a part of a thousandth of a SOL, that minimum stays there and the send is smaller by the difference. An address new to Solana cannot receive less SOL than the minimum either: such a send fails as `node_refuses_the_transfer`.
 - **A send failed on the chain.** It still paid its network fee. For a native coin the next send takes that fee out of the money at the customer's address, so less can arrive.
 - **You answered again after a failed send.** The next one can wait up to an hour.
 - **A deep reorg meets a send.** If a reorg removes more blocks than the network's confirmations, a send that is already signed can take the next payment at that address, a failed one can still land after you answered again, and one that arrived can leave the chain for good while its status stays `returned`. No answer of yours can prevent this. Your operator sees the last one in an alert.

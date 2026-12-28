@@ -844,7 +844,7 @@ paths:
         the money could not be sent, the payment is `waiting` again with a
         `reason`, and you answer again.
 
-        `send` works on EVM networks and Tron; elsewhere it answers `422` with
+        `send` works on every network but Bitcoin, where it answers `422` with
         `asset_unavailable`. An address of the install itself, a customer's or
         the treasury's, answers `422` with `destination_not_allowed`.
 
@@ -2716,7 +2716,9 @@ components:
             - type: 'null'
           description: >-
             What the address received, once `returned`: the payment's amount,
-            less the network fee for a network's own coin.
+            less the network fee for a network's own coin, which on Solana the
+            install pays. It can be less by what the customer's address must
+            keep on XRPL and Solana.
         tx_hash:
           type: [string, 'null']
           description: The transaction that paid the address, once `returned`.
@@ -2726,11 +2728,12 @@ components:
             On `needs_approval`, the limit that asks for an operator, in words.
             On `waiting`, why an earlier send did not happen, as a code:
             `money_already_left`, `payment_brought_less`, `amount_below_fee`,
-            `node_refuses_the_transfer`, `token_refused`, `restored` or the
-            send's own failure code. Before you answer after
+            `node_refuses_the_transfer`, `token_refused`,
+            `destination_token_account_unusable`, `restored` or the send's own
+            failure code. Before you answer after
             `money_already_left` or `restored`, look on the chain whether the
             address has the money.
-          examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less]
+          examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less, destination_token_account_unusable]
 
     TransactionType:
       type: string

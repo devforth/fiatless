@@ -38,10 +38,15 @@ type sweepNode struct {
 	outcome  SendOutcome
 	asked    []string
 	sent     []string
+	// Runs on each account read.
+	onAccount func(address string)
 }
 
 func (n *sweepNode) AccountState(_ context.Context, address string) (AccountState, error) {
 	n.asked = append(n.asked, address)
+	if n.onAccount != nil {
+		n.onAccount(address)
+	}
 	if err := n.unread[address]; err != nil {
 		return AccountState{}, err
 	}

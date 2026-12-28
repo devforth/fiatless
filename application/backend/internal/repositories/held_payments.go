@@ -50,7 +50,7 @@ var (
 
 // The networks whose lane sends a held payment to an address.
 func sendsHeldPayments(chainCode string) bool {
-	return chainFamily(chainCode) == evmFamily || chainCode == "tron"
+	return chainCode != "bitcoin"
 }
 
 type heldPaymentRow struct {

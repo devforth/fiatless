@@ -208,8 +208,6 @@ type SolanaNode interface {
 	SPLBalanceAtHead(ctx context.Context, owner, mint string) (*big.Int, error)
 	// Every token account owner holds of mint, as ingestion credits it.
 	SPLBalanceHeld(ctx context.Context, owner, mint string) (*big.Int, error)
-	// The fee payer's lamports and its rent-exempt minimum.
-	Treasury(ctx context.Context, address string) (solanaoutbound.TreasuryBalance, error)
 }
 
 type SolanaFamily struct {
@@ -222,9 +220,16 @@ func (f SolanaFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	h := c.Holding
 	lamports := func(ctx context.Context) (*big.Int, error) { return f.Node.LamportBalanceAtHead(ctx, h.Source) }
 	if c.Native {
-		if _, err := ReadHead(ctx, f.Network, f.Node, lamports, c.Confirmed, ErrSolanaPlanningNode,
-			ErrBehindLedger); err != nil {
+		head, err := ReadHead(ctx, f.Network, f.Node, lamports, c.Confirmed, ErrSolanaPlanningNode, ErrBehindLedger)
+		if err != nil {
 			return Plan{}, nodeError(err)
+		}
+		if h.returned() {
+			treasury, err := f.Node.Treasury(ctx, h.Treasury)
+			if err != nil {
+				return Plan{}, nodeError(err)
+			}
+			h.Retain = solanaReturnRetain(h.Retain, c.Confirmed, head, new(big.Int).SetUint64(treasury.RentExemptLamports))
 		}
 		h.Ceiling = c.Confirmed
 		plan, err := PriceSolanaNative(ctx, f.Node, f.Network, f.LamportsPerSignature, h, wallClock)
@@ -243,6 +248,10 @@ func (f SolanaFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	}
 	// Only the associated account moves; tokens held in others stay.
 	h.Ceiling = Lower(c.Confirmed, head)
+	if h.returned() {
+		// The rest may be those: the payment goes as far as the associated account holds it.
+		h.Ceiling = Lower(c.Confirmed, new(big.Int).Add(head, h.Retain))
+	}
 	plan, err := PriceSolanaSPL(ctx, f.Node, f.Network, f.LamportsPerSignature, h, wallClock)
 	if errors.Is(err, ErrSolanaSPLAmountRange) {
 		return Plan{}, err
@@ -329,13 +338,18 @@ func (f XRPLFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	if !HeadCovers(balance, c.Confirmed) {
 		return Plan{}, nodeError(ErrBehindLedger)
 	}
+	if h.returned() {
+		// The address's other money covers the reserve as far as it goes: the larger of the two stays, not both.
+		h.Retain = new(big.Int).Sub(h.Retain, Lower(h.Retain, reserve))
+	}
 	h.Retain, err = XRPLRetainDrops(h.Retain, reserve.Int64())
 	if err != nil {
 		return Plan{}, nodeError(err)
 	}
 	h.Ceiling = c.Confirmed
 	plan, err := PriceXRPLNative(ctx, f.Node, f.Network, f.FeeDrops, h, wallClock)
-	if err != nil || plan.Verdict != VerdictTransfer {
+	// The lane asks the address the shop named, with its tag, before it signs.
+	if err != nil || plan.Verdict != VerdictTransfer || h.returned() {
 		return plan, nodeError(err)
 	}
 	treasury, readErr := f.Node.XRPLAccountAtValidatedLedger(ctx, h.Treasury)

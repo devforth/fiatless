@@ -44,6 +44,8 @@ type treasuryNode struct {
 	sent      int
 	// A read after the claim that the node does not answer.
 	rentErr error
+	// The answers for another owner than the treasury: its token account, and whether it is a wallet.
+	shop tokenAccountAnswer
 	// The dry run's TransactionError, or no answer.
 	dryRun    any
 	dryRunErr error
@@ -77,11 +79,26 @@ func (n *treasuryNode) Send(context.Context, string) (SendOutcome, string, error
 	return SendAccepted, "sig", nil
 }
 
-func (n *treasuryNode) DestinationAccountRent(context.Context, string, string) (int64, bool, error) {
+type tokenAccountAnswer struct {
+	owner, notAWallet string
+	rent              int64
+	missing           bool
+	err               error
+}
+
+func (n *treasuryNode) DestinationAccountRent(_ context.Context, owner, _ string) (int64, bool, error) {
+	if n.shop.owner == owner {
+		return n.shop.rent, n.shop.missing, n.shop.err
+	}
 	return n.rent, n.rent > 0 || n.missing, n.rentErr
 }
 
-func (n *treasuryNode) DestinationOwner(context.Context, string) error { return nil }
+func (n *treasuryNode) DestinationOwner(_ context.Context, owner string) error {
+	if n.shop.notAWallet == owner {
+		return fmt.Errorf("%w: it is an account, not a wallet", ErrDestinationAccountUnusable)
+	}
+	return nil
+}
 
 // Runs the lane as the role it has in production; the fixture was seeded as the owner.
 func (f *fixture) asRuntime(t *testing.T, node Node, run func(store *Store, worker *Worker)) {

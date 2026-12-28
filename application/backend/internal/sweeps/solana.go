@@ -64,6 +64,29 @@ type SolanaPricingRPC interface {
 	ReferenceNode
 	// The rent the treasury's token account for mint still needs: zero once it exists.
 	TokenAccountRentLamports(ctx context.Context, treasury, mint string) (int64, error)
+	// The fee payer's lamports, and the rent-exempt minimums of an account and of a token account.
+	Treasury(ctx context.Context, address string) (solanaoutbound.TreasuryBalance, error)
+}
+
+// What a held payment's address keeps: all but the payment, or its rent-exempt minimum where that rest is less, since
+// the cluster leaves no account between nothing and the minimum. head counts what the ledger has not confirmed yet.
+func solanaReturnRetain(retain, confirmed, head, minimum *big.Int) *big.Int {
+	rest := new(big.Int).Sub(head, confirmed)
+	rest.Add(rest, retain)
+	if rest.Sign() == 0 || rest.Cmp(minimum) >= 0 {
+		return retain
+	}
+	return new(big.Int).Add(retain, new(big.Int).Sub(minimum, rest))
+}
+
+// The rent the send may pay for the receiver's token account. For the shop's address always a whole one: its owner can
+// empty a prefunded address before the send opens it, and the lane asks whether the account is there.
+func solanaOpeningRent(ctx context.Context, node SolanaPricingRPC, holding Holding) (int64, error) {
+	if !holding.returned() {
+		return node.TokenAccountRentLamports(ctx, holding.Treasury, holding.Token)
+	}
+	treasury, err := node.Treasury(ctx, holding.Treasury)
+	return int64(treasury.TokenAccountRentLamports), err //nolint:gosec // G115: the node's reader bounds it
 }
 
 // A native sweep: one co-signed transaction whose fee the treasury pays, so amount = ceiling - retain.
@@ -114,7 +137,7 @@ func PriceSolanaSPL(
 		return Plan{}, err
 	}
 	// Asked of the node, and a node error stops the plan: a wrong rent either way misprices the hold.
-	rent, err := node.TokenAccountRentLamports(ctx, holding.Treasury, holding.Token)
+	rent, err := solanaOpeningRent(ctx, node, holding)
 	if err != nil {
 		return Plan{}, err
 	}

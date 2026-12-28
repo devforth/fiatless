@@ -46,10 +46,12 @@ type SweepSigner interface {
 
 // No funding leg: the treasury is the fee payer of a transfer the deposit wallet authorises.
 type SweepPlan struct {
-	// Treasury is the fee payer and the destination.
-	Treasury string
-	Source   string
-	Amount   uint64
+	// Treasury pays the fee and the token account's rent; Destination gets the amount: the treasury too, or the address
+	// the shop named for a held payment.
+	Treasury    string
+	Source      string
+	Destination string
+	Amount      uint64
 
 	Blockhash            string
 	LastValidBlockHeight uint64
@@ -96,7 +98,7 @@ func BuildSignedSweep(
 	}
 	if plan.Treasury == "" || plan.Treasury != treasury.Address() {
 		return SignedSweep{}, fmt.Errorf(
-			"%w: the plan consolidates to %q but the treasury key holds %q",
+			"%w: the plan's fee payer is %q but the treasury key holds %q",
 			ErrInvalidSweep, plan.Treasury, treasury.Address())
 	}
 	if plan.Source == "" || plan.Source != source.Address() {
@@ -232,10 +234,14 @@ func sweepTransaction(plan SweepPlan) (*solana.Transaction, solana.PublicKey, so
 func sweepInstructions(
 	plan SweepPlan, treasuryKey, sourceKey solana.PublicKey,
 ) ([]solana.Instruction, error) {
+	destinationKey, err := solana.PublicKeyFromBase58(plan.Destination)
+	if err != nil {
+		return nil, fmt.Errorf("%w: unusable destination %q: %v", ErrInvalidSweep, plan.Destination, err)
+	}
 	if plan.Mint == "" {
 		// Native: the treasury pays the fee, so the deposit wallet may be emptied to zero.
 		return []solana.Instruction{
-			system.NewTransferInstruction(plan.Amount, sourceKey, treasuryKey).Build(),
+			system.NewTransferInstruction(plan.Amount, sourceKey, destinationKey).Build(),
 		}, nil
 	}
 	mint, err := solana.PublicKeyFromBase58(plan.Mint)
@@ -246,7 +252,7 @@ func sweepInstructions(
 	if err != nil {
 		return nil, err
 	}
-	destinationAccount, err := sweepTokenAccount(plan.Treasury, plan.Mint)
+	destinationAccount, err := sweepTokenAccount(plan.Destination, plan.Mint)
 	if err != nil {
 		return nil, err
 	}
@@ -271,9 +277,9 @@ func sweepInstructions(
 	}
 
 	return []solana.Instruction{
-		// Always and idempotent: nothing records whether the treasury's account exists; the ceiling covers rent.
+		// Always and idempotent: nothing records whether the destination's account exists; the ceiling covers rent.
 		associatedtokenaccount.NewCreateIdempotentInstruction(
-			treasuryKey, treasuryKey, mint).Build(),
+			treasuryKey, destinationKey, mint).Build(),
 		transfer,
 	}, nil
 }

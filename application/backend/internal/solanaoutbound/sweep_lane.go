@@ -18,13 +18,14 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/tasks"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
-// The payout lane's sweep instance: the deposit's key authorises each transfer, the treasury's pays and receives it.
+// The payout lane's sweep instance: the deposit's key authorises each transfer, the treasury's pays its fee.
 const SweepOwner = "fiatless-solana-sweep"
 
 // A consolidation's signatures: the treasury's as fee payer, the deposit wallet's as authority.
@@ -78,7 +79,8 @@ type feePayer struct {
 	unusable, unread []uuid.UUID
 }
 
-// Why the treasury cannot carry this sweep (alias candidate), NULL if it can; integers and UUIDs only.
+// Why the treasury cannot carry this sweep (alias candidate), NULL if it can; integers and UUIDs only. A held payment's
+// send never enters the treasury's own token accounts: only its planned fee and rent have to be there.
 func (p feePayer) heldBackReason() string {
 	rent := "0"
 	if len(p.rent) > 0 {
@@ -90,9 +92,10 @@ func (p feePayer) heldBackReason() string {
 		rent = cases.String() + " ELSE 0 END"
 	}
 	return fmt.Sprintf(`CASE
-	         WHEN %s THEN '%s'
-	         WHEN %s THEN '%s'
-	         WHEN %d::numeric - %d - %d - %s - %s < 0 THEN '%s'
+	         WHEN candidate.payment_hold_id IS NULL AND %s THEN '%s'
+	         WHEN candidate.payment_hold_id IS NULL AND %s THEN '%s'
+	         WHEN %d::numeric - %d - CASE WHEN candidate.payment_hold_id IS NULL THEN %d + %s
+	                                      ELSE candidate.max_fee_atomic END - %s < 0 THEN '%s'
 	       END`,
 		candidateAssetIn(p.unusable), treasuryAccountBlockCode, candidateAssetIn(p.unread), nodeNotReadyCode,
 		p.Lamports, p.RentExemptLamports, p.fee, rent, "(1000000000 * "+solHolds.Held("candidate.blockchain_id")+")",
@@ -121,10 +124,13 @@ func NewSweepWorker(
 	return &SweepWorker{store: store, node: node, treasury: treasury, deposits: deposits, config: config}, nil
 }
 
-// One claimed sweep: the deposit is the source, the treasury the destination.
+// One claimed sweep: the deposit is the source, the treasury the fee payer and the destination.
 type SweepExecution struct {
 	Execution
-	Key outbound.DepositKey
+	Key      outbound.DepositKey
+	Treasury string
+	// A held payment's send: its destination is the address the shop named, not the treasury.
+	HeldPayment bool
 	// Every lamport the sweep may hold for its fee and rent, as the planner priced it.
 	MaxFee int64
 }
@@ -156,6 +162,18 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 	}
 	lease := execution.Lease
 	rent := payer.rent[lease.ChainAssetID]
+	if execution.HeldPayment {
+		rent, err = openingRent(ctx, w.node, execution.Execution, treasury)
+		switch {
+		case errors.Is(err, ErrDestinationAccountUnusable):
+			applog.L().Warn("the address a held payment goes to cannot receive its token; the send ends unsigned",
+				"withdrawal_id", lease.WithdrawalID, "network_id", lease.BlockchainID, "error", err)
+			return w.store.FailUnsignedClaim(ctx, lease, destinationUnusableCode,
+				"the address cannot receive this token, so the transfer was not signed and paid no fee")
+		case err != nil:
+			return errors.Join(err, w.deferClaim(ctx, lease, destinationUnknownCode))
+		}
+	}
 	if payer.fee+rent > execution.MaxFee {
 		return w.store.FailUnsignedClaim(ctx, lease, sweepStaleCode,
 			"the sweep's fee and rent are above the ceiling it was planned under; the planner plans it again")
@@ -168,10 +186,11 @@ func (w *SweepWorker) ProcessNext(ctx context.Context) error {
 		return errors.Join(err, w.deferClaim(ctx, lease, outbound.SigningInterruptedCode))
 	}
 	plan := SweepPlan{
-		Treasury: execution.DestinationAddress, Source: execution.SourceAddress, Amount: execution.AmountAtomic,
-		Mint: execution.Mint, Decimals: uint8(execution.AssetDecimals), //nolint:gosec // G115: chain_assets holds 0..255
+		Treasury: execution.Treasury, Source: execution.SourceAddress, Destination: execution.DestinationAddress,
+		Amount: execution.AmountAtomic, Mint: execution.Mint,
+		Decimals: uint8(execution.AssetDecimals), //nolint:gosec // G115: chain_assets holds 0..255
 	}
-	if passed, err := w.dryRun(ctx, lease, plan); !passed {
+	if passed, err := w.dryRun(ctx, *execution, plan); !passed {
 		return err
 	}
 	window, err := ScannedWindow(ctx, w.store.db, lease.BlockchainID)
@@ -228,7 +247,8 @@ func (w *SweepWorker) feePayer(ctx context.Context, treasury TreasuryBalance) (f
 }
 
 // A refused sweep would burn the treasury's fee; the answer never touches the treasury's own refusal record.
-func (w *SweepWorker) dryRun(ctx context.Context, lease Lease, plan SweepPlan) (bool, error) {
+func (w *SweepWorker) dryRun(ctx context.Context, execution SweepExecution, plan SweepPlan) (bool, error) {
+	lease := execution.Lease
 	// Any blockhash: the node runs it under a fresh one.
 	plan.Blockhash = solana.Hash{}.String()
 	wire, err := UnsignedSweep(plan)
@@ -244,7 +264,7 @@ func (w *SweepWorker) dryRun(ctx context.Context, lease Lease, plan SweepPlan) (
 		return false, errors.Join(fmt.Errorf("simulate the Solana sweep: %w", err),
 			w.deferClaim(ctx, lease, "rpc_estimate_failed"))
 	}
-	// The transfer from the deposit follows the creation of the treasury's token account in a token sweep.
+	// The transfer from the deposit follows the creation of the destination's token account in a token sweep.
 	transfer := 0
 	if plan.Mint != "" {
 		transfer = 1
@@ -262,9 +282,18 @@ func (w *SweepWorker) dryRun(ctx context.Context, lease Lease, plan SweepPlan) (
 		return false, w.store.FailUnsignedClaim(ctx, lease, sweepStaleCode,
 			"the deposit wallet no longer holds what the sweep moves; the planner plans it again")
 	}
+	// Account 1 is the deposit wallet: what arrived there since the plan is too little to stay by itself.
+	if execution.HeldPayment && shortOfRent(failure, 1) {
+		return false, w.store.FailUnsignedClaim(ctx, lease, sweepStaleCode,
+			"the deposit wallet would keep less than the rent-exempt minimum; the planner plans it again")
+	}
 	answer, _ := json.Marshal(failure)
 	applog.L().Warn("the node refuses a sweep from its deposit wallet; it fails unsigned",
 		"withdrawal_id", lease.WithdrawalID, "network_id", lease.BlockchainID, "answer", string(answer))
+	if execution.HeldPayment {
+		return false, w.store.FailUnsignedClaim(ctx, lease, treasurycustody.NodeRefusesTransfer,
+			"the network's node would refuse the transfer to this address, so it was not signed and paid no fee")
+	}
 	return false, w.store.FailUnsignedClaim(ctx, lease, sourceRefusesCode,
 		"the network's node would refuse this sweep from its deposit wallet, so it was not signed and paid no fee")
 }
@@ -340,7 +369,7 @@ func (s *Store) claimSweep(ctx context.Context, config WorkerConfig, payer feePa
 	return &execution, nil
 }
 
-// The deposit's key by its recorded path, and a sweep only to the bound treasury.
+// The deposit's key by its recorded path, and a sweep only to the bound treasury, or a held payment's to its address.
 func loadSweepExecution(tx *gorm.DB, lease Lease) (SweepExecution, error) {
 	var row struct {
 		Shared         executionRow `gorm:"embedded"`
@@ -348,10 +377,12 @@ func loadSweepExecution(tx *gorm.DB, lease Lease) (SweepExecution, error) {
 		SourceWalletID uuid.UUID    `gorm:"column:source_wallet_id"`
 		DerivationPath *string      `gorm:"column:derivation_path"`
 		MaxFee         string       `gorm:"column:max_fee"`
+		HeldPayment    bool         `gorm:"column:held_payment"`
 	}
 	result := tx.Raw(executionColumns+`,
 		       withdrawal.source_address, withdrawal.source_wallet_id,
 		       withdrawal.max_fee_atomic::text AS max_fee, signer.main_address AS treasury,
+		       withdrawal.payment_hold_id IS NOT NULL AS held_payment,
 		       (SELECT key.derivation_path
 		          FROM deposit_wallets AS deposit JOIN wallets AS key ON key.id = deposit.wallet_id
 		         WHERE deposit.id = withdrawal.source_wallet_id AND deposit.blockchain_id = withdrawal.blockchain_id
@@ -363,7 +394,8 @@ func loadSweepExecution(tx *gorm.DB, lease Lease) (SweepExecution, error) {
 		return SweepExecution{}, fmt.Errorf("load Solana sweep execution: %w", result.Error)
 	}
 	// Compared exactly: base58 is case significant.
-	if result.RowsAffected != 1 || row.DerivationPath == nil || row.Treasury != row.Shared.DestinationAddress {
+	if result.RowsAffected != 1 || row.DerivationPath == nil ||
+		row.Treasury != row.Shared.DestinationAddress && !row.HeldPayment {
 		return SweepExecution{}, ErrNotAdmitted
 	}
 	maxFee, err := strconv.ParseInt(row.MaxFee, 10, 64)
@@ -376,7 +408,7 @@ func loadSweepExecution(tx *gorm.DB, lease Lease) (SweepExecution, error) {
 		return SweepExecution{}, err
 	}
 	return SweepExecution{
-		Execution: execution, MaxFee: maxFee,
+		Execution: execution, MaxFee: maxFee, Treasury: row.Treasury, HeldPayment: row.HeldPayment,
 		Key: outbound.DepositKey{WalletID: row.SourceWalletID, DerivationPath: *row.DerivationPath,
 			Address: execution.SourceAddress},
 	}, nil
@@ -415,10 +447,9 @@ func (s *Store) PrepareSignedSweep(
 		if err != nil {
 			return outbound.Signed{}, err
 		}
-		if treasury.Address() != execution.DestinationAddress || source.Address() != execution.SourceAddress {
-			return outbound.Signed{}, fmt.Errorf("%w: the keys hold %q and %q, the sweep moves %q to %q",
-				ErrNotAdmitted, source.Address(), treasury.Address(), execution.SourceAddress,
-				execution.DestinationAddress)
+		if treasury.Address() != execution.Treasury || source.Address() != execution.SourceAddress {
+			return outbound.Signed{}, fmt.Errorf("%w: the keys hold %q and %q, the sweep leaves %q and %q pays its fee",
+				ErrNotAdmitted, source.Address(), treasury.Address(), execution.SourceAddress, execution.Treasury)
 		}
 		if request.RentLamports > 0 && execution.Mint == "" {
 			return outbound.Signed{}, fmt.Errorf("%w: a native Solana sweep opens no token account", ErrInvalidStore)
@@ -436,15 +467,15 @@ func (s *Store) PrepareSignedSweep(
 				"%w: ledger native fee account is unavailable", outbound.ErrInsufficientBalance)
 		}
 		signed, err := BuildSignedSweep(treasury, source, SweepPlan{
-			Treasury: execution.DestinationAddress, Source: execution.SourceAddress, Amount: execution.AmountAtomic,
-			Blockhash: window.Blockhash, LastValidBlockHeight: window.LastValidBlockHeight,
+			Treasury: execution.Treasury, Source: execution.SourceAddress, Destination: execution.DestinationAddress,
+			Amount: execution.AmountAtomic, Blockhash: window.Blockhash, LastValidBlockHeight: window.LastValidBlockHeight,
 			Mint: execution.Mint, Decimals: uint8(execution.AssetDecimals), //nolint:gosec // G115: chain_assets holds 0..255
 		})
 		if err == nil {
 			// The bytes persisted and sent, read back: the treasury pays, the deposit authorises, the window is pinned.
 			_, err = VerifyPersistedSweep(PersistedSweepEvidence{
 				WireBytes: signed.WireBytes(), TxHash: signed.TxHash(), SHA256: signed.SHA256(),
-				FeePayer: execution.DestinationAddress, Source: execution.SourceAddress,
+				FeePayer: execution.Treasury, Source: execution.SourceAddress,
 				Blockhash: window.Blockhash, LastValidBlockHeight: window.LastValidBlockHeight,
 			})
 		}

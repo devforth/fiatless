@@ -58,7 +58,7 @@ func TestTheSignedBytesStayTheGoldenVectors(t *testing.T) {
 	} {
 		t.Run(golden.name, func(t *testing.T) {
 			signed, err := BuildSignedSweep(treasury, source, SweepPlan{
-				Treasury: treasury.Address(), Source: source.Address(), Amount: 3_000_000,
+				Treasury: treasury.Address(), Source: source.Address(), Destination: treasury.Address(), Amount: 3_000_000,
 				Blockhash: aBlockhash(t), LastValidBlockHeight: 300_000_000, Mint: golden.mint, Decimals: 6,
 			})
 			if err != nil {

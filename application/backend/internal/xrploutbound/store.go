@@ -80,6 +80,8 @@ type Execution struct {
 	SourceWalletID *uuid.UUID
 	DerivationPath string
 	MaxFeeDrops    int64
+	// The sweep sends a held payment to the address its shop named.
+	HeldPayment bool
 }
 
 func (e Execution) IsSweep() bool {
@@ -154,6 +156,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		SourceWalletID     *uuid.UUID `gorm:"column:source_wallet_id"`
 		DerivationPath     *string    `gorm:"column:derivation_path"`
 		MaxFeeAtomic       *string    `gorm:"column:max_fee_atomic"`
+		HeldPayment        bool       `gorm:"column:held_payment"`
 	}
 	result := tx.Raw(`
 		SELECT (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text AS amount_atomic,
@@ -166,6 +169,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       COALESCE(withdrawal.source_address, signer.main_address) AS source_address,
 		       signer.main_address AS treasury, withdrawal.kind, withdrawal.source_wallet_id,
 		       withdrawal.max_fee_atomic::text AS max_fee_atomic,
+		       withdrawal.payment_hold_id IS NOT NULL AS held_payment,
 		       (SELECT key.derivation_path
 		          FROM deposit_wallets AS deposit JOIN wallets AS key ON key.id = deposit.wallet_id
 		         WHERE deposit.id = withdrawal.source_wallet_id AND deposit.blockchain_id = withdrawal.blockchain_id
@@ -185,12 +189,12 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		Lease: lease, Amount: row.Amount,
 		NativeChainAssetID: row.NativeAssetID, NativeDecimals: row.NativeDecimals,
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
-		Kind: models.WithdrawalKind(row.Kind), SourceWalletID: row.SourceWalletID,
+		Kind: models.WithdrawalKind(row.Kind), SourceWalletID: row.SourceWalletID, HeldPayment: row.HeldPayment,
 	}
 	if execution.IsSweep() {
-		// From an active deposit wallet to the bound treasury.
+		// From an active deposit wallet to the bound treasury, or a held payment to the shop's address.
 		if row.MaxFeeAtomic == nil || row.DerivationPath == nil || row.SourceWalletID == nil ||
-			row.DestinationAddress != row.Treasury {
+			row.DestinationAddress != row.Treasury && !row.HeldPayment {
 			return Execution{}, ErrNotAdmitted
 		}
 		maxFee, err := strconv.ParseInt(*row.MaxFeeAtomic, 10, 64)

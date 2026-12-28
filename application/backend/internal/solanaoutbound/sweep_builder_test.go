@@ -94,7 +94,7 @@ func (d decodedSweep) instructionFor(
 func TestANativeSweepMovesTheStatedLamportsFromSourceToTreasury(t *testing.T) {
 	treasury, source := newSweepKey(t), newSweepKey(t)
 	signed, err := BuildSignedSweep(treasury, source, SweepPlan{
-		Treasury: treasury.Address(), Source: source.Address(),
+		Treasury: treasury.Address(), Source: source.Address(), Destination: treasury.Address(),
 		Amount:               solanaSweepLamports,
 		Blockhash:            solanaSweepBlockhash,
 		LastValidBlockHeight: solanaSweepLastValidHeight,
@@ -137,7 +137,7 @@ func TestAnSPLSweepMovesTheStatedTokensBetweenTheDerivedAccounts(t *testing.T) {
 	mint := solanago.NewWallet().PublicKey().String()
 
 	signed, err := BuildSignedSweep(treasury, source, SweepPlan{
-		Treasury: treasury.Address(), Source: source.Address(),
+		Treasury: treasury.Address(), Source: source.Address(), Destination: treasury.Address(),
 		Amount:               solanaSweepTokenAmount,
 		Blockhash:            solanaSweepBlockhash,
 		LastValidBlockHeight: solanaSweepLastValidHeight,
@@ -282,7 +282,7 @@ func assertSweepIdentity(
 func TestASweepRefusesWhatItCannotHonour(t *testing.T) {
 	treasury, source := newSweepKey(t), newSweepKey(t)
 	valid := SweepPlan{
-		Treasury: treasury.Address(), Source: source.Address(),
+		Treasury: treasury.Address(), Source: source.Address(), Destination: treasury.Address(),
 		Amount:               solanaSweepLamports,
 		Blockhash:            solanaSweepBlockhash,
 		LastValidBlockHeight: solanaSweepLastValidHeight,
@@ -310,6 +310,7 @@ func TestASweepRefusesWhatItCannotHonour(t *testing.T) {
 			p.Blockhash = "not-a-blockhash"
 			return p
 		},
+		"no destination":   func(p SweepPlan) SweepPlan { p.Destination = ""; return p },
 		"an unusable mint": func(p SweepPlan) SweepPlan { p.Mint = "not-a-mint"; return p },
 	} {
 		if _, err := BuildSignedSweep(treasury, source, mutate(valid)); err == nil {
@@ -328,7 +329,7 @@ func TestASweepRefusesWhatItCannotHonour(t *testing.T) {
 func TestASweepRefusesASignerThatSignsSomethingElse(t *testing.T) {
 	treasury, source := newSweepKey(t), newSweepKey(t)
 	_, err := BuildSignedSweep(treasury, wrongMessageSigner{source}, SweepPlan{
-		Treasury: treasury.Address(), Source: source.Address(),
+		Treasury: treasury.Address(), Source: source.Address(), Destination: treasury.Address(),
 		Amount:               solanaSweepLamports,
 		Blockhash:            solanaSweepBlockhash,
 		LastValidBlockHeight: solanaSweepLastValidHeight,

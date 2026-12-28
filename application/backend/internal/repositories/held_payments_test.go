@@ -279,41 +279,59 @@ func TestAPersonSendsAHeldPaymentPastTheLimits(t *testing.T) {
 	f.pay(t, "1000", freshDestination(3)).want(t, "a payout of the whole budget after it", "queued", "")
 }
 
-// The families whose lane sends no held payment yet refuse the address and keep the question.
-func TestOtherFamiliesOnlyReleaseAHeldPayment(t *testing.T) {
+// Bitcoin, whose lane sends no held payment yet, refuses the address and keeps the question; the other families take it,
+// XRPL with its tag.
+func TestAHeldPaymentOfAnotherFamilyIsAnswered(t *testing.T) {
 	t.Parallel()
-	for chain, address := range map[string]string{
-		"bitcoin": "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", "solana": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
-		"xrpl": "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH",
+	for chain, test := range map[string]struct {
+		namespace, address string
+		tag, anotherTag    *int64
+	}{
+		"bitcoin": {namespace: "bip122", address: "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"},
+		"solana":  {namespace: "solana", address: "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T"},
+		"xrpl":    {namespace: "xrpl", address: "rN7n7otQDd6FczFgLdSqtcsAUxDkw6fzRH", tag: new(int64(7)), anotherTag: new(int64(8))},
 	} {
 		t.Run(chain, func(t *testing.T) {
 			t.Parallel()
 			db := testutil.NewPostgresDB(t)
 			paid := testutil.SeedExternalAssetFixture(t, db, chain, new(8), ledger.AmountModelAtomicInteger)
-			namespace := map[string]string{"bitcoin": "bip122", "solana": "solana", "xrpl": "xrpl"}[chain]
-			testutil.SeedRuntimeIdentity(t, db, paid.NetworkID, namespace, "1")
+			testutil.SeedRuntimeIdentity(t, db, paid.NetworkID, test.namespace, "1")
 			testutil.SeedConfirmationPolicy(t, db, paid.NetworkID, 1)
 			testutil.MustExec(t, db, `INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
 				VALUES (gen_random_uuid(), ?, 7, 'held-7', 'held-6', now(), 'canonical')`, paid.NetworkID)
 			f := heldFixture{DB: db, asset: paid.AssetID, store: repositoriestest.NewExternalStore(t, db, paid.NetworkID),
 				wallet: testutil.SeedDepositWallet(t, db, paid.NetworkID, "held-customer")}
 			hold := f.held(t, "5")
-			var refused *repositories.FieldError
-			if _, err := f.answer(t, hold, address); !errors.As(err, &refused) || refused.Field != "decision" ||
-				!errors.Is(err, repositories.ErrAssetUnavailable) {
-				t.Fatalf("a send = %v, want the decision refused", err)
+			send := func(tag *int64) (repositories.HeldPaymentRecord, error) {
+				return f.store.AnswerHeldPayment(t.Context(), hold,
+					&repositories.HeldPaymentDestination{Address: test.address, Tag: tag}, "shop", nil)
 			}
-			f.says(t, "a release", hold, "", "released")
-			if chain != "xrpl" {
+			if chain == "bitcoin" {
+				var refused *repositories.FieldError
+				if _, err := send(nil); !errors.As(err, &refused) || refused.Field != "decision" ||
+					!errors.Is(err, repositories.ErrAssetUnavailable) {
+					t.Fatalf("a send = %v, want the decision refused", err)
+				}
+				f.says(t, "a release", hold, "", "released")
+				return
+			}
+			held, err := send(test.tag)
+			if err != nil || held.Status != "sending" || held.Destination.Address != test.address ||
+				(held.Destination.Tag == nil) != (test.tag == nil) || test.tag != nil && *held.Destination.Tag != *test.tag {
+				t.Fatalf("a send answers %+v (%v), want it taken for the address and tag", held, err)
+			}
+			if test.tag == nil {
 				return
 			}
 			// Another tag is another customer of the same address: no repeat of the answer.
-			tagged := f.held(t, "5")
-			testutil.MustExec(t, db, `UPDATE payment_holds SET status = 'sending', destination_address = ?, destination_tag = 7,
-				answered_at = clock_timestamp() WHERE id = ?`, address, tagged)
-			var answered *repositories.ConflictError
-			if _, err := f.answer(t, tagged, address); !errors.As(err, &answered) {
-				t.Fatalf("the address without the tag of the answer = %v, want a conflict", err)
+			for _, tag := range []*int64{nil, test.anotherTag} {
+				var answered *repositories.ConflictError
+				if _, err := send(tag); !errors.As(err, &answered) {
+					t.Fatalf("the address without the tag of the answer = %v, want a conflict", err)
+				}
+			}
+			if held, err := send(test.tag); err != nil || held.Status != "sending" {
+				t.Fatalf("the same answer again is %+v (%v), want it repeated", held, err)
 			}
 		})
 	}
