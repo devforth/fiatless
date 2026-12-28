@@ -46,7 +46,8 @@ After you change a setting, [recreate the `api`](../install/configuration.md#app
 ### Payments that wait for the merchant's answer {#payments-that-wait}
 
 With `HOLD_PAYMENTS` on, a payment stays at the customer's address until the merchant answers with its id
-([Held payments](../../held-payments.md)). Turning the setting off frees none of these:
+([Held payments](../../held-payments.md)). The console lists them under **Held payments**, where you can answer for the
+merchant ([HeldPaymentsWaiting](deposits.md#heldpaymentswaiting)). Turning the setting off frees none of these:
 
 ```sql
 -- The payments that wait for the merchant's answer

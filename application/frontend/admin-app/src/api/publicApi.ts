@@ -53,6 +53,7 @@ export const OPERATIONS = {
   setPayoutApproval: { method: "POST", path: "/admin/payout-approval" },
   approvePayout: { method: "POST", path: "/admin/payouts/{id}/approve" },
   rejectPayout: { method: "POST", path: "/admin/payouts/{id}/reject" },
+  answerHeldPayment: { method: "POST", path: "/admin/held-payments/{id}/decision" },
   creditDepositGap: { method: "POST", path: "/admin/deposit-gaps/{id}/credit" },
   reverseGapCredit: { method: "POST", path: "/admin/deposit-gaps/{id}/reverse-credit" },
   listTreasuryBindings: { method: "GET", path: "/admin/treasury-bindings" },
@@ -405,6 +406,7 @@ export const READERS = {
   setPayoutApproval: payoutApprovalOf,
   approvePayout: doneOf,
   rejectPayout: doneOf,
+  answerHeldPayment: doneOf,
   creditDepositGap: doneOf,
   listTreasuryBindings: treasuryBindingsOf,
   startNetworkOver: reboundOf,
@@ -610,6 +612,8 @@ export const setPayoutApproval = (body: Body) => call("setPayoutApproval", { bod
 
 export const decidePayout = (withdrawalId: string, approve: boolean, body: Body) =>
   call(approve ? "approvePayout" : "rejectPayout", { id: withdrawalId, body });
+
+export const answerHeldPayment = (holdId: string, body: Body) => call("answerHeldPayment", { id: holdId, body });
 
 export const creditDepositGap = (incidentId: string, body: Body) => call("creditDepositGap", { id: incidentId, body });
 

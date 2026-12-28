@@ -360,6 +360,15 @@ groups:
 
   - name: fiatless-deposit-reconciliation
     rules:
+      - alert: HeldPaymentsWaiting
+        # Nothing answers for the shop, and a send that hangs has no other alert.
+        expr: max by (network, network_id) (fiatless_held_payment_oldest_seconds) > 86400
+        labels:
+          severity: ticket
+        annotations:
+          summary: "A held payment on {{ $labels.network }} has waited more than a day, for the shop's answer, an approval or its transfer."
+          runbook: https://fiatless.devforth.io/operate/alerts/deposits#heldpaymentswaiting
+
       - alert: LedgerAboveChain
         # The ledger counts money a customer address does not hold. Nothing
         # moves by itself and there is no button: payouts could spend it.

@@ -5,7 +5,7 @@ title: "Deposits"
 # Deposits
 
 Each customer address is read on chain at least once a day and compared with the ledger. These alerts say where the two
-disagree, and where the reading itself falls behind.
+disagree, and where the reading itself falls behind. One more is about payments that wait for an answer.
 
 ## DepositGapsOpen {#depositgapsopen}
 
@@ -101,3 +101,38 @@ SELECT failure.deposit_wallet_id, deposit.address, failure.failed_at
 - **It lists none, and nothing was added.** The network was left out at startup (`/readyz` names it to an `admin:metrics`
   key), or its node or Tron plan is too slow for the addresses. Use a faster node or a larger plan ([Small
   plans](../connect/tron.md#small-plans)).
+
+## HeldPaymentsWaiting {#heldpaymentswaiting}
+
+A [held payment](../../held-payments.md) on this network has waited more than a day. The money is safe at the customer's
+address, but nothing else that arrived there moves either. The console lists it under **Held payments**, and its state
+says what it waits for:
+
+- **Waiting: the merchant's answer.** Ask for it, the event may have been missed. You can answer for the merchant:
+  **Release** when it accepts the payment, **Send…** when it names an address for the money. Neither can be
+  taken back, and the merchant hears of both.
+- **To approve: your approval.** The merchant named an address, and the payment is over a
+  [payout limit](../run/money-lanes.md#payout-approval). **Approve…** sends the money there.
+- **Sending: the transfer.** It goes out by itself once its cause ends. This lists what each one waits for:
+
+```sql
+-- What each held payment on its way to an address waits for
+SELECT hold.id, hold.blockchain_id, hold.answered_at,
+       (SELECT count(*) FROM payment_holds AS other
+         WHERE other.deposit_wallet_id = hold.deposit_wallet_id
+           AND other.status IN ('waiting', 'needs_approval')) AS others,
+       (SELECT concat_ws(' ', send.status, send.failure_code, send.last_error) FROM withdrawals AS send
+         WHERE send.payment_hold_id = hold.id ORDER BY send.created_at DESC LIMIT 1) AS newest_send,
+       (SELECT concat_ws(' ', run.status, run.failure_code) FROM bitcoin_sweep_runs AS run
+         WHERE run.payment_hold_id = hold.id ORDER BY run.created_at DESC LIMIT 1) AS newest_bitcoin_send
+  FROM payment_holds AS hold
+ WHERE hold.status = 'sending'
+ ORDER BY hold.answered_at;
+```
+
+| You see | What to do |
+|---|---|
+| `others` is not 0 | Another payment at the address waits for its answer. Get that one first |
+| No send, or a `failed` one | The api's log says why: search it for the payment's id. The fee is over [your limit](payouts.md#payoutsoverthefeelimit), the treasury is short of the native coin, or the node does not answer |
+| A send `queued` | `last_error` says what it waits for ([the table](sweeps.md#queued-sweeps)) |
+| A send `broadcast` or `confirming` | It does not land: [PayoutNotOnChain](payouts.md#payoutnotonchain), on Bitcoin [BitcoinConsolidationNotConfirming](sweeps.md#bitcoinconsolidationnotconfirming) |

@@ -141,8 +141,10 @@ function dismiss() {
   if (!sending.value) dialog.value?.close();
 }
 
+// A close event comes after the close: the dialog is not done while it sends (withStepUp closes it for the code's), or
+// once submit opened it again.
 function closed() {
-  open.value = false;
+  if (!sending.value && !dialog.value?.open) open.value = false;
 }
 
 async function submit() {
@@ -151,6 +153,7 @@ async function submit() {
   failure.value = "";
   const refusal = await props.send(checked.value.value);
   sending.value = false;
+  if (dialog.value && !dialog.value.open) dialog.value.showModal();
   if (refusal !== null) {
     failure.value = refusal;
     return;

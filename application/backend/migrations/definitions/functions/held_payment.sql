@@ -16,7 +16,10 @@ CREATE OR REPLACE FUNCTION public.held_payment(p_hold_id uuid) RETURNS jsonb
                'reason', hold.reason)
       FROM public.payment_holds AS hold
       LEFT JOIN LATERAL (
-           (SELECT withdrawal.amount, withdrawal.tx_hash FROM public.withdrawals AS withdrawal
+           -- A reorg may have taken what arrived since: then what was sent.
+           (SELECT COALESCE(public.held_payment_delivered(withdrawal.id, withdrawal.chain_transaction_id),
+                            withdrawal.amount) AS amount, withdrawal.tx_hash
+              FROM public.withdrawals AS withdrawal
              WHERE withdrawal.payment_hold_id = hold.id AND withdrawal.status = 'confirmed')
            UNION ALL
            -- On Bitcoin the run's version that is on the chain, or the last that was.

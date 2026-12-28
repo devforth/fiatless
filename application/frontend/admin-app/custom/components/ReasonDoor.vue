@@ -51,9 +51,9 @@ import CaseDialog from "./CaseDialog.vue";
 import { doorRefusal } from "../shared/consoleDoors";
 import { SLOW_TIMEOUT_MS, consoleReply } from "../shared/api";
 
-// path: the console route the door posts to; body: what it sends beside the reason; unready: what the slots ask for is
-// not given yet; slow: the backend may take two minutes. as="switch" draws a switch in the switchOn state (Vue reads an
-// absent boolean prop as false, so the shape needs its own prop).
+// path: the console route the door posts to; body: what it sends beside the reason; what: the sentence a fresh code's
+// dialog shows; unready: what the slots ask for is not given yet; slow: the backend may take two minutes. as="switch"
+// draws a switch in the switchOn state (Vue reads an absent boolean prop as false, so the shape needs its own prop).
 const props = defineProps<{
   label: string;
   title: string;
@@ -64,6 +64,7 @@ const props = defineProps<{
   body?: Record<string, unknown>;
   facts?: { k: string; v: string; href?: string }[];
   note?: string;
+  what?: string;
   unready?: boolean;
   slow?: boolean;
   switchOn?: boolean;
@@ -86,7 +87,7 @@ async function send(reason: string): Promise<string | null> {
       "POST",
       props.path,
       { ...props.body, reason },
-      props.slow ? { timeoutMs: SLOW_TIMEOUT_MS } : {},
+      { what: props.what, ...(props.slow ? { timeoutMs: SLOW_TIMEOUT_MS } : {}) },
     );
     if (reply.ok) return null;
     emit("refused");

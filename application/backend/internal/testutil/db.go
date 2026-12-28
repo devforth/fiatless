@@ -482,14 +482,7 @@ func DoorBehindALockedPayoutCase(t *testing.T, db *gorm.DB, withdrawalID uuid.UU
 	}
 	answer := make(chan error, 1)
 	go func() { answer <- door() }()
-	// pg_locks: the runtime role's queries are hidden from this session, its waits are not.
-	for deadline, waiting := time.Now().Add(5*time.Second), int64(0); waiting == 0; time.Sleep(10 * time.Millisecond) {
-		if err := db.Raw(`SELECT count(*) FROM pg_locks WHERE NOT granted AND pid IN (
-			SELECT pid FROM pg_stat_activity WHERE datname = current_database())`).Scan(&waiting).Error; err != nil ||
-			waiting == 0 && time.Now().After(deadline) {
-			t.Fatalf("the door did not wait for the payout's case: %v", err)
-		}
-	}
+	waitForAWaiter(t, db)
 	if err := lane.Exec(`SELECT 1 FROM withdrawals WHERE id = ? FOR UPDATE NOWAIT`, withdrawalID).Error; err != nil {
 		t.Fatalf("the door locked the payout before its cases: %v", err)
 	}
@@ -497,6 +490,19 @@ func DoorBehindALockedPayoutCase(t *testing.T, db *gorm.DB, withdrawalID uuid.UU
 		t.Fatal(err)
 	}
 	return <-answer
+}
+
+// Until some session of the database waits for a lock. pg_locks: the runtime role's queries are hidden from this session,
+// its waits are not.
+func waitForAWaiter(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	for deadline, waiting := time.Now().Add(5*time.Second), int64(0); waiting == 0; time.Sleep(10 * time.Millisecond) {
+		if err := db.Raw(`SELECT count(*) FROM pg_locks WHERE NOT granted AND pid IN (
+			SELECT pid FROM pg_stat_activity WHERE datname = current_database())`).Scan(&waiting).Error; err != nil ||
+			waiting == 0 && time.Now().After(deadline) {
+			t.Fatalf("nobody waited for the lock: %v", err)
+		}
+	}
 }
 
 // A pool logged in as the runtime role, the only role the binary connects as.

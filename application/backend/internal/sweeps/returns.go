@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/applog"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
@@ -23,12 +24,13 @@ var plannedAgain = []string{"sweep_stale", "gas_top_up_failed", outbound.SweepNo
 // before the answer belongs to an earlier one.
 func (p *Planner) followReturns(ctx context.Context, networkID uuid.UUID) error {
 	var settled []struct {
-		HoldID uuid.UUID `gorm:"column:hold_id"`
-		Paid   bool      `gorm:"column:paid"`
-		Code   string    `gorm:"column:code"`
+		HoldID     uuid.UUID `gorm:"column:hold_id"`
+		AnsweredAt time.Time `gorm:"column:answered_at"`
+		Paid       bool      `gorm:"column:paid"`
+		Code       string    `gorm:"column:code"`
 	}
 	if err := p.db.WithContext(ctx).Raw(`
-		SELECT hold.id AS hold_id, sent.status = 'confirmed' AS paid, COALESCE(sent.failure_code, '') AS code
+		SELECT hold.id AS hold_id, hold.answered_at, sent.status = 'confirmed' AS paid, COALESCE(sent.failure_code, '') AS code
 		  FROM payment_holds AS hold
 		 CROSS JOIN LATERAL (
 		       SELECT newest.status, newest.failure_code, newest.completed_at FROM withdrawals AS newest
@@ -46,15 +48,15 @@ func (p *Planner) followReturns(ctx context.Context, networkID uuid.UUID) error 
 			}))
 			continue
 		}
-		failed = append(failed, p.askAgain(ctx, networkID, send.HoldID, send.Code))
+		failed = append(failed, p.askAgain(ctx, networkID, send.HoldID, send.AnsweredAt, send.Code))
 	}
 	return errors.Join(failed...)
 }
 
-func (p *Planner) askAgain(ctx context.Context, networkID, hold uuid.UUID, reason string) error {
+func (p *Planner) askAgain(ctx context.Context, networkID, hold uuid.UUID, answered time.Time, reason string) error {
 	applog.L().Warn("a held payment did not reach the address the shop named: it waits for a new answer",
 		"network_id", networkID, "held_payment_id", hold, "reason", reason)
-	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return outbound.AskAgain(tx, hold, reason) })
+	return p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return outbound.AskAgain(tx, hold, answered, reason) })
 }
 
 // A held payment the shop sent to an address, with its address's whole confirmed balance of the coin.
@@ -68,10 +70,12 @@ type requestedReturn struct {
 	Amount          string    `gorm:"column:amount"`
 	Destination     string    `gorm:"column:destination_address"`
 	Tag             *int64    `gorm:"column:destination_tag"`
+	AnsweredAt      time.Time `gorm:"column:answered_at"`
 	MoneyLeft       bool      `gorm:"column:money_left"`
 	BroughtLess     bool      `gorm:"column:brought_less"`
 	Confirmed       *string   `gorm:"column:confirmed"`
 	Late            bool      `gorm:"column:late"`
+	HeldCoin        string    `gorm:"column:held_coin"`
 }
 
 // Queues the held payments the shop sent to an address, whatever the network's auto sweep, interval and policies say.
@@ -119,7 +123,11 @@ func (p *Planner) returnsQuery(network plannedNetwork, block plannedBlock) (stri
 		       AND ` + sqlfrag.NoRecoveryHold + ` AND NOT ` + sqlfrag.AnotherPaymentWaits("deposit.id") + `
 		       AND NOT ` + addressInFlight + ` AND NOT ` + failedSweepHold + `
 		)
-		SELECT ready.*, money.confirmed::text AS confirmed, money.late
+		SELECT ready.*, money.confirmed::text AS confirmed, money.late,
+		       (SELECT trim_scale(COALESCE(sum(held.amount * (
+		               SELECT power(10::numeric, coin.decimals) FROM chain_assets AS coin
+		                WHERE coin.id = held.chain_asset_id AND coin.standard = 'native')), 0))::text
+		          FROM ` + sqlfrag.OpenHolds("ready.deposit_wallet_id") + `) AS held_coin
 		  FROM ready
 		 CROSS JOIN LATERAL (` + sqlfrag.ConfirmedMoney("ready", "ready.chain_asset_id", "ready.native", "@position",
 		network.profile.AddressExpression) + `) AS money
@@ -134,9 +142,9 @@ func (p *Planner) planReturn(
 ) error {
 	switch {
 	case held.MoneyLeft:
-		return p.askAgain(ctx, network.ID, held.HoldID, outbound.ReasonMoneyLeft)
+		return p.askAgain(ctx, network.ID, held.HoldID, held.AnsweredAt, outbound.ReasonMoneyLeft)
 	case held.BroughtLess:
-		return p.askAgain(ctx, network.ID, held.HoldID, outbound.ReasonBroughtLess)
+		return p.askAgain(ctx, network.ID, held.HoldID, held.AnsweredAt, outbound.ReasonBroughtLess)
 	}
 	plan, err := p.priceReturn(ctx, network, block, held)
 	var node *NodeError
@@ -148,7 +156,7 @@ func (p *Planner) planReturn(
 	case quarantine.Transient(err):
 		return err
 	case err != nil:
-		return p.askAgain(ctx, network.ID, held.HoldID, planningCode(err))
+		return p.askAgain(ctx, network.ID, held.HoldID, held.AnsweredAt, planningCode(err))
 	}
 	switch plan.Verdict {
 	case VerdictTransfer:
@@ -163,11 +171,11 @@ func (p *Planner) planReturn(
 			return nil
 		}
 		if plan.Verdict == VerdictZeroBalance {
-			return p.askAgain(ctx, network.ID, held.HoldID, outbound.ReasonMoneyLeft)
+			return p.askAgain(ctx, network.ID, held.HoldID, held.AnsweredAt, outbound.ReasonMoneyLeft)
 		}
-		return p.askAgain(ctx, network.ID, held.HoldID, outbound.ReasonAmountBelowFee)
+		return p.askAgain(ctx, network.ID, held.HoldID, held.AnsweredAt, outbound.ReasonAmountBelowFee)
 	}
-	return p.askAgain(ctx, network.ID, held.HoldID, string(plan.Verdict))
+	return p.askAgain(ctx, network.ID, held.HoldID, held.AnsweredAt, string(plan.Verdict))
 }
 
 // All of the address's confirmed balance but what is not this payment's: the family takes a coin's fee out of the rest.
@@ -186,11 +194,15 @@ func (p *Planner) priceReturn(
 	if retain.Sign() < 0 {
 		retain.SetInt64(0)
 	}
+	coin, parsed := new(big.Int).SetString(held.HeldCoin, 10)
+	if !parsed {
+		return Plan{}, fmt.Errorf("the address holds %q of the coin for its payments, not an atomic amount", held.HeldCoin)
+	}
 	return p.families[network.ID].Price(ctx, Candidate{
 		Source: held.Address, Treasury: network.Treasury, Destination: held.Destination,
 		BlockHash: block.Hash, BlockPosition: block.Position, Minimum: new(big.Int), Retain: retain,
 		Token: held.Token, TokenDecimals: held.Decimals,
-		Confirmed: confirmed, Native: held.Token == "",
+		Confirmed: confirmed, Native: held.Token == "", HeldCoin: coin,
 	})
 }
 

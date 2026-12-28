@@ -656,6 +656,24 @@ tests:
               summary: "A payout has waited more than an hour for an operator's approval."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#payoutwaitsforapproval
 
+  # A day is the line: a held payment a day old waits quietly, one older fires once for its network.
+  - interval: 1m
+    input_series:
+      - series: 'fiatless_held_payment_oldest_seconds{job="fiatless", instance="api-1", network="tron", network_id="n1"}'
+        values: '86340+60x5'
+      - series: 'fiatless_held_payment_oldest_seconds{job="fiatless", instance="api-2", network="tron", network_id="n1"}'
+        values: '86340+60x5'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: HeldPaymentsWaiting
+      - eval_time: 2m
+        alertname: HeldPaymentsWaiting
+        exp_alerts:
+          - exp_labels: {severity: ticket, network: tron, network_id: n1}
+            exp_annotations:
+              summary: "A held payment on tron has waited more than a day, for the shop's answer, an approval or its transfer."
+              runbook: https://fiatless.devforth.io/operate/alerts/deposits#heldpaymentswaiting
+
   # One page per changed control, however many replicas answer; an hour with no change is quiet.
   - interval: 1m
     input_series:

@@ -18,7 +18,7 @@ these pages:
 | [Recovery](recovery.md) | An open recovery after a restore, and a network halted by its treasury binding |
 | [Payouts](payouts.md) | Payouts that do not go out, land or settle, the treasury cases behind them, and approvals |
 | [Sweeps](sweeps.md) | Deposits not swept, and Bitcoin's consolidation |
-| [Deposits](deposits.md) | Customer addresses whose balance on chain disagrees with the ledger |
+| [Deposits](deposits.md) | Customer addresses whose balance on chain disagrees with the ledger, and held payments nobody answers |
 | [Ledger totals](ledger.md) | The totals the ledger keeps, checked against its history |
 | [Webhooks](webhooks.md) | Events and deliveries that are late or refused |
 

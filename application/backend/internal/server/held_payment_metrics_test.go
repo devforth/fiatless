@@ -114,3 +114,27 @@ func TestTheConsolidationGaugeLeavesHeldPaymentsOut(t *testing.T) {
 	}
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
 }
+
+// Every open held payment ages, whoever it waits for, a Bitcoin one on its way too: no other gauge names a send that
+// hangs there. One answered for good, or whose payment left the chain, does not.
+func TestTheHeldPaymentGaugeAgesTheOldestOpenOne(t *testing.T) {
+	db, n := evmMoneyNetwork(t)
+	series := `fiatless_held_payment_oldest_seconds{network="` + n.code() + `",network_id="` + n.blockchainID.String() + `"}`
+	const sent = `, destination_address = '` + moneyShop + `', answered_at = now() - interval `
+	n.heldPayment(t, n.depositWallet(t), 90*time.Hour, `status = 'released', answered_at = now() - interval '80 hours'`)
+	n.heldPayment(t, n.depositWallet(t), 90*time.Hour, `status = 'returned'`+sent+`'80 hours'`)
+	n.heldPayment(t, n.depositWallet(t), 90*time.Hour, `created_at = now() - interval '80 hours', chain_transaction_id = '`+
+		n.transaction(t, n.hash(), "reverted", true, 90*time.Hour).String()+`'`)
+	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
+	for hours, set := range map[int]string{
+		25: `created_at = now() - interval '25 hours'`,
+		30: `created_at = now() - interval '90 hours', status = 'needs_approval'` + sent + `'30 hours'`,
+		40: `created_at = now() - interval '90 hours', status = 'sending'` + sent + `'40 hours'`,
+	} {
+		hold := n.heldPayment(t, n.depositWallet(t), 90*time.Hour, set)
+		requireGauge(t, renderAsRuntime(t, db, nil), series, (time.Duration(hours) * time.Hour).Seconds(), ageSlack)
+		testutil.WithTriggersDisabled(t, db, "payment_holds", func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `DELETE FROM payment_holds WHERE id = ?`, hold)
+		})
+	}
+}

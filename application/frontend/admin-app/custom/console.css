@@ -1891,6 +1891,34 @@ html.dark .ledger-grid {
 html.dark .ledger-pay .ledger-grid {
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 16px;
 }
+html.dark .ledger-held {
+  min-width: 860px;
+}
+html.dark .ledger-held .ledger-grid {
+  grid-template-columns: minmax(0, 0.6fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1.9fr) minmax(0, 0.9fr) 208px;
+}
+html.dark .ledger-held .ledger-d {
+  padding: 6px 0;
+}
+html.dark .ledger-held-filter {
+  padding: 12px 16px;
+}
+html.dark .ledger-held-why {
+  display: block;
+  padding-left: 24px;
+  color: #9aa7b4;
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+html.dark .ledger-held-why::first-letter {
+  text-transform: uppercase;
+}
+html.dark .ledger-held-act {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
 html.dark .ledger-tx .ledger-grid {
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1.1fr) minmax(0, 1.6fr) minmax(0, 0.9fr) minmax(0, 1fr) 16px;
 }
@@ -2536,6 +2564,17 @@ html.dark .ledger-flow-fee {
   html.dark .ledger-d {
     grid-area: 2 / 2;
     justify-self: end;
+  }
+  html.dark .ledger-held .ledger-row.ledger-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  html.dark .ledger-held .ledger-d {
+    padding: 0;
+  }
+  html.dark .ledger-held-act:not(:empty) {
+    grid-area: 3 / 1 / auto / span 2;
+    justify-content: flex-start;
+    padding-top: 8px;
   }
   html.dark .ledger-drawer-top {
     padding: 16px;

@@ -68,7 +68,7 @@ import {
   withMenuVisibility,
   withPermissionGates,
 } from "./permissions.js";
-import { BADGE_TOOLTIPS, casesBadge, networksBadge, payoutsBadge } from "./menuBadges.js";
+import { BADGE_TOOLTIPS, casesBadge, heldPaymentsBadge, networksBadge, payoutsBadge } from "./menuBadges.js";
 import { consoleRoleStore, seedConsoleRoles, seedRoleGrants } from "./seedRoles.js";
 import { PgKeyValueAdapter, SESSION_HOURS, clientIpHeaderOf, consoleSessionsPlugin } from "./sessionStore.js";
 import { CONSOLE_BASE_URL } from "../custom/shared/consoleUrl.js";
@@ -139,6 +139,11 @@ const CONSOLE_PAGES: {
     path: "/webhooks/deliveries",
     component: { file: "@@/pages/Webhooks.vue", meta: { tab: "deliveries" } },
     meta: { title: "Webhooks" },
+  },
+  {
+    path: "/held-payments",
+    component: { file: "@@/pages/HeldPayments.vue", meta: {} },
+    meta: { title: "Held payments" },
   },
   {
     path: "/payout-approval",
@@ -239,6 +244,13 @@ const CONSOLE_MENU: AdminForthConfigMenuItem[] = [
   { label: "Home", icon: "hugeicons:home-01", path: "/overview", homepage: true },
   { label: "Receive", icon: "hugeicons:download-04", path: "/receive" },
   { label: "Payments", icon: "hugeicons:money-receive-square", resourceId: "payments" },
+  {
+    label: "Held payments",
+    icon: "hugeicons:pause-circle",
+    path: "/held-payments",
+    badge: heldPaymentsBadge(),
+    badgeTooltip: BADGE_TOOLTIPS.heldPayments,
+  },
   {
     label: "Payouts",
     icon: "hugeicons:money-send-square",

@@ -78,7 +78,7 @@ Each account has one role. Five are ready:
 | `security_admin` | Do everything, permissions added later included. The only role that manages accounts and roles |
 | `operator` | Run the networks, tokens and sweeps, and create payouts. It approves none |
 | `merchant` | See payments, payouts and customers, create payouts, manage webhooks |
-| `approver` | See payouts, and approve or reject those that wait. It creates none |
+| `approver` | See payouts and held payments, approve or reject the payouts that wait, and answer the held payments that do. It creates none |
 | `observer` | Read, without addresses |
 
 Give each person an account of their own and the smallest role. Under **Roles** you can make another role and tick what
@@ -92,10 +92,11 @@ log records every sign-in and every change.
 
 ### A code for each change {#a-code-for-each-change}
 
-Some changes ask for a code from your authenticator app: approving a payout, the approval mode and limits, price sources,
-confirmations, fee limits, and changes to accounts, roles and AI clients. For five minutes after a code the same browser
-is asked for none; a browser the console sees at a private address, such as over a VPN, is asked each time. A code works
-once, so wait for the next one. Rejecting a payout asks for none.
+Some changes ask for a code from your authenticator app: approving a payout, sending a held payment to an address, the
+approval mode and limits, price sources, confirmations, fee limits, and changes to accounts, roles and AI clients. For
+five minutes after a code the same browser is asked for none; a browser the console sees at a private address, such as
+over a VPN, is asked each time. A code works once, so wait for the next one. Rejecting a payout and releasing a held
+payment ask for none.
 
 ### Too many failed sign-ins {#too-many-failed-sign-ins}
 

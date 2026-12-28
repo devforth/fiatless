@@ -11,12 +11,14 @@ import {
   BADGE_TOOLTIPS,
   CASE_BADGE_SQL,
   FAILED_PAYOUTS_SQL,
+  HELD_PAYMENTS_WAITING_SQL,
   NETWORKS_BEHIND_SQL,
   OPEN_DEPOSIT_GAPS_SQL,
   OPEN_INCIDENTS_COUNT_SQL,
   OUTGOING_CASES_SQL,
   casesBadge,
   networksBadge,
+  heldPaymentsBadge,
   payoutsBadge,
 } from "./menuBadges.js";
 import { seedRoleGrants } from "./seedRoles.js";
@@ -203,13 +205,24 @@ test("no server module refreshes a badge itself: every count goes through /get_m
   }
 });
 
-test("the menu carries the three badges, each with a static tooltip", async () => {
+test("the Held payments badge counts what waits for a person, and is empty at none", async () => {
+  for (const [waiting, badge] of [
+    [3, "3"],
+    [0, ""],
+  ] as const) {
+    const { adminforth } = stub(new Map([[HELD_PAYMENTS_WAITING_SQL, waiting]]));
+    assert.equal(await heldPaymentsBadge()(viewer(["withdrawals:list"]), adminforth), badge);
+  }
+});
+
+test("the menu carries the four badges, each with a static tooltip", async () => {
   const { admin } = await import("./index.js");
   const menu = admin.config.menu as { label?: string; badge?: unknown; badgeTooltip?: unknown }[];
   const badged = menu
     .filter((item) => item.badge !== undefined)
     .map((item) => [item.label, typeof item.badge, item.badgeTooltip]);
   assert.deepEqual(badged, [
+    ["Held payments", "function", BADGE_TOOLTIPS.heldPayments],
     ["Payouts", "function", BADGE_TOOLTIPS.payouts],
     ["Networks", "function", BADGE_TOOLTIPS.networks],
     ["Cases", "function", BADGE_TOOLTIPS.cases],

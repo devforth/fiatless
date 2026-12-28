@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -95,4 +96,34 @@ func QueueSend(t *testing.T, db *gorm.DB, hold uuid.UUID, amount, maxFee string)
 		  FROM payment_holds AS hold JOIN deposit_wallets AS deposit ON deposit.id = hold.deposit_wallet_id
 		 WHERE hold.id = ?`, id, maxFee, amount, hold)
 	return id
+}
+
+// AnsweredAt is the time of the hold's last answer.
+func AnsweredAt(t *testing.T, db *gorm.DB, hold uuid.UUID) time.Time {
+	t.Helper()
+	var at time.Time
+	if err := db.Raw(`SELECT answered_at FROM payment_holds WHERE id = ?`, hold).Row().Scan(&at); err != nil {
+		t.Fatalf("read when the held payment was answered: %v", err)
+	}
+	return at
+}
+
+// AnswerAnewDuring runs slow, which read the hold's answer and waits to end it, while the shop is asked and names
+// address.
+func AnswerAnewDuring(t *testing.T, db *gorm.DB, hold uuid.UUID, address string, slow func() error) {
+	t.Helper()
+	answer := db.Begin()
+	defer answer.Rollback()
+	MustExec(t, answer, `UPDATE payment_holds SET status = 'waiting', destination_address = NULL WHERE id = ?`, hold)
+	MustExec(t, answer, `UPDATE payment_holds SET status = 'sending', destination_address = ?,
+		answered_at = clock_timestamp() WHERE id = ?`, address, hold)
+	ended := make(chan error, 1)
+	go func() { ended <- slow() }()
+	waitForAWaiter(t, db)
+	if err := answer.Commit().Error; err != nil {
+		t.Fatalf("commit the newer answer: %v", err)
+	}
+	if err := <-ended; err != nil {
+		t.Fatalf("the slow one: %v", err)
+	}
 }

@@ -185,6 +185,17 @@ var metricsStateQueries = []stateCountQuery{
 		sql:   payoutsOffChainSQL,
 	},
 	{
+		metric: "fiatless_held_payment_oldest_seconds",
+		help: "Seconds the held payment open longest on a network has waited: for the shop's answer, for an operator's " +
+			"approval, or on its way to an address. A payment that is not confirmed any more is left out.",
+		label: "network_id",
+		sql: `SELECT hold.blockchain_id::text,
+		             max(extract(epoch FROM clock_timestamp() - COALESCE(hold.answered_at, hold.created_at)))::bigint
+		        FROM payment_holds AS hold JOIN chain_transactions AS payment ON payment.id = hold.chain_transaction_id
+		       WHERE hold.status IN ('waiting', 'needs_approval', 'sending') AND payment.state = 'confirmed'
+		       GROUP BY hold.blockchain_id`,
+	},
+	{
 		metric: "fiatless_history_backfill_jobs",
 		help:   "Wallet history backfill jobs by status.",
 		label:  "status",

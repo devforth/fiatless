@@ -755,6 +755,22 @@ func TestAnEarlierConsolidationIsNotTheMoneyLeft(t *testing.T) {
 		"waiting "+outbound.ReasonAmountBelowFee+": failed "+outbound.ReasonAmountBelowFee)
 }
 
+// The shop heard of the failed run and named another address while a second process read the same run: its late verdict
+// leaves the new answer.
+func TestALateReadingOfAFailedReturnLeavesANewerAnswer(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	held := f.sentToTheShop(t, 21, 400_000)
+	if err := openReturns(f.db, f.blockchainID, "test"); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, f.db, `UPDATE bitcoin_sweep_runs SET status = 'failed', failure_code = 'every_send_refused',
+		next_attempt_at = NULL, updated_at = clock_timestamp()`)
+	other, _ := taprootAddress(t, testKey(98))
+	testutil.AnswerAnewDuring(t, f.db, held.hold, other, func() error { return followReturns(f.db, f.blockchainID) })
+	f.wantReturn(t, "after the late verdict", held.hold, "sending: failed every_send_refused")
+}
+
 // A return whose run cannot open keeps no consolidation waiting.
 func TestAFailingReturnStopsNoConsolidation(t *testing.T) {
 	t.Parallel()
@@ -789,7 +805,9 @@ func TestAHeldPaymentHasOneRunAtATime(t *testing.T) {
 	testutil.RequireRefusal(t, open(first.hold), "23505", "uq_bitcoin_sweep_runs_live_return", "a second run of one payment")
 	for name, end := range map[string]func() error{
 		"told as paid": func() error { return outbound.EndReturn(f.db, first.hold) },
-		"asked again":  func() error { return outbound.AskAgain(f.db, first.hold, "early") },
+		"asked again": func() error {
+			return outbound.AskAgain(f.db, first.hold, testutil.AnsweredAt(t, f.db, first.hold), "early")
+		},
 	} {
 		if err := end(); err != nil {
 			t.Fatal(err)

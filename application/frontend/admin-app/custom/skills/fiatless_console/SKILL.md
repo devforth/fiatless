@@ -33,6 +33,9 @@ The treasury's address for one coin on one network, to top the treasury up: choo
 ## Payments (/admin/resource/payments)
 Money customers sent to their deposit addresses, newest first: search by customer, filter by status (Pending, Confirming, Confirmed), network, asset and time. A confirming row shows its count, such as "Confirming 2/6". A payment opens a panel with its transaction and confirmations. Nothing to press.
 
+## Held payments (/admin/held-payments)
+With HOLD_PAYMENTS on, confirmed payments wait at the customer's address for the merchant's answer: newest first, with each one's status (Waiting, To approve, Sending, Returned, Released) and why it waits again. An operator can answer for the merchant: Release lets the next sweep take the money to the treasury, Send… sends it to an address, and Approve… sends one the merchant named an address for past the payout limits. None can be taken back.
+
 ## Payouts (/admin/resource/withdrawals)
 Payouts from the treasury: search by reference, filter by status (To approve, Queued, Signing, Sent, Confirming, Confirmed, Failed), network, asset and time created. New payout opens /admin/resource/withdrawals/create, and shows only when the console's own API key holds payouts:write; without it, Payouts and New payout say that this console cannot create payouts, and link the docs on the console's key: payouts then come from the merchant's backend. The Hold sends switch holds every send, payouts, sweeps and gas top-ups, for a backup or a drill: payouts still queue, each queued one says Sends are on hold, and nothing leaves until it is switched back. A payout's page says why it waits or failed, offers Approve and Reject for one that waits for approval, Top up when the treasury is short, two ends for a stuck one in Details (This transaction paid it, which asks for the hash, and It was not paid), and Send anyway beside the outside transfer that seemed to pay it (named with its case), once checked on chain that the transfer paid something else.
 
@@ -93,7 +96,7 @@ Each button needs one permission. The seeded roles hold them as below; security_
 - `custom:treasury.rebind`: Start this network over with this seed… on the red banner of a halted network, and Raise… beside Deposit index in a network's Details; security_admin only.
 - `custom:deposit_gaps.credit`: Credit on a deposit gap, and Take back credit beside a case that the ledger counts more; security_admin only.
 - `custom:withdrawals.end`: This transaction paid it and It was not paid, the two ends of a stuck payout, and Fill empty nonce on a stuck EVM payout above an empty nonce of the treasury, all on its page; security_admin only.
-- `custom:withdrawals.approve`: Approve and Reject on a payout that waits for approval; approver.
+- `custom:withdrawals.approve`: Approve and Reject on a payout that waits for approval, and Release, Send… and Approve… on Held payments; approver.
 - `custom:payout_limits.configure`: the mode and the limits on Payout approval; security_admin only.
 - `custom:payouts.release_repeated`: Send anyway on a payout an outside transfer seemed to pay, and No to Was this a payout? when acknowledging; security_admin only.
 - `custom:payouts.hold`: the Hold sends switch on Payouts; security_admin only.

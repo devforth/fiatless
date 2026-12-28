@@ -36,7 +36,19 @@ Payments your install announced before that are not held.
      --json '{"decision": "release"}'
    ```
 
-   It answers `200` with `status: "released"`. The key needs the `payouts:write` scope.
+   The key needs the `payouts:write` scope. It answers `200`:
+
+   ```json
+   {
+     "id": "5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690",
+     "status": "released",
+     "destination": null,
+     "amount_sent": null,
+     "tx_hash": null,
+     "reason": null
+   }
+   ```
+
 5. After the `200`, credit the customer.
 
 After the release the install sweeps the money into the treasury like any other. A release cannot be taken back. If the call fails or you lose its answer, send it again: the same answer twice changes nothing.
@@ -65,13 +77,78 @@ You can send a payment you do not accept straight from the customer's address, f
      --json '{"decision": "send", "destination": {"address": "TPyNPixJNqQ5T2wtCvT7DE4D66JUrBn2Ew"}}'
    ```
 
-   It answers `200` with `status: "sending"`. With `needs_approval` the payment is over one of the install's [payout limits](./payouts.md#when-a-payout-waits-for-approval), as `reason` says, and the operator decides. Until then you can still change your answer.
+   It answers `200` with `status: "sending"`.
 3. Never credit this payment.
-4. Wait for `held_payment.updated` with `status: "returned"`. `amount_sent` is what the address received, and `tx_hash` the transaction.
+4. Wait for `held_payment.updated` with `status: "returned"`. `amount_sent` is what the address received, and `tx_hash` the transaction:
+
+   ```json
+   {
+     "id": "0f6f3b0e-4c55-5a0c-8a4f-6d5b1f6c9a21",
+     "type": "held_payment.updated",
+     "occurred_at": "2026-12-09T08:31:17.204418Z",
+     "data": {
+       "held_payment_id": "5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690",
+       "status": "returned",
+       "destination": { "address": "TPyNPixJNqQ5T2wtCvT7DE4D66JUrBn2Ew", "tag": null },
+       "amount_sent": "250",
+       "tx_hash": "7c2d4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b",
+       "reason": null,
+       "transaction_id": "2f7b9d1c-3e5a-4b6c-8d0e-1f2a3b4c5d6e",
+       "network_id": "0ff4b3b2-1f6b-4b0a-9c2f-7a4d9d1e6c38",
+       "network": "tron",
+       "wallet_id": "6c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+       "external_id": "8842"
+     }
+   }
+   ```
 
 It is sent once, and never more than the payment brought. The network fee of a native coin, such as TRX, ETH or BTC, comes out of the amount. For a token, and for SOL, the install pays it.
 
-If the event says `waiting`, the money did not arrive. `reason` says why, and you answer again: name another address, name the same one, or release the payment.
+Once the status is `sending`, `returned` or `released`, another answer gets `409`. The same answer twice changes nothing.
+
+### When an operator must approve
+
+An address you name counts against the install's [payout limits](./payouts.md#when-a-payout-waits-for-approval). Over one of them the answer is `needs_approval`, and nothing is sent yet:
+
+```json
+{
+  "id": "5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690",
+  "status": "needs_approval",
+  "destination": { "address": "TPyNPixJNqQ5T2wtCvT7DE4D66JUrBn2Ew", "tag": null },
+  "amount_sent": null,
+  "tx_hash": null,
+  "reason": "over the 5,000 USD limit for one destination (6,200 USD to it in 24 hours)"
+}
+```
+
+The operator approves it, and `held_payment.updated` says `sending`. Until then you can still change your answer: name another address, or release the payment.
+
+### When the money did not arrive
+
+`held_payment.updated` then says `waiting` again, and `reason` says why:
+
+```json
+{
+  "id": "3d9a1c57-2b60-5e8f-9c14-7e2f0b6d8a35",
+  "type": "held_payment.updated",
+  "occurred_at": "2026-12-09T08:14:09.551270Z",
+  "data": {
+    "held_payment_id": "5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690",
+    "status": "waiting",
+    "destination": null,
+    "amount_sent": null,
+    "tx_hash": null,
+    "reason": "token_refused",
+    "transaction_id": "2f7b9d1c-3e5a-4b6c-8d0e-1f2a3b4c5d6e",
+    "network_id": "0ff4b3b2-1f6b-4b0a-9c2f-7a4d9d1e6c38",
+    "network": "tron",
+    "wallet_id": "6c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f",
+    "external_id": "8842"
+  }
+}
+```
+
+Answer again: name another address, name the same one, or release the payment.
 
 | `reason` | What happened |
 |---|---|
@@ -81,16 +158,19 @@ If the event says `waiting`, the money did not arrive. `reason` says why, and yo
 | `destination_account_below_reserve` | The XRPL address has no account yet, and the payment is too small to create one. Name one that has |
 | `destination_token_account_unusable` | The Solana address cannot receive this token. Name another address |
 | `amount_below_fee` | The payment is not worth its network fee, or the customer's address must keep all of it |
-| `money_already_left` | Money left the customer's address outside this install's records. Look on the chain first whether the address you named has it |
+| `money_already_left` | The payment's money is not at the customer's address any more. Look on the chain first whether the address you named has it |
 | `coins_not_available`, `coins_spent_elsewhere` | On Bitcoin: another transaction spent the payment's coins, or they cannot be spent now. Look on the chain first whether the address you named has them |
 | `restored` | The operator restored the database. See [Rare cases](#rare-cases) |
 | `payment_brought_less` | The payment came back from a reorg with less than it brought before |
 | Any other | The send failed, as the code says |
 
-Once the status is `sending`, `returned` or `released`, another answer gets `409`. The same answer twice changes nothing.
+## When an operator answers for you
+
+An operator of the install can release a payment or send it to an address in the console, for example when you ask them to. `held_payment.updated` then says `released` or `sending`, as after your own answer. On `released`, credit the customer if you have not.
 
 ## Rare cases
 
+- **Payouts of the asset are off.** To name an address then gets `422` with `asset_unavailable`. A release still works. An address of the install itself, a customer's or the treasury's, gets `422` with `destination_not_allowed`.
 - **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment. An answer then gets `409` with `payment_not_confirmed`: credit nothing. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, and you answer then. It names it even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
 - **The payment comes back with another amount.** If you released it before, the new amount is swept without a second question. If not, it waits with the new amount.
 - **An XRPL address keeps its reserve.** The network lets no account go below its base reserve, 1 XRP when this was written. So the first payment to a customer's address arrives without it, and the next ones whole, less the fee.

@@ -95,6 +95,7 @@ func (h *Handler) Register(router *routes.Router) {
 	router.Handle("GET /api/v1/transactions", h.read(h.ListTransactions))
 	router.Handle("GET /api/v1/transactions/{id}", h.read(h.GetTransaction))
 	router.Handle("POST /api/v1/held-payments/{id}/decision", adaptError(h.DecideHeldPayment))
+	router.Handle("POST /api/v1/admin/held-payments/{id}/decision", adaptError(h.AnswerHeldPaymentAsOperator))
 	router.Handle("POST /api/v1/payouts", adaptError(h.CreateWithdrawal))
 	router.Handle("GET /api/v1/payouts", h.read(h.ListWithdrawals))
 	router.Handle("GET /api/v1/payouts/{id}", h.read(h.GetWithdrawal))

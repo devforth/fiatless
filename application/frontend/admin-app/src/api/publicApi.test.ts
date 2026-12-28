@@ -24,6 +24,7 @@ import {
 } from "../../custom/shared/webhooks.js";
 import { doorRequest } from "../../custom/shared/consoleDoors.js";
 import { toDepositGapCreditRequest } from "../../custom/shared/depositGapCredit.js";
+import { toHeldAnswerRequest } from "../../custom/shared/heldPayments.js";
 import { toApprovalSettingsRequest, toPayoutDecisionRequest } from "../../custom/shared/payoutApproval.js";
 import { toStartOverRequest } from "../../custom/shared/treasuryBinding.js";
 
@@ -256,6 +257,10 @@ const REQUESTS: Partial<Record<Operation, unknown>> = {
   approvePayout: toPayoutDecisionRequest({ withdrawal_id: ID, approve: true, reason: "finance checked" }, AUDIT),
   rejectPayout: toPayoutDecisionRequest(
     { withdrawal_id: ID, approve: false, reason: "not ours", not_paid_by: ["ab".repeat(32)] },
+    AUDIT,
+  ),
+  answerHeldPayment: toHeldAnswerRequest(
+    { id: ID, status: "needs_approval", reason: "asked the shop", destination: { address: "rTag", tag: 7 } },
     AUDIT,
   ),
   creditDepositGap: toDepositGapCreditRequest(

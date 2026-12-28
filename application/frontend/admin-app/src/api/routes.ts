@@ -11,6 +11,7 @@ import { initCustomerAssetsApi } from "./customerAssets.js";
 import { initDepositGapsApi } from "./depositGaps.js";
 import { initEvmFeesApi } from "./evmFees.js";
 import { initInternalApi } from "./fiatless.js";
+import { initHeldPaymentsApi } from "./heldPayments.js";
 import { initHoldingsApi } from "./holdings.js";
 import { initNetworksApi } from "./networks.js";
 import { initOverviewApi } from "./overview.js";
@@ -40,6 +41,7 @@ export function initConsoleApi(app: express.Application, admin: AdminForth, mode
   initTreasuryApi(app, admin);
   initConsoleDoorsApi(app, admin);
   initPayoutApprovalApi(app, admin);
+  initHeldPaymentsApi(app, admin);
   initDepositGapsApi(app, admin);
   initQuarantineApi(app, admin);
   initReceiveApi(app, admin, mode);

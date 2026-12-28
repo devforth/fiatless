@@ -173,6 +173,7 @@ The screen speaks the operator's words; the code and the database keep older nam
 | Set your password (a sign-in step) | `/set-password` (`src/firstPassword.ts`) | `admin_users.password_change_required`, `first_password_expires_at` | `/admin/adminapi/v1/first-password` | — |
 | Prices | `/rates` | `market_rate_source_states`, `market_rate_observations` | `rates`, `rates/sources` | `/rates`, `/admin/rates/sources` |
 | Webhooks | `/webhooks` | (the backend's) | `webhooks/*` | `/webhook-endpoints/*`, `/webhook-deliveries/*` |
+| Held payments | `/held-payments` | `payment_holds` | `held-payments/*` | `/admin/held-payments/*` |
 | Payout approval | `/payout-approval` | (the backend's) | `payout-approval` | `/admin/payout-approval` |
 | Audit log | `audit_events` | `audit_events` | — | — |
 | Users, Roles | `admin_users`, `admin_roles` | `admin_users`, `admin_roles` | — | — |

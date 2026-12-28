@@ -139,6 +139,7 @@ var operatorOperationBodies = map[string]openAPIBodies{
 	"approvePayout": {request: consoleDoorRequest{}, responses: map[string]any{
 		"200": ops.PayoutDecision{}, "409": refusalBody{},
 	}},
+	"answerHeldPayment": {request: answerHeldPaymentRequest{}, responses: map[string]any{"200": heldPaymentAnswer{}}},
 	"rejectPayout": {request: rejectPayoutRequest{}, responses: map[string]any{
 		"200": ops.PayoutDecision{}, "409": refusalBody{},
 	}},
@@ -302,6 +303,7 @@ func TestAMalformedIDIsADocumented400(t *testing.T) {
 		"failPayout":            NewConsoleDoorsHandler(nil).FailPayout,
 		"approvePayout":         NewPayoutApprovalHandler(nil, false).decide(true),
 		"rejectPayout":          NewPayoutApprovalHandler(nil, false).decide(false),
+		"answerHeldPayment":     handler.AnswerHeldPaymentAsOperator,
 		"creditDepositGap":      NewDepositGapHandler(nil).Credit,
 		"fillNonceGap":          NewConsoleDoorsHandler(nil).FillNonceGap,
 		"reverseGapCredit":      NewConsoleDoorsHandler(nil).ReverseGapCredit,

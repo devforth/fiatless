@@ -66,7 +66,7 @@ export const ACTION_GROUPS: Record<string, { label: string; patterns: string[] }
   },
   deposits: {
     label: "Deposits",
-    patterns: ["deposit_gap.%", "held_payment.%", "admin_console.deposit_gaps.%"],
+    patterns: ["deposit_gap.%", "held_payment.%", "admin_console.held_payments.%", "admin_console.deposit_gaps.%"],
   },
   webhooks: {
     label: "Webhooks",
@@ -267,7 +267,10 @@ const LABELS: Record<string, string> = {
   "deposit_gap.credit": "Credited a deposit gap",
   "deposit_gap.credit_reversed": "Reversed a gap credit",
   "deposit_gap.superseded": "Superseded a gap credit",
+  "admin_console.held_payments.release": "Asked to release a held payment",
+  "admin_console.held_payments.send": "Asked to send a held payment",
   "held_payment.release": "Released a held payment",
+  "held_payment.send": "Sent a held payment to an address",
   "admin_console.assistant.ask": "Asked the assistant",
   "admin_console.assistant.read": "Read data through the assistant",
   "admin_console.mcp.read": "Read data through an AI client",

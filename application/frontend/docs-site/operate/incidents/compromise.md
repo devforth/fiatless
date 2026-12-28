@@ -59,8 +59,8 @@ such as payments that never happened.
 3. **Did it hold `webhooks:manage`?** Disable the endpoints it registered. Then rotate every endpoint's secret and give
    each receiver its new one.
 4. **Did it hold `payouts:write`?** Reject or fail its payouts that have not gone out, and check the others with the
-   merchant. Check with the merchant too the [held payments](../../held-payments.md) it released, which the next step
-   lists as `held_payment.release`: a release cannot be taken back.
+   merchant. Check with the merchant too the [held payments](../../held-payments.md) it released or sent to an address,
+   which the next step lists as `held_payment.release` and `held_payment.send`: neither can be taken back.
 5. Read what it did:
 
    ```sql

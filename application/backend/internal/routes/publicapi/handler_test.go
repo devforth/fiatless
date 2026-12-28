@@ -71,6 +71,7 @@ type fakePublicAPIStore struct {
 	replayCreated     bool
 	replayRequestedBy []string
 	answeredBy        []string
+	answeredByAPerson bool
 	answeredTo        []*repositories.HeldPaymentDestination
 
 	networkQuery     repositories.NetworkListQuery
@@ -248,9 +249,10 @@ func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, id uuid.UU
 
 func (s *fakePublicAPIStore) AnswerHeldPayment(
 	_ context.Context, id uuid.UUID, to *repositories.HeldPaymentDestination, keyID string,
-	_ func(*gorm.DB) (string, error),
+	person func(*gorm.DB) (string, error),
 ) (repositories.HeldPaymentRecord, error) {
 	s.record("AnswerHeldPayment")
+	s.answeredByAPerson = person != nil
 	s.answeredBy, s.answeredTo = append(s.answeredBy, keyID), append(s.answeredTo, to)
 	if to != nil {
 		return repositories.HeldPaymentRecord{ID: id, Status: "sending", Destination: to}, s.err

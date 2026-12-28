@@ -38,7 +38,7 @@ test("the picker groups every type of the generated catalog, and a type under a 
   );
   assert.deepEqual(groups.flatMap((group) => group.types).sort(), [...CATALOG].sort());
   assert.ok(
-    groups[0].types.every((type) => type.startsWith("transaction.")) &&
+    groups[0].types.every((type) => /^(transaction|held_payment)\./.test(type)) &&
       groups[1].types.every((type) => type.startsWith("payout.")),
   );
   assert.deepEqual(eventGroups(["refund.issued", "payout.failed"]), [

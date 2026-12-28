@@ -37,7 +37,12 @@ export type WebhookCatalog = { event_types: string[]; endpoint_limit: number; ma
 // ---- Events ----
 
 // A type's first word names its group; one a later release adds under a new word lands in Other, never lost.
-const GROUPS: Record<string, string> = { transaction: "Payments", payout: "Payouts", wallet: "Addresses" };
+const GROUPS: Record<string, string> = {
+  transaction: "Payments",
+  held_payment: "Payments",
+  payout: "Payouts",
+  wallet: "Addresses",
+};
 
 export function eventGroups(types: readonly string[]): { label: string; types: string[] }[] {
   const groups = new Map<string, string[]>();

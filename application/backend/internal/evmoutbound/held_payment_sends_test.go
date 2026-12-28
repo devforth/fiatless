@@ -38,6 +38,36 @@ func TestAHeldPaymentsSendGoesFromItsLaneToSettlement(t *testing.T) {
 	}
 }
 
+// A token that takes a fee of its transfers: the shop hears what its address received, spelled as the chain spells it.
+func TestAHeldPaymentsSendSaysWhatItsAddressReceived(t *testing.T) {
+	t.Parallel()
+	f := seedSweepFixture(t)
+	source := f.source(t, 52)
+	const address = "0xAb5801a7D398351b8bE11C439e05C5B3259aeC9B"
+	hold := testutil.SendHeldPayment(t, f.db, testutil.SeedCustomerPayment(t, f.db, source.walletID, f.tokenAssetID, "100"),
+		source.walletID, f.tokenAssetID, address)
+	send := testutil.QueueSend(t, f.db, hold, "100", roomyFee)
+	node := sweepNode(ether("2"), big.NewInt(1_000_000_000))
+	f.asSweeper(t, node, func(worker *Worker) { cycle(t, worker, 1) })
+	if len(node.sent) != 1 {
+		t.Fatalf("premise: %d transactions sent, want the send", len(node.sent))
+	}
+	f.received = "98.5"
+	f.land(t, node.sent[0], true, true, source.lower(), strings.ToLower(address), f.tokenAssetID, 6)
+	f.settle(t)
+	if err := outbound.EndReturn(f.db, hold); err != nil {
+		t.Fatal(err)
+	}
+	var told string
+	if err := f.db.Raw(`SELECT concat_ws(' ', held->>'status', held->>'amount_sent', sent.status)
+		FROM public.held_payment(?) AS held, withdrawals AS sent WHERE sent.id = ?`, hold, send).Row().Scan(&told); err != nil {
+		t.Fatal(err)
+	}
+	if told != "returned 98.5 confirmed" {
+		t.Fatalf("the shop hears %q, want what arrived", told)
+	}
+}
+
 // Neither a policy, nor Auto sweep, nor the treasury's own trouble with the token holds a held payment's send. It pays
 // the shop's address, and its row holds its fee alone.
 func TestAHeldPaymentsSendNeedsNoPolicyAndNoTreasury(t *testing.T) {

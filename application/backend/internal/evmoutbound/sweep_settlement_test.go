@@ -1,6 +1,7 @@
 package evmoutbound
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math/big"
@@ -77,7 +78,7 @@ func (f *sweepFixture) land(
 			new(big.Float).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil))).Text('f', int(decimals))
 		transfer := event(kind, "transfer")
 		effect(transfer, asset, "from:"+from, from, "-"+moved, "balance_delta", 0)
-		effect(transfer, asset, "to:"+to, to, moved, "balance_delta", 1)
+		effect(transfer, asset, "to:"+to, to, cmp.Or(f.received, moved), "balance_delta", 1)
 	}
 	feeText := new(big.Float).Quo(new(big.Float).SetInt(fee), new(big.Float).SetInt(ether("1"))).Text('f', 18)
 	feeEffect := effect(event("evm_transaction_fee", "fee"), f.nativeAssetID, "payer:"+from, from, "-"+feeText,

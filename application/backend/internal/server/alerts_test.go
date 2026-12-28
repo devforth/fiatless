@@ -38,6 +38,7 @@ var requiredAlertDomains = map[string]string{
 	"unlanded payouts": "fiatless_withdrawal_unlanded_seconds",
 	"consolidation":    "fiatless_bitcoin_sweep_runs",
 	"unswept deposits": "fiatless_deposit_unswept_seconds",
+	"held payments":    "fiatless_held_payment_oldest_seconds",
 	"lane progress":    "fiatless_lane_stalled_seconds",
 	"readiness":        "fiatless_ready",
 	"reorg":            "fiatless_payouts_off_chain",

@@ -31,10 +31,11 @@ func migrationsBeforeHolds(t *testing.T) fs.FS {
 		t.Fatal(err)
 	}
 	for _, added := range []string{"248_payment_holds.up.sql", "249_held_payment_returns.up.sql",
-		"250_bitcoin_held_payment_returns.up.sql",
+		"250_bitcoin_held_payment_returns.up.sql", "251_payment_holds_listing.up.sql",
 		"definitions/functions/protect_payment_hold.sql", "definitions/functions/held_payment.sql",
+		"definitions/functions/held_payment_delivered.sql", "definitions/functions/withdrawal_transaction_outcome.sql",
 		"definitions/functions/append_held_payment_event.sql", "definitions/functions/payout_limit_window.sql",
-		"definitions/views/deposit_gap_outflows.sql"} {
+		"definitions/functions/notify_console_change.sql", "definitions/views/deposit_gap_outflows.sql"} {
 		if shipped[added] == nil {
 			t.Fatalf("premise: %s is not shipped", added)
 		}

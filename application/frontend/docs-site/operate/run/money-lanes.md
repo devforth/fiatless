@@ -33,7 +33,15 @@ A payout can wait for a person before it is sent. Choose when on the console's *
 | Off | Nothing |
 
 A [held payment](../../held-payments.md) the merchant sends to an address counts as a payout of its amount: it shares the
-limits, and waits the same way when it would pass one.
+limits, and waits the same way when it would pass one. The console lists all of them under **Held payments**. Those that
+wait have two buttons there, for whoever may approve a payout:
+
+- **Release**, when the merchant accepts the payment: the next sweep takes the money to the treasury.
+- **Send…**, when it does not: the money goes to the address you type. On a payment over a limit the button is
+  **Approve…**, and the money goes to the address the merchant named.
+
+Neither can be taken back, and the merchant hears of both. No limit applies to what you send yourself, and it takes
+[a code](access.md#a-code-for-each-change).
 
 The limits are in USD and count only the payouts that went out without approval. USDT and USDC count as 1 USD
 ([which ones](#one-usd-tokens)). Any other coin needs a fresh price, so without [rates](../connect/rates.md) its payouts

@@ -604,7 +604,7 @@ func planRecovery(tx *gorm.DB, hold RecoveryHold) (plan recoveryPlan, err error)
 	}
 	if err := tx.Raw(`
 		SELECT hold.id, blockchain.name AS network, trim_scale(hold.amount)::text || ' ' || coin.code AS amount,
-		       hold.destination_address
+		       hold.destination_address, hold.answered_at
 		  FROM payment_holds AS hold
 		  JOIN blockchains AS blockchain ON blockchain.id = hold.blockchain_id
 		  JOIN chain_assets AS asset ON asset.id = hold.chain_asset_id
@@ -782,6 +782,7 @@ type restoredHeldPayment struct {
 	Network     string    `gorm:"column:network"`
 	Amount      string    `gorm:"column:amount"`
 	Destination string    `gorm:"column:destination_address"`
+	AnsweredAt  time.Time `gorm:"column:answered_at"`
 }
 
 // Every merchant payout, and every held payment's send, not sent, but for one that signed where sends never expire (its
@@ -989,7 +990,7 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			return fmt.Errorf("end the restored Bitcoin runs of held payments: %w", err)
 		}
 		for _, held := range plan.HeldPayments {
-			if err := outbound.AskAgain(tx, held.ID, restoredHeldPaymentReason); err != nil {
+			if err := outbound.AskAgain(tx, held.ID, held.AnsweredAt, restoredHeldPaymentReason); err != nil {
 				return err
 			}
 			asked = append(asked, held.ID.String())

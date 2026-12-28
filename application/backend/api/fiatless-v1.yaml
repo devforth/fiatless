@@ -2719,7 +2719,7 @@ components:
             What the address received, once `returned`: the payment's amount,
             less the network fee for a network's own coin, which on Solana the
             install pays. It can be less by what the customer's address must
-            keep on XRPL and Solana.
+            keep on XRPL and Solana, or by a fee the token itself takes.
         tx_hash:
           type: [string, 'null']
           description: The transaction that paid the address, once `returned`.

@@ -105,6 +105,17 @@ CREATE OR REPLACE TRIGGER outbound_reconciliation_cases_console_notify_update
            NEW.resolution_actor_id, NEW.resolved_at))
     EXECUTE FUNCTION public.notify_console_change();
 
+CREATE OR REPLACE TRIGGER payment_holds_console_notify AFTER INSERT ON public.payment_holds FOR EACH ROW EXECUTE FUNCTION public.notify_console_change();
+
+CREATE OR REPLACE TRIGGER payment_holds_console_notify_update
+    AFTER UPDATE OF status, amount, destination_address, destination_tag, reason
+    ON public.payment_holds
+    FOR EACH ROW
+    WHEN ((OLD.status, OLD.amount, OLD.destination_address, OLD.destination_tag, OLD.reason)
+          IS DISTINCT FROM
+          (NEW.status, NEW.amount, NEW.destination_address, NEW.destination_tag, NEW.reason))
+    EXECUTE FUNCTION public.notify_console_change();
+
 CREATE OR REPLACE TRIGGER treasury_counts_console_notify AFTER INSERT ON public.treasury_counts FOR EACH ROW EXECUTE FUNCTION public.notify_console_change();
 
 CREATE OR REPLACE TRIGGER treasury_custody_console_notify AFTER INSERT ON public.treasury_custody FOR EACH ROW EXECUTE FUNCTION public.notify_console_change();

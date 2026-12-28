@@ -29,6 +29,8 @@ export async function withStepUp<R>(
 ): Promise<R> {
   let reply = await send({});
   if (!asked(reply) || !modal) return reply;
+  // The two-factor dialog is an ordinary element: a modal one would cover it and keep the code from being typed.
+  globalThis.document?.querySelector<HTMLDialogElement>("dialog[open]")?.close();
   try {
     // The dialog stays open while the server refuses the code, and says so.
     const verify = async (code: string) => {

@@ -84,9 +84,9 @@ export const DOORS: readonly Door[] = [
   },
   {
     door: "withdrawals.approve",
-    label: "Approve or reject a payout that waits for approval",
+    label: "Approve or reject a payout that waits for approval, and answer for a held payment",
     description:
-      "Sends, or fails, a payout the install held over its limits or for a missing USD price. An approved payout goes out like any other.",
+      "Sends, or fails, a payout the install held over its limits or for a missing USD price. An approved payout goes out like any other. For the merchant, releases a held payment or sends it to an address, whatever the limits.",
     risk: "high",
   },
   {
@@ -303,6 +303,7 @@ export const WEBHOOK_READ_KEYS: readonly PermissionKey[] = [
 export const DOOR_GATED_PAGES: Readonly<Record<string, readonly PermissionKey[]>> = {
   "/receive": ["custom:treasury.receive"],
   "/payout-approval": ["custom:payout_limits.configure"],
+  "/held-payments": ["withdrawals:list"],
   "/cases": ["outbound_reconciliation_cases:list", "deposit_gaps:list"],
   "/webhooks": WEBHOOK_READ_KEYS,
   "/webhooks/deliveries": WEBHOOK_READ_KEYS,

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -33,12 +34,13 @@ func (s *Store) moveReturns(ctx context.Context, networkID uuid.UUID, owner stri
 // Paid, or waiting for a new answer. A run that failed before the answer belongs to an earlier one.
 func followReturns(db *gorm.DB, networkID uuid.UUID) error {
 	var settled []struct {
-		HoldID uuid.UUID `gorm:"column:hold_id"`
-		Paid   bool      `gorm:"column:paid"`
-		Code   string    `gorm:"column:code"`
+		HoldID     uuid.UUID `gorm:"column:hold_id"`
+		AnsweredAt time.Time `gorm:"column:answered_at"`
+		Paid       bool      `gorm:"column:paid"`
+		Code       string    `gorm:"column:code"`
 	}
 	if err := db.Raw(`
-		SELECT hold.id AS hold_id, sent.status = 'confirmed' AS paid, COALESCE(sent.failure_code, '') AS code
+		SELECT hold.id AS hold_id, hold.answered_at, sent.status = 'confirmed' AS paid, COALESCE(sent.failure_code, '') AS code
 		  FROM payment_holds AS hold
 		 CROSS JOIN LATERAL (
 		       SELECT run.status, run.failure_code, run.updated_at FROM bitcoin_sweep_runs AS run
@@ -56,7 +58,7 @@ func followReturns(db *gorm.DB, networkID uuid.UUID) error {
 			}
 			applog.L().Warn("a held payment did not reach the address the shop named: it waits for a new answer",
 				"network_id", networkID, "held_payment_id", send.HoldID, "reason", send.Code)
-			return outbound.AskAgain(tx, send.HoldID, send.Code)
+			return outbound.AskAgain(tx, send.HoldID, send.AnsweredAt, send.Code)
 		}))
 	}
 	return errors.Join(failed...)

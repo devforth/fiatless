@@ -1772,6 +1772,97 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /admin/held-payments/{id}/decision:
+    post:
+      operationId: answerHeldPayment
+      tags: [Payouts]
+      summary: Answer a held payment
+      description: |
+        For the operator console. Answers for the shop, by the rules of
+        `decideHeldPayment`: `release` lets the payment be swept as any other,
+        and `send` sends it straight from the customer's address. A person's
+        `send` passes the payout limits. The shop hears it by
+        `held_payment.updated`.
+
+        Send the `status` and, for a payment in `needs_approval`, the
+        destination as the page showed them: once the shop has answered anew
+        the call is refused. Send a `reason` and the id of the audit event the
+        console recorded for the person, a few minutes ago at most, with
+        these very values.
+      x-required-scopes: [admin:chains]
+      parameters:
+        - $ref: '#/components/parameters/XRequestID'
+        - $ref: '#/components/parameters/ResourceID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnswerHeldPaymentRequest'
+      responses:
+        '200':
+          description: The answer stands.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeldPaymentAnswer'
+              example:
+                held_payment_id: 0d6a6a0f-0f0e-5a4b-9c57-3a5b0e0a3c11
+                status: sending
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: |
+            Nothing changed. `resource_conflict`: another answer stands, or the
+            payment changed since the page showed it. `payment_not_confirmed`:
+            a chain reorganisation took the payment.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          description: |
+            `destination_not_allowed`: the address belongs to this install.
+            `asset_unavailable`: the asset's payouts are off.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '503':
+          description: |
+            A restored database's recovery is open; answer once an operator
+            accepts it. The code is `service_unavailable`.
+          headers:
+            X-Request-ID:
+              $ref: '#/components/headers/XRequestID'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+
   /admin/payouts/fee-estimate:
     get:
       operationId: estimatePayoutFee
@@ -4754,6 +4845,55 @@ components:
         at:
           type: string
           format: date-time
+
+    AnswerHeldPaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [decision, status, reason, console_audit_event_id]
+      properties:
+        decision:
+          type: string
+          enum: [release, send]
+        destination:
+          type: object
+          additionalProperties: false
+          required: [address]
+          description: Where to send it; with `send` alone.
+          properties:
+            address:
+              type: string
+              minLength: 1
+              maxLength: 128
+            tag:
+              type: [integer, 'null']
+              minimum: 0
+              maximum: 4294967295
+              description: An XRPL destination tag.
+        status:
+          type: string
+          enum: [waiting, needs_approval]
+          description: The payment's status as the page showed it.
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+        console_audit_event_id:
+          type: string
+          format: uuid
+          description: The audit event the console recorded for the person, before the call.
+
+    HeldPaymentAnswer:
+      type: object
+      additionalProperties: false
+      required: [held_payment_id, status]
+      properties:
+        held_payment_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [released, sending, returned]
+          description: Its status now; the same answer given again changes nothing.
 
     CreditDepositGapRequest:
       type: object

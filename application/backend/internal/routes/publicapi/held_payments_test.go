@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 
 	"github.com/google/uuid"
@@ -78,4 +79,52 @@ func TestAHeldPaymentTakesAReleaseOrASend(t *testing.T) {
 	assertFieldError(t, "decideHeldPayment", answer(&fakePublicAPIStore{err: fmt.Errorf("answer: %w",
 		repositories.ErrOwnDestination)}, `{"decision":"send","destination":{"address":"x","tag":null}}`),
 		http.StatusUnprocessableEntity, "destination_not_allowed", "destination.address")
+}
+
+// The console's door takes the same answers with the status the person saw, the reason and the console's audit row, and
+// gives the store who answers. What the row does not record never reaches it as the shop's own answer.
+func TestThePersonsAnswerNeedsTheConsolesRow(t *testing.T) {
+	answer := func(store Store, body string) *httptest.ResponseRecorder {
+		return execute(t, newTestHandler(store).AnswerHeldPaymentAsOperator,
+			withPublicAPIPrincipal(t, heldPaymentDecision(uuid.New(), body)))
+	}
+	const door = `"status":"waiting","reason":"checked","console_audit_event_id":"7b85986d-43a3-5e36-bdd8-dc7d7d79e19b"`
+	store := &fakePublicAPIStore{}
+	for body, field := range map[string]string{
+		`{"decision":"send",` + door + `}`:                             "destination",
+		`{"decision":"release","status":"waiting","reason":"checked"}`: "console_audit_event_id",
+	} {
+		assertFieldError(t, "answerHeldPayment", answer(store, body), http.StatusBadRequest, "invalid_request", field)
+	}
+	if response := answer(store, `{"decision":"release","status":"waiting","reason":" ",
+		"console_audit_event_id":"7b85986d-43a3-5e36-bdd8-dc7d7d79e19b"}`); response.Code != http.StatusBadRequest {
+		t.Fatalf("an answer without a reason = %d %s, want 400", response.Code, response.Body)
+	}
+	if len(store.calls) != 0 {
+		t.Fatalf("a refused answer reached the store: %v", store.calls)
+	}
+	for body, want := range map[string]*repositories.HeldPaymentDestination{
+		`{"decision":"release",` + door + `}`:                                       nil,
+		`{"decision":"send","destination":{"address":"x","tag":null},` + door + `}`: {Address: "x"},
+	} {
+		answered := &fakePublicAPIStore{}
+		response := answer(answered, body)
+		assertMatchesSpec(t, "answerHeldPayment", http.StatusOK, response.Body.Bytes())
+		if response.Code != http.StatusOK || len(answered.answeredTo) != 1 ||
+			!reflect.DeepEqual(answered.answeredTo[0], want) || !answered.answeredByAPerson {
+			t.Fatalf("%s answered %d and told the store %+v by a person: %t", body, response.Code, answered.answeredTo,
+				answered.answeredByAPerson)
+		}
+	}
+	for err, status := range map[error]int{
+		repositories.ErrServiceUnavailable: http.StatusServiceUnavailable, ops.ErrInvalidConsoleDoor: http.StatusBadRequest,
+		repositories.ErrExternalAPINotFound: http.StatusNotFound, repositories.ErrOwnDestination: http.StatusUnprocessableEntity,
+		&repositories.ConflictError{Code: "resource_conflict", Message: "it changed"}: http.StatusConflict,
+	} {
+		response := answer(&fakePublicAPIStore{err: fmt.Errorf("answer: %w", err)}, `{"decision":"release",`+door+`}`)
+		assertMatchesSpec(t, "answerHeldPayment", status, response.Body.Bytes())
+		if response.Code != status {
+			t.Fatalf("%v answers %d, want %d", err, response.Code, status)
+		}
+	}
 }

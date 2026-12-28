@@ -196,12 +196,16 @@ func TestASendEndsOnlyAsItsRowsEnded(t *testing.T) {
 	const sending = "sending/" + kindsDestination
 	ends := func(t *testing.T, hold uuid.UUID, wantPaid, wantAsked string) {
 		t.Helper()
+		answered := testutil.AnsweredAt(t, f.db, hold)
 		for what, end := range map[string]struct {
 			run  func(*gorm.DB) error
 			want string
 		}{
 			"paid":        {func(tx *gorm.DB) error { return EndReturn(tx, hold) }, wantPaid},
-			"asked again": {func(tx *gorm.DB) error { return AskAgain(tx, hold, "token_refused") }, wantAsked},
+			"asked again": {func(tx *gorm.DB) error { return AskAgain(tx, hold, answered, "token_refused") }, wantAsked},
+			"asked again about an earlier answer": {func(tx *gorm.DB) error {
+				return AskAgain(tx, hold, answered.Add(-time.Microsecond), "token_refused")
+			}, sending},
 		} {
 			tx := f.db.Begin()
 			err := end.run(tx)
@@ -266,6 +270,49 @@ func TestASendSettlesOnItsOwnTransaction(t *testing.T) {
 	}
 }
 
+// A token that takes a fee of its transfers pays the shop's address less, and the shop hears what arrived. Where nothing
+// did, nothing was returned: the shop is asked again and told that the money left.
+func TestASendSaysWhatReachedTheAddress(t *testing.T) {
+	t.Parallel()
+	for name, test := range map[string]struct{ credited, want string }{
+		"all of it": {"5", "returned 5"}, "a part": {"4.5", "returned 4.5"}, "nothing": {"0", "waiting " + ReasonMoneyLeft},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKindsFixture(t)
+			wallet, address := f.depositWallet(t)
+			_, hold := f.sentAway(t, wallet, f.token, "5")
+			f.sendRow(t, f.db, hold, "5")
+			sent := f.send(t, f.store, f.claim(t, true), "0.1")
+			transaction := f.confirm(t, sent.TxHash, address, "0.1", true)
+			testutil.RecordShortPayoutTransfer(t, f.db, transaction, test.credited)
+			f.postFee(t, transaction)
+			f.nameDebits(t, wallet)
+			if err := f.settle(); err != nil {
+				t.Fatal(err)
+			}
+			if err := EndReturn(f.db, hold); err != nil {
+				t.Fatal(err)
+			}
+			if err := AskAgain(f.db, hold, testutil.AnsweredAt(t, f.db, hold), ProtocolExecutionFailed); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.text(t, `SELECT concat_ws(' ', held->>'status', held->>'amount_sent', held->>'reason')
+				FROM public.held_payment(?) AS held`, hold); got != test.want {
+				t.Fatalf("the shop hears %q, want %q", got, test.want)
+			}
+			if name != "all of it" {
+				return
+			}
+			// A reorg takes the send: the amount stays.
+			f.revert(t, transaction)
+			if got := f.text(t, `SELECT public.held_payment(?)->>'amount_sent'`, hold); got != "5" {
+				t.Fatalf("after a reorg took the send the shop hears %q sent, want 5", got)
+			}
+		})
+	}
+}
+
 // Its send ended as failed and lands all the same: the shop is told the money left before any other reason, its answer's
 // columns are cleared and the time of the answer stays.
 func TestASendThatLandedAfterItFailedSaysTheMoneyLeft(t *testing.T) {
@@ -281,7 +328,7 @@ func TestASendThatLandedAfterItFailedSaysTheMoneyLeft(t *testing.T) {
 		testutil.MustExec(t, tx, `UPDATE withdrawals SET status = 'failed', failure_code = 'expired', failure_message = 'test',
 			next_attempt_at = NULL, completed_at = clock_timestamp() WHERE id = ?`, id)
 	})
-	if err := f.db.Transaction(func(tx *gorm.DB) error { return AskAgain(tx, hold, "expired") }); err != nil {
+	if err := f.db.Transaction(func(tx *gorm.DB) error { return AskAgain(tx, hold, testutil.AnsweredAt(t, f.db, hold), "expired") }); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.heldPayment(t, hold); got != "waiting/"+ReasonMoneyLeft {
@@ -300,9 +347,9 @@ func TestALateVerdictDoesNotAskAboutASendQueuedMeanwhile(t *testing.T) {
 	defer queueing.Rollback()
 	testutil.MustExec(t, queueing, `SELECT 1 FROM payment_holds WHERE id = ? FOR UPDATE`, hold)
 	f.sendRow(t, queueing, hold, "5")
-	late := make(chan error, 1)
+	late, answered := make(chan error, 1), testutil.AnsweredAt(t, f.db, hold)
 	go func() {
-		late <- f.db.Transaction(func(tx *gorm.DB) error { return AskAgain(tx, hold, "node_refuses_the_transfer") })
+		late <- f.db.Transaction(func(tx *gorm.DB) error { return AskAgain(tx, hold, answered, "node_refuses_the_transfer") })
 	}()
 	deadline := time.Now().Add(20 * time.Second)
 	for f.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) == 0 {

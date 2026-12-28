@@ -201,7 +201,7 @@ func TestASendAsksNoPolicyNoSwitchAndNoTreasury(t *testing.T) {
 }
 
 // A token's send pays its gas from the address, so the coin leaves first; one the node cannot price now holds no token
-// back.
+// back, and the treasury pays that token's whole gas: the coin at the address is the other payment's.
 func TestTheCoinOfAnAddressIsSentBeforeItsTokens(t *testing.T) {
 	t.Parallel()
 	for _, seed := range []plannerSeed{evmPlannerSeed(), tronPlannerSeed()} {
@@ -225,12 +225,25 @@ func TestTheCoinOfAnAddressIsSentBeforeItsTokens(t *testing.T) {
 			f.sendTo(t, coin, shop)
 			f.sendTo(t, token, shop)
 			tokens[behindAddress] = f.atomic(f.token, 9)
-			f.tick(t, f.family(map[string]*big.Int{behindAddress: f.atomic(f.native, 4)}, tokens))
+			f.tick(t, f.family(map[string]*big.Int{behindAddress: f.atomic(f.native, 4), seed.treasury: f.atomic(f.native, 100)},
+				tokens))
 			if got := f.held(t, coin); f.sends(t, coin) != "" || got != "sending/"+shop {
 				t.Fatalf("the coin a node behind shows short is %s with the sends %q, want it to wait", got, f.sends(t, coin))
 			}
 			if sends := f.sends(t, token); sends != "queued/"+shop+"/9000000" {
 				t.Fatalf("behind a coin that waits for the node the token has the sends %q, want one", sends)
+			}
+			var gas, fee string
+			for _, row := range f.rows(t) {
+				switch {
+				case row.Kind == "gas_top_up" && row.Destination == behindAddress:
+					gas = row.Atomic
+				case row.Asset == f.token:
+					fee = *row.MaxFee
+				}
+			}
+			if gas == "" || gas != fee {
+				t.Fatalf("the treasury sends the token %q for gas, want its whole fee of %s", gas, fee)
 			}
 		})
 	}
@@ -549,6 +562,7 @@ func TestASlowPassWritesNothingOverTheOtherOnesWork(t *testing.T) {
 		newAnswer bool
 	}{
 		"both would send it": {}, "the slow one would ask the shop": {refused: true}, "the shop answered anew": {newAnswer: true},
+		"the slow one would ask the shop, which answered anew": {refused: true, newAnswer: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -593,6 +607,29 @@ func TestASlowPassWritesNothingOverTheOtherOnesWork(t *testing.T) {
 				t.Fatalf("the held payment is %s with the sends %q, want one to %s", got, sends, want)
 			}
 		})
+	}
+}
+
+// The shop heard of the failed send and named another address while a second pass read the same row: its late verdict
+// leaves the new answer.
+func TestALateReadingOfAFailedSendLeavesANewerAnswer(t *testing.T) {
+	t.Parallel()
+	f := newPlannerFixture(t, tronPlannerSeed())
+	wallet, address := f.wallet(t)
+	payment := f.heldPayment(t, wallet, f.token, "9")
+	f.sendTo(t, payment, tronShopAddress)
+	family := f.family(map[string]*big.Int{address: f.atomic(f.native, 100)}, map[string]*big.Int{address: f.atomic(f.token, 9)})
+	f.tick(t, family)
+	f.fail(t, f.rows(t)[0].ID, "transaction_failed")
+	var hold uuid.UUID
+	if err := f.db.Raw(`SELECT id FROM payment_holds WHERE chain_transaction_id = ?`, payment).Row().Scan(&hold); err != nil {
+		t.Fatal(err)
+	}
+	planner := f.planner(t, family)
+	testutil.AnswerAnewDuring(t, f.db, hold, tronOtherShopAddress,
+		func() error { return planner.followReturns(context.Background(), f.network) })
+	if got := f.held(t, payment); got != "sending/"+tronOtherShopAddress {
+		t.Fatalf("after the late verdict the payment is %s, want the newer answer", got)
 	}
 }
 

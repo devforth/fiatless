@@ -36,6 +36,11 @@ export const FAILED_PAYOUTS_SQL = `
      AND (status = 'needs_approval' OR (status = 'failed' AND completed_at > now() - interval '24 hours'))
 `;
 
+// Held payments that wait for a person: the shop's answer, or an operator's approval.
+export const HELD_PAYMENTS_WAITING_SQL = `
+  SELECT count(*)::int AS n FROM public.payment_holds WHERE status IN ('waiting', 'needs_approval')
+`;
+
 // This mode's live scanners that are halted, failing or stale (an unknown staleness counts). An EVM network
 // added in the settings ('EVM') is always this mode's.
 export const NETWORKS_BEHIND_SQL = `
@@ -49,6 +54,7 @@ export const NETWORKS_BEHIND_SQL = `
 
 export const BADGE_TOOLTIPS = {
   cases: "Cases you can act on",
+  heldPayments: "Waiting for an answer",
   payouts: "Waiting for approval or funds, or failed in 24 h",
   networks: "Not up to date",
 } as const;
@@ -96,6 +102,11 @@ export function payoutsBadge() {
     ]);
     return shown(failed + waiting);
   };
+}
+
+export function heldPaymentsBadge() {
+  return async (_adminUser: unknown, adminforth: unknown): Promise<string> =>
+    shown(await counted("held payments", countOf(clientOf(adminforth), HELD_PAYMENTS_WAITING_SQL)));
 }
 
 export function networksBadge(mode: DeploymentMode) {

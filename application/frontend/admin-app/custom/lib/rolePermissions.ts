@@ -103,7 +103,11 @@ const LAYOUT: readonly { id: string; label: string; rows: readonly RowSpec[] }[]
         "custom:withdrawals.end",
         "Marks it as paid or as not paid, and fills an empty nonce that holds it",
       ),
-      one("Approve a payout", "custom:withdrawals.approve", "Sends or rejects a payout held for approval"),
+      one(
+        "Approve a payout",
+        "custom:withdrawals.approve",
+        "Sends or rejects a payout held for approval, and releases or sends a held payment",
+      ),
       one("Send a held payout", "custom:payouts.release_repeated", "Sends a payout an outside transfer seemed to pay"),
       one("Hold payout sends", "custom:payouts.hold", "Stops every send until released"),
       many("Payout destinations", [

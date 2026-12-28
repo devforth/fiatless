@@ -151,6 +151,7 @@ var consoleWakes = map[string]string{
 	"outbound_reconciliation_cases": "INSERT; UPDATE OF status, attention_reason_code, attention_requested_at, attempt_count, " +
 		"last_safe_error_code, last_error_at, safe_context, resolution_code, resolution_actor_id, " +
 		"resolved_at",
+	"payment_holds":   "INSERT; UPDATE OF status, amount, destination_address, destination_tag, reason",
 	"treasury_counts": "INSERT",
 	"treasury_custody": "INSERT; UPDATE OF position, block_hash, source, treasury_balance, unsettled_reason, " +
 		"treasury_counted",

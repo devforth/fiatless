@@ -48,6 +48,8 @@ type sweepFixture struct {
 	treasury string
 	metaID   uuid.UUID
 	hashes   map[int64]common.Hash
+	// What a landed transfer credits where a token keeps a part; empty for all of it.
+	received string
 }
 
 // A deposit wallet: its address, EIP-55 as recorded, and its key's path.

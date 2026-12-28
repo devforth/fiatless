@@ -278,6 +278,7 @@ test("a merchant sees the Merchant section and Webhooks, nothing else", async ()
     "Home",
     "Receive",
     "Payments",
+    "Held payments",
     "Payouts",
     "Customers",
     "System",
@@ -285,8 +286,8 @@ test("a merchant sees the Merchant section and Webhooks, nothing else", async ()
   ]);
 });
 
-test("an approver sees Home and Payouts, nothing else", async () => {
-  assert.deepEqual(await menuFor(SEEDED_APPROVER), ["Merchant", "Home", "Payouts"]);
+test("an approver sees Home, Held payments and Payouts, nothing else", async () => {
+  assert.deepEqual(await menuFor(SEEDED_APPROVER), ["Merchant", "Home", "Held payments", "Payouts"]);
 });
 
 test("the menu per seeded role: an observer has no Receive, only security_admin has Users and Roles", async () => {
@@ -295,6 +296,7 @@ test("the menu per seeded role: an observer has no Receive, only security_admin 
     "Home",
     "Receive",
     "Payments",
+    "Held payments",
     "Payouts",
     "Customers",
     "Blockchain",
@@ -543,6 +545,9 @@ const ROUTE_KEYS = [
   ["POST /admin/api/payout-approval", "custom:payout_limits.configure"],
   ["POST /admin/api/withdrawals/:withdrawalId/approve", "custom:withdrawals.approve"],
   ["POST /admin/api/withdrawals/:withdrawalId/reject", "custom:withdrawals.approve"],
+  ["GET /admin/api/held-payments", "withdrawals:list"],
+  ["POST /admin/api/held-payments/:id/release", "custom:withdrawals.approve"],
+  ["POST /admin/api/held-payments/:id/send", "custom:withdrawals.approve"],
   ["GET /admin/api/deposit-gaps/:id/outflow", "deposit_gaps:show"],
   ["POST /admin/api/deposit-gaps/:id/credit", "custom:deposit_gaps.credit"],
   ["POST /admin/api/deposit-gaps/:id/reverse-credit", "custom:deposit_gaps.credit"],
@@ -611,7 +616,7 @@ test("every console route is gated by keys the catalog contains, before anything
   assert.equal(fetched.mock.callCount(), 0);
 });
 
-test("the only console changes an approver may make are Approve and Reject on a payout", async () => {
+test("the only console changes an approver may make are Approve and Reject on a payout, and a held payment's answers", async () => {
   const seeds = seedRoleGrants(catalogInputFromConfig(await liveConfig()));
   const approver = seeds.find((role) => role.name === "approver")!.permissions;
   const routes = await startedRoutes({ express: { authorize: (handler: unknown) => handler } });
@@ -623,6 +628,8 @@ test("the only console changes an approver may make are Approve and Reject on a 
   assert.deepEqual(opened, [
     "POST /admin/api/withdrawals/:withdrawalId/approve",
     "POST /admin/api/withdrawals/:withdrawalId/reject",
+    "POST /admin/api/held-payments/:id/release",
+    "POST /admin/api/held-payments/:id/send",
   ]);
 });
 

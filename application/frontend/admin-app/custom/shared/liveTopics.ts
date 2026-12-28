@@ -21,6 +21,7 @@ export type LiveTopic = (typeof LIVE_TOPICS)[number];
 export const TABLE_TOPICS: Readonly<Record<string, readonly LiveTopic[]>> = {
   chain_transactions: ["transactions", "balances"],
   withdrawals: ["payouts", "balances"],
+  payment_holds: ["payouts"],
   internal_moves: ["sweeps"],
   withdrawal_reservations: ["balances"],
   ledger_postings: ["balances"],
