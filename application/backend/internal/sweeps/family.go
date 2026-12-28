@@ -75,9 +75,10 @@ func identifyOncePerPass(ctx context.Context) context.Context {
 	return context.WithValue(ctx, identifiedKey{}, new(sync.Map))
 }
 
-// A verdict read from a node that shows less than the ledger is the node's, not the wallet's: none is written.
-func answered(plan Plan, err error, node, confirmed *big.Int) (Plan, error) {
-	if err == nil && plan.Verdict != VerdictTransfer && node.Cmp(confirmed) < 0 {
+// A verdict read from a node that shows less than the ledger is the node's, not the wallet's: none is written. A held
+// payment waits for such a node too: it would leave short, once and for good.
+func answered(candidate Candidate, plan Plan, err error, node *big.Int) (Plan, error) {
+	if err == nil && (plan.Verdict != VerdictTransfer || candidate.returned()) && node.Cmp(candidate.Confirmed) < 0 {
 		return Plan{}, &NodeError{Cause: ErrBehindLedger}
 	}
 	return plan, err
@@ -103,7 +104,7 @@ func (f EVMFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 		}
 		h.Ceiling = Lower(c.Confirmed, balance)
 		plan, err := PriceEVMNative(ctx, f.Node, f.Network, h, wallClock)
-		return answered(plan, evmUnanswered(err), balance, c.Confirmed)
+		return answered(c, plan, evmUnanswered(err), balance)
 	}
 	token, native, err := ReadERC20(ctx, f.Network.BlockchainID, f.Network.ChainID, f.Node, h.Source, h.Token,
 		h.BlockHash)
@@ -116,7 +117,7 @@ func (f EVMFamily) Price(ctx context.Context, c Candidate) (Plan, error) {
 	if evmoutbound.IsTokenRefusal(err) {
 		return Plan{Verdict: VerdictTokenRefused}, nil
 	}
-	return answered(plan, evmUnanswered(err), token, c.Confirmed)
+	return answered(c, plan, evmUnanswered(err), token)
 }
 
 // A call that failed or a node that answered as another network waits; a code-holding source does not.

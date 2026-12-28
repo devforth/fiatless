@@ -6,7 +6,7 @@ A payment is a transaction that pays one of your customer addresses. It is confi
 
 Nothing is credited before `confirmed`. Each network's `confirmations.required` is the number of blocks a payment needs to count as confirmed. Before that, a payment to one of your customer addresses sends `transaction.detected` once, and `getTransaction` and `listTransactions` show it as `pending`, where `confirmations` counts `current` blocks of the `required` ones.
 
-Only payments send these events. A payout, a sweep or a gas top-up pays no customer and sends none: follow a payout by its `payout.*` events, and find any of them with `listTransactions`.
+Only payments send these events. A payout, a sweep or a gas top-up pays no customer and sends none: follow a payout by its `payout.*` events, and find any of them with `listTransactions`. A [held payment you sent to an address](./held-payments.md#send-the-money-to-an-address) is listed as a `sweep`.
 
 ## Show a pending payment
 

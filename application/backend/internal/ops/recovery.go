@@ -53,8 +53,7 @@ type RecoveryHold struct {
 	AuditEventID    uuid.UUID `gorm:"column:open_audit_event_id"`
 }
 
-// Serializes the hold's doors: begin, accept and the startup guard alone; the doors that ask for the hold shared.
-const recoveryLock = `hashtextextended('fiatless:recovery', 0)`
+const recoveryLock = sqlfrag.RecoveryLock
 
 const openHoldSQL = `
 	SELECT id, cause, restored_through, opened_by, open_reason, opened_at, open_audit_event_id
@@ -570,6 +569,9 @@ type recoveryPlan struct {
 	PaidFailed []paidFailedPayout
 	// The payouts that go to approval.
 	Payouts []restoredPayout
+	// The held payments on their way to a shop's address whose shop is asked again, and their unsent sends, which end.
+	HeldPayments []restoredHeldPayment
+	returns      []restoredPayout
 }
 
 // What recovery-status prints and recovery-accept does.
@@ -585,12 +587,30 @@ func planRecovery(tx *gorm.DB, hold RecoveryHold) (plan recoveryPlan, err error)
 		return recoveryPlan{}, err
 	}
 	held := map[string]int{}
+	var ended []string
 	for _, payout := range payouts {
-		if payout.Ready {
-			plan.Payouts = append(plan.Payouts, payout)
-		} else {
+		switch {
+		case !payout.Ready:
 			held[payout.Network]++
+		case payout.Return:
+			plan.returns, ended = append(plan.returns, payout), append(ended, payout.ID.String())
+		default:
+			plan.Payouts = append(plan.Payouts, payout)
 		}
+	}
+	if err := tx.Raw(`
+		SELECT hold.id, blockchain.name AS network, trim_scale(hold.amount)::text || ' ' || coin.code AS amount,
+		       hold.destination_address
+		  FROM payment_holds AS hold
+		  JOIN blockchains AS blockchain ON blockchain.id = hold.blockchain_id
+		  JOIN chain_assets AS asset ON asset.id = hold.chain_asset_id
+		  JOIN coins AS coin ON coin.id = asset.coin_id
+		 WHERE hold.status = 'sending' AND NOT EXISTS (
+		       SELECT 1 FROM withdrawals AS sent
+		        WHERE sent.payment_hold_id = hold.id AND sent.status <> 'failed' AND sent.id <> ALL(?::uuid[]))
+		 ORDER BY blockchain.name, hold.answered_at, hold.id`, sqlfrag.TextArray(ended)).
+		Scan(&plan.HeldPayments).Error; err != nil {
+		return recoveryPlan{}, fmt.Errorf("read the held payments sent to an address: %w", err)
 	}
 	for _, network := range slices.Sorted(maps.Keys(held)) {
 		plan.Waits = append(plan.Waits, fmt.Sprintf("%d payout(s) on %s signed a transaction that may still land, or "+
@@ -727,6 +747,12 @@ func paidFailedPayouts(tx *gorm.DB, hold RecoveryHold, outflows []recoveryOutflo
 const restoredPayoutReason = "a backup was restored, and the merchant must say whether this payout was already reported " +
 	"paid or failed"
 
+const (
+	backupRestoredCode = "backup_restored"
+	// The shop sees it: look on the chain for the address it named before it answers again.
+	restoredHeldPaymentReason = "restored"
+)
+
 type restoredPayout struct {
 	ID           uuid.UUID  `gorm:"column:id"`
 	BlockchainID uuid.UUID  `gorm:"column:blockchain_id"`
@@ -739,16 +765,26 @@ type restoredPayout struct {
 	ApprovedAt   *time.Time `gorm:"column:approved_at"`
 	// No claim holds it and nothing it signed can land.
 	Ready bool `gorm:"column:ready"`
+	// A held payment on its way to the address its shop named.
+	Return bool `gorm:"column:return"`
 }
 
-// Every merchant payout not sent, but for one that signed where sends never expire (its lane sends the same bytes), one
-// whose own transaction landed, and one a case already holds for a person.
+type restoredHeldPayment struct {
+	ID          uuid.UUID `gorm:"column:id"`
+	Network     string    `gorm:"column:network"`
+	Amount      string    `gorm:"column:amount"`
+	Destination string    `gorm:"column:destination_address"`
+}
+
+// Every merchant payout, and every held payment's send, not sent, but for one that signed where sends never expire (its
+// lane sends the same bytes), one whose own transaction landed, and one a case already holds for a person.
 func restoredPayouts(tx *gorm.DB) ([]restoredPayout, error) {
 	var payouts []restoredPayout
 	if err := tx.Raw(`
 		SELECT payout.id, payout.blockchain_id, blockchain.name AS network, payout.status,
 		       trim_scale(payout.amount)::text || ' ' || coin.code AS amount, payout.destination_address,
 		       payout.approval_reason, payout.approved_by, payout.approved_at,
+		       payout.payment_hold_id IS NOT NULL AS return,
 		       payout.status = 'needs_approval' OR
 		       COALESCE(payout.lease_expires_at <= clock_timestamp(), TRUE)
 		       AND public.payout_can_land_no_more(payout.id) AS ready
@@ -757,7 +793,7 @@ func restoredPayouts(tx *gorm.DB) ([]restoredPayout, error) {
 		  JOIN chain_assets AS asset ON asset.id = payout.chain_asset_id
 		  JOIN coins AS coin ON coin.id = asset.coin_id
 		  LEFT JOIN chain_runtime_identities AS runtime ON runtime.blockchain_id = payout.blockchain_id
-		 WHERE payout.kind = 'payout'
+		 WHERE (payout.kind = 'payout' OR payout.payment_hold_id IS NOT NULL)
 		   AND (payout.status = 'needs_approval' AND payout.approval_reason <> ? OR
 		        payout.status IN ('queued', 'signing', 'broadcast') AND `+outbound.NoOpenCase("payout")+`
 		        AND NOT EXISTS (
@@ -882,10 +918,14 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			return &RecoveryRefusal{Code: RecoveryNotOpen, Message: "no recovery is open; after a restore, " +
 				"recovery-begin opens one (the api opens one by itself when the database changed)"}
 		}
-		// Before anything reads them, as a lane locks a payout before its holds.
+		// Before anything reads them, as a lane locks a payout before its holds, and a held payment before its send.
+		if err := tx.Exec(`SELECT 1 FROM payment_holds WHERE status = 'sending' ORDER BY id FOR UPDATE`).Error; err != nil {
+			return fmt.Errorf("lock the restored held payments: %w", err)
+		}
 		if err := tx.Exec(`
 			SELECT 1 FROM withdrawals
-			 WHERE kind = 'payout' AND status IN ('needs_approval', 'queued', 'signing', 'broadcast')
+			 WHERE (kind = 'payout' OR payment_hold_id IS NOT NULL)
+			   AND status IN ('needs_approval', 'queued', 'signing', 'broadcast')
 			 ORDER BY id FOR UPDATE`).Error; err != nil {
 			return fmt.Errorf("lock the restored payouts: %w", err)
 		}
@@ -921,6 +961,18 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 				return err
 			}
 		}
+		asked := []string{}
+		for _, send := range plan.returns {
+			if err := send.endUnsent(tx, operator); err != nil {
+				return err
+			}
+		}
+		for _, held := range plan.HeldPayments {
+			if err := outbound.AskAgain(tx, held.ID, restoredHeldPaymentReason); err != nil {
+				return err
+			}
+			asked = append(asked, held.ID.String())
+		}
 		if accepted.Raised, err = raiseRestoredIndexes(tx, operator, metadata); err != nil {
 			return err
 		}
@@ -930,6 +982,7 @@ func AcceptRecovery(ctx context.Context, db *gorm.DB, request AcceptRecoveryRequ
 			Metadata: map[string]any{
 				"reason": request.Reason, "old_evm_nonces": statements, "paid_failed_payouts": request.PaidFailedPayouts,
 				"transfers_recorded": len(plan.Outflows), "payouts_sent_to_approval": len(plan.Payouts),
+				"held_payments_asked_again": asked,
 			},
 		}); err != nil {
 			return err
@@ -1020,15 +1073,7 @@ func (payout restoredPayout) sendToApproval(tx *gorm.DB, operator string, metada
 	}); err != nil {
 		return err
 	}
-	// An open send would keep it from being signed again (reject_second_live_send).
-	if err := tx.Exec(`
-		UPDATE outbound_broadcast_attempts
-		   SET status = 'ambiguous', safe_error_code = 'send_outcome_unrecorded',
-		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-		 WHERE withdrawal_id = ? AND status = 'started'`, payout.ID).Error; err != nil {
-		return fmt.Errorf("close the sends of payout %s: %w", payout.ID, err)
-	}
-	if _, err := outbound.ReleaseHolds(tx, payout.ID, operator, "backup_restored"); err != nil {
+	if err := payout.letGo(tx, operator); err != nil {
 		return err
 	}
 	// Its attempts cannot be taken back, so it gets as many again.
@@ -1040,6 +1085,36 @@ func (payout restoredPayout) sendToApproval(tx *gorm.DB, operator string, metada
 		       max_attempts = max_attempts + attempt_count, updated_at = clock_timestamp()
 		 WHERE id = ?`, restoredPayoutReason, payout.ID).Error; err != nil {
 		return fmt.Errorf("send payout %s to approval: %w", payout.ID, err)
+	}
+	return nil
+}
+
+// Its open send, which would keep it from being signed again (reject_second_live_send), and what it holds.
+func (payout restoredPayout) letGo(tx *gorm.DB, operator string) error {
+	if err := tx.Exec(`
+		UPDATE outbound_broadcast_attempts
+		   SET status = 'ambiguous', safe_error_code = 'send_outcome_unrecorded',
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE withdrawal_id = ? AND status = 'started'`, payout.ID).Error; err != nil {
+		return fmt.Errorf("close the sends of payout %s: %w", payout.ID, err)
+	}
+	_, err := outbound.ReleaseHolds(tx, payout.ID, operator, backupRestoredCode)
+	return err
+}
+
+// A held payment's send that never left: the old database may have sent it, so its shop is asked again.
+func (payout restoredPayout) endUnsent(tx *gorm.DB, operator string) error {
+	if err := payout.letGo(tx, operator); err != nil {
+		return err
+	}
+	if err := tx.Exec(`
+		UPDATE withdrawals
+		   SET status = 'failed', failure_code = ?, failure_message = 'a backup was restored before this was sent',
+		       next_attempt_at = NULL, tx_hash = NULL, broadcast_at = NULL,
+		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL,
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ?`, backupRestoredCode, payout.ID).Error; err != nil {
+		return fmt.Errorf("end the restored send %s of a held payment: %w", payout.ID, err)
 	}
 	return nil
 }

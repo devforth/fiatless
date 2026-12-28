@@ -15,7 +15,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// The migrations as the release before the holds shipped them.
+// The migrations as the release before the holds shipped them, less the two definitions that release spelled without
+// payment_holds: nothing here asks them before the upgrade.
 func migrationsBeforeHolds(t *testing.T) fs.FS {
 	t.Helper()
 	shipped := fstest.MapFS{}
@@ -29,7 +30,10 @@ func migrationsBeforeHolds(t *testing.T) fs.FS {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, added := range []string{"248_payment_holds.up.sql", "definitions/functions/protect_payment_hold.sql"} {
+	for _, added := range []string{"248_payment_holds.up.sql", "249_held_payment_returns.up.sql",
+		"definitions/functions/protect_payment_hold.sql", "definitions/functions/held_payment.sql",
+		"definitions/functions/append_held_payment_event.sql", "definitions/functions/payout_limit_window.sql",
+		"definitions/views/deposit_gap_outflows.sql"} {
 		if shipped[added] == nil {
 			t.Fatalf("premise: %s is not shipped", added)
 		}

@@ -84,7 +84,7 @@ func tronNetwork() ReferenceNetwork {
 
 func holding(ceiling, minimum, retain int64) Holding {
 	return Holding{
-		Source: tronSource, Treasury: tronTreasury, BlockHash: "0xblock", BlockPosition: 7,
+		Source: tronSource, Treasury: tronTreasury, Destination: tronTreasury, BlockHash: "0xblock", BlockPosition: 7,
 		Ceiling: units(ceiling), Minimum: units(minimum), Retain: units(retain),
 	}
 }
@@ -394,7 +394,8 @@ func evmNetwork() EVMNetwork {
 func evmHolding(ceiling, minimum, retain int64) Holding {
 	return Holding{
 		Source: "0x1111111111111111111111111111111111111111", Treasury: "0x2222222222222222222222222222222222222222",
-		BlockHash: "0xAB", BlockPosition: 9, Ceiling: units(ceiling), Minimum: units(minimum), Retain: units(retain),
+		Destination: "0x2222222222222222222222222222222222222222",
+		BlockHash:   "0xAB", BlockPosition: 9, Ceiling: units(ceiling), Minimum: units(minimum), Retain: units(retain),
 	}
 }
 

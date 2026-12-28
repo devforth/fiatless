@@ -18,10 +18,11 @@ import (
 
 // Each family's events carry this aggregate; the docs site has one page per family.
 var eventAggregates = map[string]string{
-	"wallet":      "deposit_wallet",
-	"transaction": "chain_transaction",
-	"payout":      "withdrawal",
-	"endpoint":    webhooks.TestEventAggregate,
+	"wallet":       "deposit_wallet",
+	"transaction":  "chain_transaction",
+	"held_payment": "chain_transaction",
+	"payout":       "withdrawal",
+	"endpoint":     webhooks.TestEventAggregate,
 }
 
 func loadCatalog(t *testing.T) testutil.OpenAPIDocument {

@@ -115,16 +115,19 @@ func CountedThrough(network, asset, position, stored string) string {
 }
 
 // The internal move (a sweep or a gas top-up) whose signed intent names the transaction id expression: its sender (a
-// top-up's is the treasury) and receiver, as effects spell them; no row for any other transaction. The intent is written
+// top-up's is the treasury) and receiver, as effects spell them; no row for any other transaction. A held payment sent
+// to the shop's address reaches nobody of ours: the treasury stands there, as it may pay the fee. The intent is written
 // before the send, so a first confirmation reads it. Each step by key, fenced.
 func InternalMoveLeg(transaction string) string {
 	return `SELECT public.effect_address_spelling(runtime.namespace, COALESCE(moved.source_address, signer.main_address))
-	       AS source, public.effect_address_spelling(runtime.namespace, moved.destination_address) AS destination
+	       AS source, public.effect_address_spelling(runtime.namespace, CASE WHEN moved.payment_hold_id IS NULL
+	       THEN moved.destination_address ELSE signer.main_address END) AS destination
 	  FROM (SELECT landed.blockchain_id, landed.tx_hash FROM chain_transactions AS landed
 	         WHERE landed.id = ` + transaction + ` OFFSET 0) AS landed
 	 CROSS JOIN LATERAL (SELECT intent.withdrawal_id, intent.blockchain_id FROM signed_transaction_intents AS intent
 	        WHERE intent.tx_hash = landed.tx_hash OFFSET 0) AS intent
-	 CROSS JOIN LATERAL (SELECT moved.blockchain_id, moved.kind, moved.source_address, moved.destination_address
+	 CROSS JOIN LATERAL (SELECT moved.blockchain_id, moved.kind, moved.source_address, moved.destination_address,
+	               moved.payment_hold_id
 	          FROM withdrawals AS moved WHERE moved.id = intent.withdrawal_id OFFSET 0) AS moved
 	 CROSS JOIN LATERAL (SELECT signer.main_address FROM chain_signer_bindings AS signer
 	        WHERE signer.blockchain_id = landed.blockchain_id OFFSET 0) AS signer
@@ -165,7 +168,7 @@ const TreasuryLegOfAnOutsideTransfer = `effect.wallet_id IS NULL AND effect.kind
 // reorg took holds nothing, one confirming again does. Every automatic move from a customer address asks it, a permit
 // or an energy delegation too. Each step is by key alone (OFFSET 0), whatever the statistics say.
 func OpenHolds(depositWallet string) string {
-	return `(SELECT hold.chain_asset_id, hold.amount, hold.chain_transaction_id FROM payment_holds AS hold
+	return `(SELECT hold.chain_asset_id, hold.amount, hold.chain_transaction_id, hold.status FROM payment_holds AS hold
 	         WHERE hold.deposit_wallet_id = ` + depositWallet + ` AND hold.status IN ('waiting', 'needs_approval', 'sending')
 	        OFFSET 0) AS held
 	 CROSS JOIN LATERAL (
@@ -174,11 +177,82 @@ func OpenHolds(depositWallet string) string {
 	 WHERE payment.state <> 'reverted'`
 }
 
-// LastRelease is when the shop last released a payment at the deposit wallet (an SQL expression): nothing there could
-// be swept before it.
+// AnotherPaymentWaits says a payment at the deposit wallet (an SQL expression) waits for an answer: nothing there moves,
+// a payment the shop sent away neither.
+func AnotherPaymentWaits(depositWallet string) string {
+	return `EXISTS (SELECT 1 FROM ` + OpenHolds(depositWallet) + ` AND held.status <> 'sending')`
+}
+
+// HeldCredit is what the payment of alias hold brings its address in its coin, as the chain says now.
+func HeldCredit(hold string) string {
+	return `COALESCE((
+	       SELECT sum(credit.amount)
+	         FROM (SELECT event.id FROM chain_events AS event
+	                WHERE event.chain_transaction_id = ` + hold + `.chain_transaction_id AND event.status = 'canonical'
+	               OFFSET 0) AS event
+	        CROSS JOIN LATERAL (SELECT effect.amount, effect.wallet_id, effect.chain_asset_id, effect.kind
+	                FROM chain_effects AS effect WHERE effect.event_id = event.id OFFSET 0) AS credit
+	        WHERE credit.chain_asset_id = ` + hold + `.chain_asset_id AND credit.kind <> 'fee' AND credit.wallet_id = (
+	              SELECT deposit.wallet_id FROM deposit_wallets AS deposit
+	               WHERE deposit.id = ` + hold + `.deposit_wallet_id)), 0)`
+}
+
+// MoneyLeft says the coin left the address of alias hold after its payment by a transaction that is no other move of
+// ours: a send of this very payment that landed after it was given up, or one the install did not sign. Each step by
+// key (OFFSET 0), the address's outgoing effects first.
+func MoneyLeft(hold string) string {
+	return `EXISTS (
+	       SELECT 1
+	         FROM (SELECT payment.inclusion_position AS position, deposit.wallet_id
+	                 FROM chain_transactions AS payment, deposit_wallets AS deposit
+	                WHERE payment.id = ` + hold + `.chain_transaction_id AND deposit.id = ` + hold + `.deposit_wallet_id
+	               OFFSET 0) AS paid
+	        CROSS JOIN LATERAL (SELECT effect.event_id FROM chain_effects AS effect
+	                WHERE effect.wallet_id = paid.wallet_id AND effect.chain_asset_id = ` + hold + `.chain_asset_id
+	                  AND effect.amount < 0 AND effect.kind = 'balance_delta' OFFSET 0) AS debit
+	        CROSS JOIN LATERAL (SELECT event.chain_transaction_id, event.block_position, event.status
+	                FROM chain_events AS event WHERE event.id = debit.event_id OFFSET 0) AS event
+	        CROSS JOIN LATERAL (SELECT spent.blockchain_id, spent.tx_hash, spent.state FROM chain_transactions AS spent
+	                WHERE spent.id = event.chain_transaction_id OFFSET 0) AS spent
+	        WHERE event.status = 'canonical' AND event.block_position >= paid.position AND spent.state <> 'reverted'
+	          AND event.chain_transaction_id <> ` + hold + `.chain_transaction_id
+	          AND NOT EXISTS (
+	              SELECT 1 FROM (SELECT intent.withdrawal_id, intent.blockchain_id FROM signed_transaction_intents AS intent
+	                              WHERE intent.tx_hash = spent.tx_hash OFFSET 0) AS intent
+	               CROSS JOIN LATERAL (SELECT moved.payment_hold_id FROM withdrawals AS moved
+	                              WHERE moved.id = intent.withdrawal_id OFFSET 0) AS moved
+	               WHERE intent.blockchain_id = spent.blockchain_id
+	                 AND moved.payment_hold_id IS DISTINCT FROM ` + hold + `.id)
+	          AND NOT EXISTS (SELECT 1 FROM bitcoin_sweep_intents AS intent
+	                           WHERE intent.blockchain_id = spent.blockchain_id AND intent.txid = spent.tx_hash OFFSET 0))`
+}
+
+// ReturnMayGo says alias withdrawal, a held payment on its way to the address the shop named, may leave now: the answer
+// stands and names this address and tag, the payment is confirmed and still brings at least this much, no more than was
+// held, the money has not left, and no other payment at the address waits. OpenHolds calls its own rows hold, so the
+// answer has another name.
+func ReturnMayGo(withdrawal string) string {
+	return `EXISTS (
+	       SELECT 1
+	         FROM (SELECT * FROM payment_holds AS one WHERE one.id = ` + withdrawal + `.payment_hold_id
+	               OFFSET 0) AS answer
+	        CROSS JOIN LATERAL (SELECT payment.state FROM chain_transactions AS payment
+	                WHERE payment.id = answer.chain_transaction_id OFFSET 0) AS payment
+	        WHERE answer.status = 'sending' AND payment.state = 'confirmed'
+	          AND answer.destination_address = ` + withdrawal + `.destination_address
+	          AND answer.destination_tag IS NOT DISTINCT FROM ` + withdrawal + `.destination_tag
+	          AND ` + withdrawal + `.amount <= answer.amount AND ` + withdrawal + `.amount <= ` + HeldCredit("answer") + `
+	          AND NOT ` + MoneyLeft("answer") + ` AND NOT ` + AnotherPaymentWaits("answer.deposit_wallet_id") + `)`
+}
+
+// LastRelease is when the shop last answered for a payment at the deposit wallet (an SQL expression) that waits no
+// longer, released or sent away: nothing there could be swept before it. One index row per status.
 func LastRelease(depositWallet string) string {
-	return `(SELECT max(hold.answered_at) FROM payment_holds AS hold
-	          WHERE hold.deposit_wallet_id = ` + depositWallet + ` AND hold.status = 'released')`
+	last := func(status string) string {
+		return `(SELECT max(hold.answered_at) FROM payment_holds AS hold
+	          WHERE hold.deposit_wallet_id = ` + depositWallet + ` AND hold.status = '` + status + `')`
+	}
+	return `GREATEST(` + last("released") + `, ` + last("returned") + `)`
 }
 
 // WalletEffects reads, as effect, event and chain_tx, the wallet's effects of the asset with their events and
@@ -404,6 +478,9 @@ SELECT sweep.blockchain_id::text AS network_id,
  WHERE sweep.kind = 'sweep' AND sweep.status = 'queued'
  GROUP BY sweep.blockchain_id
  ORDER BY sweep.blockchain_id`
+
+// Serializes a recovery's own doors (begin, accept, the startup guard: alone) with whoever asks whether one is open.
+const RecoveryLock = `hashtextextended('fiatless:recovery', 0)`
 
 // One ? for the network id: admissions hold it shared, and a scanner starts a step only if it can take it alone.
 // Both sides must compute it identically, so it never changes.

@@ -1151,8 +1151,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		ExternalTransactionAmountRecord
 		WalletID   *uuid.UUID `gorm:"column:wallet_id"`
 		ExternalID *string    `gorm:"column:external_id"`
-		HoldID     *uuid.UUID `gorm:"column:hold_id"`
-		HoldStatus string     `gorm:"column:hold_status"`
+		Held       []byte     `gorm:"column:held"`
 	}
 	if err := s.db.WithContext(ctx).Raw(movement+`, credited AS MATERIALIZED (
 		     SELECT chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id, SUM(amount) AS amount
@@ -1161,7 +1160,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		      GROUP BY chain_transaction_id, deposit_wallet_id, external_id, chain_asset_id
 		     HAVING SUM(amount) > 0
 		)
-		SELECT listed_row.*, held.id AS hold_id, held.status AS hold_status,
+		SELECT listed_row.*, held.object AS held,
 		       (SELECT coin.code FROM chain_assets AS asset JOIN coins AS coin ON coin.id = asset.coin_id
 		         WHERE asset.id = listed_row.chain_asset_id) AS asset,
 		       (SELECT stamp.usd_rate FROM transaction_usd_rates AS stamp
@@ -1181,7 +1180,7 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 		        WHERE `+sqlfrag.OwnSpend("payment", "paid.chain_asset_id")+`
 		       ) AS listed_row
 		  LEFT JOIN LATERAL (
-		       SELECT hold.id, hold.status FROM payment_holds AS hold
+		       SELECT public.held_payment(hold.id) AS object FROM payment_holds AS hold
 		        WHERE hold.chain_transaction_id = listed_row.chain_transaction_id
 		          AND hold.deposit_wallet_id = listed_row.wallet_id AND hold.chain_asset_id = listed_row.chain_asset_id
 		       OFFSET 0) AS held ON TRUE
@@ -1214,8 +1213,10 @@ func (s *SQLExternalAPIStore) loadTransactionAmounts(
 			credit := ExternalTransactionCreditRecord{
 				WalletID: *row.WalletID, ExternalID: *row.ExternalID, ExternalTransactionAmountRecord: row.ExternalTransactionAmountRecord,
 			}
-			if row.HoldID != nil {
-				credit.HeldPayment = &HeldPaymentRecord{ID: *row.HoldID, Status: row.HoldStatus}
+			if row.Held != nil {
+				if err := json.Unmarshal(row.Held, &credit.HeldPayment); err != nil {
+					return fmt.Errorf("read a held payment: %w", err)
+				}
 			}
 			creditsByTransaction[row.ChainTransactionID] = append(creditsByTransaction[row.ChainTransactionID], credit)
 		}

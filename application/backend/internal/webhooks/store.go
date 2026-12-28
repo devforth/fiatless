@@ -47,7 +47,7 @@ const DetectedEvent = "transaction.detected"
 // What an endpoint may choose to receive, in the catalog's order: every documented type but TestEvent.
 var EventTypes = []string{
 	"wallet.deposit_credited", "wallet.deposit_credit_reversed",
-	DetectedEvent, "transaction.confirmed", "transaction.reverted",
+	DetectedEvent, "transaction.confirmed", "transaction.reverted", "held_payment.updated",
 	"payout.needs_approval", "payout.queued", "payout.broadcast", "payout.confirming", "payout.confirmed", "payout.failed",
 }
 

@@ -157,11 +157,15 @@ type plannedAsset struct {
 	minimum, retain *big.Int
 }
 
-func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (Outcome, error) {
-	outcome := Outcome{Reasons: map[string]int{}}
+func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (outcome Outcome, err error) {
+	outcome = Outcome{Reasons: map[string]int{}}
 	if err := p.reapToppedUpSweeps(ctx, networkID); err != nil {
 		return outcome, err
 	}
+	// A held payment's own failure stops neither the others nor the sweeps.
+	var returns []error
+	defer func() { err = errors.Join(append(returns, err)...) }()
+	returns = append(returns, p.followReturns(ctx, networkID))
 	network, found, err := p.network(ctx, networkID)
 	if err != nil || !found {
 		return outcome, err
@@ -175,6 +179,9 @@ func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (O
 		outcome.Reasons[ReasonWaiting]++
 		return outcome, nil
 	}
+	ctx = identifyOncePerPass(ctx)
+	budget, err := p.planReturns(ctx, network, block)
+	returns = append(returns, err)
 	if due, err := p.due(ctx, networkID, manual); err != nil || !due {
 		return outcome, err
 	}
@@ -182,11 +189,11 @@ func (p *Planner) pass(ctx context.Context, networkID uuid.UUID, manual bool) (O
 	if err != nil {
 		return outcome, err
 	}
-	budget, err := p.budget(ctx, networkID)
-	if err != nil {
-		return outcome, err
+	if budget == nil {
+		if budget, err = p.budget(ctx, networkID); err != nil {
+			return outcome, err
+		}
 	}
-	ctx = identifyOncePerPass(ctx)
 	for _, asset := range assets {
 		if err := p.planAsset(ctx, &outcome, network, asset, block, budget, manual); err != nil {
 			return outcome, err
@@ -377,6 +384,26 @@ func (p *Planner) budget(ctx context.Context, networkID uuid.UUID) (*passBudget,
 	return &passBudget{native: native, topUps: maxLiveTopUps - live}, nil
 }
 
+// What a transfer commits: every leg's fee and the top-up together. It fits whole or nothing is queued: a row the
+// ledger cannot hold would only wait.
+func (budget *passBudget) fits(plan Plan) (need *big.Int, topUp, fits bool) {
+	need = new(big.Int).Set(plan.MaxFee)
+	for _, leg := range plan.Legs {
+		if leg.Kind == LegGasTopUp {
+			need.Add(need, leg.Value)
+			topUp = true
+		}
+	}
+	return need, topUp, need.Cmp(budget.native) <= 0 && (!topUp || budget.topUps > 0)
+}
+
+func (budget *passBudget) spend(need *big.Int, topUp bool) {
+	budget.native.Sub(budget.native, need)
+	if topUp {
+		budget.topUps--
+	}
+}
+
 // What the ledger's native account can still hold, atomic: every plan's fees and top-up come out of it.
 func (p *Planner) holdable(ctx context.Context, networkID uuid.UUID) (*big.Int, error) {
 	var raw *string
@@ -408,7 +435,7 @@ func (p *Planner) planAsset(
 	ctx context.Context, outcome *Outcome, network plannedNetwork, asset plannedAsset, block plannedBlock,
 	budget *passBudget, manual bool,
 ) error {
-	holding := Holding{Source: "", Treasury: network.Treasury, BlockHash: block.Hash, BlockPosition: block.Position,
+	holding := Holding{Treasury: network.Treasury, Destination: network.Treasury, BlockHash: block.Hash, BlockPosition: block.Position,
 		Minimum: asset.minimum, Retain: asset.retain, Token: asset.Token, TokenDecimals: asset.Decimals}
 	if asset.Token != "" {
 		refused, err := p.treasuryRefuses(ctx, network, asset, holding)
@@ -618,20 +645,26 @@ var ErrBalanceProjection = errors.New("a deposit wallet's confirmed balance is n
 
 // A failure of the wallet's own counts toward setting its asset aside for an operator (quarantine.Threshold in a row).
 func (p *Planner) setAside(ctx context.Context, networkID, assetID, walletID uuid.UUID, cause error) error {
-	code := "sweep_planning_refused"
-	switch {
-	case errors.Is(cause, ErrBalanceProjection):
-		code = "balance_projection_invalid"
-	case errors.Is(cause, ErrUnsupportedSweepAccount):
-		code = "source_or_treasury_holds_code"
-	case errors.Is(cause, ErrUnsupportedERC20TransferReturn):
-		code = "token_transfer_return_unsupported"
-	}
+	code := planningCode(cause)
 	applog.L().Warn("a wallet's sweep could not be planned", "network_id", networkID, "asset_id", assetID,
 		"deposit_wallet_id", walletID, "failure_code", code)
 	return quarantine.Fail(p.db.WithContext(ctx), quarantine.Item{
 		Lane: quarantine.SweepItem, ID: walletID, BlockchainID: networkID, ChainAssetID: &assetID,
 	}, code)
+}
+
+func planningCode(cause error) string {
+	switch {
+	case errors.Is(cause, ErrBalanceProjection):
+		return "balance_projection_invalid"
+	case errors.Is(cause, ErrUnsupportedSweepAccount):
+		return "source_or_treasury_holds_code"
+	case errors.Is(cause, ErrUnsupportedERC20TransferReturn):
+		return "token_transfer_return_unsupported"
+	case errors.Is(cause, ErrDestinationRefuses):
+		return treasurycustody.NodeRefusesTransfer
+	}
+	return "sweep_planning_refused"
 }
 
 var (
@@ -643,17 +676,11 @@ var (
 func (p *Planner) write(
 	ctx context.Context, network plannedNetwork, asset plannedAsset, wallet enrolled, plan Plan, budget *passBudget,
 ) ([]uuid.UUID, string, error) {
-	need, topUp := new(big.Int), false
+	var need *big.Int
+	var topUp bool
 	if plan.Verdict == VerdictTransfer {
-		need.Set(plan.MaxFee)
-		for _, leg := range plan.Legs {
-			if leg.Kind == LegGasTopUp {
-				need.Add(need, leg.Value)
-				topUp = true
-			}
-		}
-		// Every leg's fee and the top-up together, or nothing: a row the ledger cannot hold would only wait.
-		if need.Cmp(budget.native) > 0 || topUp && budget.topUps <= 0 {
+		var fits bool
+		if need, topUp, fits = budget.fits(plan); !fits {
 			return nil, ReasonWaiting, nil
 		}
 	}
@@ -674,7 +701,7 @@ func (p *Planner) write(
 			return errPolicyMoved
 		}
 		if plan.Verdict == VerdictTransfer {
-			ids, err := p.queue(tx, network, asset, wallet, plan)
+			ids, err := p.queue(tx, network, asset, wallet, plan, receiver{address: network.Treasury})
 			if err != nil {
 				return err
 			}
@@ -694,10 +721,7 @@ func (p *Planner) write(
 		return nil, "", err
 	}
 	if plan.Verdict == VerdictTransfer {
-		budget.native.Sub(budget.native, need)
-		if topUp {
-			budget.topUps--
-		}
+		budget.spend(need, topUp)
 		return queued, "", nil
 	}
 	return nil, heldReason(string(plan.Verdict)), nil
@@ -708,10 +732,17 @@ func samePolicyAmount(stored, policy string) bool {
 	return err == nil && amount.String() == policy
 }
 
+// Whom a row pays: the treasury, a source that needs gas, or for a held payment the address and tag the shop named.
+type receiver struct {
+	address string
+	tag     *int64
+	hold    *uuid.UUID
+}
+
 // The gas top-up first, as its sweep names it; a conflict on either ends the pair, so no top-up commits alone.
-func (p *Planner) queue(tx *gorm.DB, network plannedNetwork, asset plannedAsset, wallet enrolled, plan Plan) (
-	[]uuid.UUID, error,
-) {
+func (p *Planner) queue(
+	tx *gorm.DB, network plannedNetwork, asset plannedAsset, wallet enrolled, plan Plan, to receiver,
+) ([]uuid.UUID, error) {
 	if len(plan.Legs) == 0 || plan.Amount == nil {
 		return nil, errors.New("a sweep plan to transfer names no leg")
 	}
@@ -723,7 +754,7 @@ func (p *Planner) queue(tx *gorm.DB, network plannedNetwork, asset plannedAsset,
 			return nil, fmt.Errorf("a sweep plan's leading leg is a %s, not a gas top-up", leg.Kind)
 		}
 		id, err := p.insert(tx, network.ID, network.NativeID, models.WithdrawalKindGasTopUp, leg.Value,
-			network.NativeDecimals, wallet.Address, nil, nil, nil, topUpMaxAttempts)
+			network.NativeDecimals, receiver{address: wallet.Address}, nil, nil, nil, topUpMaxAttempts)
 		if err != nil {
 			return nil, err
 		}
@@ -731,7 +762,7 @@ func (p *Planner) queue(tx *gorm.DB, network plannedNetwork, asset plannedAsset,
 		queued = append(queued, id)
 	}
 	id, err := p.insert(tx, network.ID, asset.ID, models.WithdrawalKindSweep, plan.Amount, asset.Decimals,
-		network.Treasury, &wallet, transfer.MaxFee, after, sweepMaxAttempts)
+		to, &wallet, transfer.MaxFee, after, sweepMaxAttempts)
 	if err != nil {
 		return nil, err
 	}
@@ -741,7 +772,7 @@ func (p *Planner) queue(tx *gorm.DB, network plannedNetwork, asset plannedAsset,
 // One queued row; a row a live one at the address already holds is errInFlight.
 func (p *Planner) insert(
 	tx *gorm.DB, networkID, assetID uuid.UUID, kind models.WithdrawalKind, atomic *big.Int, decimals int,
-	destination string, source *enrolled, maxFee *big.Int, after *uuid.UUID, attempts int,
+	to receiver, source *enrolled, maxFee *big.Int, after *uuid.UUID, attempts int,
 ) (uuid.UUID, error) {
 	amount, err := ledger.ExactAmountFromAtomic(atomic, uint32(decimals)) //nolint:gosec // G115: chain_assets holds 0..255
 	if err != nil || atomic.Sign() <= 0 {
@@ -761,14 +792,14 @@ func (p *Planner) insert(
 		WITH db_time AS MATERIALIZED (SELECT clock_timestamp() AS now)
 		INSERT INTO withdrawals (
 			id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address,
-			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address,
-			fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at, updated_at)
+			max_fee_atomic, after_withdrawal_id, amount, destination_type, destination_address, destination_tag,
+			payment_hold_id, fee_policy, status, next_attempt_at, max_attempts, requested_by, created_at, updated_at)
 		SELECT ?, asset.blockchain_id, asset.id, ?, ?, ?, ?::numeric, ?,
-		       ?::numeric, 'address', ?, 'normal', 'queued', db_time.now, ?, ?, db_time.now, db_time.now
+		       ?::numeric, 'address', ?, ?, ?, 'normal', 'queued', db_time.now, ?, ?, db_time.now, db_time.now
 		  FROM db_time, chain_assets AS asset
 		 WHERE asset.id = ? AND asset.blockchain_id = ?
 		ON CONFLICT DO NOTHING`,
-		id, string(kind), sourceWallet, sourceAddress, fee, after, amount.String(), destination,
+		id, string(kind), sourceWallet, sourceAddress, fee, after, amount.String(), to.address, to.tag, to.hold,
 		attempts, p.owner, assetID, networkID)
 	if result.Error != nil {
 		return uuid.Nil, fmt.Errorf("queue a %s: %w", kind, result.Error)

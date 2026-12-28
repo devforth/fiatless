@@ -27,9 +27,13 @@ func (n *moneyNetwork) settledPayout(t *testing.T, status, hash string, transact
 			sql.NullString{String: "off chain gauge test", Valid: status == "failed"}, id.String())
 	})
 	n.signedIntent(t, id, hash)
-	if nonce == 0 {
-		return
+	if nonce > 0 {
+		n.allocateNonce(t, id, nonce)
 	}
+}
+
+func (n *moneyNetwork) allocateNonce(t *testing.T, withdrawal uuid.UUID, nonce int) {
+	t.Helper()
 	testutil.WithTriggersDisabled(t, n.db, "evm_nonce_allocations", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `
 			INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce)
@@ -41,7 +45,24 @@ func (n *moneyNetwork) settledPayout(t *testing.T, status, hash string, transact
 			SELECT gen_random_uuid(), state.id, state.blockchain_id, state.address, ?, 1, ?, ?, 1, 'money-test',
 			       'confirmed', now(), now()
 			  FROM evm_account_nonce_states AS state
-			 WHERE state.blockchain_id = ? AND state.address = ?`, id, nonce, nonce, n.blockchainID, moneyTreasury)
+			 WHERE state.blockchain_id = ? AND state.address = ?`, withdrawal, nonce, nonce, n.blockchainID, moneyTreasury)
+	})
+}
+
+// Other transactions are proven to hold the nonces.
+func (n *moneyNetwork) takeNonces(t *testing.T, nonces string) {
+	t.Helper()
+	head := n.checkpoint(t, 0, 0, false)
+	testutil.WithTriggersDisabled(t, n.db, "chain_sync_checkpoints", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE chain_sync_checkpoints SET stream = 'live:evm:canonical:v1', next_position = ?
+			WHERE blockchain_id = ?`, head.position+10, n.blockchainID)
+	})
+	testutil.WithTriggersDisabled(t, n.db, "evm_nonce_consumption_proofs", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO evm_nonce_consumption_proofs (blockchain_id, address, nonce, block_id, block_position, block_hash,
+			                                          account_nonce, provider, observed_by, followed_reorg_depth)
+			SELECT blockchain_id, ?, nonce, id, position, block_hash, 5, 'money-test', 'money-test', 1
+			  FROM chain_blocks, unnest(CAST(? AS int[])) AS nonce WHERE id = ?`, moneyTreasury, nonces, head.blockID)
 	})
 }
 
@@ -64,19 +85,8 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	settle("failed", "reverted", 4)
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 2, 0)
 
-	// Other transactions are proven to hold both nonces: a person still has the confirmed one to fail.
-	head := n.checkpoint(t, 0, 0, false)
-	testutil.WithTriggersDisabled(t, db, "chain_sync_checkpoints", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `UPDATE chain_sync_checkpoints SET stream = 'live:evm:canonical:v1', next_position = ?
-			WHERE blockchain_id = ?`, head.position+10, n.blockchainID)
-	})
-	testutil.WithTriggersDisabled(t, db, "evm_nonce_consumption_proofs", func(tx *gorm.DB) {
-		testutil.MustExec(t, tx, `
-			INSERT INTO evm_nonce_consumption_proofs (blockchain_id, address, nonce, block_id, block_position, block_hash,
-			                                          account_nonce, provider, observed_by, followed_reorg_depth)
-			SELECT blockchain_id, ?, nonce, id, position, block_hash, 5, 'money-test', 'money-test', 1
-			  FROM chain_blocks, unnest(ARRAY[3, 4]) AS nonce WHERE id = ?`, moneyTreasury, head.blockID)
-	})
+	// A person still has the confirmed one to fail.
+	n.takeNonces(t, "{3,4}")
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
 
 	// Another version of the first payout lands.

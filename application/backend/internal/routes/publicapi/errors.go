@@ -33,6 +33,7 @@ const (
 	errorCodeWebhookEndpointDisabled     errorCode = "webhook_endpoint_disabled"
 	errorCodeWebhookDeliveryNotFailed    errorCode = "webhook_delivery_not_failed"
 	errorCodePaymentNotConfirmed         errorCode = "payment_not_confirmed"
+	errorCodeDestinationNotAllowed       errorCode = "destination_not_allowed"
 )
 
 type codedError struct {
@@ -103,7 +104,7 @@ func mapError(err error) *codedError {
 	var conflict *repositories.ConflictError
 	if errors.As(err, &conflict) && slices.Contains([]errorCode{errorCodeNetworkHalted,
 		errorCodeWebhookEndpointLimitReached, errorCodeWebhookEndpointDisabled, errorCodeWebhookDeliveryNotFailed,
-		errorCodePaymentNotConfirmed},
+		errorCodePaymentNotConfirmed, errorCodeConflict},
 		errorCode(conflict.Code)) {
 		return apiError(http.StatusConflict, errorCode(conflict.Code), conflict.Message, err)
 	}
@@ -132,6 +133,11 @@ func mapStoreError(err error) *codedError {
 		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "payouts of this asset are off", err)
 	case errors.Is(err, repositories.ErrAssetUnavailable):
 		return apiError(http.StatusUnprocessableEntity, errorCodeAssetUnavailable, "asset is not available for this operation", err)
+	case errors.Is(err, repositories.ErrOwnDestination):
+		mapped := apiError(http.StatusUnprocessableEntity, errorCodeDestinationNotAllowed,
+			"destination.address belongs to this install", err)
+		mapped.field = "destination.address"
+		return mapped
 	case errors.Is(err, repositories.ErrExternalAPIInvalid):
 		return apiError(http.StatusBadRequest, errorCodeInvalidRequest, "invalid request", err)
 	case errors.Is(err, repositories.ErrServiceUnavailable):

@@ -357,7 +357,8 @@ func (c *metricsCollector) readOldestDue(running chan struct{}) {
 
 // A credit is handled once a sweep of its wallet and asset created after it confirmed has confirmed, or the planner later
 // found the wallet empty or below its minimum; for a held credit, after its release. At an address with a payment that
-// waits for the shop none is owed, and all there age from the last answer. Each credit's event and transaction are read
+// waits for the shop none is owed, and all there age from the last answer. A payment the shop had sent to its own address
+// is owed no sweep, and that send sweeps no other. Each credit's event and transaction are read
 // by id alone: on stale statistics a network's index rescanned it per credit. Bitcoin, which has no sweep policies,
 // follows as its own arm.
 var unsweptDepositsQuery = `
@@ -376,7 +377,7 @@ SELECT credit.blockchain_id::text AS network_id, credit.chain_asset_id::text AS 
        OFFSET 0) AS chain_tx
   JOIN deposit_wallets AS deposit ON deposit.wallet_id = credit.wallet_id
   LEFT JOIN LATERAL (
-       SELECT hold.answered_at FROM payment_holds AS hold
+       SELECT hold.answered_at, hold.status FROM payment_holds AS hold
         WHERE hold.chain_transaction_id = event.chain_transaction_id AND hold.deposit_wallet_id = deposit.id
           AND hold.chain_asset_id = credit.chain_asset_id
        OFFSET 0) AS own ON true
@@ -391,13 +392,14 @@ SELECT credit.blockchain_id::text AS network_id, credit.chain_asset_id::text AS 
    AND NOT EXISTS (
        SELECT 1 FROM withdrawals AS sweep
         WHERE sweep.source_wallet_id = deposit.id AND sweep.chain_asset_id = credit.chain_asset_id
-          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed'
+          AND sweep.kind = 'sweep' AND sweep.status = 'confirmed' AND sweep.payment_hold_id IS NULL
           AND sweep.created_at > GREATEST(chain_tx.confirmed_at, own.answered_at))
    AND NOT EXISTS (
        SELECT 1 FROM sweep_verdicts AS verdict
         WHERE verdict.deposit_wallet_id = deposit.id AND verdict.chain_asset_id = credit.chain_asset_id
           AND verdict.verdict IN ('zero_balance', 'below_threshold')
           AND verdict.decided_at > GREATEST(chain_tx.confirmed_at, own.answered_at))
+   AND own.status IS DISTINCT FROM 'returned'
    AND NOT EXISTS (SELECT 1 FROM ` + sqlfrag.OpenHolds("deposit.id") + `)
  GROUP BY credit.blockchain_id, credit.chain_asset_id
 UNION ALL

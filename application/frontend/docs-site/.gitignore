@@ -20,6 +20,7 @@ node_modules/
 /operate/reference/http.md
 /operate/reference/settings.md
 /webhooks/events/endpoint.md
+/webhooks/events/held_payment.md
 /webhooks/events/payout.md
 /webhooks/events/transaction.md
 /webhooks/events/wallet.md

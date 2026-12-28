@@ -10,7 +10,7 @@ import (
 // What one wallet's asset is worth sweeping: the planner writes its rows, or its verdict, from it.
 type Plan struct {
 	Verdict Verdict
-	// What reaches the treasury; zero unless the verdict is VerdictTransfer.
+	// What reaches the destination; zero unless the verdict is VerdictTransfer.
 	Amount *big.Int
 	// The fee hold: every leg's ceiling together; zero when nothing was priced.
 	MaxFee *big.Int
@@ -69,7 +69,9 @@ type Quote struct {
 
 // One wallet's asset as pricing reads it, every amount atomic.
 type Holding struct {
-	Source, Treasury string
+	// Destination receives the asset: the treasury for a sweep, for a held payment the address the shop named. The
+	// treasury stays who tops the source up and, on Solana, pays the fee.
+	Source, Treasury, Destination string
 	// The canonical block the balance is projected to.
 	BlockHash     string
 	BlockPosition int64
@@ -81,6 +83,9 @@ type Holding struct {
 	TokenDecimals int
 	NativeCeiling *big.Int
 }
+
+// A held payment on its way to the address the shop named, not a sweep.
+func (holding Holding) returned() bool { return holding.Destination != holding.Treasury }
 
 // The database's clock; a quote's start is stamped by it, never the app's.
 type Clock func() (time.Time, error)

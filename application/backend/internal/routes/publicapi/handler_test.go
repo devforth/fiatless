@@ -23,6 +23,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 const (
@@ -69,7 +70,8 @@ type fakePublicAPIStore struct {
 	deliveryQuery     repositories.WebhookDeliveryListQuery
 	replayCreated     bool
 	replayRequestedBy []string
-	releasedBy        []string
+	answeredBy        []string
+	answeredTo        []*repositories.HeldPaymentDestination
 
 	networkQuery     repositories.NetworkListQuery
 	assetQuery       repositories.AssetListQuery
@@ -244,9 +246,15 @@ func (s *fakePublicAPIStore) ReplayWebhookDelivery(_ context.Context, id uuid.UU
 	return s.webhookDelivery, s.replayCreated, s.err
 }
 
-func (s *fakePublicAPIStore) ReleaseHeldPayment(_ context.Context, id uuid.UUID, keyID string) (repositories.HeldPaymentRecord, error) {
-	s.record("ReleaseHeldPayment")
-	s.releasedBy = append(s.releasedBy, keyID)
+func (s *fakePublicAPIStore) AnswerHeldPayment(
+	_ context.Context, id uuid.UUID, to *repositories.HeldPaymentDestination, keyID string,
+	_ func(*gorm.DB) (string, error),
+) (repositories.HeldPaymentRecord, error) {
+	s.record("AnswerHeldPayment")
+	s.answeredBy, s.answeredTo = append(s.answeredBy, keyID), append(s.answeredTo, to)
+	if to != nil {
+		return repositories.HeldPaymentRecord{ID: id, Status: "sending", Destination: to}, s.err
+	}
 	return repositories.HeldPaymentRecord{ID: id, Status: "released"}, s.err
 }
 
@@ -285,7 +293,7 @@ func TestPublicAPIReachesExactlyTheExpectedStoreCalls(t *testing.T) {
 		{name: "get transaction", operationID: "getTransaction", methodName: "GetTransaction", handler: func(h *Handler) apiHandler { return h.GetTransaction }, request: func() *http.Request {
 			return pathRequest(http.MethodGet, "/api/v1/transactions/"+resourceID.String(), resourceID)
 		}, wantStatus: http.StatusOK},
-		{name: "release a held payment", operationID: "decideHeldPayment", methodName: "ReleaseHeldPayment", handler: func(h *Handler) apiHandler { return h.DecideHeldPayment }, request: func() *http.Request {
+		{name: "release a held payment", operationID: "decideHeldPayment", methodName: "AnswerHeldPayment", handler: func(h *Handler) apiHandler { return h.DecideHeldPayment }, request: func() *http.Request {
 			return heldPaymentDecision(resourceID, `{"decision":"release"}`)
 		}, wantStatus: http.StatusOK},
 		{name: "create withdrawal", operationID: "createPayout", methodName: "CreateQueuedWithdrawal", preMethod: "GetWithdrawalDestinationDescriptor", handler: func(h *Handler) apiHandler { return h.CreateWithdrawal }, request: func() *http.Request {

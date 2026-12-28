@@ -170,8 +170,8 @@ func TestAShopReleasesAHeldPaymentOnce(t *testing.T) {
 	shown("waiting", "waiting")
 	var first string
 	for round := range 2 {
-		held, err := store.ReleaseHeldPayment(reqctx.WithClient(t.Context(), "203.0.113.7:4000", "shop/1"),
-			uuid.MustParse(holds[0].ID), "shop")
+		held, err := store.AnswerHeldPayment(reqctx.WithClient(t.Context(), "203.0.113.7:4000", "shop/1"),
+			uuid.MustParse(holds[0].ID), nil, "shop", nil)
 		if err != nil || held.Status != "released" || held.ID.String() != holds[0].ID {
 			t.Fatalf("release %d answered %+v (%v)", round+1, held, err)
 		}
@@ -183,7 +183,7 @@ func TestAShopReleasesAHeldPaymentOnce(t *testing.T) {
 		t.Fatalf("the second release moved answered_at from %s to %s", first, again)
 	}
 	shown("released", "waiting")
-	if _, err := store.ReleaseHeldPayment(t.Context(), uuid.New(), "shop"); !errors.Is(err, repositories.ErrExternalAPINotFound) {
+	if _, err := store.AnswerHeldPayment(t.Context(), uuid.New(), nil, "shop", nil); !errors.Is(err, repositories.ErrExternalAPINotFound) {
 		t.Fatalf("releasing an unknown id: %v, want not found", err)
 	}
 	var audited []string
@@ -234,7 +234,7 @@ func TestAHeldPaymentOffTheChainIsNotReleased(t *testing.T) {
 	listed("while it waits", true)
 	refused := func(when string) {
 		t.Helper()
-		_, err := store.ReleaseHeldPayment(t.Context(), uuid.MustParse(holds[0].ID), "shop")
+		_, err := store.AnswerHeldPayment(t.Context(), uuid.MustParse(holds[0].ID), nil, "shop", nil)
 		var conflict *repositories.ConflictError
 		if !errors.As(err, &conflict) || conflict.Code != "payment_not_confirmed" {
 			t.Fatalf("a release %s = %v, want payment_not_confirmed", when, err)
@@ -256,7 +256,7 @@ func TestAHeldPaymentOffTheChainIsNotReleased(t *testing.T) {
 	}
 	release := func(when string) {
 		t.Helper()
-		if held, err := store.ReleaseHeldPayment(t.Context(), uuid.MustParse(holds[0].ID), "shop"); err != nil ||
+		if held, err := store.AnswerHeldPayment(t.Context(), uuid.MustParse(holds[0].ID), nil, "shop", nil); err != nil ||
 			held.Status != "released" {
 			t.Fatalf("a release %s answered %+v (%v)", when, held, err)
 		}

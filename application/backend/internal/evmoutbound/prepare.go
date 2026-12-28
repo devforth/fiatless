@@ -402,7 +402,7 @@ func lockPreparationAdmission(tx *gorm.DB, execution Execution) error {
 	if result.RowsAffected != 1 || row.WithdrawalID != execution.Lease.WithdrawalID {
 		return ErrLeaseLost
 	}
-	if execution.Sweep() {
+	if execution.Sweep() && !execution.HeldPayment {
 		// After the asset, the order the policy doors lock them in: a sweep signs only while its row is enabled.
 		var policies int64
 		if err := tx.Raw(`

@@ -13,6 +13,7 @@
     "transaction.detected",
     "transaction.confirmed",
     "transaction.reverted",
+    "held_payment.updated",
     "payout.needs_approval",
     "payout.queued",
     "payout.broadcast",

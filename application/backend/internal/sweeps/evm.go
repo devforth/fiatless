@@ -28,6 +28,8 @@ var (
 	ErrERC20ObservationNode  = errors.New("EVM ERC-20 balance observation node identity is invalid")
 	// Also refuses EIP-7702 delegated EOAs: their code is a delegation designator.
 	ErrUnsupportedSweepAccount = errors.New("EVM sweep source or treasury is not code-free")
+	// The address a held payment goes to reverts on the coin: a contract that takes none.
+	ErrDestinationRefuses = errors.New("the destination refuses the EVM native transfer")
 	// A false is refused: eth_call returns no logs that could show the transfer moved anything.
 	ErrUnsupportedERC20TransferReturn = errors.New("EVM sweep ERC-20 transfer returned neither canonical ABI true nor nothing from a contract")
 )
@@ -163,17 +165,25 @@ func PriceEVMNative(
 	}
 	blockHash := strings.ToLower(holding.BlockHash)
 	canonicalHash := common.HexToHash(blockHash)
-	source, treasury := common.HexToAddress(holding.Source), common.HexToAddress(holding.Treasury)
-	if err := RequireCodeFreeAccounts(ctx, node, canonicalHash, source, treasury); err != nil {
+	source, destination := common.HexToAddress(holding.Source), common.HexToAddress(holding.Destination)
+	if err := RequireCodeFreeAccounts(ctx, node, canonicalHash, holding.ownAccounts()...); err != nil {
 		if errors.Is(err, ErrUnsupportedSweepAccount) {
 			return Plan{}, err
 		}
 		return Plan{}, nativeRPC(err)
 	}
-	// One wei fixes the transfer shape; the send-max amount is not known yet.
+	// One wei fixes the transfer shape; the send-max amount is not known yet. A contract the shop named may take more gas
+	// for the real value.
+	value := big.NewInt(1)
+	if holding.returned() {
+		value = new(big.Int).Sub(holding.Ceiling, holding.Retain)
+	}
 	estimatedGas, err := node.EstimateGasAtCanonicalHash(ctx, ethereum.CallMsg{
-		From: source, To: &treasury, Value: big.NewInt(1),
+		From: source, To: &destination, Value: value,
 	}, canonicalHash)
+	if holding.returned() && evmoutbound.IsTokenRefusal(err) {
+		return Plan{}, ErrDestinationRefuses
+	}
 	if err != nil {
 		return Plan{}, nativeRPC(err)
 	}
@@ -206,7 +216,7 @@ func PriceEVMNative(
 	return Plan{
 		Verdict: verdict, Amount: amount, MaxFee: maxFee,
 		Legs: []Leg{{
-			Kind: LegTransfer, From: holding.Source, To: holding.Treasury, Value: amount,
+			Kind: LegTransfer, From: holding.Source, To: holding.Destination, Value: amount,
 			MaxFee: maxFee, EVM: &estimate, RollupFee: rollupFee,
 		}},
 		Quote: &Quote{
@@ -234,14 +244,14 @@ func PriceERC20(
 	}
 	blockHash := strings.ToLower(holding.BlockHash)
 	canonicalHash := common.HexToHash(blockHash)
-	source, treasury := common.HexToAddress(holding.Source), common.HexToAddress(holding.Treasury)
-	if err := RequireCodeFreeAccounts(ctx, node, canonicalHash, source, treasury); err != nil {
+	source, destination := common.HexToAddress(holding.Source), common.HexToAddress(holding.Destination)
+	if err := RequireCodeFreeAccounts(ctx, node, canonicalHash, holding.ownAccounts()...); err != nil {
 		if errors.Is(err, ErrUnsupportedSweepAccount) {
 			return Plan{}, err
 		}
 		return Plan{}, tokenRPC(err)
 	}
-	tokenData, err := ERC20TransferData(treasury, amount)
+	tokenData, err := ERC20TransferData(destination, amount)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -258,7 +268,7 @@ func PriceERC20(
 	if err != nil {
 		return Plan{}, tokenRPC(err)
 	}
-	// A treasury a payout empties first is written as a new holder; a token refusing one keeps the allowance.
+	// A destination emptied first is written as a new holder; a token refusing one keeps the allowance.
 	newHolderCall := tokenCall
 	newHolderCall.Data = evmoutbound.NewHolderTransferData(tokenData)
 	newHolderGas, err := node.EstimateGasAtCanonicalHash(ctx, newHolderCall, canonicalHash)
@@ -300,7 +310,7 @@ func PriceERC20(
 	}
 	if shortfall.Sign() > 0 {
 		topUpGas, err := node.EstimateGasAtCanonicalHash(ctx, ethereum.CallMsg{
-			From: treasury, To: &source, Value: new(big.Int).Set(shortfall),
+			From: common.HexToAddress(holding.Treasury), To: &source, Value: new(big.Int).Set(shortfall),
 		}, canonicalHash)
 		if err != nil {
 			return Plan{}, tokenRPC(err)
@@ -332,6 +342,16 @@ func PriceERC20(
 		MaxFee: tokenMaximum, EVM: &tokenFee, RollupFee: rollupFee,
 	})
 	return plan, nil
+}
+
+// The accounts of ours that must hold no code: the source, and the treasury that receives a sweep. The address a held
+// payment goes to may be a contract.
+func (holding Holding) ownAccounts() []common.Address {
+	accounts := []common.Address{common.HexToAddress(holding.Source)}
+	if !holding.returned() {
+		accounts = append(accounts, common.HexToAddress(holding.Treasury))
+	}
+	return accounts
 }
 
 type canonicalCaller interface {

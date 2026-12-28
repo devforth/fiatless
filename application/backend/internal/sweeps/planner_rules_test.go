@@ -507,7 +507,7 @@ func TestNoRowIsQueuedThatTheLedgerCannotHold(t *testing.T) {
 	node.tokens[common.HexToAddress(address)] = units(9_000_000)
 	planner := f.planner(t, f.evmFamily(node))
 	plan, err := f.evmFamily(node).Price(context.Background(), Candidate{Source: address,
-		Treasury: f.seed.treasury, BlockHash: f.blockHash, BlockPosition: 1, Minimum: units(1_000_000),
+		Treasury: f.seed.treasury, Destination: f.seed.treasury, BlockHash: f.blockHash, BlockPosition: 1, Minimum: units(1_000_000),
 		Retain: units(0), Token: f.seed.token, Confirmed: units(9_000_000)})
 	if fund := new(big.Int).Div(ether(1), big.NewInt(10_000)); err != nil || len(plan.Legs) != 2 ||
 		plan.MaxFee.Cmp(fund) > 0 || new(big.Int).Add(plan.MaxFee, plan.Legs[0].Value).Cmp(fund) <= 0 {

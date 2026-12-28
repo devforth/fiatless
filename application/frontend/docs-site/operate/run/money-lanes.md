@@ -32,6 +32,9 @@ A payout can wait for a person before it is sent. Choose when on the console's *
 | All manual | Every payout |
 | Off | Nothing |
 
+A [held payment](../../held-payments.md) the merchant sends to an address counts as a payout of its amount: it shares the
+limits, and waits the same way when it would pass one.
+
 The limits are in USD and count only the payouts that went out without approval. USDT and USDC count as 1 USD
 ([which ones](#one-usd-tokens)). Any other coin needs a fresh price, so without [rates](../connect/rates.md) its payouts
 all wait.
@@ -99,7 +102,8 @@ the passes rarer.
 - **An address used before Fiatless** is credited, but never swept by itself
   ([UsedBeforeFiatless](../alerts/history.md#usedbeforefiatless)).
 - **An address with [a held payment](../../held-payments.md)** is not swept, in any coin, until the merchant releases the
-  payment. **Sweep now** counts it as waiting for the shop; on Bitcoin it gives no reasons.
+  payment. **Sweep now** counts it as waiting for the shop; on Bitcoin it gives no reasons. One the merchant sends to an address
+  goes with its network's sweeps, but needs no sweep policy and no **Auto sweep**.
 - **Bitcoin** has no policies. It sends its customers' coins to the treasury together, once at least
   `BITCOIN_SWEEP_MINIMUM_SAT` (100,000 sat) would arrive. Its **Auto sweep** cannot be off while its payouts are on.
 - **On XRPL and Solana** some coin must stay: a sweep never takes an XRP address below the ledger's reserve, and on

@@ -90,6 +90,9 @@ func runRecoveryAccept(ctx context.Context, db *gorm.DB, output io.Writer, args 
   %d unknown transfer(s) recorded as treasury outflows
   %d payout(s) sent to approval
 `, accepted.Hold.ID, accepted.AuditEventID, len(accepted.Plan.Outflows), len(accepted.Plan.Payouts))
+	if asked := len(accepted.Plan.HeldPayments); asked > 0 {
+		fmt.Fprintf(output, "  %d held payment(s) wait for their shop's answer again\n", asked)
+	}
 	for _, network := range accepted.Raised {
 		fmt.Fprintf(output, "  %s: the next deposit address is handed out above index %d (it was %d)\n", network.Name,
 			network.To, network.From)
@@ -191,6 +194,12 @@ func PrintRecoveryStatus(ctx context.Context, db *gorm.DB, out io.Writer) error 
 		for _, payout := range plan.Payouts {
 			fmt.Fprintf(out, "  %s  %s  %s  %s to %s\n", payout.Network, payout.ID, payout.Status, payout.Amount,
 				payout.Destination)
+		}
+		if len(plan.HeldPayments) > 0 {
+			fmt.Fprintln(out, "\nHeld payments on their way to a shop's address, whose shop recovery-accept asks again:")
+		}
+		for _, held := range plan.HeldPayments {
+			fmt.Fprintf(out, "  %s  %s  %s to %s\n", held.Network, held.ID, held.Amount, held.Destination)
 		}
 		if err := printRestoredIndexes(tx, out); err != nil {
 			return err

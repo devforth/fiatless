@@ -115,7 +115,8 @@ What happened after the recovery point is still on chain, but not in the databas
 Run each command with the newest image, and leave no api of an older release running.
 
 1. **Look: `fiatless recovery-status`.** It takes no flags. It lists the treasury transfers the restored database did not
-   know, the payouts that will wait for approval, the index new customer addresses start above, and what the accept still
+   know, the payouts that will wait for approval, the [held payments](../../held-payments.md) on their way to an address,
+   the index new customer addresses start above, and what the accept still
    [waits for](#what-recovery-accept-waits-for). Run it again until nothing is left to wait for. Then check three things:
    - **Customer addresses.** Does a `deposit address issued` line since the backup, in the log of any api, show a higher
      index than the one listed? Then [raise the network's index](../security/custody.md#raise-the-deposit-index) to that
@@ -133,8 +134,8 @@ Run each command with the newest image, and leave no api of an older release run
    ```
 
    In one step it records every unknown transfer as a treasury incident, acknowledged in your name, sends every unsent
-   payout to approval, one approved before the backup too, and moves the address counters on. Then payouts, sweeps and
-   new addresses run again. A refusal names its cause and changes nothing.
+   payout to approval, one approved before the backup too, asks the merchant again about each held payment that was on its
+   way to an address, and moves the address counters on. Then payouts, sweeps and new addresses run again. A refusal names its cause and changes nothing.
 3. **Decide each payout that waits for approval,** on its page in the console. Ask the merchant first what it was told
    about the payout after the backup:
    - **Nothing, or that it was queued:** press **Approve**. If a transfer the accept recorded paid exactly this amount to
@@ -145,7 +146,10 @@ Run each command with the newest image, and leave no api of an older release run
 Then tell your merchants that a recovery happened, and from which time:
 
 - some events come again, a payout's under new event ids: go by the payout's id and status;
-- a payment made after that time has a new `transaction_id` and the same `tx_hash`;
+- a payment made after that time has a new `transaction_id` and the same `tx_hash`, and a held one a new `held_payment_id`;
+- a [held payment](../../held-payments.md#rare-cases) needs the same answer again as before. For one that comes back with
+  `restored` or `money_already_left` they look on the chain first, also for a transaction in no block yet: on EVM the
+  accept does not wait for one out of a customer address;
 - a payout they requested after it is not in this database. They may request it again once you accepted: if the old
   database paid it, the new one is held, and you see the transfer beside it.
 

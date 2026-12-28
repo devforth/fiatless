@@ -20,6 +20,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/withdrawaldestination"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 var httpAmountPattern = regexp.MustCompile(`^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$`)
@@ -50,7 +51,8 @@ type Store interface {
 	ListWebhookDeliveries(context.Context, repositories.WebhookDeliveryListQuery) ([]repositories.WebhookDeliveryRecord, error)
 	GetWebhookDelivery(context.Context, uuid.UUID) (repositories.WebhookDeliveryDetail, error)
 	ReplayWebhookDelivery(context.Context, uuid.UUID, string) (repositories.WebhookDeliveryRecord, bool, error)
-	ReleaseHeldPayment(context.Context, uuid.UUID, string) (repositories.HeldPaymentRecord, error)
+	AnswerHeldPayment(context.Context, uuid.UUID, *repositories.HeldPaymentDestination, string,
+		func(*gorm.DB) (string, error)) (repositories.HeldPaymentRecord, error)
 }
 
 var _ Store = (*repositories.SQLExternalAPIStore)(nil)
@@ -545,11 +547,8 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 		return ledger.ExactAmount{}, invalidField("amount", err)
 	}
 	request.Amount = amount.String()
-	if err := routes.PlainValue(request.Destination.Address, 512); err != nil {
-		return ledger.ExactAmount{}, invalidField("destination.address", err)
-	}
-	if request.Destination.Tag != nil && (*request.Destination.Tag < 0 || *request.Destination.Tag > 4_294_967_295) {
-		return ledger.ExactAmount{}, invalidField("destination.tag", nil)
+	if err := validateDestination(request.Destination); err != nil {
+		return ledger.ExactAmount{}, err
 	}
 	if request.FeePolicy == "" {
 		request.FeePolicy = string(models.WithdrawalFeePolicyNormal)
@@ -561,6 +560,16 @@ func normalizeAndValidateWithdrawalRequest(request *createWithdrawalRequest) (le
 		return ledger.ExactAmount{}, invalidField("external_id", err)
 	}
 	return amount, nil
+}
+
+func validateDestination(destination withdrawalDestinationRequest) error {
+	if err := routes.PlainValue(destination.Address, 512); err != nil {
+		return invalidField("destination.address", err)
+	}
+	if destination.Tag != nil && (*destination.Tag < 0 || *destination.Tag > 4_294_967_295) {
+		return invalidField("destination.tag", nil)
+	}
+	return nil
 }
 
 func paginate[T any](records []T, limit int, position func(T) (time.Time, uuid.UUID)) ([]T, *string) {

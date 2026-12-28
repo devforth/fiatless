@@ -5,6 +5,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
+	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -26,12 +27,14 @@ func holdCredits(tx *gorm.DB, payment *models.ChainTransaction, credits []status
 		}
 	}
 	if len(held[0]) > 0 {
-		// Nobody answered yet, so the question follows the payment; an answer given meanwhile stands.
+		// Until an address is named the question follows the payment; from then on its amount only falls.
 		if err := tx.Exec(`
 			UPDATE payment_holds AS hold SET amount = credit.amount
 			  FROM unnest(?::uuid[], ?::uuid[], ?::numeric[]) AS credit (wallet_id, asset_id, amount)
 			 WHERE hold.chain_transaction_id = ? AND hold.deposit_wallet_id = credit.wallet_id
-			   AND hold.chain_asset_id = credit.asset_id AND hold.status = 'waiting' AND hold.amount <> credit.amount`,
+			   AND hold.chain_asset_id = credit.asset_id AND (
+			       hold.status = 'waiting' AND hold.amount <> credit.amount OR
+			       hold.status IN ('needs_approval', 'sending') AND hold.amount > credit.amount)`,
 			textArray(held[0]), textArray(held[1]), textArray(held[2]), payment.ID).Error; err != nil {
 			return fmt.Errorf("restate the payment's holds: %w", err)
 		}
@@ -53,12 +56,15 @@ func holdCredits(tx *gorm.DB, payment *models.ChainTransaction, credits []status
 		      WHERE confirmed.aggregate_type = 'chain_transaction' AND confirmed.aggregate_id = ?
 		        AND confirmed.event_type = 'transaction.confirmed'
 		)
-		INSERT INTO payment_holds (blockchain_id, chain_transaction_id, deposit_wallet_id, chain_asset_id, amount)
-		SELECT ?, ?, credit.wallet_id, credit.asset_id, credit.amount
+		INSERT INTO payment_holds (blockchain_id, chain_transaction_id, deposit_wallet_id, chain_asset_id, amount, reason)
+		SELECT ?, ?, credit.wallet_id, credit.asset_id, credit.amount,
+		       CASE WHEN `+sqlfrag.MoneyLeft("opened")+` THEN '`+outbound.ReasonMoneyLeft+`' END
 		  FROM unnest(?::uuid[], ?::uuid[], ?::numeric[]) AS credit (wallet_id, asset_id, amount)
+		 CROSS JOIN LATERAL (SELECT gen_random_uuid() AS id, ?::uuid AS chain_transaction_id, credit.wallet_id AS deposit_wallet_id,
+		                            credit.asset_id AS chain_asset_id) AS opened
 		 WHERE (credit.wallet_id::text, credit.asset_id::text) NOT IN (SELECT told.wallet_id, told.asset_id FROM told)
 		RETURNING id, deposit_wallet_id, chain_asset_id`, payment.ID.String(), payment.BlockchainID, payment.ID,
-		textArray(fresh[0]), textArray(fresh[1]), textArray(fresh[2])).Scan(&opened).Error; err != nil {
+		textArray(fresh[0]), textArray(fresh[1]), textArray(fresh[2]), payment.ID).Scan(&opened).Error; err != nil {
 		return fmt.Errorf("hold the payment for the shop's answer: %w", err)
 	}
 	ids := make(map[[2]string]string, len(opened))

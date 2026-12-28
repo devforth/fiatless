@@ -63,7 +63,8 @@ var payoutsOffChainSQL = `
 	SELECT moved.blockchain_id::text, count(*)
 	  FROM blockchains AS network
 	 CROSS JOIN LATERAL ` + outbound.TakenByReorg("blockchain_id = network.id", "moved") + `
-	 WHERE moved.kind = 'payout' AND moved.status = 'confirmed' AND ` + outbound.OffChain("moved") + `
+	 WHERE (moved.kind = 'payout' OR moved.payment_hold_id IS NOT NULL) AND moved.status = 'confirmed'
+	       AND ` + outbound.OffChain("moved") + `
 	    OR ` + outbound.MayLandAgain("moved") + `
 	 GROUP BY moved.blockchain_id`
 

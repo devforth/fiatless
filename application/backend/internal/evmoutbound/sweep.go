@@ -13,6 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/quarantine"
 	"github.com/devforth/fiatless/application/backend/internal/sqlfrag"
+	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/google/uuid"
@@ -51,8 +52,8 @@ type dueSweep struct {
 	SunkID        *uuid.UUID `gorm:"column:sunk_id"`
 	SunkPosition  *int64     `gorm:"column:sunk_position"`
 	SunkHash      *string    `gorm:"column:sunk_hash"`
-	// Its asset's policy stands, it pays the bound treasury and takes no held payment's money; else it never signs
-	// (outbound.SweepNotAdmittedCode).
+	// Its asset's policy stands, it pays the bound treasury and takes no held payment's money, or it is a held payment
+	// whose answer stands; else it never signs (outbound.SweepNotAdmittedCode).
 	Admitted bool `gorm:"column:admitted"`
 }
 
@@ -79,12 +80,13 @@ func (s *Store) dueSweeps(ctx context.Context, networkIDs []uuid.UUID, reorgDept
 		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
 		       sunk.id AS sunk_id, sunk.position AS sunk_position, sunk.block_hash AS sunk_hash,
 		       -- Its asset's policy row is enabled; the treasury is the one still bound.
-		       EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
-		                WHERE policy.chain_asset_id = withdrawal.chain_asset_id
-		                  AND policy.blockchain_id = withdrawal.blockchain_id AND policy.enabled)
+		       (withdrawal.payment_hold_id IS NOT NULL
+		        OR EXISTS (SELECT 1 FROM chain_sweep_policies AS policy
+		                    WHERE policy.chain_asset_id = withdrawal.chain_asset_id
+		                      AND policy.blockchain_id = withdrawal.blockchain_id AND policy.enabled)
 		       AND EXISTS (SELECT 1 FROM chain_signer_bindings AS signer
 		                    WHERE signer.blockchain_id = withdrawal.blockchain_id
-		                      AND signer.main_address = withdrawal.destination_address)
+		                      AND signer.main_address = withdrawal.destination_address))
 		       AND `+outbound.TakesNoHeldMoney(foldedAddress)+` AS admitted
 		  FROM withdrawals AS withdrawal
 		  JOIN chain_assets AS asset ON asset.id = withdrawal.chain_asset_id AND asset.decimals IS NOT NULL
@@ -285,6 +287,11 @@ func (w *Worker) sendSweep(ctx context.Context, execution *Execution, nonce trea
 		if IsTokenRefusal(err) && execution.AssetStandard == models.AssetStandardEVMERC20 {
 			return w.refusedAtTheDeposit(ctx, cleanupContext, network, execution)
 		}
+		// A coin leaves a customer address for a contract only where the shop named one, and this one takes none.
+		if IsTokenRefusal(err) && execution.HeldPayment {
+			return w.store.FailPreBroadcast(cleanupContext, execution.Lease, treasurycustody.NodeRefusesTransfer,
+				"the address refuses the coin, so it was not signed and paid no fee")
+		}
 		// Back-pressure: an unanswered read or a refused estimate at the head spends no attempt.
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
 	}
@@ -317,7 +324,8 @@ func (w *Worker) sweepFeeAboveCeiling(ctx context.Context, execution *Execution)
 }
 
 // The deposit's own transfer reverts at one canonical head: the token refuses the deposit, and the sweep ends in a
-// verdict of its own. Never a treasury refusal: what the deposit cannot send says nothing of the treasury.
+// verdict of its own. Never a treasury refusal: what the deposit cannot send says nothing of the treasury. A held
+// payment leaves no verdict: the token may refuse the shop's address, which says nothing of the deposit's sweeps.
 func (w *Worker) refusedAtTheDeposit(ctx, cleanupContext context.Context, network Network, execution *Execution) error {
 	call, err := outboundCall(execution, common.HexToAddress(execution.Sender()))
 	if err != nil {
@@ -328,13 +336,16 @@ func (w *Worker) refusedAtTheDeposit(ctx, cleanupContext context.Context, networ
 	if wait, _ := refusalAtHead(probeContext, network.Node, call, execution.AmountAtomic); wait != "" {
 		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, wait)
 	}
+	const message = "the token refuses the deposit address's transfer"
+	if execution.HeldPayment {
+		return w.store.FailPreBroadcast(cleanupContext, execution.Lease, sweepTokenRefusedCode, message)
+	}
 	return w.store.db.WithContext(cleanupContext).Transaction(func(tx *gorm.DB) error {
 		if err := outbound.RecordSweepVerdict(tx, execution.SourceWalletID, execution.ChainAssetID,
 			"token_refused"); err != nil {
 			return fmt.Errorf("record the refused EVM sweep's verdict: %w", err)
 		}
-		return (&Store{db: tx}).FailPreBroadcast(cleanupContext, execution.Lease, sweepTokenRefusedCode,
-			"the token refuses the deposit address's transfer")
+		return (&Store{db: tx}).FailPreBroadcast(cleanupContext, execution.Lease, sweepTokenRefusedCode, message)
 	})
 }
 

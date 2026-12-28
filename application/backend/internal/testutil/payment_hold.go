@@ -66,3 +66,33 @@ func HoldPayment(t *testing.T, db *gorm.DB, payment, depositWallet, asset uuid.U
 		 GROUP BY effect.blockchain_id, event.chain_transaction_id, deposit.id, effect.chain_asset_id`,
 		payment, depositWallet, asset)
 }
+
+// SendHeldPayment holds the payment's credit of the asset and answers it with an address, as the shop's accepted answer
+// is stored. Returns the hold.
+func SendHeldPayment(t *testing.T, db *gorm.DB, payment, depositWallet, asset uuid.UUID, address string) uuid.UUID {
+	t.Helper()
+	HoldPayment(t, db, payment, depositWallet, asset)
+	var hold uuid.UUID
+	if err := db.Raw(`UPDATE payment_holds SET status = 'sending', destination_address = ?, answered_at = clock_timestamp()
+		WHERE chain_transaction_id = ? AND deposit_wallet_id = ? AND chain_asset_id = ? RETURNING id`,
+		address, payment, depositWallet, asset).Row().Scan(&hold); err != nil {
+		t.Fatalf("answer the held payment: %v", err)
+	}
+	return hold
+}
+
+// QueueSend is the queued row that sends amount of the hold's money where its answer says, as the planner writes it.
+func QueueSend(t *testing.T, db *gorm.DB, hold uuid.UUID, amount, maxFee string) uuid.UUID {
+	t.Helper()
+	id := uuid.New()
+	MustExec(t, db, `
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, kind, source_wallet_id, source_address, max_fee_atomic,
+		       amount, destination_type, destination_address, destination_tag, payment_hold_id, fee_policy, status,
+		       next_attempt_at, max_attempts, requested_by, created_at, updated_at)
+		SELECT ?, hold.blockchain_id, hold.chain_asset_id, 'sweep', deposit.id, deposit.address, ?::numeric, ?::numeric,
+		       'address', hold.destination_address, hold.destination_tag, hold.id, 'normal', 'queued', clock_timestamp(), 20,
+		       'returns-test', clock_timestamp(), clock_timestamp()
+		  FROM payment_holds AS hold JOIN deposit_wallets AS deposit ON deposit.id = hold.deposit_wallet_id
+		 WHERE hold.id = ?`, id, maxFee, amount, hold)
+	return id
+}

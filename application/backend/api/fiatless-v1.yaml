@@ -822,7 +822,9 @@ paths:
       description: |
         Answers for a confirmed payment that waits. `release` says you accept
         it: credit the customer, and the install sweeps the money into the
-        treasury as it sweeps any payment.
+        treasury as it sweeps any payment. `send` says you do not: the money
+        goes from the customer's address straight to the address you name,
+        once, and you credit nothing.
 
         An install holds payments only while its operator turned
         `HOLD_PAYMENTS` on. A held payment names its id as `held_payment_id`
@@ -830,12 +832,27 @@ paths:
         `getTransaction`. Without an answer it waits, however long.
 
         Sending the same answer twice is safe: the second changes nothing and
-        answers the same.
+        answers the same. Once a payment is `released`, `sending` or
+        `returned`, another answer is refused with `409`
+        `resource_conflict`; while it is `waiting` or `needs_approval` you can
+        still change it.
 
-        If a chain reorganisation took the payment, a release answers `409`
-        with `payment_not_confirmed` until it confirms again: credit nothing.
+        A `send` counts against the install's payout limits as a payout of the
+        same amount. Within them it answers `sending`; over them it answers
+        `needs_approval`, with the limit in `reason`, and an operator decides.
+        `held_payment.updated` tells you each change after your answer. When
+        the money could not be sent, the payment is `waiting` again with a
+        `reason`, and you answer again.
+
+        `send` works on EVM networks and Tron; elsewhere it answers `422` with
+        `asset_unavailable`. An address of the install itself, a customer's or
+        the treasury's, answers `422` with `destination_not_allowed`.
+
+        If a chain reorganisation took the payment, an answer is refused with
+        `409` `payment_not_confirmed` until it confirms again: credit nothing.
         The payment goes on waiting, and its next `transaction.confirmed`
-        names it again.
+        names it again. While the operator restores the database every answer
+        is `503`; send it again later.
       x-required-scopes: [payouts:write]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -851,10 +868,27 @@ paths:
               properties:
                 decision:
                   type: string
-                  enum: [release]
-                  description: "`release` accepts the payment."
-            example:
-              decision: release
+                  enum: [release, send]
+                  description: >-
+                    `release` accepts the payment. `send` sends its money to
+                    `destination`.
+                destination:
+                  oneOf:
+                    - $ref: '#/components/schemas/PayoutDestinationRequest'
+                    - type: 'null'
+                  description: Where `send` sends the money; required with it, and refused with `release`.
+            examples:
+              release:
+                summary: Accept the payment
+                value:
+                  decision: release
+              send:
+                summary: Send its money to an address
+                value:
+                  decision: send
+                  destination:
+                    address: TPyNPixJNqQ5T2wtCvT7DE4D66JUrBn2Ew
+                    tag: null
       responses:
         '200':
           description: The held payment after your answer.
@@ -865,9 +899,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HeldPayment'
-              example:
-                id: 5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690
-                status: released
+              examples:
+                release:
+                  summary: Released
+                  value:
+                    id: 5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690
+                    status: released
+                    destination: null
+                    amount_sent: null
+                    tx_hash: null
+                    reason: null
+                send:
+                  summary: On its way to the address
+                  value:
+                    id: 5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690
+                    status: sending
+                    destination:
+                      address: TPyNPixJNqQ5T2wtCvT7DE4D66JUrBn2Ew
+                      tag: null
+                    amount_sent: null
+                    tx_hash: null
+                    reason: null
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -880,8 +932,12 @@ paths:
           $ref: '#/components/responses/Conflict'
         '415':
           $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ChainRuleRejected'
         '500':
           $ref: '#/components/responses/InternalError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
 
   /payouts:
     get:
@@ -1388,6 +1444,7 @@ paths:
                   - transaction.detected
                   - transaction.confirmed
                   - transaction.reverted
+                  - held_payment.updated
                   - payout.needs_approval
                   - payout.queued
                   - payout.broadcast
@@ -1444,6 +1501,7 @@ paths:
                   - transaction.detected
                   - transaction.confirmed
                   - transaction.reverted
+                  - held_payment.updated
                   - payout.needs_approval
                   - payout.queued
                   - payout.broadcast
@@ -1500,6 +1558,7 @@ paths:
                   - transaction.detected
                   - transaction.confirmed
                   - transaction.reverted
+                  - held_payment.updated
                   - payout.needs_approval
                   - payout.queued
                   - payout.broadcast
@@ -2010,7 +2069,7 @@ components:
         The resource's state refuses the call, as for a payout `external_id`
         already used with another body. The codes are `resource_conflict`, on
         `createWallet` `network_halted`, on `decideHeldPayment`
-        `payment_not_confirmed`, and on the webhook calls
+        `payment_not_confirmed` too, and on the webhook calls
         `webhook_endpoint_limit_reached`,
         `webhook_endpoint_disabled` and `webhook_delivery_not_failed`.
       headers:
@@ -2023,9 +2082,11 @@ components:
     ChainRuleRejected:
       description: |
         The asset cannot be used for this call, the amount has more
-        precision than the asset, or a Bitcoin payout is below its
-        destination's dust limit. The codes are `asset_unavailable`,
-        `invalid_amount_precision` and `amount_below_dust_limit`.
+        precision than the asset, a Bitcoin payout is below its
+        destination's dust limit, or a held payment is sent to an address of
+        the install. The codes are `asset_unavailable`,
+        `invalid_amount_precision`, `amount_below_dust_limit` and
+        `destination_not_allowed`.
       headers:
         X-Request-ID:
           $ref: '#/components/headers/XRequestID'
@@ -2623,13 +2684,13 @@ components:
             - type: 'null'
           description: >-
             Set where the install holds confirmed payments until you answer:
-            do not credit the customer while its `status` is `waiting`. Null
+            credit the customer only once its `status` is `released`. Null
             for a payment that never waited.
 
     HeldPayment:
       type: object
       additionalProperties: false
-      required: [id, status]
+      required: [id, status, destination, amount_sent, tx_hash, reason]
       properties:
         id:
           type: string
@@ -2637,10 +2698,39 @@ components:
           description: The id `decideHeldPayment` takes, the `held_payment_id` of the payment's `transaction.confirmed`.
         status:
           type: string
-          enum: [waiting, released]
+          enum: [waiting, needs_approval, sending, released, returned]
           description: >-
-            `waiting` until you answer; its money stays at the customer's
-            address. `released` once you released it.
+            `waiting` until you answer, and again when a send failed; its money
+            stays at the customer's address. `needs_approval`: you sent it to an
+            address, and an operator must approve that. `sending`: on its way
+            there. `released` once you released it. `returned` once the address
+            received it. The last two are final.
+        destination:
+          oneOf:
+            - $ref: '#/components/schemas/PayoutDestination'
+            - type: 'null'
+          description: Where you sent the money. Null for a payment that waits for your answer or was released.
+        amount_sent:
+          oneOf:
+            - $ref: '#/components/schemas/ExactAmountString'
+            - type: 'null'
+          description: >-
+            What the address received, once `returned`: the payment's amount,
+            less the network fee for a network's own coin.
+        tx_hash:
+          type: [string, 'null']
+          description: The transaction that paid the address, once `returned`.
+        reason:
+          type: [string, 'null']
+          description: >-
+            On `needs_approval`, the limit that asks for an operator, in words.
+            On `waiting`, why an earlier send did not happen, as a code:
+            `money_already_left`, `payment_brought_less`, `amount_below_fee`,
+            `node_refuses_the_transfer`, `token_refused`, `restored` or the
+            send's own failure code. Before you answer after
+            `money_already_left` or `restored`, look on the chain whether the
+            address has the money.
+          examples: [token_refused, node_refuses_the_transfer, amount_below_fee, money_already_left, restored, payment_brought_less]
 
     TransactionType:
       type: string
@@ -3186,6 +3276,7 @@ components:
         - webhook_endpoint_disabled
         - webhook_delivery_not_failed
         - payment_not_confirmed
+        - destination_not_allowed
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
         authentication_required: The key is missing or unknown; send a key the operator issued.
@@ -3204,6 +3295,7 @@ components:
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
         webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
         payment_not_confirmed: A chain reorganisation took the held payment; credit nothing, and answer once `transaction.confirmed` names it again.
+        destination_not_allowed: The held payment would be sent to an address of the install, a customer's or its treasury; name another.
 
     ErrorBody:
       type: object
@@ -3236,6 +3328,7 @@ components:
         - transaction.detected
         - transaction.confirmed
         - transaction.reverted
+        - held_payment.updated
         - payout.needs_approval
         - payout.queued
         - payout.broadcast

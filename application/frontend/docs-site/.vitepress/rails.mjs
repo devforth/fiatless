@@ -11,6 +11,10 @@ export const FAMILIES = {
     // No trigger limits a transaction's states, so this return is kept by hand.
     flips: [['confirmed', 'reverted']],
   },
+  // One event for every change: its status says which.
+  held_payment: {
+    title: 'Held payment events',
+  },
   payout: {
     title: 'Payout events',
     label: 'Payout',

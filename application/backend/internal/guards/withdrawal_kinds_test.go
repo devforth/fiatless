@@ -11,6 +11,8 @@ import (
 // outbox writers, each with what keeps an internal move's event out.
 var schemaOutboxWriters = map[string]*regexp.Regexp{
 	"append_withdrawal_lifecycle_event": regexp.MustCompile(`NEW\.kind\s*<>\s*'payout'`),
+	// It tells of the customer's payment, never of the row that moved it.
+	"append_held_payment_event": regexp.MustCompile(`'chain_transaction',\s*NEW\.chain_transaction_id::text`),
 }
 
 func TestEverySchemaOutboxWriterDecidesItsKind(t *testing.T) {

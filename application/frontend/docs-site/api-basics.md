@@ -12,7 +12,7 @@ Call the API from your backend only. A key in a browser, a mobile app or a page'
 |---|---|
 | `ledger:read` | Reading networks, assets, rates, customer addresses, balances, payments and payouts |
 | `wallets:write` | `createWallet` |
-| `payouts:write` | `createPayout` and `decideHeldPayment`. A key made only to release held payments can send payouts too |
+| `payouts:write` | `createPayout` and `decideHeldPayment`. A key made only to answer for held payments can send payouts too |
 | `webhooks:manage` | Webhook endpoints and deliveries. Rotating a secret returns the new one, so give this scope only to the service that holds your secrets |
 
 Any valid key may call `getKey`, which returns that key's id and scopes, so a client learns what it may call before it calls it.

@@ -172,22 +172,24 @@ func bandwidth(bytes int64, prices FeePrices) *big.Int {
 func (w *SweepWorker) tokenFeeLimit(ctx context.Context, execution Execution, amount *big.Int) (
 	int64, FeePrices, bool, error,
 ) {
-	lease, contract, treasury := execution.Lease, *execution.ContractAddress, execution.DestinationAddress
+	lease, contract := execution.Lease, *execution.ContractAddress
 	unanswered := func(err error) (int64, FeePrices, bool, error) {
 		return 0, FeePrices{}, false, errors.Join(err, w.deferClaim(ctx, lease, "rpc_estimate_failed"))
 	}
 	// The treasury's own transfer first: refused, it is the treasury's freeze or the token's pause, and a sweep would
-	// strand its tokens there; then a refusal of the deposit's transfer is the deposit's.
-	refused, err := w.treasuryRefuses(ctx, contract, treasury)
-	if err != nil {
-		return unanswered(err)
+	// strand its tokens there; then a refusal of the deposit's transfer is the deposit's. A held payment strands none.
+	if !execution.HeldPayment {
+		refused, err := w.treasuryRefuses(ctx, contract, execution.DestinationAddress)
+		if err != nil {
+			return unanswered(err)
+		}
+		if refused {
+			return 0, FeePrices{}, false, w.endRefused(ctx, execution, treasurycustody.TokenRefusesTreasury,
+				"the token refuses the treasury's own transfer, as under its issuer's freeze or pause",
+				"treasury_refuses")
+		}
 	}
-	if refused {
-		return 0, FeePrices{}, false, w.endRefused(ctx, execution, treasurycustody.TokenRefusesTreasury,
-			"the token refuses the treasury's own transfer, as under its issuer's freeze or pause",
-			"treasury_refuses")
-	}
-	data, err := TRC20TransferData(treasury, amount)
+	data, err := TRC20TransferData(execution.DestinationAddress, amount)
 	if err != nil {
 		return 0, FeePrices{}, false, errors.Join(err, w.release(ctx, lease, "signing_failed"))
 	}
@@ -245,10 +247,13 @@ func (w *SweepWorker) treasuryRefuses(ctx context.Context, contract, treasury st
 }
 
 // Unsigned and uncharged, the refusal ends in its wallet's sweep verdict alone, never a treasury refusal; both commit
-// or neither.
+// or neither. A held payment leaves no verdict: the token may refuse the shop's address alone.
 func (w *SweepWorker) endRefused(ctx context.Context, execution Execution, code, message, verdict string) error {
 	ctx, cancel := outbound.RecordContext(ctx)
 	defer cancel()
+	if execution.HeldPayment {
+		return w.store.FailUnsignedClaim(ctx, execution.Lease, code, message)
+	}
 	return w.store.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := outbound.RecordSweepVerdict(tx, *execution.SourceWalletID, execution.Lease.ChainAssetID,
 			verdict); err != nil {

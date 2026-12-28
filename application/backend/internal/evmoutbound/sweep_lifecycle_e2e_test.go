@@ -3,6 +3,7 @@ package evmoutbound
 import (
 	"context"
 	"errors"
+	"maps"
 	"math/big"
 	"strings"
 	"testing"
@@ -29,11 +30,24 @@ import (
 // amount and the fee and the treasury credited the amount, each once; re-running the late work posts nothing new.
 func TestANativeSweepFromItsLaneThroughTheScannerToSettlement(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
 	f := seedSweepLifecycleFixture(t)
 	source := f.source(t, 31)
 	sweepID := f.sweep(t, f.db, source, f.nativeAssetID, "1", roomyFee, nil)
+	fee, moves := f.sweepToSettlement(t, sweepID)
+	want := map[string]string{
+		source.lower():              "-" + weiText(new(big.Int).Add(ether("1"), fee)),
+		strings.ToLower(f.treasury): "1",
+	}
+	if !maps.Equal(moves, want) {
+		t.Fatalf("the sweep posted %v by address, want %v", moves, want)
+	}
+}
 
+// Sends the queued sweep from its lane and takes it through the scanner, the confirmations and its settlement: its
+// network fee, and what its transaction posted by address, the same after the late work ran again.
+func (f *sweepFixture) sweepToSettlement(t *testing.T, sweepID uuid.UUID) (*big.Int, map[string]string) {
+	t.Helper()
+	ctx := context.Background()
 	node := sweepNode(ether("2"), nil)
 	f.asSweeper(t, node, func(worker *Worker) { cycle(t, worker, 1) })
 	if state := sweepState(t, f.db, sweepID); state != "broadcast/1/-/1/1/-" || len(node.sent) != 1 {
@@ -105,11 +119,6 @@ func TestANativeSweepFromItsLaneThroughTheScannerToSettlement(t *testing.T) {
 	if trail := f.ledgerTrail(t, sweepID, landed); trail != "0/network_fee:released:posted_from_chain_effects/deposit,sweep" {
 		t.Fatalf("the settled sweep left %s, want no settlement posting, its hold released and both its roles", trail)
 	}
-	fee := new(big.Int).Mul(big.NewInt(21_000), signed.GasPrice())
-	want := map[string]string{
-		source.lower():              "-" + weiText(new(big.Int).Add(ether("1"), fee)),
-		strings.ToLower(f.treasury): "1",
-	}
 	moves := func() map[string]string {
 		var rows []struct {
 			Address string `gorm:"column:address"`
@@ -132,18 +141,15 @@ func TestANativeSweepFromItsLaneThroughTheScannerToSettlement(t *testing.T) {
 		}
 		return got
 	}
-	if got := moves(); len(got) != len(want) || got[source.lower()] != want[source.lower()] ||
-		got[strings.ToLower(f.treasury)] != want[strings.ToLower(f.treasury)] {
-		t.Fatalf("the sweep posted %v by address, want %v", got, want)
-	}
+	posted := moves()
 	if err := processor.ProcessNext(ctx, f.blockchainID, chainevm.Stream); err != nil &&
 		!errors.Is(err, confirmationworker.ErrNoTransaction) {
 		t.Fatal(err)
 	}
-	if again := moves(); again[source.lower()] != want[source.lower()] ||
-		again[strings.ToLower(f.treasury)] != want[strings.ToLower(f.treasury)] {
-		t.Fatalf("late work posted again: %v", again)
+	if again := moves(); !maps.Equal(again, posted) {
+		t.Fatalf("late work posted again: %v after %v", again, posted)
 	}
+	return new(big.Int).Mul(big.NewInt(21_000), signed.GasPrice()), posted
 }
 
 // Wei as ether, exact.

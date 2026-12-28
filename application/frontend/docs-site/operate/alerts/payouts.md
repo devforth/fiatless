@@ -224,7 +224,8 @@ alert clears. Meanwhile the payout stays `confirmed`, the merchant sees no chang
 coin wait (`payout_off_chain`).
 
 ```sql
-SELECT payout.id, payout.kind, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce
+SELECT payout.id, payout.kind, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce,
+       CASE WHEN payout.payment_hold_id IS NOT NULL THEN payout.destination_address END AS named_by_the_merchant
   FROM chain_transactions AS reverted
   JOIN withdrawals AS payout ON payout.chain_transaction_id = reverted.id
   JOIN blockchains AS network ON network.id = payout.blockchain_id
@@ -236,7 +237,9 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
   them, the log says why: remove the reason.
 - **A failed payout on EVM.** It is never sent again, and its empty nonce holds every later payout. Fill it on the page of
   the payout with the next nonce ([PayoutNotOnChain](#payoutnotonchain)).
-- **A sweep or gas top-up.** Its address is swept again once it lands, or once it can land no more.
+- **A sweep or gas top-up.** Its address is swept again once it lands, or once it can land no more. Did the sweep pay
+  [an address the merchant named](../../held-payments.md#send-the-money-to-an-address) (the query's last column)? Once it
+  can land no more, its money goes to the treasury: tell the merchant, who pays that address with an ordinary payout.
 - **A confirmed payout on Tron, Solana or XRPL.** It has expired and nothing sends it again. Check your node first: this
   takes a failure of the network, or a node that lost its chain.
 

@@ -15,7 +15,7 @@ The URL may be https or plain http. Over http each event crosses the network in 
 | `id` | The event's ID. Deduplicate on it. |
 | `type` | The event type, such as `payout.confirmed` |
 | `occurred_at` | When the change happened, not when it was sent. [Order events](#order-events) by it. |
-| `data` | What changed, named by its ID (`wallet_id`, `transaction_id`, `payout_id` or `endpoint_id`), and the event's own fields: see [wallet](./events/wallet.md), [payment](./events/transaction.md), [payout](./events/payout.md) and [test](./events/endpoint.md) events |
+| `data` | What changed, named by its ID (`wallet_id`, `transaction_id`, `held_payment_id`, `payout_id` or `endpoint_id`), and the event's own fields: see [wallet](./events/wallet.md), [payment](./events/transaction.md), [held payment](./events/held_payment.md), [payout](./events/payout.md) and [test](./events/endpoint.md) events |
 
 | Header | Value |
 |---|---|

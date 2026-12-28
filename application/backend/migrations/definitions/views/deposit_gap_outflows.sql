@@ -21,12 +21,14 @@ SELECT reading.id AS deposit_gap_id, credit.id AS credit_id, credit.credit_tx_ha
 	       (movement.wallet_id IS NOT NULL
 	OR EXISTS (SELECT 1 FROM public.ledger_postings AS posting WHERE posting.chain_effect_id = movement.id)
 	OR EXISTS (SELECT 1 FROM (SELECT public.effect_address_spelling(runtime.namespace, COALESCE(moved.source_address, signer.main_address))
-	       AS source, public.effect_address_spelling(runtime.namespace, moved.destination_address) AS destination
+	       AS source, public.effect_address_spelling(runtime.namespace, CASE WHEN moved.payment_hold_id IS NULL
+	       THEN moved.destination_address ELSE signer.main_address END) AS destination
 	  FROM (SELECT landed.blockchain_id, landed.tx_hash FROM public.chain_transactions AS landed
 	         WHERE landed.id = movement.chain_transaction_id OFFSET 0) AS landed
 	 CROSS JOIN LATERAL (SELECT intent.withdrawal_id, intent.blockchain_id FROM public.signed_transaction_intents AS intent
 	        WHERE intent.tx_hash = landed.tx_hash OFFSET 0) AS intent
-	 CROSS JOIN LATERAL (SELECT moved.blockchain_id, moved.kind, moved.source_address, moved.destination_address
+	 CROSS JOIN LATERAL (SELECT moved.blockchain_id, moved.kind, moved.source_address, moved.destination_address,
+	               moved.payment_hold_id
 	          FROM public.withdrawals AS moved WHERE moved.id = intent.withdrawal_id OFFSET 0) AS moved
 	 CROSS JOIN LATERAL (SELECT signer.main_address FROM public.chain_signer_bindings AS signer
 	        WHERE signer.blockchain_id = landed.blockchain_id OFFSET 0) AS signer

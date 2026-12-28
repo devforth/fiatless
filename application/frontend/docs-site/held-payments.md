@@ -1,6 +1,6 @@
 # Held payments
 
-A confirmed payment can wait for your decision before its money moves. Use this when you check where money comes from, for example with an anti-money-laundering provider. The check itself is yours: Fiatless only keeps the money at the customer's address until you answer.
+A confirmed payment can wait for your decision before its money moves. Use this when you check where money comes from, for example with an anti-money-laundering provider. The check itself is yours: Fiatless only keeps the money at the customer's address until you answer. You then release the payment, or send its money to an address you name.
 
 This is off by default. While it is off, no payment waits and you can skip this page.
 
@@ -46,17 +46,52 @@ A payment that pays two of your customers, or one customer in two assets, has on
 ## While a payment waits
 
 - **It waits as long as you need.** Nothing releases it by itself.
-- **Nothing leaves the customer's address,** not even other payments that arrived there. They are swept after your last answer.
+- **Nothing leaves the customer's address,** not even other payments that arrived there. They are swept after your last answer. A send waits too, until you have answered every payment at the address.
 - **Your balance already counts it.** `available` in `listBalances` includes payments that wait. Subtract those you have not released before you send a payout. `held` there is the money of payouts and sweeps in progress, not of held payments.
-- **`getTransaction` shows it.** Each row of its `credits` has `held_payment`, with the `id` and a `status` of `waiting` or `released`. It is null when the credit was never held. `listTransactions` with `type=payment` shows the same for every payment, so it finds one whose id you did not store.
+- **`getTransaction` shows it.** Each row of its `credits` has `held_payment`, with the `id` and the `status`. It is null when the credit was never held. `listTransactions` with `type=payment` shows the same for every payment, so it finds one whose id you did not store.
 
-If you do not accept a payment, do not release it. The money stays at the customer's address. Nothing else that arrives at this address is swept either, so give the customer a new address under another `external_id`, or stop crediting this one.
+If you do not accept a payment, do not release it. Send its money away, as the next section shows, or let it stay at the customer's address. While it stays, nothing else that arrives at this address is swept either: give the customer a new address under another `external_id`, or stop crediting this one.
+
+## Send the money to an address
+
+On EVM networks and Tron you can send a payment you do not accept straight from the customer's address, for example back to the customer. On the other networks this answers `422` with `asset_unavailable`.
+
+1. Ask the customer for the address. Do not take the one the payment came from: an exchange often sends from an address where it credits nobody.
+2. Call `decideHeldPayment` with it:
+
+   ```sh
+   curl -sS "$FIATLESS_URL/api/v1/held-payments/$HELD_PAYMENT_ID/decision" \
+     -H "Authorization: Bearer $FIATLESS_KEY" \
+     --json '{"decision": "send", "destination": {"address": "TPyNPixJNqQ5T2wtCvT7DE4D66JUrBn2Ew"}}'
+   ```
+
+   It answers `200` with `status: "sending"`. With `needs_approval` the payment is over one of the install's [payout limits](./payouts.md#when-a-payout-waits-for-approval), as `reason` says, and the operator decides. Until then you can still change your answer.
+3. Never credit this payment.
+4. Wait for `held_payment.updated` with `status: "returned"`. `amount_sent` is what the address received, and `tx_hash` the transaction.
+
+It is sent once, and never more than the payment brought. The network fee of a native coin, such as TRX or ETH, comes out of the amount. For a token the install pays it.
+
+If the event says `waiting`, the money did not arrive. `reason` says why, and you answer again: name another address, name the same one, or release the payment.
+
+| `reason` | What happened |
+|---|---|
+| `token_refused`, `node_refuses_the_transfer` | The address or the token refused the transfer. Name another address |
+| `amount_below_fee` | The payment is not worth its network fee |
+| `money_already_left` | Money left the customer's address outside this install's records. Look on the chain first whether the address you named has it |
+| `restored` | The operator restored the database. See [Rare cases](#rare-cases) |
+| `payment_brought_less` | The payment came back from a reorg with less than it brought before |
+| Any other | The send failed, as the code says |
+
+Once the status is `sending`, `returned` or `released`, another answer gets `409`. The same answer twice changes nothing.
 
 ## Rare cases
 
-- **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment. A release then answers `409` with `payment_not_confirmed`: credit nothing. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, and you answer then. It names it even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
+- **The payment leaves the chain.** `transaction.reverted` arrives, as for any payment. An answer then gets `409` with `payment_not_confirmed`: credit nothing. If the payment confirms again, `transaction.confirmed` names the same `held_payment_id`, and you answer then. It names it even when you released it before. Read `held_payment.status` in `getTransaction`, or send the same answer again, before you credit.
 - **The payment comes back with another amount.** If you released it before, the new amount is swept without a second question. If not, it waits with the new amount.
+- **A send failed on the chain.** It still paid its network fee. For a native coin the next send takes that fee out of the money at the customer's address, so less can arrive.
+- **You answered again after a failed send.** The next one can wait up to an hour.
+- **A deep reorg meets a send.** If a reorg removes more blocks than the network's confirmations, a send that is already signed can take the next payment at that address, a failed one can still land after you answered again, and one that arrived can leave the chain for good while its status stays `returned`. No answer of yours can prevent this. Your operator sees the last one in an alert.
 - **A deep reorg meets a sweep that is already signed.** If a reorg removes more blocks than the network's confirmations and takes a released payment, its sweep can still land and take the next payment at that address, one that waits. The money reaches your treasury all the same.
 - **The operator credited the money before.** An operator can credit money that no payment event reported ([Credits by an operator](./payments.md#credits-by-an-operator)). If your install later reads it as a payment, that payment waits too, though its money may already be in the treasury. Release it: that moves nothing, but the address can be swept again.
-- **The operator restored the database.** An answer you gave after the backup is lost, and no event says so: send the answers you gave since then again. A payment that arrived after the backup comes back with a new `transaction_id` and a new `held_payment_id`: find it by its `tx_hash` and answer the new id.
+- **The operator restored the database.** An answer you gave after the backup is lost, and no event says so: send the answers you gave since then again. Give each payment the same answer as before, and never send away one you have credited. A payment that was on its way to an address comes back as `waiting` with `restored` or `money_already_left`: look on the chain first, also for a transaction that is in no block yet. If the address you named has the money, release the payment and credit nothing: that only lets the customer's address be swept again. While the operator recovers the database, every answer gets `503`. A payment that arrived after the backup comes back with a new `transaction_id` and a new `held_payment_id`: find it by its `tx_hash` and answer the new id.
 - **The operator turned `HOLD_PAYMENTS` off.** New payments no longer wait. Those that already wait still need your answer.

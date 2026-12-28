@@ -188,6 +188,57 @@ webhooks:
       responses:
         '2XX': { $ref: '#/components/responses/Delivered' }
 
+  held_payment.updated:
+    post:
+      summary: Held payment changed
+      description: A payment the install holds for your answer changed its status, by your answer, an operator's or what became of the money you sent to an address; decideHeldPayment gives the answer. On returned the address received amount_sent in tx_hash. On waiting nothing was sent, and reason says why, so answer again; look on the chain first after money_already_left or restored. Credit the customer only for a payment you released.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/HeldPaymentEvent' }
+            examples:
+              returned:
+                summary: The address received it
+                value:
+                  id: 0f6f3b0e-4c55-5a0c-8a4f-6d5b1f6c9a21
+                  type: held_payment.updated
+                  occurred_at: '2026-12-09T08:31:17.204418Z'
+                  data:
+                    held_payment_id: 5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690
+                    status: returned
+                    destination:
+                      address: TPyNPixJNqQ5T2wtCvT7DE4D66JUrBn2Ew
+                      tag: null
+                    amount_sent: '250'
+                    tx_hash: 7c2d4e6f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b
+                    reason: null
+                    transaction_id: 2f7b9d1c-3e5a-4b6c-8d0e-1f2a3b4c5d6e
+                    network_id: 0ff4b3b2-1f6b-4b0a-9c2f-7a4d9d1e6c38
+                    network: tron
+                    wallet_id: 6c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                    external_id: '8842'
+              waiting:
+                summary: The address refused it, answer again
+                value:
+                  id: 3d9a1c57-2b60-5e8f-9c14-7e2f0b6d8a35
+                  type: held_payment.updated
+                  occurred_at: '2026-12-09T08:14:09.551270Z'
+                  data:
+                    held_payment_id: 5b0f6c1e-7a52-4f0b-9c3d-2e8a41d7f690
+                    status: waiting
+                    destination: null
+                    amount_sent: null
+                    tx_hash: null
+                    reason: token_refused
+                    transaction_id: 2f7b9d1c-3e5a-4b6c-8d0e-1f2a3b4c5d6e
+                    network_id: 0ff4b3b2-1f6b-4b0a-9c2f-7a4d9d1e6c38
+                    network: tron
+                    wallet_id: 6c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                    external_id: '8842'
+      responses:
+        '2XX': { $ref: '#/components/responses/Delivered' }
+
   payout.needs_approval:
     post:
       summary: Payout waits for approval
@@ -657,6 +708,75 @@ components:
             it with decideHeldPayment. It stays on the credit after your answer, and getTransaction says whether it still
             waits. A credit of transaction.confirmed without it is ready to credit; transaction.detected never carries
             it.
+
+    HeldPaymentEvent:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - properties:
+            type:
+              const: held_payment.updated
+            data:
+              $ref: '#/components/schemas/HeldPaymentEventData'
+
+    HeldPaymentEventData:
+      type: object
+      additionalProperties: false
+      description: The held_payment of getTransaction after this change, with the payment and the customer it belongs to.
+      required: [held_payment_id, status, destination, amount_sent, tx_hash, reason, transaction_id, network_id, network, wallet_id, external_id]
+      properties:
+        held_payment_id:
+          type: string
+          format: uuid
+          description: The id decideHeldPayment takes, the held_payment_id of the payment's transaction.confirmed.
+        status:
+          type: string
+          enum: [waiting, needs_approval, sending, released, returned]
+          description: Its status after this change. released and returned are final.
+        destination:
+          type: [object, 'null']
+          additionalProperties: false
+          required: [address, tag]
+          description: Where you sent the money; null while it waits for your answer, and once released.
+          properties:
+            address:
+              type: string
+              minLength: 1
+              description: The address, as the install writes it.
+            tag:
+              type: [integer, 'null']
+              description: XRPL's destination tag; null on other networks.
+        amount_sent:
+          type: [string, 'null']
+          pattern: '^(?:[1-9][0-9]*(?:\.[0-9]+)?|0\.[0-9]*[1-9][0-9]*)$'
+          description: What the address received, once returned, a decimal string; null before.
+        tx_hash:
+          type: [string, 'null']
+          minLength: 1
+          description: The transaction that paid the address, once returned; null before.
+        reason:
+          type: [string, 'null']
+          minLength: 1
+          description: On needs_approval the limit that asks for an operator, in words; on waiting why nothing was sent, a code such as token_refused.
+        transaction_id:
+          type: string
+          format: uuid
+          description: The payment's id, the transaction_id of its transaction.confirmed.
+        network_id:
+          type: string
+          format: uuid
+          description: The network's id, as listNetworks reports it.
+        network:
+          type: string
+          minLength: 1
+          description: The network's code, such as tron.
+        wallet_id:
+          type: string
+          format: uuid
+          description: The customer's wallet, as in the payment's credit.
+        external_id:
+          type: string
+          minLength: 1
+          description: Your reference for the customer, as in the payment's credit.
 
     PayoutEvent:
       allOf:

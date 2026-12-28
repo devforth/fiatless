@@ -3443,6 +3443,7 @@ components:
         - webhook_endpoint_disabled
         - webhook_delivery_not_failed
         - payment_not_confirmed
+        - destination_not_allowed
       x-enum-descriptions:
         internal_error: The install failed; retry later, and give the operator the `request_id`.
         authentication_required: The key is missing or unknown; send a key the operator issued.
@@ -3461,6 +3462,7 @@ components:
         webhook_endpoint_disabled: The webhook endpoint is disabled, and a disabled one stays so; register its URL again for a new endpoint.
         webhook_delivery_not_failed: Only a `failed` or a `delivered` delivery can be replayed; wait for this one to end.
         payment_not_confirmed: A chain reorganisation took the held payment; credit nothing, and answer once `transaction.confirmed` names it again.
+        destination_not_allowed: The held payment would be sent to an address of the install, a customer's or its treasury; name another.
 
     ErrorBody:
       type: object

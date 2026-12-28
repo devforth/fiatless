@@ -1,5 +1,6 @@
 -- Rule: a payout's asset belongs to its network and is enabled for its kind (payouts and top-ups by the treasury,
---   sweeps by their policy), and its amount is exact in the asset's precision.
+--   sweeps by their policy, a held payment the shop sent away by the asset being active), and its amount is exact in the
+--   asset's precision.
 -- Mechanism: re-check only, before the insert.
 -- Without it: a payout could be accepted in an asset or amount the chain cannot carry.
 CREATE OR REPLACE FUNCTION public.validate_withdrawal_asset_and_amount() RETURNS trigger
@@ -11,8 +12,10 @@ DECLARE
     configured_withdraw BOOLEAN;
 BEGIN
     SELECT asset.state,
-           -- A sweep moves an asset its enabled policy sweeps; a payout or a gas top-up one the treasury pays out.
-           CASE WHEN NEW.kind = 'sweep' THEN EXISTS (
+           -- A sweep moves an asset its enabled policy sweeps, but for a held payment the shop sent away; a payout or a
+           -- gas top-up one the treasury pays out.
+           CASE WHEN NEW.payment_hold_id IS NOT NULL THEN TRUE
+                WHEN NEW.kind = 'sweep' THEN EXISTS (
                     SELECT 1 FROM public.chain_sweep_policies AS policy
                      WHERE policy.chain_asset_id = asset.id AND policy.blockchain_id = asset.blockchain_id
                        AND policy.enabled)

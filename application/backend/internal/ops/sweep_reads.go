@@ -172,7 +172,8 @@ func ReadSweepAssets(ctx context.Context, db *gorm.DB, networkID uuid.UUID) ([]S
 	return assets, err
 }
 
-// The newest confirmed sweep, by idx_withdrawals_last_sweep, or confirmed run: a network runs one at a time.
+// The newest confirmed sweep into the treasury, by idx_withdrawals_last_sweep, or confirmed run: a network runs one at a
+// time.
 func ReadSweepState(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (SweepState, error) {
 	var state SweepState
 	err := db.WithContext(ctx).Raw(`
@@ -182,6 +183,7 @@ func ReadSweepState(ctx context.Context, db *gorm.DB, networkID uuid.UUID) (Swee
 		       GREATEST(
 		           (SELECT sweep.completed_at FROM withdrawals AS sweep
 		             WHERE sweep.blockchain_id = ? AND sweep.kind = 'sweep' AND sweep.status = 'confirmed'
+		               AND sweep.payment_hold_id IS NULL
 		             ORDER BY sweep.completed_at DESC LIMIT 1),
 		           (SELECT run.updated_at FROM bitcoin_sweep_runs AS run
 		             WHERE run.blockchain_id = ? AND run.status = 'confirmed'

@@ -93,6 +93,8 @@ type Execution struct {
 	SourceDerivationPath string
 	// A sweep's fee ceiling, atomic: its amount was fixed under it.
 	MaxFeeAtomic *big.Int
+	// A held payment on its way to the address the shop named, not a sweep to the treasury.
+	HeldPayment bool
 }
 
 func (execution Execution) Sweep() bool { return execution.Kind == models.WithdrawalKindSweep }
@@ -232,8 +234,9 @@ func (s *Store) claim(
 				   AND asset.decimals IS NOT NULL
 				   AND native_asset.state = 'active'
 				   AND (withdrawal.kind = 'sweep' OR native_asset.withdraw_enabled)
-				   -- A sweep signs only while its asset's policy row is enabled.
-				   AND (withdrawal.kind <> 'sweep' OR EXISTS (
+				   -- A sweep signs only while its asset's policy row is enabled. A held payment the shop sent away needs
+				   -- none: the read before this claim and the signature ask for its answer.
+				   AND (withdrawal.kind <> 'sweep' OR withdrawal.payment_hold_id IS NOT NULL OR EXISTS (
 				       SELECT 1 FROM chain_sweep_policies AS policy
 				        WHERE policy.chain_asset_id = withdrawal.chain_asset_id
 				          AND policy.blockchain_id = withdrawal.blockchain_id AND policy.enabled))
@@ -418,6 +421,7 @@ type executionRow struct {
 	SourceAddress        *string    `gorm:"column:source_address"`
 	SourceDerivationPath *string    `gorm:"column:source_derivation_path"`
 	MaxFeeAtomic         *string    `gorm:"column:max_fee_atomic"`
+	HeldPayment          bool       `gorm:"column:held_payment"`
 }
 
 func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
@@ -460,7 +464,8 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       withdrawal.source_wallet_id,
 		       lower(withdrawal.source_address) AS source_address,
 		       source_wallet.derivation_path AS source_derivation_path,
-		       withdrawal.max_fee_atomic::text AS max_fee_atomic
+		       withdrawal.max_fee_atomic::text AS max_fee_atomic,
+		       withdrawal.payment_hold_id IS NOT NULL AS held_payment
 		  FROM withdrawals AS withdrawal
 		  LEFT JOIN deposit_wallets AS source_deposit
 		    ON source_deposit.id = withdrawal.source_wallet_id
@@ -537,7 +542,7 @@ func (row executionRow) execution(lease Lease) (Execution, error) {
 
 	return Execution{
 		Kind: models.WithdrawalKind(row.Kind), SourceWalletID: source.walletID, SourceAddress: source.address,
-		SourceDerivationPath: source.path, MaxFeeAtomic: source.maxFee,
+		SourceDerivationPath: source.path, MaxFeeAtomic: source.maxFee, HeldPayment: row.HeldPayment,
 		Lease:        lease,
 		BlockchainID: row.BlockchainID, ChainCode: row.ChainCode,
 		Network: row.Network, NetworkName: row.NetworkName,

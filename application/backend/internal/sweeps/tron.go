@@ -130,7 +130,7 @@ type ReferenceNetwork struct {
 }
 
 // A native sweep: the source burns its own bandwidth, so amount = ceiling - retain - the bandwidth fee, and the 1 TRX
-// that opens a treasury which holds none: java-tron refuses a transfer that leaves its sender short of either.
+// that opens a destination which holds none: java-tron refuses a transfer that leaves its sender short of either.
 func PriceTronNative(
 	ctx context.Context, node TronPricingRPC, network ReferenceNetwork, holding Holding, now Clock,
 ) (Plan, error) {
@@ -147,12 +147,12 @@ func PriceTronNative(
 		if err != nil {
 			return 0, err
 		}
-		treasury, err := node.AccountBalanceAtHead(ctx, holding.Treasury)
+		destination, err := node.AccountBalanceAtHead(ctx, holding.Destination)
 		if err != nil {
 			return 0, err
 		}
 		requirement := TronNativeTransferRequirement()
-		if treasury.Sign() == 0 {
+		if destination.Sign() == 0 {
 			requirement = TronAccountActivatingTransferRequirement()
 		}
 		maximumFeeSun, err := TronMaximumFeeSun(requirement, prices)
@@ -181,7 +181,7 @@ func PriceTronTRC20(
 		return Plan{}, err
 	}
 	// Encoded by the signing package, so the bytes priced are the bytes later signed.
-	transferData, err := tronoutbound.TRC20TransferData(holding.Treasury, amount)
+	transferData, err := tronoutbound.TRC20TransferData(holding.Destination, amount)
 	if err != nil {
 		return Plan{}, err
 	}
@@ -244,7 +244,7 @@ func QuoteTronTRC20Transfer(
 	if err != nil {
 		return 0, err
 	}
-	// A treasury a payout empties first is written as a new holder, at about twice a holder's energy on USDT.
+	// A destination emptied first is written as a new holder, at about twice a holder's energy on USDT.
 	newHolder, err := node.EstimateEnergyAtHead(ctx, source, contract, evmoutbound.NewHolderTransferData(transferData))
 	held := &newHolder
 	// A token that refuses a new holder is priced one more write from zero.
@@ -294,7 +294,7 @@ func priceReferenceNative(
 	verdict, amount := Amount(holding.Ceiling, holding.Minimum, holding.Retain, inAmount)
 	return Plan{
 		Verdict: verdict, Amount: amount, MaxFee: maxFee,
-		Legs:  []Leg{{Kind: LegTransfer, From: holding.Source, To: holding.Treasury, Value: amount, MaxFee: maxFee}},
+		Legs:  []Leg{{Kind: LegTransfer, From: holding.Source, To: holding.Destination, Value: amount, MaxFee: maxFee}},
 		Quote: &Quote{StartedAt: startedAt, BlockHash: holding.BlockHash, BlockPosition: holding.BlockPosition},
 	}, nil
 }

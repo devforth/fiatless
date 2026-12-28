@@ -17,12 +17,12 @@ BEGIN
     IF (NEW.id, NEW.blockchain_id, NEW.chain_asset_id, NEW.kind, NEW.source_wallet_id, NEW.source_address,
         NEW.max_fee_atomic, NEW.after_withdrawal_id, NEW.amount, NEW.destination_type, NEW.destination_address,
         NEW.destination_tag, NEW.fee_policy, NEW.requested_by, NEW.created_at, NEW.external_id,
-        NEW.usd_value, NEW.new_destination)
+        NEW.usd_value, NEW.new_destination, NEW.payment_hold_id)
        IS DISTINCT FROM
        (OLD.id, OLD.blockchain_id, OLD.chain_asset_id, OLD.kind, OLD.source_wallet_id, OLD.source_address,
         OLD.max_fee_atomic, OLD.after_withdrawal_id, OLD.amount, OLD.destination_type, OLD.destination_address,
         OLD.destination_tag, OLD.fee_policy, OLD.requested_by, OLD.created_at, OLD.external_id,
-        OLD.usd_value, OLD.new_destination) OR
+        OLD.usd_value, OLD.new_destination, OLD.payment_hold_id) OR
        (NEW.approval_reason IS DISTINCT FROM OLD.approval_reason AND NOT sent_to_approval) THEN
         RAISE EXCEPTION 'withdrawal command identity is immutable'
             USING ERRCODE = '55000';

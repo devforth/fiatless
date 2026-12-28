@@ -28,7 +28,7 @@ const (
 // FOR SHARE, not FOR UPDATE: settlement and reorg lock the withdrawal FOR UPDATE and must not wait on signing.
 // assetPredicate is spliced in as SQL: package-level constants only, never input.
 // A sweep signs only while its asset's policy row is enabled, locked like the asset's state: an off waits for it. And
-// it takes no money held for the shop's answer.
+// it takes no money held for the shop's answer, but where the answer sent it.
 func ExecutionSource(assetPredicate string) string {
 	return `
 		  FROM withdrawals AS withdrawal
@@ -51,8 +51,9 @@ func ExecutionSource(assetPredicate string) string {
 		   AND withdrawal.status = 'signing'
 		   AND withdrawal.lease_owner = ?
 		   AND withdrawal.lease_fencing_token = ?
-		   -- The asset before its policy, the order the policy doors lock them in.
-		   AND (withdrawal.kind <> 'sweep' OR EXISTS (
+		   -- The asset before its policy, the order the policy doors lock them in. A held payment the shop sent away needs
+		   -- none.
+		   AND (withdrawal.kind <> 'sweep' OR withdrawal.payment_hold_id IS NOT NULL OR EXISTS (
 		       SELECT 1 FROM chain_assets AS swept
 		         JOIN chain_sweep_policies AS policy
 		           ON policy.chain_asset_id = swept.id AND policy.blockchain_id = swept.blockchain_id AND policy.enabled
@@ -66,7 +67,7 @@ func ExecutionSource(assetPredicate string) string {
 
 // The kinds an instance claims by the key it holds (alias withdrawal): a deposit key signs sweeps, the treasury's
 // payouts, and gas top-ups only where its lane checks their destination (Lane.GasTopUps). A sweep of a token the
-// treasury cannot send waits: what it moved in would be stranded there.
+// treasury cannot send waits: what it moved in would be stranded there. One to the shop's address does not.
 func ClaimedKinds(withdrawal string, sweeps, gasTopUps bool) string {
 	switch {
 	case !sweeps && gasTopUps:
@@ -78,7 +79,7 @@ func ClaimedKinds(withdrawal string, sweeps, gasTopUps bool) string {
 		   AND NOT EXISTS (
 		       SELECT 1 FROM treasury_transfer_refusals AS refusal
 		         JOIN chain_assets AS refused ON refused.id = refusal.chain_asset_id
-		        WHERE refusal.blockchain_id = ` + withdrawal + `.blockchain_id
+		        WHERE ` + withdrawal + `.payment_hold_id IS NULL AND refusal.blockchain_id = ` + withdrawal + `.blockchain_id
 		          AND refusal.chain_asset_id = ` + withdrawal + `.chain_asset_id
 		          AND refused.standard <> 'native')`
 }

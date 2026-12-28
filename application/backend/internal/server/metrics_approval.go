@@ -5,13 +5,18 @@ import (
 	"fmt"
 )
 
-// The payout approval alerts' inputs (application/deploy/alert-rules.yml): a merchant's payouts alone, never a
-// sweep or a gas top-up. "Without approval" is a payout the approval never held (approval_reason IS NULL). now() bounds
+// The payout approval alerts' inputs (application/deploy/alert-rules.yml): a merchant's payouts and the held payments it
+// sent to an address, which share the limits, never a sweep to the treasury or a gas top-up. "Without approval" is a
+// payout the approval never held (approval_reason IS NULL), or a held payment no person let through. now() bounds
 // the read by idx_withdrawals_listing: the day's payouts, never every payout. The USD sum spans the daily limit's own
 // window, the last 24 hours.
 const payoutApprovalMetricsSQL = `
-	SELECT COALESCE(sum(payout.usd_value), 0) FROM withdrawals AS payout
-	 WHERE payout.kind = 'payout' AND payout.approval_reason IS NULL AND payout.created_at > now() - interval '24 hours'`
+	SELECT (SELECT COALESCE(sum(payout.usd_value), 0) FROM withdrawals AS payout
+	         WHERE payout.kind = 'payout' AND payout.approval_reason IS NULL
+	           AND payout.created_at > now() - interval '24 hours')
+	     + (SELECT COALESCE(sum(hold.usd_value), 0) FROM payment_holds AS hold
+	         WHERE hold.destination_address IS NOT NULL AND hold.status IN ('sending', 'returned')
+	           AND hold.approved_by IS NULL AND hold.answered_at > now() - interval '24 hours')`
 
 // What operators approved: by idx_withdrawals_approved, which holds approved payouts alone.
 const payoutApprovalsSQL = `
@@ -23,13 +28,16 @@ const payoutApprovalsSQL = `
 	             WHERE recent.kind = 'payout' AND recent.approved_at > now() - interval '10 minutes'
 	             GROUP BY recent.approved_by) AS per_person) AS most_by_one_person`
 
-// The payouts waiting for an operator's approval and the oldest one's wait: by idx_withdrawals_needs_approval, which
-// holds those alone.
+// The payouts and held payments waiting for an operator's approval and the oldest one's wait: by
+// idx_withdrawals_needs_approval and idx_payment_holds_sent, which hold those alone, or those and the holds ever sent.
 const payoutsAwaitingApprovalSQL = `
 	SELECT count(*) AS waiting,
-	       COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - min(payout.created_at)), 0) AS oldest_seconds
-	  FROM withdrawals AS payout
-	 WHERE payout.kind = 'payout' AND payout.status = 'needs_approval'`
+	       COALESCE(EXTRACT(EPOCH FROM clock_timestamp() - min(asked.since)), 0) AS oldest_seconds
+	  FROM (SELECT payout.created_at AS since FROM withdrawals AS payout
+	         WHERE payout.kind = 'payout' AND payout.status = 'needs_approval'
+	        UNION ALL
+	        SELECT hold.answered_at FROM payment_holds AS hold
+	         WHERE hold.destination_address IS NOT NULL AND hold.status = 'needs_approval') AS asked`
 
 // The audit actions that change what holds money back: the approval and its limits, price sources, webhook endpoints,
 // accounts and roles, an AI client's access, and confirmation and fee policy. A first start's account and seeded roles
@@ -102,8 +110,9 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 	}
 	return []metricsSample{{
 		name: "fiatless_payouts_without_approval_usd_24h", kind: "gauge", value: autoUSD24h,
-		help: "USD of the payouts created in the last 24 hours that the approval never held, at the rates they were " +
-			"created with, USDT and USDC at 1 USD; another coin's payout with no fresh rate counts nothing.",
+		help: "USD of the payouts created in the last 24 hours that the approval never held, held payments sent to an " +
+			"address among them, at the rates they were created with, USDT and USDC at 1 USD; another coin's payout " +
+			"with no fresh rate counts nothing.",
 	}, {
 		name: "fiatless_payouts_approved_usd_today", kind: "gauge", value: approved.USDToday,
 		help: "USD of the payouts operators approved since 00:00 UTC, at the rates they were created with.",
@@ -115,7 +124,7 @@ func (c *metricsCollector) collectPayoutApproval(ctx context.Context) ([]metrics
 		help: "The install's daily payout limit in USD: what 24 hours' payouts may total without approval under Auto.",
 	}, {
 		name: "fiatless_payouts_awaiting_approval", kind: "gauge", value: awaiting.Waiting,
-		help: "Payouts waiting for an operator's approval.",
+		help: "Payouts, and held payments to be sent to an address, waiting for an operator's approval.",
 	}, {
 		name: "fiatless_payout_approval_oldest_wait_seconds", kind: "gauge", value: awaiting.OldestSeconds,
 		help: "How long the oldest payout waiting for approval has waited since it was requested; 0 when none waits.",

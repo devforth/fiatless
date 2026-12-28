@@ -72,6 +72,8 @@ type Execution struct {
 	SourceWalletID *uuid.UUID
 	MaxFeeSun      *big.Int
 	AfterTopUp     bool
+	// A held payment on its way to the address the shop named, not a sweep to the treasury.
+	HeldPayment bool
 }
 
 type PreparedTransaction struct {
@@ -151,6 +153,7 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		SourceWalletID     *uuid.UUID `gorm:"column:source_wallet_id"`
 		MaxFeeAtomic       *string    `gorm:"column:max_fee_atomic"`
 		AfterTopUp         bool       `gorm:"column:after_top_up"`
+		HeldPayment        bool       `gorm:"column:held_payment"`
 	}
 	result := tx.Raw(`
 		SELECT (withdrawal.amount * power(10::numeric, asset.decimals))::numeric(78,0)::text
@@ -167,7 +170,8 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		       signer.main_address AS treasury,
 		       withdrawal.kind, withdrawal.source_wallet_id,
 		       withdrawal.max_fee_atomic::text AS max_fee_atomic,
-		       withdrawal.after_withdrawal_id IS NOT NULL AS after_top_up`+
+		       withdrawal.after_withdrawal_id IS NOT NULL AS after_top_up,
+		       withdrawal.payment_hold_id IS NOT NULL AS held_payment`+
 		outbound.ExecutionSource(`
 		   AND asset.standard IN ('native', 'tron_trc20')
 		   AND asset.amount_model = 'atomic_integer'
@@ -191,18 +195,18 @@ func loadExecution(tx *gorm.DB, lease Lease) (Execution, error) {
 		ContractAddress: row.ContractAddress, NativeChainAssetID: row.NativeAssetID,
 		NativeDecimals:     uint32(row.NativeDecimals),
 		DestinationAddress: row.DestinationAddress, SourceAddress: row.SourceAddress,
-		SourceWalletID: row.SourceWalletID, AfterTopUp: row.AfterTopUp,
+		SourceWalletID: row.SourceWalletID, AfterTopUp: row.AfterTopUp, HeldPayment: row.HeldPayment,
 	}
 	if execution.Kind != models.WithdrawalKindSweep {
 		return execution, nil
 	}
-	// A sweep pays the bound treasury alone, under its own cap.
+	// A sweep pays the bound treasury alone, or a held payment the shop's address, under its own cap.
 	maxFee, ok := new(big.Int), row.MaxFeeAtomic != nil
 	if ok {
 		_, ok = maxFee.SetString(*row.MaxFeeAtomic, 10)
 	}
 	if !ok || maxFee.Sign() <= 0 || !maxFee.IsInt64() || row.SourceWalletID == nil ||
-		row.DestinationAddress != row.Treasury {
+		row.DestinationAddress != row.Treasury && !row.HeldPayment {
 		return Execution{}, ErrNotAdmitted
 	}
 	execution.MaxFeeSun = maxFee
