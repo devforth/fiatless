@@ -163,7 +163,12 @@ test("a search by address finds a held payment's send too, whose transaction nam
   assert.equal(none[1].subFilters?.length, 2, "no empty IN");
   // The viewer may not read a recipient.
   const withheld = asked(["tx_hash"]);
-  await ask(withheld, async () => assert.fail("read the addresses of a session that may not"));
+  let read = false;
+  const answered = await ask(withheld, async () => {
+    read = true;
+    return { rows: [] };
+  });
+  assert.deepEqual([answered, read], [{ ok: true }, false], "a session that may not read a recipient asks for none");
   const down = async () => {
     throw new Error("database down");
   };
