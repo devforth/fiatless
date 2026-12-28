@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -57,7 +58,7 @@ func TestTheDeliveryCountNamesEachLiveStatusReadingOnlyWhatIsLive(t *testing.T) 
 				       terminal_at = clock_timestamp(), lease_expires_at = NULL, updated_at = clock_timestamp()
 				 WHERE status = 'delivering' AND outbox_event_id IN (
 				       SELECT id FROM outbox_events WHERE aggregate_id::int <= ?)`, ended+3)
-			mustSeed(t, db, `VACUUM webhook_deliveries`)
+			vacuumDeliveries(t, db)
 			if statistics == "fresh" {
 				mustSeed(t, db, `ANALYZE`)
 			}
@@ -105,4 +106,22 @@ func webhookDeliveriesQuery(t *testing.T) stateCountQuery {
 	}
 	t.Fatal("no fiatless_webhook_deliveries state query")
 	return stateCountQuery{}
+}
+
+// On a busy server a VACUUM passes over a page another process holds; its dead rows would count as read.
+func vacuumDeliveries(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	var dead int64
+	for range 100 {
+		mustSeed(t, db, `VACUUM (INDEX_CLEANUP ON) webhook_deliveries`)
+		if err := db.Raw(`SELECT n_dead_tup FROM pg_stat_user_tables WHERE relname = 'webhook_deliveries'`).
+			Row().Scan(&dead); err != nil {
+			t.Fatal(err)
+		}
+		if dead == 0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("VACUUM left %d dead deliveries", dead)
 }
