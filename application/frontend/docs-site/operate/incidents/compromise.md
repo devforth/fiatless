@@ -61,6 +61,18 @@ such as payments that never happened.
 4. **Did it hold `payouts:write`?** Reject or fail its payouts that have not gone out, and check the others with the
    merchant. Check with the merchant too the [held payments](../../held-payments.md) it released or sent to an address,
    which the next step lists as `held_payment.release` and `held_payment.send`: neither can be taken back.
+   One that waits on **Held payments** under **To approve** has not gone anywhere yet. This lists those the key named an
+   address for: before anyone approves one, have the merchant answer it again with a new key.
+
+   ```sql
+   -- What waits for approval to an address this key named
+   SELECT DISTINCT hold.id, wallet.external_id AS customer, hold.amount, hold.destination_address
+     FROM audit_events AS answer
+     JOIN payment_holds AS hold ON hold.id::text = answer.target_id AND hold.status = 'needs_approval'
+      AND hold.destination_address = answer.after_state->>'destination'
+     JOIN deposit_wallets AS wallet ON wallet.id = hold.deposit_wallet_id
+    WHERE answer.actor_id = 'operator:<key id>' AND answer.action = 'held_payment.send';
+   ```
 5. Read what it did:
 
    ```sql
