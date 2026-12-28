@@ -119,6 +119,7 @@ says what it waits for:
 -- What each held payment on its way to an address waits for
 SELECT hold.id, hold.blockchain_id, hold.answered_at,
        (SELECT count(*) FROM payment_holds AS other
+          JOIN chain_transactions AS payment ON payment.id = other.chain_transaction_id AND payment.state <> 'reverted'
          WHERE other.deposit_wallet_id = hold.deposit_wallet_id
            AND other.status IN ('waiting', 'needs_approval')) AS others,
        (SELECT concat_ws(' ', send.status, send.failure_code, send.last_error) FROM withdrawals AS send

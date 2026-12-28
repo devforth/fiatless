@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 )
 
@@ -113,7 +114,7 @@ func TestTheApprovalGaugesCountHeldPaymentsSentAway(t *testing.T) {
 	requireGauge(t, rendered, "fiatless_payout_approvals_by_one_person_10m", 3, 0)
 	var usd float64
 	if err := db.Raw(`SELECT sum(sum) FROM (` + strings.TrimSuffix(strings.TrimSpace(
-		runbookSQL(t, "payouts.md", "-- Who approved what today")), ";") + `) AS approvals WHERE approved_by = 'owner@example.test'`).
+		runbookSQL(t, "alerts/payouts.md", "-- Who approved what today")), ";") + `) AS approvals WHERE approved_by = 'owner@example.test'`).
 		Row().Scan(&usd); err != nil || usd != 30001 {
 		t.Fatalf("the runbook counts %v USD of the owner's approvals today (%v), want 30001", usd, err)
 	}
@@ -160,5 +161,49 @@ func TestTheHeldPaymentGaugeAgesTheOldestOpenOne(t *testing.T) {
 		testutil.WithTriggersDisabled(t, db, "payment_holds", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `DELETE FROM payment_holds WHERE id = ?`, hold)
 		})
+	}
+}
+
+// The operator's queries of a held payment: what one on its way waits for, and which ones a leaked key named an address
+// for that nobody has approved. A neighbour a reorg took holds nothing back.
+func TestTheRunbooksReadHeldPayments(t *testing.T) {
+	db, n := evmMoneyNetwork(t)
+	wallet := n.depositWallet(t)
+	const sent = `destination_address = '` + moneyShop + `', answered_at = now(), `
+	n.heldPayment(t, wallet, time.Hour, sent+`status = 'sending'`)
+	n.heldPayment(t, wallet, time.Hour, `chain_transaction_id = '`+
+		n.transaction(t, n.hash(), "reverted", true, time.Hour).String()+`'`)
+	waits := func(when string, want int) {
+		t.Helper()
+		var rows []struct{ Others int }
+		if err := db.Raw(runbookSQL(t, "alerts/deposits.md",
+			"-- What each held payment on its way to an address waits for")).Scan(&rows).Error; err != nil || len(rows) != 1 ||
+			rows[0].Others != want {
+			t.Fatalf("%s the runbook answers %+v (%v), want the send and %d other payments", when, rows, err, want)
+		}
+	}
+	waits("beside a payment a reorg took", 0)
+	n.heldPayment(t, wallet, time.Hour, `reason = NULL`)
+	waits("beside a payment that waits", 1)
+
+	leaked := n.heldPayment(t, wallet, time.Hour, sent+`status = 'needs_approval'`)
+	answeredAgain := n.heldPayment(t, wallet, time.Hour, sent+`status = 'needs_approval'`)
+	another := n.heldPayment(t, wallet, time.Hour, sent+`status = 'needs_approval'`)
+	approved := n.heldPayment(t, wallet, time.Hour, sent+`status = 'sending'`)
+	for hold, key := range map[uuid.UUID]string{leaked: "leaked", answeredAgain: "leaked", approved: "leaked", another: "shop"} {
+		if err := repositories.RecordOperatorAudit(db, "operator:"+key, "held_payment.send", "held_payment", hold.String(), nil,
+			map[string]any{"status": "needs_approval", "destination": moneyShop}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testutil.MustExec(t, db, `UPDATE payment_holds SET destination_address = ? WHERE id = ?`, moneyTreasury, answeredAgain)
+	var named []struct {
+		ID       uuid.UUID
+		Customer string
+	}
+	if err := db.Raw(strings.ReplaceAll(runbookSQL(t, "incidents/compromise.md",
+		"-- What waits for approval to an address this key named"), "<key id>", "leaked")).Scan(&named).Error; err != nil ||
+		len(named) != 1 || named[0].ID != leaked || named[0].Customer == "" {
+		t.Fatalf("the runbook lists %+v (%v), want the one the leaked key named and nobody answered since", named, err)
 	}
 }

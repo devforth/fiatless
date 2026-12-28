@@ -190,10 +190,10 @@ func TestTheUnsweptGaugeFitsTheScrapeUnderACreditStorm(t *testing.T) {
 	}
 }
 
-// The SQL block that starts at marker on a page of operate/alerts.
+// The SQL block that starts at marker on a page of operate/.
 func runbookSQL(t *testing.T, page, marker string) string {
 	t.Helper()
-	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/alerts/" + page)
+	runbook, err := os.ReadFile("../../../frontend/docs-site/operate/" + page)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestTheRunbookNamesTheNewestSweepAndVerdictBehindADepositNotSwept(t *testin
 	n.held(t, emptyBefore, 6*time.Hour)
 	n.verdict(t, emptyBefore, n.assetID, "zero_balance", 2*time.Hour)
 	n.release(t, emptyBefore, time.Hour)
-	query := strings.ReplaceAll(runbookSQL(t, "sweeps.md",
+	query := strings.ReplaceAll(runbookSQL(t, "alerts/sweeps.md",
 		"-- The newest sweep and planner verdict behind each deposit not swept"), "'<network id>'", "?")
 	var rows []struct {
 		Address       string  `gorm:"column:address"`
