@@ -57,6 +57,7 @@
                   >{{ party.value }}</span
                 >
                 <span v-if="party.ours" class="ledger-chip">Ours</span>
+                <span v-else-if="party.held" class="ledger-chip">Held payment</span>
                 <CopyValue v-if="party.full" :value="party.full" :what="`${party.label.toLowerCase()} address`" icon />
               </template>
             </dd>

@@ -2125,8 +2125,9 @@ paths:
       tags: [Sweeping]
       summary: List sweeps
       description: |
-        The network's 50 newest sweeps, gas top-ups and Bitcoin consolidation
-        runs, newest first. A pass that queued nothing leaves no row.
+        The network's 50 newest sweeps, gas top-ups, Bitcoin consolidation
+        runs and held payments sent to an address, newest first. A pass that
+        queued nothing leaves no row.
       x-required-scopes: [admin:sweep]
       parameters:
         - $ref: '#/components/parameters/XRequestID'
@@ -5164,12 +5165,14 @@ components:
           format: uuid
         kind:
           type: string
-          enum: [sweep, gas_top_up, consolidation]
+          enum: [sweep, gas_top_up, consolidation, held_payment]
           description: |
             A sweep moves a customer address's asset to the treasury; a gas
             top-up sends the treasury's native coin to a customer address so
             its token sweep can pay its fee; a consolidation is a Bitcoin run
-            gathering the customer addresses' coins.
+            gathering the customer addresses' coins; a held payment goes from
+            the customer address to the address the merchant or an operator
+            named for it.
         asset_id:
           type: string
           format: uuid
@@ -5179,10 +5182,14 @@ components:
           type: string
         source_address:
           type: [string, 'null']
-          description: The customer address a sweep leaves; null for a gas top-up and a consolidation.
+          description: >-
+            The customer address a sweep or a held payment leaves; null for a
+            gas top-up and every Bitcoin run.
         destination_address:
           type: string
-          description: The treasury, or for a gas top-up the customer address.
+          description: >-
+            The treasury, for a gas top-up the customer address, or for a held
+            payment the address named for it.
         amount:
           type: [string, 'null']
           description: In the asset's units; a consolidation's is null until it is signed.

@@ -506,7 +506,8 @@ async function readHoldings() {
 }
 watch(homeRange, () => void readHoldings());
 
-// A network's sweeps are read only while their tab is open: one call per network. A gas top-up is no sweep of its own.
+// A network's sweeps are read only while their tab is open: one call per network. A gas top-up is no sweep of its own,
+// and a held payment sent to an address is none.
 async function readSweeps() {
   if (tab.value !== "sweep" || !canNetworkPage.value) return;
   const read = readJSON(AbortSignal.timeout(15000));
@@ -515,7 +516,7 @@ async function readSweeps() {
     cards.value.map(async (card) => {
       const body = await read(`/sweeps?network_id=${encodeURIComponent(card.id)}`);
       for (const sweep of (Array.isArray(body.sweeps) ? body.sweeps : []) as SweepRow[]) {
-        if (sweep.kind === "gas_top_up") continue;
+        if (sweep.kind === "gas_top_up" || sweep.kind === "held_payment") continue;
         found.push({
           id: sweep.id,
           network_id: card.id,

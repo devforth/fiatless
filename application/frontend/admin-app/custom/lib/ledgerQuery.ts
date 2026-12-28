@@ -2,6 +2,7 @@
 // each row as the S table draws it.
 import {
   EXPLORER_TX_ANNOTATION,
+  HELD_PAYMENT_ANNOTATION,
   OWN_WALLET_ANNOTATION,
   addressIdentity,
   counterpartyField,
@@ -405,6 +406,7 @@ export function movementRow(record: Record<string, unknown>, keys: AddressKeys, 
     party,
     partyFull,
     ours,
+    held: field === "recipient_address" && record[HELD_PAYMENT_ANNOTATION] === true,
     amount: signed,
     quiet: record.state === "reverted",
     label: `${signed} on ${base.network}, ${base.ago}`,
@@ -428,7 +430,7 @@ export function recordLinks(record: Record<string, unknown>, may: (key: string) 
 }
 
 export type Fact = { label: string; value: string; copy?: string; what?: string; muted?: boolean };
-export type Party = { label: string; value: string; full: string; ours: boolean };
+export type Party = { label: string; value: string; full: string; ours: boolean; held?: boolean };
 
 /**
  * A transaction page: a wallet's movement, or a payment by the same id. The movement's own side is its wallet (a
@@ -469,7 +471,13 @@ export function transactionView(
     : side === "sender_address"
       ? [party("From", "sender_address", keys.from, false), own("To")]
       : side === "recipient_address"
-        ? [own("From"), party("To", "recipient_address", keys.to, false)]
+        ? [
+            own("From"),
+            {
+              ...party("To", "recipient_address", keys.to, false),
+              ...(record[HELD_PAYMENT_ANNOTATION] === true && { held: true }),
+            },
+          ]
         : [party("From", "sender_address", keys.from, false), party("To", "recipient_address", keys.to, false)];
   // The on-chain record is a foreign key, which AdminForth hands over as { label, pk }.
   const id = (label: string, column: string): Fact | null => {

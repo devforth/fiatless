@@ -1,13 +1,13 @@
 import { ConsoleError, consoleGet, consolePost } from "./api.js";
 
 /**
- * A row of GET /admin/api/sweeps: a sweep, a gas top-up or a Bitcoin consolidation run, newest first. No address or
- * hash leaves the console (src/api/sweeps.ts SWEEP_FIELDS): sent says whether its transaction exists.
+ * A row of GET /admin/api/sweeps: a sweep, a gas top-up, a Bitcoin consolidation run or a held payment on its way to the
+ * address named for it, newest first. No address or hash leaves the console (src/api/sweeps.ts SWEEP_FIELDS): sent says whether its transaction exists.
  */
 export type SweepRow = {
   id: string;
   network_id: string;
-  kind: "sweep" | "gas_top_up" | "consolidation";
+  kind: "sweep" | "gas_top_up" | "consolidation" | "held_payment";
   asset_id: string;
   asset_key: string;
   symbol: string;
@@ -181,7 +181,9 @@ export type SweepMark = {
 };
 
 /** A sweep's status in words, as a payout's reads: a sweep that ended before sending anything is Cancelled. */
-export function sweepMark(row: Pick<SweepRow, "status" | "sent" | "failure_code" | "waiting_code">): SweepMark {
+export function sweepMark(
+  row: Pick<SweepRow, "status" | "sent" | "failure_code" | "waiting_code"> & Partial<Pick<SweepRow, "kind">>,
+): SweepMark {
   if (row.status === "confirmed") return { word: "Done", tone: "good", icon: "check", reason: "" };
   if (row.status === "failed") {
     const reason = worded(SWEEP_CODES, row.failure_code);
@@ -194,14 +196,16 @@ export function sweepMark(row: Pick<SweepRow, "status" | "sent" | "failure_code"
   if (row.status === "queued" && row.waiting_code) {
     return { word: "Waiting", tone: "warn", icon: "warning", reason: worded(SWEEP_CODES, row.waiting_code) };
   }
-  return { word: "Sweeping", tone: "ok", icon: "clock", reason: "" };
+  return { word: row.kind === "held_payment" ? "Sending" : "Sweeping", tone: "ok", icon: "clock", reason: "" };
 }
 
 /** What a row moves: its coin, or, for a gas top-up, the coin of the sweep that waits on it when the page holds it. */
 export function sweepWhat(row: SweepRow, rows: readonly SweepRow[]): string {
+  if (row.kind === "held_payment") return "Held payment sent to an address";
   if (row.kind !== "gas_top_up") return row.symbol || row.asset_key;
   const sweep = rows.find((other) => other.after_withdrawal_id === row.id);
-  return sweep ? `Gas for ${sweep.symbol || sweep.asset_key} sweep` : "Gas top-up";
+  if (!sweep) return "Gas top-up";
+  return `Gas for ${sweep.symbol || sweep.asset_key} ${sweep.kind === "held_payment" ? "held payment" : "sweep"}`;
 }
 
 // Why Sweep now queued nothing for an address's asset (sweeps.Reason*).

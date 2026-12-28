@@ -353,6 +353,9 @@ test("a movement's counterparty is the other side: from on a credit, to on a deb
     ).ours,
     false,
   );
+  // A held payment sent away goes to a stranger's address, which its row says; what came in with it is no such thing.
+  const held = (wallet_amount: string) => movementRow(movement({ wallet_amount, _held_payment: true }), BOTH, NOW).held;
+  assert.deepEqual([held("-0.31"), held("0.31"), ours.held], [true, false, false]);
   assert.deepEqual(
     [credit.network, credit.chain, credit.ago, credit.status, credit.tone, credit.href],
     ["Ethereum Sepolia", "Ethereum", "3 h ago", "Confirmed", "good", "/resource/wallet_transactions/show/w%3Aa%3At"],
@@ -497,6 +500,11 @@ test("a transaction page names its parties under their keys, the fee in the netw
     { label: "From", value: "0xb5c0…6b5c", full: "0xb5c07e57d00d1e4a8f3b6c9e2d5a7f1b3c4e6b5c", ours: true },
     { label: "To", value: "0x7e57…ee42", full: record.recipient_address, ours: false },
   ]);
+  const held = transactionView({ ...record, _held_payment: true }, "wallet_transactions", ALL).parties;
+  assert.deepEqual(
+    held.map((party) => party.held === true),
+    [false, true],
+  );
   assert.deepEqual(
     view.ids.map((fact) => [fact.label, fact.copy]),
     [

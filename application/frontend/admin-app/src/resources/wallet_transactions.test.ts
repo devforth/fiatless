@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AfterDataSourceResponseFunction } from "adminforth";
 import transactions, { annotateOwnWallet } from "./wallet_transactions.js";
-import { OWN_WALLET_ANNOTATION } from "../../custom/shared/addressDisplay.js";
+import { HELD_PAYMENT_ANNOTATION, OWN_WALLET_ANNOTATION } from "../../custom/shared/addressDisplay.js";
 import { TOPIC_KEYS } from "../../custom/shared/liveTopics.js";
 
 const NETWORKS = [
@@ -86,6 +86,40 @@ test("a failed network lookup still resolves ownership, and a failed ownership l
   );
   assert.equal(named[0]._chain_name, "Bitcoin");
   assert.equal(named[0]._addresses_unresolved, true);
+});
+
+test("the list and the page mark what took a held payment to its address, and a failed read marks nothing", async () => {
+  const rows = () =>
+    [
+      { id: "m1", chain_transaction_id: { pk: "t1", label: "t1" } },
+      { id: "m2", chain_transaction_id: "t2" },
+    ] as Record<string, unknown>[];
+  const withSends = (query: () => Promise<{ rows: { id: string }[] }>) => ({
+    resource: () => ({ list: async () => [], dataConnector: { client: { query } } }),
+  });
+  for (const phase of ["list", "show"] as const) {
+    const hook = transactions("testnet").hooks?.[phase]?.afterDatasourceResponse;
+    const marked = rows();
+    await run(
+      hook,
+      marked,
+      withSends(async () => ({ rows: [{ id: "t1" }] })),
+    );
+    assert.deepEqual(
+      marked.map((row) => row[HELD_PAYMENT_ANNOTATION]),
+      [true, false],
+    );
+    const unread = rows();
+    const result = await run(
+      hook,
+      unread,
+      withSends(async () => {
+        throw new Error("database down");
+      }),
+    );
+    assert.equal(result.ok, true);
+    assert.ok(unread.every((row) => row[HELD_PAYMENT_ANNOTATION] !== true));
+  }
 });
 
 test("a movement's own wallet address reaches its page only for a session that may read wallet addresses", async () => {

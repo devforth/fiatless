@@ -15,7 +15,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// A sweep, a gas top-up or a Bitcoin consolidation (kind), in its asset's units; the fee in the network's coin.
+// A sweep, a gas top-up, a Bitcoin consolidation or a held payment on its way to the address its shop named (kind), in
+// its asset's units; the fee in the network's coin.
 type Sweep struct {
 	ID                 uuid.UUID  `gorm:"column:id" json:"id"`
 	NetworkID          uuid.UUID  `gorm:"column:blockchain_id" json:"network_id"`
@@ -35,6 +36,9 @@ type Sweep struct {
 	CreatedAt          time.Time  `gorm:"column:created_at" json:"created_at"`
 	CompletedAt        *time.Time `gorm:"column:completed_at" json:"completed_at"`
 }
+
+// heldPaymentKind names a move that takes a held payment to an address: it is no sweep, though a sweep's lane sends it.
+const heldPaymentKind = "held_payment"
 
 type SweepAsset struct {
 	ID                 uuid.UUID `gorm:"column:id" json:"id"`
@@ -86,7 +90,9 @@ func ReadSweeps(ctx context.Context, db *gorm.DB, networkID uuid.UUID, limit int
 	// the treasury's funds as its lane last read them, else on its last recorded wait, a code. The page's rows only,
 	// each landed transaction and top-up read by its key.
 	err := db.WithContext(ctx).Raw(`
-		SELECT move.id, move.blockchain_id, move.kind, move.chain_asset_id, asset.asset_key,
+		SELECT move.id, move.blockchain_id,
+		       CASE WHEN move.payment_hold_id IS NULL THEN move.kind ELSE '`+heldPaymentKind+`' END AS kind,
+		       move.chain_asset_id, asset.asset_key,
 		       COALESCE(coin.symbol, '') AS symbol, move.source_address, move.destination_address,
 		       move.amount::text AS amount,
 		       (SELECT landed.fee::text FROM chain_transactions AS landed WHERE landed.id = move.chain_transaction_id)
@@ -117,7 +123,9 @@ func ReadConsolidations(ctx context.Context, db *gorm.DB, networkID uuid.UUID, l
 		FeeSat      *int64 `gorm:"column:fee_sat"`
 	}
 	if err := db.WithContext(ctx).Raw(`
-		SELECT run.id, run.blockchain_id, 'consolidation' AS kind, run.chain_asset_id, asset.asset_key,
+		SELECT run.id, run.blockchain_id,
+		       CASE WHEN run.payment_hold_id IS NULL THEN 'consolidation' ELSE '`+heldPaymentKind+`' END AS kind,
+		       run.chain_asset_id, asset.asset_key,
 		       COALESCE(coin.symbol, '') AS symbol, run.treasury_address AS destination_address,
 		       signed.treasury_sat, signed.fee_sat, run.status, signed.txid AS tx_hash, run.failure_code,
 		       run.created_at, CASE WHEN run.status IN ('confirmed', 'failed') THEN run.updated_at END AS completed_at

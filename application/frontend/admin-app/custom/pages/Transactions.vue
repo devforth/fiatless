@@ -45,6 +45,7 @@
                     >{{ row.party }}</span
                   >
                   <span v-if="row.ours" class="ledger-chip">Ours</span>
+                  <span v-else-if="row.held" class="ledger-chip">Held payment</span>
                 </span>
                 <span role="cell" class="ledger-d"
                   ><StatusMark :tone="row.tone" :icon="row.icon" :word="row.status"

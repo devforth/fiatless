@@ -17,3 +17,7 @@ CREATE INDEX idx_bitcoin_sweep_runs_payment_hold ON public.bitcoin_sweep_runs (p
 DROP INDEX public.uq_bitcoin_sweep_runs_in_flight;
 CREATE UNIQUE INDEX uq_bitcoin_sweep_runs_in_flight ON public.bitcoin_sweep_runs (blockchain_id)
     WHERE status IN ('queued', 'signing', 'broadcast') AND payment_hold_id IS NULL;
+
+-- The console names the transaction a held payment left by.
+GRANT SELECT (id, payment_hold_id) ON public.bitcoin_sweep_runs TO fiatless_admin;
+GRANT SELECT (run_id, blockchain_id, txid) ON public.bitcoin_sweep_intents TO fiatless_admin;

@@ -172,6 +172,11 @@ test("a gas top-up names the sweep it pays for, when the page holds that sweep",
   assert.equal(sweepWhat(topUp, [topUp]), "Gas top-up");
   assert.equal(sweepWhat(sweep, [sweep, topUp]), "USDT");
   assert.equal(sweepWhat(row({ kind: "consolidation", symbol: "BTC" }), []), "BTC");
+  // Its money goes to a stranger's address, so it never reads as a sweep to one.
+  const held = row({ kind: "held_payment", after_withdrawal_id: "t1" });
+  assert.equal(sweepWhat(held, []), "Held payment sent to an address");
+  assert.equal(sweepWhat(topUp, [held, topUp]), "Gas for USDT held payment");
+  assert.deepEqual(mark({ kind: "held_payment", status: "broadcast", sent: true }), ["Sending", "ok", "clock", ""]);
   assert.equal(sweepWhat(row({ symbol: "", asset_key: "spl:mint" }), []), "spl:mint");
 });
 

@@ -12,6 +12,9 @@ export const ADDRESSES_UNRESOLVED = "_addresses_unresolved";
 // A movement's own wallet address (wallet_transactions' show hook), under field:wallets.address only.
 export const OWN_WALLET_ANNOTATION = "_wallet_address";
 
+// Whether the transaction took a held payment to the address named for it: that address is nobody's here.
+export const HELD_PAYMENT_ANNOTATION = "_held_payment";
+
 // From chains.logo_url, the family's logo.
 export const CHAIN_LOGO_ANNOTATION = "_chain_logo_url";
 

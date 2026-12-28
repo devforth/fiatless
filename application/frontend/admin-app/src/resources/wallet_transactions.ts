@@ -1,11 +1,13 @@
 import { AdminForthDataTypes, AdminForthFilterOperators } from "adminforth";
-import type { AdminForthResourceInput, AfterDataSourceResponseFunction } from "adminforth";
+import type { AdminForthResourceInput, AfterDataSourceResponseFunction, IAdminForth } from "adminforth";
 
 import type { AdminRuntimeMode } from "../runtimeAdmission.js";
 import {
   ADDRESSES_UNRESOLVED,
   ADDRESS_ANNOTATIONS,
+  HELD_PAYMENT_ANNOTATION,
   OWN_WALLET_ANNOTATION,
+  foreignKeyOf,
   shortAddress,
 } from "../../custom/shared/addressDisplay.js";
 import { NETWORK_MODE_ENUM, NETWORK_MODE_FIELD } from "../../custom/shared/networkMode.js";
@@ -20,6 +22,28 @@ import { reasonOf } from "../logSafe.js";
 // On failure rows are marked unresolved, not bare: bare would show our own treasury as an external party.
 const addressColumns = ["sender_address", "recipient_address"] as const;
 
+// Each by its key: a send the lane linked, and on Bitcoin any version of the run that landed.
+export const HELD_PAYMENT_SENDS_SQL = `
+  SELECT sent.chain_transaction_id::text AS id
+    FROM public.withdrawals AS sent
+   WHERE sent.chain_transaction_id = ANY($1::uuid[]) AND sent.payment_hold_id IS NOT NULL
+  UNION
+  SELECT landed.id::text
+    FROM public.chain_transactions AS landed
+    JOIN public.bitcoin_sweep_intents AS version
+      ON version.blockchain_id = landed.blockchain_id AND version.txid = landed.tx_hash
+    JOIN public.bitcoin_sweep_runs AS run ON run.id = version.run_id AND run.payment_hold_id IS NOT NULL
+   WHERE landed.id = ANY($1::uuid[])`;
+
+async function annotateHeldPayments(rows: Record<string, unknown>[], adminforth: IAdminForth) {
+  const ids = [...new Set(rows.map((row) => foreignKeyOf(row, "chain_transaction_id")).filter((id) => id !== null))];
+  if (ids.length === 0) return;
+  const client = adminforth.resource("wallets").dataConnector.client;
+  const { rows: sends } = await client.query(HELD_PAYMENT_SENDS_SQL, [ids]);
+  const sent = new Set(sends.map((send: { id: string }) => send.id));
+  for (const row of rows) row[HELD_PAYMENT_ANNOTATION] = sent.has(foreignKeyOf(row, "chain_transaction_id"));
+}
+
 const annotateMovements: AfterDataSourceResponseFunction = async ({ response, adminforth }) => {
   const rows: Record<string, unknown>[] = Array.isArray(response) ? response : [];
   if (rows.length === 0) return { ok: true };
@@ -28,6 +52,12 @@ const annotateMovements: AfterDataSourceResponseFunction = async ({ response, ad
   } catch (error: unknown) {
     // The rows still render; only the chain name, logo and explorer link are missing.
     console.error(`transaction network lookup failed: ${reasonOf(error)}`);
+  }
+  try {
+    await annotateHeldPayments(rows, adminforth);
+  } catch (error: unknown) {
+    // The rows still render; only the chip on a held payment's send is missing.
+    console.error(`held payment lookup failed: ${reasonOf(error)}`);
   }
 
   const probes = new Set<string>();

@@ -418,7 +418,13 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 	at := time.Now().Add(-time.Hour).Truncate(time.Microsecond)
 	landed := n.landed(t, "aa"+strings.Repeat("0", 62), "1.5")
 
-	var confirmed, stale, readyTopUp, readySweep, gasTopUp, gasSweep, thereTopUp, thereSweep uuid.UUID
+	hold := uuid.New()
+	testutil.WithTriggersDisabled(t, db, "payment_holds", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `INSERT INTO payment_holds (id, blockchain_id, chain_transaction_id, deposit_wallet_id,
+			chain_asset_id, amount) VALUES (?, ?, ?, ?, ?, 6)`, hold, n.id, landed, n.deposits[0].id, n.native)
+	})
+
+	var confirmed, stale, readyTopUp, readySweep, gasTopUp, gasSweep, thereTopUp, thereSweep, returned uuid.UUID
 	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 		confirmed = n.insert(t, tx, move{kind: models.WithdrawalKindSweep, from: &n.deposits[0], to: testTreasury,
 			amount: "12.5", status: "confirmed", hash: "aa" + strings.Repeat("0", 62), landed: &landed,
@@ -439,6 +445,11 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 		thereSweep = n.insert(t, tx, move{kind: models.WithdrawalKindSweep, from: &n.deposits[0], to: testTreasury,
 			amount: "4", status: "queued", after: &thereTopUp, wait: "deposit_nonce_unproven",
 			createdAt: at.Add(11 * time.Minute)})
+		// A held payment sent to the shop's address is no sweep, so it is not the last one either.
+		returned = n.insert(t, tx, move{kind: models.WithdrawalKindSweep, from: &n.deposits[0], to: "TShopAddress",
+			amount: "6", status: "confirmed", hash: "cc" + strings.Repeat("0", 62), landed: &landed,
+			createdAt: at.Add(12 * time.Minute), completedAt: at.Add(13 * time.Minute)})
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET payment_hold_id = ? WHERE id = ?`, hold, returned)
 	})
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		readySweep = n.insert(t, tx, move{kind: models.WithdrawalKindSweep, from: &n.deposits[1], to: testTreasury,
@@ -476,13 +487,14 @@ func TestTheSweepListShowsEachMoveAndWhatItWaitsOn(t *testing.T) {
 		for _, entry := range listed {
 			ids = append(ids, entry.(map[string]any)["id"].(string))
 		}
-		if want := []string{thereSweep.String(), thereTopUp.String(), gasSweep.String(), gasTopUp.String(),
+		if want := []string{returned.String(), thereSweep.String(), thereTopUp.String(), gasSweep.String(), gasTopUp.String(),
 			readySweep.String(), readyTopUp.String(), stale.String(), confirmed.String()}; !slices.Equal(ids, want) {
-			t.Fatalf("listed %v, want the eight moves newest first and no payout or other network's: %v", ids, want)
+			t.Fatalf("listed %v, want the nine moves newest first and no payout or other network's: %v", ids, want)
 		}
 		row := func(id uuid.UUID) map[string]any { return listed[slices.Index(ids, id.String())].(map[string]any) }
 		for id, want := range map[uuid.UUID]map[string]any{
-			thereSweep: {"status": "queued", "waiting_code": "deposit_nonce_unproven",
+			returned: {"kind": "held_payment", "status": "confirmed", "destination_address": "TShopAddress"},
+			thereSweep: {"kind": "sweep", "status": "queued", "waiting_code": "deposit_nonce_unproven",
 				"after_withdrawal_id": thereTopUp.String()},
 			thereTopUp: {"kind": "gas_top_up", "status": "failed", "failure_code": "gas_already_there",
 				"waiting_code": nil, "tx_hash": nil},

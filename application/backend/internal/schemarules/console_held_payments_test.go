@@ -3,8 +3,10 @@ package schemarules
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -107,4 +109,49 @@ func TestTheConsolePagesHeldPaymentsNewestFirst(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// The transactions list marks what took a held payment to its address, by a lane's send or a Bitcoin run, and no sweep.
+func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
+	t.Parallel()
+	f := seedConsolidation(t)
+	wallet, hold := testutil.SeedDepositWallet(t, f.db, f.blockchainID, "held-customer"), uuid.New()
+	testutil.WithTriggersDisabled(t, f.db, "payment_holds", func(tx *gorm.DB) {
+		mustExec(t, tx, `INSERT INTO payment_holds (id, blockchain_id, chain_transaction_id, deposit_wallet_id, chain_asset_id,
+			amount, status, destination_address, answered_at)
+			SELECT ?, blockchain_id, ?, ?, id, 1, 'sending', 'tb1qshop', now() FROM chain_assets
+			 WHERE blockchain_id = ? AND standard = 'native'`, hold, f.chainTxID, wallet, f.blockchainID)
+	})
+	marked := func(what string, want bool) {
+		t.Helper()
+		rows := asConsole(t, f.db, consoleSQL(t, "resources/wallet_transactions.ts", "HELD_PAYMENT_SENDS_SQL"),
+			"{"+f.chainTxID.String()+"}", "{"+f.chainTxID.String()+"}")
+		if got := len(rows) == 1 && rows[0]["id"] == f.chainTxID.String(); got != want || len(rows) > 1 {
+			t.Fatalf("the transaction of %s is marked by %v, want %t", what, rows, want)
+		}
+	}
+	// The fixture's one transaction is each move's in turn.
+	if _, err := f.signSweep(t, sweepIntent{runID: f.runID, reservationID: f.reservationID, txid: strings.Repeat("33", 32),
+		inputCount: f.inputCount, inputTotalSat: f.totalSat, treasurySat: 995_000, feeSat: 5_000, vsize: 400}); err != nil {
+		t.Fatal(err)
+	}
+	marked("a consolidation", false)
+	of := func(table string, id uuid.UUID, hold *uuid.UUID) {
+		testutil.WithTriggersDisabled(t, f.db, table, func(tx *gorm.DB) {
+			mustExec(t, tx, `UPDATE `+table+` SET payment_hold_id = ? WHERE id = ?`, hold, id)
+		})
+	}
+	of("bitcoin_sweep_runs", f.runID, &hold)
+	marked("a held payment's run", true)
+	of("bitcoin_sweep_runs", f.runID, nil)
+
+	var send uuid.UUID
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		send = testutil.QueueSend(t, tx, hold, "1", "1000")
+		mustExec(t, tx, `UPDATE withdrawals SET status = 'confirmed', next_attempt_at = NULL, tx_hash = ?, chain_transaction_id = ?,
+			broadcast_at = now(), completed_at = clock_timestamp() WHERE id = ?`, strings.Repeat("33", 32), f.chainTxID, send)
+	})
+	marked("a held payment's send", true)
+	of("withdrawals", send, nil)
+	marked("a sweep", false)
 }
