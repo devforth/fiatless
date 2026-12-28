@@ -147,7 +147,10 @@ test("a refusal of an answer is written for the operator, not for the shop's dev
     await refused(422, { code: "destination_not_allowed", field: "destination.address" }),
     /belongs to Fiatless/,
   );
-  assert.match(await refused(422, { code: "asset_unavailable" }), /payouts of this coin are off/);
+  assert.match(
+    await refused(422, { code: "asset_unavailable" }),
+    /payouts of this coin are off, or this install does not run the network/,
+  );
   assert.match(await refused(503, { code: "service_unavailable" }), /Finish the recovery/);
   assert.match(await refused(400, { code: "invalid_request", field: "destination.address" }), /Check every character/);
   assert.match(await refused(400, { code: "invalid_request" }), /raw \(invalid_request\)/);

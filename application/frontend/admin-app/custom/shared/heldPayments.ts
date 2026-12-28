@@ -85,7 +85,7 @@ export const HELD_REFUSALS: Record<string, string> = {
   destination_not_allowed:
     "Nothing changed: this address belongs to Fiatless, a customer's or the treasury's. Enter another one.",
   asset_unavailable:
-    "Nothing changed: payouts of this coin are off, so it cannot be sent. Turn them on on the network's page first.",
+    "Nothing changed: payouts of this coin are off, or this install does not run the network. See Details on the network's page.",
   service_unavailable:
     "Nothing changed: a restored database waits for its recovery. Finish the recovery, then answer again.",
   "destination.address": "Nothing changed: this address cannot take this coin on this network. Check every character.",
