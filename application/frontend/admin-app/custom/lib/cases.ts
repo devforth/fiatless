@@ -165,7 +165,7 @@ function row(
 }
 
 // The withdrawal kind a case resource annotates (src/resources/withdrawals.ts annotateMoveKinds); a payout's is none.
-const MOVE_TAGS: Record<string, string> = { sweep: "Sweep", gas_top_up: "Gas top-up" };
+const MOVE_TAGS: Record<string, string> = { sweep: "Sweep", gas_top_up: "Gas top-up", held_payment: "Held payment" };
 
 // Reconciliation cases, newest first, each with its payout's reference and amount when payouts are readable.
 export function payoutCaseRows(input: {

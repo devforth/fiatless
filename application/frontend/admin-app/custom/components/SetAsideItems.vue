@@ -9,7 +9,7 @@
     "
     :href="itemHref(item) ?? ''"
   >
-    <!-- A sweep or a gas top-up has no page of its own to end it on. -->
+    <!-- A sweep, a gas top-up or a held payment's send has no page of its own to end it on. -->
     <FailPayout
       v-if="isMove(item) && can(core.adminUser, END_PAYOUT_DOOR)"
       :withdrawal-id="item.item_id"
@@ -46,7 +46,7 @@ type SetAside = {
   failure_code: string;
   consecutive_failures: number;
   quarantined_at: string;
-  /** payout, sweep or gas_top_up for the payout lane's items. */
+  /** payout, sweep, gas_top_up or held_payment for the payout lane's items. */
   move_kind?: string | null;
 };
 
@@ -54,6 +54,7 @@ const LANES: Record<string, string> = {
   payout: "Payout",
   sweep: "Sweep",
   gas_top_up: "Gas top-up",
+  held_payment: "Held payment",
   reconciliation: "Payout reconciliation case",
   sweep_planning: "Sweep planning of a customer address",
   sweep_item: "Sweep of a customer address",
@@ -84,7 +85,7 @@ const emit = defineEmits<{ (e: "returned"): void; (e: "changed"): void }>();
 const core = useCoreStore();
 // The routes enforce the same keys; this only decides rendering.
 const mayReturn = computed(() => can(core.adminUser, "custom:lane_items.return"));
-const isMove = (item: SetAside) => item.move_kind === "sweep" || item.move_kind === "gas_top_up";
+const isMove = (item: SetAside) => ["sweep", "gas_top_up", "held_payment"].includes(item.move_kind ?? "");
 
 const busy = ref<string | null>(null);
 const failed = ref<string | null>(null);

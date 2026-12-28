@@ -113,7 +113,7 @@ func TestTheConsolePagesHeldPaymentsNewestFirst(t *testing.T) {
 }
 
 // The transactions list marks what took a held payment to its address, by a lane's send, which names that address, or a
-// Bitcoin run, and no sweep; Bitcoin's list of runs names it too.
+// Bitcoin run, and no sweep; Bitcoin's list of runs names it too, and Cases and the set-aside items a lane's send.
 func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 	t.Parallel()
 	f := seedConsolidation(t)
@@ -162,7 +162,19 @@ func TestTheConsoleKnowsAHeldPaymentsTransaction(t *testing.T) {
 		mustExec(t, tx, `UPDATE withdrawals SET status = 'confirmed', next_attempt_at = NULL, tx_hash = ?, chain_transaction_id = ?,
 			broadcast_at = now(), completed_at = clock_timestamp() WHERE id = ?`, strings.Repeat("33", 32), f.chainTxID, send)
 	})
+	mustExec(t, f.db, `INSERT INTO lane_item_quarantine (lane, item_id, blockchain_id, failure_code, consecutive_failures,
+		first_failed_at, quarantined_at) VALUES ('payout', ?, ?, 'x', 5, now(), now())`, send, f.blockchainID)
+	named := func(want string) {
+		t.Helper()
+		cases := asConsole(t, f.db, consoleSQL(t, "resources/withdrawals.ts", "MOVE_KIND_SQL"), "{"+send.String()+"}")
+		aside := asConsole(t, f.db, consoleSQL(t, "api/quarantine.ts", "SET_ASIDE_SQL"))
+		if len(cases) != 1 || cases[0]["kind"] != want || len(aside) != 1 || aside[0]["move_kind"] != want {
+			t.Fatalf("its case reads %v and its set-aside item %v, want %s", cases, aside, want)
+		}
+	}
 	marked("a held payment's send", true, "tb1qshop")
+	named("held_payment")
 	of("withdrawals", send, nil)
 	marked("a sweep", false, nil)
+	named("sweep")
 }

@@ -78,8 +78,13 @@ test("a payout's case that needs a person links to the payout, whose page ends i
   }
 
   // A sweep or a gas top-up has no page of its own.
-  for (const _move_kind of ["sweep", "gas_top_up"]) {
+  for (const [_move_kind, tag] of [
+    ["sweep", "Sweep"],
+    ["gas_top_up", "Gas top-up"],
+    ["held_payment", "Held payment"],
+  ]) {
     const row = rowOf({ ...nonceCase, _move_kind });
+    assert.equal(row.tag, tag);
     assert.deepEqual(row.action, { door: "end", id: PAYOUT });
     assert.deepEqual(row.link, runbook);
   }

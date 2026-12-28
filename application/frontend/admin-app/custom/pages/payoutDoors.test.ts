@@ -377,7 +377,7 @@ test("beside a transfer that looks like the payout, Reject names the button that
   }
 });
 
-test("a set-aside payout links to its page, which ends it; a sweep has none and ends where it is listed", async () => {
+test("a set-aside payout links to its page, which ends it; a sweep or a held payment has none and ends where it is listed", async () => {
   const item = {
     id: "b5b50000-0000-4000-8000-0000000000e1",
     lane: "payout",
@@ -398,6 +398,13 @@ test("a set-aside payout links to its page, which ends it; a sweep has none and 
   assert.equal(drawn(own, UNPAID), false);
   assert.ok(own.html().includes(`/resource/withdrawals/show/${ID}`));
   assert.equal(drawn(await listed("sweep", []), UNPAID), false);
+  const held = await listed("held_payment", [END]);
+  assert.match(held.text(), /Held payment set aside/);
+  assert.equal(held.html().includes("/resource/withdrawals/show/"), false);
+  await button(held, UNPAID)!.trigger("click");
+  await settle();
+  assert.match(openDialog().text(), /End this held payment as not paid\?.*the merchant is told/s);
+  held.unmount();
   const sweep = await listed("sweep", [END]);
   assert.equal(sweep.html().includes("/resource/withdrawals/show/"), false, "a sweep links to a page it has not");
   await button(sweep, UNPAID)!.trigger("click");

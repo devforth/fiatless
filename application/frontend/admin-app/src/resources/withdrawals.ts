@@ -49,9 +49,10 @@ export const TREASURY_SHORT_SQL = `
      AND w.amount > headroom.fundable AND w.amount <= headroom.covered
      AND headroom.read_at > clock_timestamp() - interval '5 minutes'`;
 
-// A case of a sweep or a gas top-up says so (Cases' tag): only the kind leaves, under the case's own gate.
+// A case of a sweep, a gas top-up or a held payment's send says so (Cases' tag): only the kind leaves, under the case's own
+// gate.
 export const MOVE_KIND_SQL = `
-  SELECT w.id::text AS withdrawal_id, w.kind
+  SELECT w.id::text AS withdrawal_id, CASE WHEN w.payment_hold_id IS NULL THEN w.kind ELSE 'held_payment' END AS kind
     FROM public.withdrawals AS w
    WHERE w.id = ANY($1::uuid[]) AND w.kind <> 'payout'`;
 

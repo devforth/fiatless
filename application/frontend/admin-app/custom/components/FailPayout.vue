@@ -8,7 +8,7 @@
     :facts="facts"
     :unready="!checked || heldBy.some((hash) => !otherwise.includes(hash))"
     slow
-    :note="move ? MOVE_NOTE : PAYOUT_NOTE"
+    :note="move === 'Held payment' ? HELD_NOTE : move ? MOVE_NOTE : PAYOUT_NOTE"
     confirm="End as not paid"
     done="Done. It ends as failed, at once or in a few minutes."
     @done="emit('done')"
@@ -33,7 +33,10 @@ const PAYOUT_NOTE =
   "again, so check the chain first.";
 const MOVE_NOTE =
   "What it held is available again. While Auto sweep is on, its address is swept again by itself in about an hour.";
-// heldBy: the hashes of the transfers Fiatless knows that paid exactly this payout. move: "Sweep" or "Gas top-up".
+const HELD_NOTE =
+  "The payment waits for a new answer, and the merchant is told. A new send pays it again, so check the chain first.";
+// heldBy: the hashes of the transfers Fiatless knows that paid exactly this payout. move: "Sweep", "Gas top-up" or
+// "Held payment".
 withDefaults(
   defineProps<{ withdrawalId: string; facts: { k: string; v: string }[]; heldBy?: string[]; move?: string }>(),
   { heldBy: () => [], move: "" },
