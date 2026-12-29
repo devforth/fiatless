@@ -4,9 +4,11 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
-// A write whose effects outlast its lease is leased effectWriteBudget an effect, and lives as long.
+// A write whose effects outlast its lease is leased effectWriteBudget an effect, and lives as long; late work's too.
 func TestAClaimedWriteIsLeasedItsEffectsBudget(t *testing.T) {
 	t.Parallel()
 	f := seedConfirmedTransactionWithoutVisibility(t)
@@ -22,6 +24,12 @@ func TestAClaimedWriteIsLeasedItsEffectsBudget(t *testing.T) {
 		  FROM (SELECT * FROM chain_effects WHERE event_id IN (
 		            SELECT id FROM chain_events WHERE chain_transaction_id = ?) LIMIT 1) AS effect,
 		       generate_series(1, 1000) AS n`, f.transactionID)
+	// Its second event holds none, and a stranger's effects count for no other write.
+	f.confirmedCopy(t, "7d")
+	mustExec(t, f.db, `
+		INSERT INTO chain_events
+		SELECT (jsonb_populate_record(event, jsonb_build_object('id', gen_random_uuid(), 'event_key', event_key || ':2'))).*
+		  FROM chain_events AS event WHERE chain_transaction_id = ? LIMIT 1`, f.transactionID)
 	var effects int64
 	if err := f.db.Raw(`
 		SELECT count(*) FROM chain_effects AS effect JOIN chain_events AS event ON event.id = effect.event_id
@@ -37,8 +45,15 @@ func TestAClaimedWriteIsLeasedItsEffectsBudget(t *testing.T) {
 	if err := write.fit(f.db, f.transactionID, 0); err != nil {
 		t.Fatal(err)
 	}
-	if want := time.Duration(effects) * effectWriteBudget; write.lease != want {
+	want := time.Duration(effects) * effectWriteBudget
+	if write.lease != want {
 		t.Fatalf("a write of %d effects under a 500 ms lease is leased %s, want %s", effects, write.lease, want)
+	}
+	unsized, cancelUnsized := processor.writeContext(ctx)
+	defer cancelUnsized()
+	<-unsized.Done()
+	if early := time.Until(end.Add(processor.writeLease)); early > 0 {
+		t.Fatalf("a write ended %s before the 500 ms its lease gives it past the run", early)
 	}
 	time.Sleep(time.Until(end.Add(processor.writeLease + 300*time.Millisecond)))
 	if err := write.Err(); err != nil {
@@ -48,5 +63,17 @@ func TestAClaimedWriteIsLeasedItsEffectsBudget(t *testing.T) {
 	case <-write.Done():
 	case <-time.After(time.Until(end.Add(write.lease + 5*time.Second))):
 		t.Fatalf("the write outlived its lease of %s", write.lease)
+	}
+
+	mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		SELECT id, blockchain_id, 'deposit' FROM chain_transactions WHERE id = ?`, f.transactionID)
+	run, cancelRun := context.WithTimeout(t.Context(), time.Minute)
+	defer cancelRun()
+	late, cancelLate := processor.writeContext(run)
+	defer cancelLate()
+	claimed, _, err := processor.lateWorkChunk(late, f.blockchainID, new([]uuid.UUID))
+	if err != nil || claimed != f.transactionID || late.lease != want {
+		t.Fatalf("the late work claimed %s under a lease of %s (%v), want %s under %s", claimed, late.lease, err,
+			f.transactionID, want)
 	}
 }

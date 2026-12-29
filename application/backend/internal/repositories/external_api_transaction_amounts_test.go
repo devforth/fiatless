@@ -188,6 +188,14 @@ func TestExternalAPITransactionAmountsSignCreditsAndDebits(t *testing.T) {
 			}
 		}
 	}
+	// A stranger's call that takes back what it gave credits nobody.
+	takenBack := seedAmountsTransaction(t, db, fixture.BlockchainID, policyID, policyVersion, "0xtaken-back")
+	seedTransactionRole(t, db, fixture.BlockchainID, takenBack, "deposit")
+	seedAmountsEffect(t, db, fixture.BlockchainID, takenBack, walletID, fixture.TokenAssetID, "given", "7")
+	seedAmountsEffect(t, db, fixture.BlockchainID, takenBack, walletID, fixture.TokenAssetID, "taken", "-7")
+	testutil.MustExec(t, db, `UPDATE chain_transactions SET sender_address = ? WHERE id = ?`,
+		"0x9999999999999999999999999999999999999999", takenBack)
+	repositoriestest.AssertTransactionWallets(t, db, takenBack)
 }
 
 // Attacker-sized: one stranger's transaction pays 10,000 customers, on statistics from before them. Whether the

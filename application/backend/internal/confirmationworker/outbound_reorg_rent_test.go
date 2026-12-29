@@ -8,6 +8,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
 	"github.com/devforth/fiatless/application/backend/internal/models"
+	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/solanaoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
@@ -41,9 +42,12 @@ func chargeRent(t *testing.T, db *gorm.DB, txID uuid.UUID, lamports int64) {
 	mustExec(t, db, `
 		INSERT INTO chain_effects (
 			id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind
-		) SELECT gen_random_uuid(), event.blockchain_id, event.id, 'acct:0', 0, native.id, signer.main_address,
-		         trim_scale(-?::numeric / power(10::numeric, native.decimals)), (-?::bigint)::text, 'balance_delta'
-		    FROM chain_events AS event
+		) SELECT gen_random_uuid(), event.blockchain_id, event.id, 'acct:' || side.index, side.index, native.id,
+		         COALESCE(side.account, signer.main_address),
+		         trim_scale(side.sign * ?::numeric / power(10::numeric, native.decimals)), (side.sign * ?::bigint)::text,
+		         'balance_delta'
+		    FROM (VALUES (0, -1, NULL), (1, 1, 'the account it opened')) AS side (index, sign, account)
+		   CROSS JOIN chain_events AS event
 		    JOIN chain_assets AS native ON native.blockchain_id = event.blockchain_id AND native.asset_key = 'native'
 		    JOIN chain_signer_bindings AS signer ON signer.blockchain_id = event.blockchain_id
 		   WHERE event.id = ?`, lamports, lamports, eventID)
@@ -318,6 +322,13 @@ func TestASolanaPayoutReincludedAsAFailureKeepsOnlyItsFee(t *testing.T) {
 	}
 	if got := payoutState(t, orphan.db, orphan.withdrawalID); got != "confirmed/- off_chain=false confirmed=1 failed=0 incidents=-" {
 		t.Errorf("the payout is %q, want it confirmed as it settled", got)
+	}
+	// The door gives back the amount alone: the rent is back already.
+	if failed, err := opstest.Fail(t, orphan.db, orphan.withdrawalID); err != nil || failed.Status != "failed" {
+		t.Fatalf("the door on the payout that failed on re-inclusion = %+v, %v; want it failed", failed, err)
+	}
+	if got := nativeCharged(t, orphan.db, orphan.withdrawalID); got != "0.000005" {
+		t.Errorf("after the door the payout charges the treasury %s, want its fee alone", got)
 	}
 }
 

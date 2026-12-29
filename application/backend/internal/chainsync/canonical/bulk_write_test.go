@@ -93,9 +93,9 @@ func (f *bulkFixture) payment(hash string, n int) Transaction {
 		key := fmt.Sprintf("evm:%s:log:%d", hash, index)
 		transaction.Events = append(transaction.Events, Event{EventKey: key, TxID: hash, EventKind: "transfer",
 			EventTime: &f.eventTime, Effects: []Effect{
-				{EffectKey: "from", EffectIndex: 0, ChainAssetID: f.assetID, Address: f.sender, Amount: f.minusOne,
+				{EffectKey: "sent", EffectIndex: 0, ChainAssetID: f.assetID, Address: f.sender, Amount: f.minusOne,
 					RawAmount: "-1", Kind: models.ChainEffectKindBalanceDelta},
-				{EffectKey: "to", EffectIndex: 1, ChainAssetID: f.assetID, Address: f.deposit, Amount: f.one,
+				{EffectKey: "received", EffectIndex: 1, ChainAssetID: f.assetID, Address: f.deposit, Amount: f.one,
 					RawAmount: "1", Kind: models.ChainEffectKindBalanceDelta},
 			}})
 	}
@@ -294,7 +294,6 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 	f := seedBulkFixture(t)
 	hash := "0x" + strings.Repeat("a6", 32)
 	f.write(t, f.payment(hash, 3))
-	f.rewind(t)
 	moved, movedHash := uuid.New(), "0x"+strings.Repeat("b2", 32)
 	testutil.MustExec(t, f.db, `
 		INSERT INTO chain_blocks (id, blockchain_id, position, block_hash, parent_hash, block_time, status)
@@ -303,6 +302,13 @@ func TestAReincludedEventWhoseHeaderChangedIsSuperseded(t *testing.T) {
 
 	reincluded := f.payment(hash, 3)
 	reincluded.Block = BlockReference{ID: &moved, Position: 101, Hash: movedHash}
+	f.write(t, reincluded)
+	var stands int64
+	if err := f.db.Raw(`SELECT inclusion_position FROM chain_transactions WHERE tx_hash = ?`, hash).Row().Scan(&stands); err != nil ||
+		stands != 100 {
+		t.Fatalf("named by a second block the payment stands in %d (%v), want its 100 until a reorg takes it", stands, err)
+	}
+	f.rewind(t)
 	changed := reincluded.Events[1].EventKey
 	reincluded.Events[1].Metadata = []byte(`{"log_index":7}`)
 	result, _ := f.write(t, reincluded)

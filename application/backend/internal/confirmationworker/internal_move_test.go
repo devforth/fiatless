@@ -482,6 +482,15 @@ func TestATopUpConfirmedWhileItsLaneStillSignsPostsBothLegs(t *testing.T) {
 		t.Fatalf("the top-up is %s linked to %v, want it left signing for its lane", status, linked)
 	}
 	requireAmount(t, "the native balance", m.balance(t, m.assetID), "-0.27")
+	// Sent again under a newer hash, it is not this older one's when a reorg lands that again.
+	m.broadcast(t, topUp, m.nextHash())
+	m.revert(t, landed, 40)
+	m.reinclude(t, landed, 45)
+	m.atomic(t, landed)
+	m.confirm(t)
+	if status, linked := m.status(t, topUp); status != "broadcast" || linked != nil {
+		t.Fatalf("the top-up sent under a newer hash is %s linked to %v, want it still broadcast", status, linked)
+	}
 }
 
 // A top-up's transaction confirmed before any 'sweep' role named it (its intent written after, as a restore's

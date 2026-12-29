@@ -121,14 +121,14 @@ func requireRefusal(t *testing.T, err error, message string) {
 	}
 }
 
-// The schema takes a ruling only on what the chain left undecided, on a payout whose settlement was refused, and the
-// buttons rule on nothing else.
+// The schema takes a ruling only on what the chain left undecided, on a payout whose settlement was refused, over a
+// transaction that payout signed, and the buttons rule on nothing else.
 func TestARulingIsTakenOnlyOnARefusedPayoutTheChainLeftUndecided(t *testing.T) {
 	t.Parallel()
 	f := newAdoptionFixture(t)
 	token, _ := f.refusalFixture(t)
 	txID := f.landTokenPayoutCrediting(t, token, "7.5")
-	rule := func() (err error) {
+	rule := func(txID uuid.UUID) (err error) {
 		testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
 			err = runtime.Transaction(func(tx *gorm.DB) error {
 				audit := uuid.New()
@@ -149,14 +149,19 @@ func TestARulingIsTakenOnlyOnARefusedPayoutTheChainLeftUndecided(t *testing.T) {
 		_, err = opstest.PaidBy(t, f.db, token.withdrawalID, f.text(t, `SELECT tx_hash FROM chain_transactions WHERE id = ?`, txID))
 		opstest.RequireRefusal(t, err, ops.PaidByOwnSend, when)
 	}
-	requireRefusal(t, rule(), "a settlement ruling needs a refused payout's own landed transaction and its audit event")
+	const notItsOwn = "a settlement ruling needs a refused payout's own landed transaction and its audit event"
+	requireRefusal(t, rule(txID), notItsOwn)
 	refused("before settlement refused it")
 
 	// As a refusal leaves it, though this transfer is whole.
 	mustExec(t, f.db, `UPDATE withdrawals SET last_error = ?, last_error_at = now() WHERE id = ?`,
 		outbound.SettlementRefusedCode, token.withdrawalID)
-	requireRefusal(t, rule(), "the chain settles this payout by itself; a ruling decides only a short or unclear transfer")
+	requireRefusal(t, rule(txID), "the chain settles this payout by itself; a ruling decides only a short or unclear transfer")
 	refused("over a whole transfer")
+	// The payment of another payout of the token leaves this one undecided, and is not its own.
+	byHand := testutil.RecordPaymentByHand(t, f.db, f.seedPayout(t, token.assetID, "2.5"), strings.Repeat("ab", 32), 1000,
+		1_100_000, 0)
+	requireRefusal(t, rule(byHand), notItsOwn)
 	if err := f.trySettle(t); err != nil {
 		t.Fatalf("the whole transfer settles by itself: %v", err)
 	}

@@ -288,6 +288,7 @@ func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testi
 		if got := f.posted(t, exit); len(got) != 0 {
 			t.Fatalf("exit postings = %q, want none: it does not touch the treasury", got)
 		}
+		f.requireIdle(t)
 		// Above the chain only by the 2 counted there before the move: the known residual of an unseen exit.
 		if got, held := f.balance(t, f.assetID), f.custody(t, f.assetID); !got.Equal(decimal.RequireFromString("40.9")) ||
 			!held.Equal(decimal.RequireFromString("38.9")) {
@@ -334,7 +335,8 @@ func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testi
 		f := seedTreasuryNetwork(t, tronTreasury)
 		f.completeHistory(t, 1, f.assetID)
 		f.drain(t)
-		f.track(t, 10, "5")
+		// In the move's own block.
+		f.track(t, 20, "5")
 		move, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
 			{address: f.network.ours, amount: "-4.99"},
 			{address: f.network.treasury, amount: "4.99"},
@@ -352,6 +354,20 @@ func TestAMoveWithOurOtherAddressPostsItsSideOnlyWhereTheLedgerTracksIt(t *testi
 		}
 		if incidents := f.incidents(t); len(incidents) != 0 {
 			t.Fatalf("incidents = %+v, want none: the treasury was only credited", incidents)
+		}
+		// Then it empties into the treasury together with a second address, which the ledger never tracked.
+		second := "TSecondOtherAddress000000000000001"
+		mustExec(t, f.db, `INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
+			SELECT gen_random_uuid(), ?, meta_id, 77, 'm/0/77' FROM wallets WHERE id = ?`, second, f.oursWalletID)
+		both, _ := f.record(t, treasuryTransaction{position: 21, pending: true, effects: []treasuryEffect{
+			{address: f.network.ours, amount: "-0.5"}, {address: second, amount: "-3"},
+			{address: f.network.treasury, amount: "3.5"},
+		}})
+		f.drain(t)
+		if got, want := f.posted(t, both), []string{
+			f.network.ours + " debit 0.5", f.network.treasury + " credit 3.5",
+		}; !slices.Equal(got, want) {
+			t.Fatalf("postings of two addresses' move = %q, want no debit at the one never tracked %q", got, want)
 		}
 	})
 }
@@ -450,15 +466,27 @@ func TestOurAddressIsTrackedFromItsFirstPostingInChainOrder(t *testing.T) {
 // Only a live posting tracks the address: one a reorg reversed does not, and re-applied it does again.
 func TestOnlyALivePostingTracksOurAddress(t *testing.T) {
 	t.Parallel()
-	for _, reapplied := range []bool{false, true} {
-		t.Run(map[bool]string{false: "reversed", true: "reversed and re-applied"}[reapplied], func(t *testing.T) {
+	for _, name := range []string{"reversed", "reversed and re-applied", "re-applied after the move"} {
+		t.Run(name, func(t *testing.T) {
 			f := seedTreasuryNetwork(t, tronTreasury)
 			f.completeHistory(t, 1, f.assetID)
 			f.drain(t)
 			tracker := f.track(t, 10, "5")
 			projectCanonicalOrphan(t, f.db, tracker, "treasury-reorg-test")
+			move := uuid.Nil
+			record := func() {
+				move, _ = f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
+					{address: f.network.ours, amount: "-4.99"},
+					{address: f.network.treasury, amount: "4.99"},
+					{address: f.network.ours, amount: "-0.01", fee: true},
+				}})
+				f.drain(t)
+			}
+			if name == "re-applied after the move" {
+				record()
+			}
 			want := []string{f.network.treasury + " credit 4.99"}
-			if reapplied {
+			if name != "reversed" {
 				f.reinclude(t, tracker, 12)
 				confirmStalled(t, f, tracker)
 				f.postAsOurs(t, tracker)
@@ -472,11 +500,9 @@ func TestOnlyALivePostingTracksOurAddress(t *testing.T) {
 					{address: f.network.ours, amount: "5"},
 				}})
 			}
-			move, _ := f.record(t, treasuryTransaction{position: 20, pending: true, effects: []treasuryEffect{
-				{address: f.network.ours, amount: "-4.99"},
-				{address: f.network.treasury, amount: "4.99"},
-				{address: f.network.ours, amount: "-0.01", fee: true},
-			}})
+			if move == uuid.Nil {
+				record()
+			}
 			f.drain(t)
 			if got := f.posted(t, move); !slices.Equal(got, want) {
 				t.Fatalf("move postings = %q, want %q", got, want)
@@ -783,8 +809,13 @@ func TestTheGateReadsTheTreasurysMovementsAloneBesideWaitingDeposits(t *testing.
 			mustExec(t, f.db, statistics.sql)
 		}
 		var raw string
+		var rows int64
 		rolledBack := errors.New("rolled back")
 		if err := f.db.Transaction(func(tx *gorm.DB) error {
+			// What the opened gate queues is another statement's reading.
+			mustExec(t, tx, `ALTER TABLE treasury_funding_gates DISABLE TRIGGER treasury_funding_gates_queue_late_work`)
+			before := testutil.RowsRead(t, tx, "chain_events", "chain_transactions")
+			defer func() { rows = testutil.RowsRead(t, tx, "chain_events", "chain_transactions") - before }()
 			if err := tx.Raw("EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+openTreasuryGateSQL(), f.blockchainID, f.assetID,
 				f.blockchainID, f.assetID).Scan(&raw).Error; err != nil {
 				return err
@@ -807,7 +838,11 @@ func TestTheGateReadsTheTreasurysMovementsAloneBesideWaitingDeposits(t *testing.
 				len(decision.Plans), raw)
 		}
 		check := decision.Plans[0].Hit + decision.Plans[0].Read
-		t.Logf("statistics %s: %d buffers", statistics.label, check)
+		t.Logf("statistics %s: %d buffers, %d rows", statistics.label, check, rows)
+		if rows > deposits/2 {
+			t.Errorf("statistics %s: the gate read %d events and transactions, want the treasury's 100 movements' alone",
+				statistics.label, rows)
+		}
 		if check < 100 || check > deposits/2 {
 			t.Errorf("statistics %s: the check read %d buffers, want the treasury's 100 movements beside %d deposits",
 				statistics.label, check, deposits)
@@ -1013,6 +1048,16 @@ func TestTheGateStaysClosedUntilTheTreasuryHistoryCoversTheAsset(t *testing.T) {
 		credit, _ := f.record(t, treasuryTransaction{position: 10, history: true, effects: []treasuryEffect{
 			{address: f.network.treasury, amount: "7", asset: token},
 		}})
+		// A walk that was to cover the token never ended.
+		f.completeHistory(t, 1, f.assetID, token)
+		testutil.WithTriggersDisabled(t, f.db, "history_backfill_jobs", func(tx *gorm.DB) {
+			mustExec(t, tx, `UPDATE history_backfill_jobs SET status = 'cancelled' WHERE generation = (
+				SELECT max(generation) FROM history_backfill_jobs)`)
+		})
+		f.drain(t)
+		if _, opened := f.gate(t, token); opened {
+			t.Fatal("a walk that was cancelled opened the gate of the token it was to cover")
+		}
 		// A walk covering the token completed, but a newer one is running: the walk status still opens gates.
 		f.completeHistory(t, 1, f.assetID, token)
 		f.rewalk(t)
@@ -1107,28 +1152,39 @@ func TestTheGateStaysClosedUntilTheTreasuryHistoryCoversTheAsset(t *testing.T) {
 		}
 	})
 
-	for _, asset := range []string{"the asset", "another asset"} {
+	for _, asset := range []string{"the asset", "another asset", "an asset no walk covers"} {
 		t.Run("an unconfirmed live transaction of "+asset+" below the backlog's top holds the gate", func(t *testing.T) {
 			f := seedTreasuryNetwork(t, tronTreasury)
-			moved := f.assetID
-			if asset == "another asset" {
-				moved = f.token(t, "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
-			}
+			token := f.token(t, "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
+			unwalked := f.token(t, "tron:trc20:TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8", 2)
+			moved := map[string]uuid.UUID{"the asset": f.assetID, "another asset": token,
+				"an asset no walk covers": unwalked}[asset]
 			f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 				{address: f.network.treasury, amount: "9"},
 			}})
 			pending, _ := f.record(t, treasuryTransaction{position: 8, stalled: true, effects: []treasuryEffect{
 				{address: f.network.treasury, amount: "-2", asset: moved},
 			}})
-			f.completeHistory(t, 1, f.assetID)
+			// Neither holds it: one unconfirmed above its backlog's top, another asset's credit above that.
+			f.record(t, treasuryTransaction{position: 11, stalled: true, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "1"},
+			}})
+			f.record(t, treasuryTransaction{position: 12, effects: []treasuryEffect{
+				{address: f.network.treasury, amount: "7", asset: token},
+			}})
+			f.completeHistory(t, 1, f.assetID, token)
 			f.requireIdle(t)
 			if _, opened := f.gate(t, f.assetID); opened {
 				t.Fatal("the gate opened while a transaction below its block was unconfirmed")
 			}
 			confirmStalled(t, f, pending)
 			f.drain(t)
-			if _, opened := f.gate(t, f.assetID); !opened {
-				t.Fatal("the gate stayed shut once the transaction confirmed")
+			if position, opened := f.gate(t, f.assetID); !opened || position != 10 {
+				t.Fatalf("once the transaction confirmed the gate is open: %t at %d, want it open at its backlog's top 10",
+					opened, position)
+			}
+			if _, opened := f.gate(t, token); opened {
+				t.Fatal("the asset's gate opened the token's too, below whose top a transaction is unconfirmed")
 			}
 			if incidents := f.incidents(t); len(incidents) != 0 {
 				t.Fatalf("incidents = %+v, want none: the debit was below the gate's block", incidents)

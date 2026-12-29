@@ -542,6 +542,7 @@ type deliveredEvent struct {
 	Type       string
 	Generation int64
 	OccurredAt time.Time
+	Inclusion  string
 	Credits    []namedCredit
 }
 
@@ -563,6 +564,7 @@ func transactionEvents(t *testing.T, fixture lateLinkFixture, eventType string) 
 	for _, row := range rows {
 		var payload struct {
 			Generation int64         `json:"generation"`
+			Inclusion  string        `json:"block_hash"`
 			Credits    []namedCredit `json:"credits"`
 		}
 		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
@@ -572,7 +574,7 @@ func transactionEvents(t *testing.T, fixture lateLinkFixture, eventType string) 
 			payload.Credits = nil
 		}
 		events = append(events, deliveredEvent{Type: row.EventType, Generation: payload.Generation,
-			OccurredAt: row.OccurredAt, Credits: payload.Credits})
+			OccurredAt: row.OccurredAt, Inclusion: payload.Inclusion, Credits: payload.Credits})
 	}
 	return events
 }
@@ -702,9 +704,20 @@ func TestALateCreditRepeatsTheConfirmationWithEveryCustomer(t *testing.T) {
 	if got := transactionEvents(t, fixture, "transaction.confirmed"); len(got) != 2 {
 		t.Fatalf("an unchanged repeat was repeated: %d events", len(got))
 	}
+	const thirdAddress = "TKzxdSv2FZKQrEqkKVgp5DcwEXBEKMg2Ax"
+	thirdWalletID := addCustomer(t, fixture, thirdAddress, "third-customer", 3)
+	addLateEffect(t, fixture, &thirdWalletID, thirdAddress, "3")
+	if err := processNext(t, fixture); err != nil {
+		t.Fatalf("the second late-event claim: %v", err)
+	}
+	rest = restWallets(getTransactionRecord(t, fixture))
+	if got := transactionEvents(t, fixture, "transaction.confirmed"); len(rest) != 3 || len(got) != 3 ||
+		!reflect.DeepEqual(got[2].Credits, rest) {
+		t.Fatalf("after a second late credit the confirmations are %+v, want a third naming %+v", got, rest)
+	}
 
 	revertThroughTheScanner(t, fixture)
-	// The two confirmations credit the first customer differently, so only the newest amount passes.
+	// The confirmations credit the first customer differently, so only the newest amount passes.
 	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
 		!reflect.DeepEqual(reverted[0].Credits, rest) {
 		t.Fatalf("transaction.reverted = %+v, want one restating the newest confirmation's %+v", reverted, rest)
@@ -718,6 +731,18 @@ func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
 	fixture := seedConfirmedTransactionWithoutVisibility(t)
 	confirmThroughTheLateClaim(t, fixture)
 	first := restWallets(getTransactionRecord(t, fixture))
+	// Two other payments' confirmations of the same generation, one names another customer and one no one, and this
+	// payment's own of another generation, which named no one.
+	mustExec(t, fixture.db, `
+		INSERT INTO outbox_events
+		SELECT (jsonb_populate_record(event, jsonb_build_object('id', gen_random_uuid(), 'aggregate_id', other.payment,
+		        'deduplication_key', gen_random_uuid(),
+		        'payload', event.payload || jsonb_build_object('generation', other.generation, 'credits', other.credits)))).*
+		  FROM outbox_events AS event
+		 CROSS JOIN LATERAL (VALUES
+		       (gen_random_uuid()::text, 1, jsonb_set(event.payload->'credits', '{0,wallet_id}', to_jsonb(gen_random_uuid()))),
+		       (gen_random_uuid()::text, 1, '[]'), (event.aggregate_id, 9, '[]')) AS other (payment, generation, credits)
+		 WHERE event.aggregate_id = ? AND event.event_type = 'transaction.confirmed'`, fixture.transactionID.String())
 	addLateEffect(t, fixture, nil, fixture.treasuryAddress, "-13")
 	if err := processNext(t, fixture); err != nil {
 		t.Fatalf("the late-event claim: %v", err)
@@ -726,7 +751,8 @@ func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
 		t.Fatalf("getTransaction names %+v then %+v, want one customer then none", first, rest)
 	}
 	// The repeat that empties the list still goes: a merchant sets the credit it took back to 0 on it.
-	confirmed := transactionEvents(t, fixture, "transaction.confirmed")
+	confirmed := slices.DeleteFunc(transactionEvents(t, fixture, "transaction.confirmed"),
+		func(event deliveredEvent) bool { return event.Generation == 9 })
 	if len(confirmed) != 2 || !reflect.DeepEqual(confirmed[0].Credits, first) || confirmed[1].Credits != nil {
 		t.Fatalf("transaction.confirmed events = %+v, want %+v then a repeat naming no one", confirmed, first)
 	}
@@ -737,7 +763,6 @@ func TestARevertNamesEveryCustomerItsConfirmationsNamed(t *testing.T) {
 		payments[0].ID != fixture.transactionID || !slices.Equal(types, []string{"payment"}) {
 		t.Fatalf("listed as a payment: %d (err %v), its types %v; want it, a payment", len(payments), err, types)
 	}
-
 	revertThroughTheScanner(t, fixture)
 	if reverted := transactionEvents(t, fixture, "transaction.reverted"); len(reverted) != 1 ||
 		!reflect.DeepEqual(reverted[0].Credits, first) {

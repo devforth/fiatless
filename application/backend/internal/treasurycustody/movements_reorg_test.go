@@ -92,5 +92,19 @@ func TestAReorgMovesEachWalletMovementWithItsEvents(t *testing.T) {
 			       block_id = ?, event_time = event_time - interval '1 hour', updated_at = now()
 			 WHERE id = ?`, n.hash(25), n.blocks[25], events[1])
 		kept("both re-anchored earlier", n.ours[0], "7.5 11:01 25 7.5")
+
+		late := uuid.New()
+		testutil.MustExec(t, runtime, `
+			INSERT INTO chain_events (
+				id, blockchain_id, block_position, block_hash, chain_transaction_id, event_key, tx_id, event_kind, source,
+				status, finality, allowlist_revision, event_time)
+			VALUES (?, ?, 20, ?, ?, 'reorg:late', ?, 'transfer', 'indexer', 'orphaned', 'provisional', 1,
+			        timestamptz '2026-11-17 10:00:00+00')`, late, n.network, n.hash(20), transaction, hash)
+		testutil.MustExec(t, runtime, `
+			INSERT INTO chain_effects (
+				id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, address, amount, raw_amount, kind)
+			VALUES (gen_random_uuid(), ?, ?, 'reorg:late', 0, ?, ?, 1, '1', 'balance_delta')`,
+			n.network, late, n.native, n.ours[0])
+		kept("an orphan of an earlier block stored last", n.ours[0], "7.5 11:01 25 7.5")
 	})
 }

@@ -300,21 +300,34 @@ func TestAPaymentThatLeavesTheChainBeforeItConfirmsIsRevertedAtItsDetectionsGene
 			hash := "0x" + strings.Repeat("d2", 32)
 			transactionID := n.pay(t, hash, 100)
 			n.check(t, 100)
+			n.pay(t, "0x"+strings.Repeat("d3", 32), 101)
+			unseen := lateLinkFixture{db: n.db, transactionID: n.pay(t, "0x"+strings.Repeat("d4", 32), 101)}
+			revertThroughTheScanner(t, unseen)
+			if told := transactionEvents(t, unseen, ""); len(told) != 0 {
+				t.Fatalf("a payment the merchant never heard of reverts with %+v, want no event", told)
+			}
 			revertThroughTheScanner(t, lateLinkFixture{db: n.db, transactionID: transactionID})
 			mustExec(t, n.db, `UPDATE chain_blocks SET status = 'orphaned' WHERE id = ?`, n.blocks[100])
 
 			reverted := transactionEvents(t, lateLinkFixture{db: n.db, transactionID: transactionID},
 				"transaction.reverted")
-			if len(reverted) != 1 || reverted[0].Generation != 1 || reverted[0].Credits != nil {
-				t.Fatalf("transaction.reverted = %+v, want one at generation 1 naming nothing", reverted)
+			_, firstHash := n.block(t, 100)
+			if len(reverted) != 1 || reverted[0].Generation != 1 || reverted[0].Credits != nil ||
+				reverted[0].Inclusion != firstHash {
+				t.Fatalf("transaction.reverted = %+v, want one at generation 1 naming nothing but its block %s", reverted,
+					firstHash)
 			}
 
-			if again := n.pay(t, hash, 102); again != transactionID {
+			// The new block's event takes the key of the orphan, which stays.
+			mustExec(t, n.db, `UPDATE chain_events SET event_key = event_key || '#superseded:' || id WHERE chain_transaction_id = ?`,
+				transactionID)
+			// In a lower block than the orphan's: the revert names the one it left, not the highest.
+			if again := n.pay(t, hash, 99); again != transactionID {
 				t.Fatalf("the re-inclusion wrote transaction %s, want %s", again, transactionID)
 			}
-			n.check(t, 102)
-			n.check(t, 104)
-			_, blockHash := n.block(t, 102)
+			n.check(t, 99)
+			n.check(t, 101)
+			_, blockHash := n.block(t, 99)
 			detected := detectedEvents(t, n.db, transactionID)
 			if len(detected) != 2 || detected[1].Generation != 2 || detected[1].Inclusion != blockHash {
 				t.Fatalf("transaction.detected = %+v, want a second at generation 2 in block %s", detected, blockHash)
@@ -322,6 +335,11 @@ func TestAPaymentThatLeavesTheChainBeforeItConfirmsIsRevertedAtItsDetectionsGene
 			if got, want := eventSequence(t, n.db, transactionID), []string{"transaction.detected:1",
 				"transaction.reverted:1", "transaction.detected:2", "transaction.confirmed:2"}; !reflect.DeepEqual(got, want) {
 				t.Fatalf("events = %v, want %v", got, want)
+			}
+			revertThroughTheScanner(t, lateLinkFixture{db: n.db, transactionID: transactionID})
+			if reverted := transactionEvents(t, lateLinkFixture{db: n.db, transactionID: transactionID},
+				"transaction.reverted"); len(reverted) != 2 || reverted[1].Inclusion != blockHash {
+				t.Fatalf("transaction.reverted = %+v, want a second that names the block it left, %s", reverted, blockHash)
 			}
 		})
 	}

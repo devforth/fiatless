@@ -117,6 +117,10 @@ func TestAReorgLeavesAPayoutSettledByEitherVersion(t *testing.T) {
 			if got := f.countWaits(t); got != "true" {
 				t.Fatal("a Count may run before the other version confirmed: the ledger still holds the first one's fee")
 			}
+			f.confirmAsRuntime(t, replacing)
+			if got := f.ledgerBalance(t); got != otherOnChain {
+				t.Fatalf("the pass that confirms the other version leaves %s, want its %s at once", got, otherOnChain)
+			}
 			f.drainConfirmations(t)
 			f.ingest(t)
 			if got := f.ledgerBalance(t) + "/" + f.countWaits(t); got != otherOnChain+"/false" {

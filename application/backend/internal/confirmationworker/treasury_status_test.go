@@ -189,13 +189,16 @@ func TestAnXRPLTreasuryWalkedFromAFloorOpensNoGate(t *testing.T) {
 		}
 		f.requireReason(t, f.assetID, "history_unproven")
 
-		f.readXRPLTreasury(t, 100_000_000, 999)
+		// Read at the walk's last block; the 7 that came after it are not the reading's.
+		f.record(t, treasuryTransaction{position: 45, effects: []treasuryEffect{{address: f.network.treasury, amount: "7"}}})
+		f.readXRPLTreasury(t, 100_000_000, 30)
+		f.requireReason(t, f.assetID, "catching_up")
 		f.drain(t)
-		if position, opened := f.gate(t, f.assetID); !opened || position != 30 {
-			t.Fatalf("gate = %d/%t, want opened at the backlog's top block 30", position, opened)
+		if position, opened := f.gate(t, f.assetID); !opened || position != 45 {
+			t.Fatalf("gate = %d/%t, want opened at the backlog's top block 45", position, opened)
 		}
-		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("100")) {
-			t.Fatalf("balance = %s, want the 100 the node reads", got)
+		if got := f.balance(t, f.assetID); !got.Equal(decimal.RequireFromString("107")) {
+			t.Fatalf("balance = %s, want the 100 the node reads and the 7 after them", got)
 		}
 	})
 }

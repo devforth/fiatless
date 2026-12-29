@@ -24,13 +24,13 @@ func readUSDRatesFor(t *testing.T, read USDRateReader) {
 	t.Cleanup(func() { ReadUSDRatesWith(nil) })
 }
 
-// A reader of one fresh rate for the network's coin, its status and expiry as given.
+// A reader of one rate for the network's coin, its status and expiry as given, beside another coin's.
 func oneUSDRate(n *detectedNetwork, status string, expires time.Duration) USDRateReader {
-	price := decimal.RequireFromString("1234.5")
+	price, other := decimal.RequireFromString("1234.5"), decimal.NewFromInt(7)
 	return func(context.Context) ([]rates.Rate, error) {
 		at := time.Now().Add(expires)
-		return []rates.Rate{{CoinCode: n.name + "-" + n.blockchainID.String()[:8], Price: &price, Status: status,
-			ExpiresAt: &at}}, nil
+		return []rates.Rate{{CoinCode: "another coin", Price: &other, Status: status, ExpiresAt: &at},
+			{CoinCode: n.name + "-" + n.blockchainID.String()[:8], Price: &price, Status: status, ExpiresAt: &at}}, nil
 	}
 }
 
@@ -100,6 +100,22 @@ func TestAConfirmationKeepsTheFreshUSDRateOfWhatItMoved(t *testing.T) {
 			t.Fatalf("%s: the payment keeps and shows %q, want %q", step.name, got, step.want)
 		}
 	}
+
+	// A run that is over keeps the rate of what it confirmed, and one read serves the confirmations of ten seconds.
+	reads, fresh := 0, oneUSDRate(n, "fresh", time.Minute)
+	readUSDRatesFor(t, func(ctx context.Context) ([]rates.Rate, error) { reads++; return fresh(ctx) })
+	processor, err := NewProcessor(n.db, "rates-of-a-run-that-is-over")
+	if err != nil {
+		t.Fatal(err)
+	}
+	over, end := context.WithCancel(t.Context())
+	end()
+	for range 2 {
+		processor.keepUSDRates(over, transactionID)
+	}
+	if got := keptUSDRates(t, n.db, transactionID, n.native); got != "1234.5/1234.5/1234.5" || reads != 1 {
+		t.Fatalf("a run that is over keeps and shows %q after %d reads, want the rate after one", got, reads)
+	}
 }
 
 // A transaction that confirmed while no rate was fresh takes the first fresh one within a day of its confirmation, with
@@ -138,20 +154,33 @@ func TestALateFreshRatePricesOnlyATransactionConfirmedWithinADayWithoutOne(t *te
 		t.Fatalf("before the fill: kept %q, recent %q, old %q", keptBefore, rated(recent), rated(old))
 	}
 
-	fill := func(price string) {
+	coin := n.name + "-" + n.blockchainID.String()[:8]
+	network, status := n.blockchainID, "stale"
+	fill := func(coin, price string) {
 		at := decimal.RequireFromString(price)
-		fresh := []rates.Rate{{CoinCode: n.name + "-" + n.blockchainID.String()[:8], Price: &at, Status: "fresh"}}
+		fresh := []rates.Rate{{CoinCode: coin, Price: &at, Status: status}}
 		testutil.WithPostgresRole(t, n.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-			if err := FillLateUSDRates(t.Context(), runtime, fresh, []uuid.UUID{n.blockchainID}); err != nil {
+			if err := FillLateUSDRates(t.Context(), runtime, fresh, []uuid.UUID{network}); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
+	if fill(coin, "9"); rated(recent) != "" {
+		t.Fatalf("a stale rate priced the payment at %q, want it to wait for a fresh one", rated(recent))
+	}
+	status, network = "fresh", uuid.New()
+	if fill(coin, "8"); rated(recent) != "" {
+		t.Fatalf("another network's fill priced the payment at %q", rated(recent))
+	}
+	network = n.blockchainID
 	var before, after time.Time
 	if err := n.db.Raw(`SELECT clock_timestamp()`).Scan(&before).Error; err != nil {
 		t.Fatal(err)
 	}
-	fill("2000")
+	if fill("another coin", "7"); rated(recent) != "" {
+		t.Fatalf("another coin's rate priced the payment at %q", rated(recent))
+	}
+	fill(coin, "2000")
 	if err := n.db.Raw(`SELECT clock_timestamp()`).Scan(&after).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +200,7 @@ func TestALateFreshRatePricesOnlyATransactionConfirmedWithinADayWithoutOne(t *te
 		t.Errorf("the rate its confirmation kept became %q, want %q", got, keptBefore)
 	}
 	late := rated(recent)
-	fill("3000")
+	fill(coin, "3000")
 	if got := rated(recent); got != late {
 		t.Errorf("a later fresh rate replaced the late one: %q, want %q", got, late)
 	}

@@ -413,7 +413,8 @@ func (n *totalsNetwork) reverse(t *testing.T, db *gorm.DB) {
 		uuid.New(), n.account, n.network, n.native, direction, leaf.Amount, leaf.ID, n.audit(t, db))
 }
 
-// Credits a deposit gap once: its adjustment leaves the treasury's count.
+// Credits a deposit gap once: its adjustment leaves the treasury's count. The next gap of the address stays open: no
+// custody of ours holds it.
 func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	if n.gapCredited {
@@ -421,11 +422,15 @@ func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 	}
 	n.gapCredited = true
 	gap, posting, audit, delta := uuid.New(), uuid.New(), n.audit(t, db), n.amount()
-	testutil.MustExec(t, db, `
-		INSERT INTO deposit_gap_incidents (
-			id, blockchain_id, deposit_wallet_id, chain_asset_id, kind, position, chain_balance, ledger_balance, delta)
-		VALUES (?, ?, ?, ?, 'deposit_gap', ?, ?::numeric, 0, ?::numeric)`,
-		gap, n.network, n.depositID, n.native, 1+n.rng.IntN(40), delta, delta)
+	position := 1 + n.rng.IntN(40)
+	open := func(gap uuid.UUID) {
+		testutil.MustExec(t, db, `
+			INSERT INTO deposit_gap_incidents (
+				id, blockchain_id, deposit_wallet_id, chain_asset_id, kind, position, chain_balance, ledger_balance, delta)
+			VALUES (?, ?, ?, ?, 'deposit_gap', ?, ?::numeric, 0, ?::numeric)`,
+			gap, n.network, n.depositID, n.native, position, delta, delta)
+	}
+	open(gap)
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		testutil.MustExec(t, tx, `
 			INSERT INTO ledger_postings (
@@ -441,6 +446,7 @@ func (n *totalsNetwork) creditGap(t *testing.T, db *gorm.DB) {
 	}); err != nil {
 		t.Fatalf("credit the gap: %v", err)
 	}
+	open(uuid.New())
 	n.posted = append(n.posted, posting)
 }
 

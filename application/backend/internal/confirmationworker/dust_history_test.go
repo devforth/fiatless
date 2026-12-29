@@ -157,9 +157,16 @@ func TestAHundredThousandEarlierDustArrivalsDoNotHoldBackTheNextConfirmation(t *
 func TestACutWriteWaitsTwiceAsLongEachTimeUpToSixteenMinutes(t *testing.T) {
 	t.Parallel()
 	processor, id, now := &Processor{}, uuid.New(), time.Now()
+	processor.deferWrite(id, now)
+	if err := processor.decisionError(id, nil, nil); err != nil || len(processor.deferred) != 0 {
+		t.Fatalf("a write that finished leaves %v deferred (%v), want its cuts forgotten", processor.deferred, err)
+	}
 	for cut, want := range []time.Duration{1, 2, 4, 8, 16, 16} {
 		if until := processor.deferWrite(id, now); until.Sub(now) != want*time.Minute {
 			t.Fatalf("cut %d passes the write over for %s, want %s", cut+1, until.Sub(now), want*time.Minute)
+		}
+		if cuts := processor.writeCuts(id); cuts != cut+1 {
+			t.Fatalf("cut %d is counted as %d, by which the next write's lease grows", cut+1, cuts)
 		}
 	}
 	if passed := processor.passedOver(now.Add(15 * time.Minute)); len(passed) != 1 || passed[0] != id {
@@ -293,5 +300,9 @@ func TestAConfirmationCutAtItsLeaseWaitsBehindYoungerOnes(t *testing.T) {
 	}
 	if got := postedFor(t, f.db, f.blockchainID, slow.TxHash); got.Roots != 1 {
 		t.Fatalf("the cut payment posted %+v, want its credit once", got)
+	}
+	processor.deferWrite(uuid.New(), time.Now())
+	if err := processor.ProcessNext(t.Context(), f.blockchainID, chainevm.Stream); !errors.Is(err, ErrNoTransaction) {
+		t.Fatalf("a run with a write set aside and nothing to claim: %v, want %v", err, ErrNoTransaction)
 	}
 }

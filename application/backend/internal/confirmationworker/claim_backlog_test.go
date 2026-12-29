@@ -188,4 +188,12 @@ func TestTheCursorClaimContinuesAfterTheLastAndStartsOverFromTheOldest(t *testin
 	if got, _ := claimed(); got != pending(1) {
 		t.Fatalf("at a new checkpoint reading the claim took %s, want the oldest: what it claimed is claimable again", got)
 	}
+	// Another worker holds the next one.
+	other := f.db.Begin()
+	defer other.Rollback()
+	mustExec(t, other, `SELECT 1 FROM chain_transactions WHERE id = ? FOR UPDATE`, ids[1])
+	defer time.AfterFunc(5*time.Second, func() { other.Rollback() }).Stop()
+	if got, _ := claimed(); got != pending(3) {
+		t.Fatalf("beside a worker that holds the next one the claim took %s, want the one after it, without waiting", got)
+	}
 }

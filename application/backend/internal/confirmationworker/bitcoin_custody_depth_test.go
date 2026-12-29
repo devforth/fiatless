@@ -7,7 +7,6 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/routes/publicapi"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
-	"github.com/devforth/fiatless/application/backend/internal/treasurycustody"
 
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
@@ -92,8 +91,12 @@ func requireAPinNoReorgReaches(t *testing.T, required int) {
 		f.block(t, position)
 	}
 	testutil.WithPostgresRole(t, f.db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
-		if err := treasurycustody.EvaluateDue(
-			t.Context(), runtime, f.blockchainID, PostingPaths(), f.processor.reorgDepth); err != nil {
+		processor, err := NewProcessor(runtime, "custody-runtime")
+		if err == nil {
+			processor.FollowReorgsTo(5)
+			err = processor.EvaluateCustody(t.Context(), f.blockchainID)
+		}
+		if err != nil {
 			t.Fatalf("record the custody as the runtime: %v", err)
 		}
 	})

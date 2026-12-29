@@ -455,6 +455,8 @@ func TestReversalMustInvertItsOriginal(t *testing.T) {
 	if err := insertPosting(db, reversal(original.Amount)); err != nil {
 		t.Fatalf("reverse the credit exactly: %v", err)
 	}
+	testutil.RequireRefusal(t, insertPosting(db, reversal(original.Amount)),
+		"23505", "uq_ledger_postings_reversal", "reverse the credit a second time")
 }
 
 // The posting trigger has no arm for a source or role of no kind: the table's CHECK refuses both before it runs.

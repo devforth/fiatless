@@ -2,6 +2,7 @@ package treasurycustody
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -100,30 +101,35 @@ func TestWalletsWrittenInOneStatementCountTheirMovementsOnce(t *testing.T) {
 	}
 }
 
-// A session keeps the plans it made while the install was small: an address it issues once there are 2,000 more still
-// reads its own rows alone. With sequential scans on, the kept plan read every wallet and movement.
+// A session keeps the plans it made while the install was small, so each looks a new address up by its key already then:
+// a scan of every wallet or movement, cheap on three, would be kept for thousands.
 func TestAnAddressIssuedOnAnOldSessionReadsItsOwnRowsAlone(t *testing.T) {
 	n := seedTotalsNetwork(t, "tron", "TOldSessionTreasury000000000001", []string{"TOldSessionDeposit0000000000001"},
 		"TOldSessionStranger000000000001", 1454)
 	if err := n.db.Transaction(func(tx *gorm.DB) error {
-		next := 100
-		issue := func(count int) {
+		testutil.MustExec(t, tx, `ANALYZE`)
+		// The scans of either table but by an index led by its first column, the wallet.
+		scans := func() (read []string) {
+			if err := tx.Raw(`
+				SELECT read.relname || ' ' || pg_stat_get_xact_numscans(read.oid)
+				  FROM pg_class AS read LEFT JOIN pg_index AS key ON key.indexrelid = read.oid
+				 WHERE COALESCE(key.indrelid, read.oid) IN ('public.wallets'::regclass, 'public.wallet_movements'::regclass)
+				   AND key.indkey[0] IS DISTINCT FROM 1 ORDER BY 1`).Scan(&read).Error; err != nil {
+				t.Fatal(err)
+			}
+			return read
+		}
+		before := scans()
+		// A statement's plan is kept from its sixth run on.
+		for index := range 7 {
 			testutil.MustExec(t, tx, `
 				INSERT INTO wallets (id, address, meta_id, derivation_index, derivation_path)
-				SELECT gen_random_uuid(), 'TOldSession' || lpad(i::text, 23, '0'), ?, i, 'm/0/' || i
-				  FROM generate_series(?::int, ?::int) AS i`, n.meta, next, next+count-1)
-			next += count
+				VALUES (gen_random_uuid(), 'TOldSession' || ?::int, ?, 100 + ?::int, 'm/0/' || (100 + ?::int))`,
+				index, n.meta, index, index)
 		}
-		testutil.MustExec(t, tx, `ANALYZE`)
-		// A statement's plan is kept from its sixth run on.
-		for range 6 {
-			issue(1)
-		}
-		issue(2000)
-		before := testutil.RowsRead(t, tx, "wallets", "wallet_movements")
-		issue(1)
-		if read := testutil.RowsRead(t, tx, "wallets", "wallet_movements") - before; read > 20 {
-			t.Errorf("an address issued beside 2,000 read %d wallets and movements, want a few", read)
+		if after := scans(); !slices.Equal(after, before) {
+			t.Errorf("addresses issued on a small install scanned %q, before them %q: want each read by its wallet alone",
+				after, before)
 		}
 		return nil
 	}); err != nil {

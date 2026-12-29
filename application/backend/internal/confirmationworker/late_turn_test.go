@@ -106,6 +106,41 @@ func TestTheLateWorkHasItsTurnWhilePendingTransactionsKeepTheLaneBusy(t *testing
 	}
 }
 
+// The same without a clock: a due late turn goes before a pending transaction, and one with nothing late gives way to it.
+func TestADueLateTurnGoesFirstAndAnEmptyOneGivesWay(t *testing.T) {
+	t.Parallel()
+	f := seedConfirmedTransactionWithoutVisibility(t)
+	processor, err := NewProcessor(f.db, "due-late-turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	drainLateWork(t, processor, f)
+	seedPendingStream(t, f.db, f.blockchainID, f.transactionID, 1)
+	mustExec(t, f.db, `DELETE FROM late_work_transactions`)
+	linkTransactionToLedger(t, f)
+	dueTurn := func() {
+		t.Helper()
+		asked := time.Now()
+		processor.lateTurn = map[uuid.UUID]time.Time{f.blockchainID: asked.Add(-time.Minute)}
+		if err := processor.ProcessNext(t.Context(), f.blockchainID, lateLinkStream); err != nil {
+			t.Fatalf("a run whose late turn is due: %v, want it to find the late credit, then the pending transaction", err)
+		}
+		if processor.lateTurnDue(f.blockchainID, asked) {
+			t.Fatal("the late work had its turn and stays due: nothing pending would confirm beside it")
+		}
+	}
+	dueTurn()
+	if !effectPosted(t, f.db, f.ownedEffectID) {
+		t.Fatal("a late credit waits behind a pending transaction though its turn is due")
+	}
+	dueTurn()
+	var counted bool
+	if err := f.db.Raw(`SELECT processed_position IS NOT NULL FROM chain_transactions WHERE state <> 'confirmed'`).
+		Row().Scan(&counted); err != nil || !counted {
+		t.Fatalf("a due late turn with nothing late left the pending transaction unclaimed (%v)", err)
+	}
+}
+
 // The same for the treasury gate: its catch-up waits for no idle run.
 func TestTheTreasuryGateOpensWhilePendingTransactionsKeepTheLaneBusy(t *testing.T) {
 	testutil.Budget(t)

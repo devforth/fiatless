@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	chaintron "github.com/devforth/fiatless/application/backend/internal/chainsync/tron"
+	"github.com/devforth/fiatless/application/backend/internal/ledger"
+	"github.com/devforth/fiatless/application/backend/internal/models"
 	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
@@ -116,6 +119,15 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 			f := seedTronNetwork(t)
 			first := settleTronPayout(t, &f, 42, 420_000, true)
 			seedTreasuryWalletOf(t, f.db, f.transactionID, "m/44h/195h/0h/0/0")
+			// Another attempt held less: no fee is measured against it.
+			testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
+				mustExec(t, tx, `
+					INSERT INTO withdrawal_reservations
+					SELECT (jsonb_populate_record(hold, '{"generation": 2, "amount": 0.000001, "status": "released",
+					        "release_reason_code": "superseded", "released_by": "lane", "settlement_posting_id": null}' || jsonb_build_object(
+					        'id', gen_random_uuid(), 'reservation_token', gen_random_uuid(), 'terminal_at', now()))).*
+					  FROM withdrawal_reservations AS hold WHERE withdrawal_id = ?`, f.withdrawalID)
+			})
 			f.rewind(t, first.Block)
 			feeSun := int64(420_000)
 			if test.charged != "0.42" {
@@ -132,6 +144,23 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 				       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 				 WHERE id = ?`, f.withdrawalID).Error, "55000", "terminal withdrawal is immutable",
 				"fail the payout and keep its amount charged")
+			var landed models.ChainTransaction
+			if err := f.db.First(&landed, "id = ?", f.transactionID).Error; err != nil {
+				t.Fatal(err)
+			}
+			byHand := f.db.Begin()
+			defer byHand.Rollback()
+			if err := (&Processor{workerID: "by hand"}).followCharge(byHand, &landed, f.withdrawalID, settledPrincipal,
+				ledger.ExactAmount{}, time.Now()); err != nil {
+				t.Fatalf("give the amount back: %v", err)
+			}
+			testutil.RequireRefusal(t, byHand.Exec(`
+				UPDATE withdrawals
+				   SET status = 'failed', failure_code = 'protocol_execution_failed', failure_message = 'by hand',
+				       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+				 WHERE id = ?`, f.withdrawalID).Error, "55000", "terminal withdrawal is immutable",
+				"fail a settled payout under another code than the door's")
+			byHand.Rollback()
 
 			failed, err := opstest.Fail(t, f.db, f.withdrawalID)
 			if err != nil || failed.Status != "failed" {
@@ -154,7 +183,29 @@ func TestTheDoorFailsAPayoutThatLandedAgainAsAFailure(t *testing.T) {
 			if got := settledByRole(t, f.db, f.withdrawalID); got != "network_fee=0.42 principal=0" {
 				t.Fatalf("off chain again the failed payout's settlement charges %q, want its fee alone", got)
 			}
+			writeAsScanner(t, f.db, f.blockchainID, f.payoutAt(t, 200, feeSun, false))
+			f.confirmAt(t, 200)
+			if charged := payoutCharged(t, f.db, f.withdrawalID, f.transactionID); charged != test.charged {
+				t.Fatalf("landed once more the failed payout charges %s, want the fee alone, %s", charged, test.charged)
+			}
 		})
+	}
+}
+
+// Off chain for good after a dearer failure, the fee stands again behind two reversals: the door gives that one back.
+func TestTheDoorGivesBackAFeeThatFollowedALanding(t *testing.T) {
+	t.Parallel()
+	f := seedTronNetwork(t)
+	first := settleTronPayout(t, &f, 42, 420_000, true)
+	seedTreasuryWalletOf(t, f.db, f.transactionID, "m/44h/195h/0h/0/0")
+	f.rewind(t, f.reincludeAt(t, first.Block, 70, 765_000, false).Block)
+	testutil.BuryCheckpointBlock(t, f.db, f.blockchainID, chaintron.Stream, chaintron.AbsenceProofDepth)
+	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = now() + interval '1 hour' WHERE status = 'canonical'`)
+	if failed, err := opstest.Fail(t, f.db, f.withdrawalID); err != nil || failed.Status != "failed" {
+		t.Fatalf("the door = %+v, %v; want the payout failed as one that can land no more", failed, err)
+	}
+	if got := settledByRole(t, f.db, f.withdrawalID); got != "network_fee=0 principal=0" {
+		t.Fatalf("after the door the settlement charges %q, want nothing", got)
 	}
 }
 

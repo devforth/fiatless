@@ -317,6 +317,7 @@ func assertRepeatedReorgAudits(
 		}
 		if metadata["chain_transaction_id"] != transaction.ID.String() ||
 			metadata["tx_hash"] != transaction.TxHash || metadata["reason"] == "" ||
+			audit.Action == "ledger.chain_effects.reapplied" && metadata["inclusion_block_hash"] == "" ||
 			len(metadata) > 4 {
 			t.Fatalf("repeated-reorg audit metadata = %#v", metadata)
 		}

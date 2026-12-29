@@ -101,15 +101,23 @@ func (f *outboundFixture) landSpend(
 		f.blockchainID).Row().Scan(&policyID); err != nil {
 		t.Fatal(err)
 	}
+	var fee int64
+	for _, input := range inputs {
+		fee += input.sats
+	}
+	for _, output := range outputs {
+		fee -= output.sats
+	}
+	fee = max(fee, 0) // a stranger's input pays the rest
 	txRowID, eventID := uuid.New(), uuid.New()
 	mustExec(t, f.db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, effective_policy_id, effective_policy_version,
+			state, succeeded, fee, raw_fee, effective_policy_id, effective_policy_version,
 			required_confirmation_count, current_confirmation_count, remaining_confirmation_count,
 			progress_percent, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?, 1, 1, 0, 1, 0, now(), false, now(), now())`,
-		txRowID, f.blockchainID, txid, blockID, position, blockHash, policyID)
+		) VALUES (?, ?, ?, ?, ?, ?, 'detected', true, ?::numeric, ?, ?, 1, 1, 0, 1, 0, now(), false, now(), now())`,
+		txRowID, f.blockchainID, txid, blockID, position, blockHash, btcText(fee), strconv.FormatInt(fee, 10), policyID)
 	mustExec(t, f.db, `
 		INSERT INTO chain_events (
 			id, blockchain_id, block_id, block_position, block_hash, event_key, tx_id, chain_transaction_id,
@@ -265,6 +273,16 @@ func TestAnOutsideSpendOfAReservedAndAnUnreservedCoinDebitsBoth(t *testing.T) {
 	if len(incidents) != 1 || incidents[0].Kind != "reserved_input_spent" || incidents[0].Amount != "-0.059" {
 		t.Fatalf("incidents = %+v, want one reserved_input_spent of -0.059", incidents)
 	}
+
+	// The other output of the transaction that made the reserved coin was no payout's.
+	f.fund(t, reserved, 1, 5_000_000)
+	f.landSpend(t, strings.Repeat("6c", 32),
+		[]consolidationCoin{{outpoint: reserved + ":1", address: f.treasury, sats: 5_000_000}},
+		[]treasuryOutput{{address: outside, sats: 4_990_000}})
+	f.drainConfirmations(t)
+	if incidents = f.treasuryIncidents(t); len(incidents) != 2 || incidents[1].Kind != "outside_outflow" || incidents[1].Amount != "-0.05" {
+		t.Fatalf("incidents = %+v, want the reserved coin's sibling as an outside_outflow of -0.05", incidents)
+	}
 }
 
 // Confirmed before the gate opened: the catch-up posts it like the rest of the history, and raises nothing.
@@ -331,9 +349,23 @@ func TestAnOutsideConsolidationOfCoinsOurSweepReservedNetsToItsFee(t *testing.T)
 // transaction.* event names it, the treasury's credit is the link's, once, and the treasury branch raises nothing.
 func TestAConsolidationTheCursorConfirmsBeforeItsLaneLinksItIsLinkedInThatStep(t *testing.T) {
 	t.Parallel()
+	for _, run := range []string{"broadcast", "signing"} {
+		t.Run(run, func(t *testing.T) { confirmBeforeTheLaneLinks(t, run == "signing") })
+	}
+}
+
+// resigned: its lane is at a dearer version when this one lands.
+func confirmBeforeTheLaneLinks(t *testing.T, resigned bool) {
 	f := newOutboundFixture(t)
 	f.openTreasuryBranch(t)
 	worker, settings, consolidation, feeSat := f.landConsolidation(t)
+	if resigned {
+		mustExec(t, f.db, `
+			UPDATE bitcoin_sweep_runs
+			   SET status = 'signing', next_attempt_at = NULL, lease_owner = 'lane', lease_acquired_at = clock_timestamp(),
+			       lease_expires_at = clock_timestamp() + interval '1 hour', lease_fencing_token = lease_fencing_token + 1
+			 WHERE blockchain_id = ?`, f.blockchainID)
+	}
 	f.confirmAsRuntime(t, consolidation)
 	fee := []map[string]string{{"asset_id": f.assetID.String(), "amount": "-" + btcText(feeSat)}}
 	if got := unannouncedAmounts(t, f.db, consolidation); !reflect.DeepEqual(got, fee) {
@@ -375,6 +407,7 @@ func TestAConsolidationItsLaneWouldRefuseIsNotLinkedByTheConfirmingStep(t *testi
 	} {
 		t.Run(conflict.name, func(t *testing.T) {
 			f := newOutboundFixture(t)
+			f.openTreasuryBranch(t)
 			worker, settings, consolidation, _ := f.landConsolidation(t)
 			testutil.WithTriggersDisabled(t, f.db, "bitcoin_utxos", func(tx *gorm.DB) {
 				mustExec(t, tx, conflict.sql, f.blockchainID)
@@ -383,6 +416,10 @@ func TestAConsolidationItsLaneWouldRefuseIsNotLinkedByTheConfirmingStep(t *testi
 			if got := f.scalar(t, `SELECT count(*)::text FROM bitcoin_sweep_transaction_links
 				WHERE chain_transaction_id = ?`, consolidation); got != "0" {
 				t.Fatalf("the confirming step wrote %s links for a run its lane refuses", got)
+			}
+			f.drainConfirmations(t)
+			if got := f.branchPostings(t, consolidation); got != "0" {
+				t.Fatalf("the treasury branch posted %s credits of a run its lane refuses, want none: it is ours", got)
 			}
 			err := worker.LinkSweeps(context.Background(), settings)
 			if !errors.Is(err, ErrSweepConflict) || !strings.Contains(err.Error(), conflict.refusal) {

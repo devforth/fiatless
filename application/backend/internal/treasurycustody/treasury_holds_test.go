@@ -21,15 +21,30 @@ func TestPayableHoldsBackOnlyWhatTheTreasuryPays(t *testing.T) {
 			n := seedTotalsNetwork(t, namespace, treasury, []string{treasury + "Deposit"}, treasury+"Stranger", 3)
 			holdFor(t, n, "payout", "2")
 			holdFor(t, n, "sweep", "3")
+			// Another asset of the network, its own payout's hold.
+			other := *n
+			other.native, other.account = uuid.New(), uuid.New()
+			testutil.MustExec(t, n.db, `
+				INSERT INTO chain_assets (id, blockchain_id, asset_key, standard, amount_model, decimals, identity,
+				    registered_revision, coin_id, state, reason_code)
+				SELECT ?, blockchain_id, 'tron_trc20:THoldsToken', 'tron_trc20', amount_model, decimals, '{}',
+				       registered_revision, coin_id, 'pending_validation', 'test'
+				  FROM chain_assets WHERE id = ?`, other.native, n.native)
+			testutil.MustExec(t, n.db, `INSERT INTO ledger_accounts (id, blockchain_id, chain_asset_id) VALUES (?, ?, ?)`,
+				other.account, n.network, other.native)
+			holdFor(t, &other, "payout", "7")
 			var rows []overviewRow
 			if err := n.db.Transaction(func(tx *gorm.DB) error { return tx.Raw(overviewSQL).Scan(&rows).Error }); err != nil {
 				t.Fatal(err)
 			}
-			held := "not listed"
+			held, ledger := "not listed", ""
 			for _, row := range rows {
 				if row.AssetID == n.native {
-					held = row.Held
+					held, ledger = row.Held, row.LedgerAvailable
 				}
+			}
+			if ledger != "-5" {
+				t.Fatalf("%s: the ledger has %s of the native asset available, want its own 0 less its own holds of 5", namespace, ledger)
 			}
 			if held != want {
 				t.Fatalf("%s holds back %s of the treasury's native asset, want %s", namespace, held, want)

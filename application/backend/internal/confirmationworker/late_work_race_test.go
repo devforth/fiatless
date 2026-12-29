@@ -303,6 +303,17 @@ func TestTheIdleTailReadsEachQueuedTransactionOnceOnStatisticsFromAOneTransactio
 		t.Logf("%q: %d windows behind %d pending transfers read %d rows, at most %d in one", plans, windows, pending,
 			total, most)
 	}
+	// On statistics of the queue itself a window must still end at the queue's tenth, or what it skips waits a whole walk.
+	mustExec(t, f.db, `ANALYZE late_work_transactions`)
+	var window lateWorkWindowRead
+	var tenth uuid.UUID
+	if err := errors.Join(
+		f.db.Raw(lateWorkWindowSQL, f.blockchainID, time.Time{}, uuid.Nil, 10).Scan(&window).Error,
+		f.db.Raw(`SELECT chain_transaction_id FROM late_work_transactions
+			ORDER BY queued_at, chain_transaction_id OFFSET 9 LIMIT 1`).Row().Scan(&tenth),
+	); err != nil || window.ID != tenth {
+		t.Fatalf("a window of ten ends at %s (%v), want the queue's tenth, %s", window.ID, err, tenth)
+	}
 }
 
 // A claim reads its window again: the rest of a full chunk still waits, so one drain posts each transaction in it even
@@ -320,16 +331,38 @@ func TestADrainPostsEveryTransactionOfAChunkItClaimedFrom(t *testing.T) {
 	// Queued last by its event, with nothing late.
 	f.confirmedCopy(t, "6c")
 	// Visible now, each in its own statement: late work in the order queued.
-	for _, transaction := range []uuid.UUID{first, second} {
-		mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
-			SELECT id, blockchain_id, 'deposit' FROM chain_transactions WHERE id = ?`, transaction)
+	show := func(transactions ...uuid.UUID) {
+		for _, transaction := range transactions {
+			mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+				SELECT id, blockchain_id, 'deposit' FROM chain_transactions WHERE id = ?`, transaction)
+		}
 	}
+	show(first, second)
 	processor.lateChunk.Store(2)
 	drainLateWork(t, processor, f)
 	for name, effect := range map[string]uuid.UUID{"first": firstEffect, "second": secondEffect} {
 		if !effectPosted(t, f.db, effect) {
-			t.Errorf("the drain left the %s transaction's effect unposted: the walk passed it with the claim", name)
+			t.Errorf("one drain left the %s transaction's effect unposted: the walk passed it with the claim", name)
 		}
+	}
+
+	// Another worker holds one, so it is passed over and the next is taken.
+	taken, takenEffect := f.confirmedCopy(t, "6d")
+	next, nextEffect := f.confirmedCopy(t, "6e")
+	show(taken, next)
+	other := f.db.Begin()
+	defer other.Rollback()
+	mustExec(t, other, `SELECT 1 FROM chain_transactions WHERE id = ? FOR NO KEY UPDATE`, taken)
+	// A claim that waits for the lock fails below instead of hanging.
+	defer time.AfterFunc(5*time.Second, func() { other.Rollback() }).Stop()
+	drainLateWork(t, processor, f)
+	if effectPosted(t, f.db, takenEffect) || !effectPosted(t, f.db, nextEffect) {
+		t.Fatal("beside a worker that holds one transaction the drain did not post the next one alone")
+	}
+	other.Rollback()
+	drainLateWork(t, processor, f)
+	if !effectPosted(t, f.db, takenEffect) {
+		t.Error("the drain left the transaction the other worker let go unposted")
 	}
 }
 
@@ -399,12 +432,15 @@ func TestTheTrackedAddressPassReadsEachDebitOnceOnStatisticsFromAOneTransactionN
 	mustExec(t, f.db, `
 		INSERT INTO chain_effects (id, blockchain_id, event_id, effect_key, effect_index, chain_asset_id, wallet_id,
 			address, amount, raw_amount, kind)
-		SELECT gen_random_uuid(), event.blockchain_id, event.id, 'moved:debit', 0, ?, NULL, 'tracked-mover',
+		SELECT gen_random_uuid(), event.blockchain_id, event.id, 'moved:debit', 0, ?, NULL,
+		       CASE WHEN event.event_key LIKE '%0001' THEN 'another-mover' ELSE 'tracked-mover' END,
 		       -0.000001, '-1', 'balance_delta'
 		  FROM chain_events AS event WHERE event.blockchain_id = ? AND event.event_key LIKE 'moved:%'`,
 		f.assetID, f.blockchainID)
 	mustExec(t, f.db, `INSERT INTO late_work_addresses (blockchain_id, chain_asset_id, address) VALUES (?, ?, ?)`,
 		f.blockchainID, f.assetID, "tracked-mover")
+	// Their events queued them already.
+	mustExec(t, f.db, `DELETE FROM late_work_transactions`)
 	read := rowsRead(t, f.db, func(tx *gorm.DB) error {
 		processor, err := NewProcessor(tx, "tracked-pass")
 		if err != nil {
@@ -416,8 +452,8 @@ func TestTheTrackedAddressPassReadsEachDebitOnceOnStatisticsFromAOneTransactionN
 	var queued int64
 	if err := f.db.Raw(`SELECT count(*) FROM late_work_transactions AS work JOIN chain_transactions AS moved
 		ON moved.id = work.chain_transaction_id WHERE moved.tx_hash ~ '^0xc3'`).Row().Scan(&queued); err != nil ||
-		queued != debits {
-		t.Fatalf("the pass queued %d of the %d moves (%v), want each", queued, debits, err)
+		queued != debits-1 {
+		t.Fatalf("the pass queued %d of the %d moves (%v), want each but the one of another address", queued, debits, err)
 	}
 	// Each debit, its event and its transaction a few times over.
 	if most := int64(10 * debits); read > most {

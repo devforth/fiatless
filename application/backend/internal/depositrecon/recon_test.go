@@ -344,6 +344,11 @@ func TestWalletsAreReadOnTheirScheduleAndNeverWhileTheirHistoryIsIncomplete(t *t
 	if got := reads(5, "5"); len(got) != 0 {
 		t.Fatalf("a compared wallet nothing moved at was read again: %v", got)
 	}
+	if err := f.runReader(t, func(context.Context, []Wallet) ([]Reading, error) {
+		return nil, errors.New("the node was asked")
+	}); err != nil {
+		t.Fatalf("a turn with no wallet due: %v", err)
+	}
 	f.movement(t, 7, f.native, depositAddress, "1", true)
 	if got := reads(7, "6"); !slices.Equal(got, []uuid.UUID{f.deposit}) {
 		t.Fatalf("a wallet that moved since its reading was not read again: %v", got)

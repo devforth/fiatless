@@ -381,14 +381,14 @@ func TestStakedMoneyIsShownApart(t *testing.T) {
 		!strings.Contains(string(native), `"gap":"40"`) {
 		t.Fatalf("asset = %s, want the 3562 staked apart from the 40 of custody and gap", native)
 	}
-	if err := record(50, "3000"); err != nil {
+	if err := record(50, "3000.000001"); err != nil {
 		t.Fatalf("record the reading: %v", err)
 	}
 	if got := f.evaluation(t, f.assetID); !got.Evaluated {
 		t.Fatal("a change of the staked amount alone dropped the reading's evaluation")
 	}
-	if got, _ := json.Marshal(overviewAsset(t, handler, f.assetID).Custody); !strings.Contains(string(got), `"staked":"3000"`) {
-		t.Fatalf("custody = %s, want the newer 3000 staked", got)
+	if got, _ := json.Marshal(overviewAsset(t, handler, f.assetID).Custody); !strings.Contains(string(got), `"staked":"3000.000001"`) {
+		t.Fatalf("custody = %s, want the newer 3000.000001 staked", got)
 	}
 	if err := record(51, ""); err != nil {
 		t.Fatalf("record the reading: %v", err)
@@ -530,6 +530,11 @@ func TestBitcoinCustodyIsItsRecordedEffects(t *testing.T) {
 	position, balance, source := f.custodyRow(t, f.assetID)
 	if position != 59 || balance != "0.7" || source != treasurycustody.SourceRecorded {
 		t.Fatalf("custody = %d/%s/%s, want 0.7 recorded at 59, below the unconfirmed movement", position, balance, source)
+	}
+	var block string
+	if err := f.db.Raw(`SELECT COALESCE(block_hash, '') FROM treasury_custody WHERE blockchain_id = ?`, f.blockchainID).
+		Row().Scan(&block); err != nil || block != f.blockHash(59) {
+		t.Fatalf("the custody at 59 names block %q (%v), want %q, by which a reorg of it shows", block, err, f.blockHash(59))
 	}
 	if got := f.evaluation(t, f.assetID); got.Reason != nil || got.Counted == nil || *got.Counted != "0" {
 		t.Fatalf("evaluation = %+v, want settled with nothing counted", got)

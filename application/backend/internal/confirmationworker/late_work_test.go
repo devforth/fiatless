@@ -3,7 +3,9 @@ package confirmationworker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,7 +213,8 @@ func TestAChangeQueuedWhileTheIdleTailDropsTheRowQueuesItAgain(t *testing.T) {
 		// Sets the change up; the write it returns queues the transaction.
 		write func(*testing.T, lateLinkFixture) func() error
 	}{
-		{"a naming", statement(`UPDATE chain_effects SET wallet_id = wallet_id WHERE id = ?`)},
+		{"a naming", statement(`UPDATE chain_effects SET wallet_id = wallet_id
+			WHERE event_id = (SELECT event_id FROM chain_effects WHERE id = ?)`)},
 		{"a visibility row", statement(`
 			INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 			SELECT id, blockchain_id, 'deposit' FROM chain_transactions
@@ -255,8 +258,7 @@ func TestAChangeQueuedWhileTheIdleTailDropsTheRowQueuesItAgain(t *testing.T) {
 			tail := make(chan error, 1)
 			go func() {
 				tail <- f.db.Transaction(func(tx *gorm.DB) error {
-					if err := tx.Exec(`SELECT 1 FROM late_work_transactions WHERE chain_transaction_id = ?
-						FOR UPDATE SKIP LOCKED`, f.transactionID).Error; err != nil {
+					if _, _, err := lockLateWork(tx, f.blockchainID, lateWorkPosition{}, nil, 1); err != nil {
 						return err
 					}
 					close(picked)
@@ -274,6 +276,16 @@ func TestAChangeQueuedWhileTheIdleTailDropsTheRowQueuesItAgain(t *testing.T) {
 				<-tail
 				t.Fatalf("the writer did not wait for the row the idle tail holds: %v", err)
 			case <-time.After(300 * time.Millisecond):
+			}
+			if err := f.db.Transaction(func(tx *gorm.DB) error {
+				mustExec(t, tx, `SET LOCAL lock_timeout = '1s'`)
+				chunk, _, err := lockLateWork(tx, f.blockchainID, lateWorkPosition{}, nil, 1)
+				if err == nil && len(chunk) != 0 {
+					err = fmt.Errorf("it took %v", chunk)
+				}
+				return err
+			}); err != nil {
+				t.Errorf("another worker's chunk does not pass over the row this one holds: %v", err)
 			}
 			close(release)
 			if err := <-tail; err != nil {
@@ -329,6 +341,30 @@ func TestTheQueueWaitsOutACountWithoutWaitingOrFailing(t *testing.T) {
 	}
 }
 
+// An address posted again while the lane queues its earlier debits stays queued: the next pass reads the newer posting.
+func TestAnAddressPostedAgainWhileItsDebitsAreQueuedStaysQueued(t *testing.T) {
+	t.Parallel()
+	f := seedTreasuryNetwork(t, tronTreasury)
+	f.track(t, 10, "5")
+	var again sync.Once
+	if err := f.db.Callback().Raw().Before("gorm:raw").Register("late-work-tracked-again", func(db *gorm.DB) {
+		if strings.Contains(db.Statement.SQL.String(), "WITH seen AS") {
+			again.Do(func() { f.track(t, 12, "1") })
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for pass, want := range []int64{1, 0} {
+		if read, err := f.processor.queueTrackedAddresses(t.Context(), f.blockchainID); err != nil || read != 1 {
+			t.Fatalf("pass %d read %d addresses, %v; want the one posted at", pass+1, read, err)
+		}
+		var left int64
+		if err := f.db.Raw(`SELECT count(*) FROM late_work_addresses`).Scan(&left).Error; err != nil || left != want {
+			t.Fatalf("pass %d left %d addresses queued (%v), want %d", pass+1, left, err, want)
+		}
+	}
+}
+
 // A chunk read past its cut is halved and read again, never failed: one too big for the lease would otherwise fail
 // every run at the same size.
 func TestALateWorkChunkPastItsCutIsHalvedAndNeverFails(t *testing.T) {
@@ -368,6 +404,17 @@ func TestALateWorkChunkPastItsCutIsHalvedAndNeverFails(t *testing.T) {
 	drainLateWork(t, processor, f)
 	if lateWorkQueued(t, f.db, f.transactionID) {
 		t.Fatal("the run after the queue's lock left the transaction queued")
+	}
+	// A chunk of one has no half, so it is read to its end.
+	processor.lateChunk.Store(1)
+	waited := f.db.Begin()
+	mustExec(t, waited, `LOCK TABLE late_work_transactions IN ACCESS EXCLUSIVE MODE`)
+	released := make(chan struct{})
+	time.AfterFunc(lateWorkCut+300*time.Millisecond, func() { waited.Rollback(); close(released) })
+	_, _, err = processor.lateWorkChunk(t.Context(), f.blockchainID, new([]uuid.UUID))
+	<-released
+	if err != nil {
+		t.Fatalf("a chunk of one that waits past the cut = %v, want it read to its end", err)
 	}
 }
 

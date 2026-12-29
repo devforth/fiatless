@@ -98,6 +98,24 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 	if earlyPostings != 0 {
 		t.Fatalf("provisional effects changed confirmed balance: %d postings", earlyPostings)
 	}
+	var early models.ChainEvent
+	if err := db.First(&early, "chain_transaction_id = ?", transaction.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if early.Finality != models.ChainFinalityProvisional {
+		t.Fatalf("the event of a transaction still confirming is %s, want provisional", early.Finality)
+	}
+	confirmationworker.MustExec(t, db, `UPDATE chain_sync_checkpoints SET scanner_stale = true WHERE id = ?`, checkpointID)
+	if err := processor.ProcessNext(context.Background(), network.BlockchainID, confirmationTestStream); err != nil {
+		t.Fatalf("a pending payment is not told that its scanner became stale: %v", err)
+	}
+	// A history walk stored it in another fork's block of that height too.
+	fork := uuid.Max
+	confirmationworker.MustExec(t, db, `
+		INSERT INTO chain_events
+		SELECT (jsonb_populate_record(event, jsonb_build_object('id', ?::uuid, 'event_key', event_key || ':fork',
+		        'status', 'observed', 'source', 'indexer', 'block_id', NULL, 'block_hash', '0x' || repeat('fe', 32)))).*
+		  FROM chain_events AS event WHERE id = ?`, fork, early.ID)
 
 	advanceConfirmationCheckpoint(t, db, checkpointID, 114, 114)
 	if err := processor.ProcessNext(context.Background(), network.BlockchainID, confirmationTestStream); err != nil {
@@ -118,6 +136,11 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 	}
 	if event.Status != models.ChainEventStatusCanonical || event.Finality != models.ChainFinalityConfirmed {
 		t.Fatalf("confirmed event finality = %s/%s", event.Status, event.Finality)
+	}
+	var forked models.ChainEvent
+	if err := db.First(&forked, "id = ?", fork).Error; err != nil || forked.Status != models.ChainEventStatusObserved {
+		t.Fatalf("the payment's event in another fork's block is %s after its confirmation (%v), want observed: promoted, "+
+			"it credits the payment twice", forked.Status, err)
 	}
 	var postings []models.LedgerPosting
 	if err := db.Order("created_at, id").Find(&postings).Error; err != nil {
@@ -156,6 +179,7 @@ func TestConfirmationWorkerCountProgressSettlementAndReorgReversal(t *testing.T)
 	}
 	if len(postings) != 2 || postings[1].SourceType != models.LedgerPostingSourceReversal ||
 		postings[1].Direction != models.LedgerPostingDirectionDebit || postings[1].Amount.String() != "2" ||
+		!postings[1].EffectiveAt.Equal(reorgTime) ||
 		postings[1].ReversesPostingID == nil || *postings[1].ReversesPostingID != postings[0].ID {
 		t.Fatalf("reorg reversal postings = %#v", postings)
 	}

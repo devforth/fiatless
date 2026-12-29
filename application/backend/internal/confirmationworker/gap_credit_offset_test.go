@@ -181,18 +181,32 @@ func TestAGapCreditItsLateChainEffectRepeatsIsReversedBesideIt(t *testing.T) {
 	if strings.Join(incidents, ", ") != "deposit_gap superseded" {
 		t.Fatalf("after the comparison the incidents are %q, want the superseded gap alone", incidents)
 	}
+	// A reorg takes T, which lands again: the credit it repeats was reversed already.
+	f.reorg(t, repeated, "0x"+strings.Repeat("ab", 32))
+	confirmAndName(t, f.db, f.blockchainID, chainevm.Stream, f.call(t, "0x"+strings.Repeat("ac", 32), f.stranger, nil,
+		[]chainevm.InternalTransfer{{TracePath: "0", From: f.caller, To: strings.ToLower(f.customerA),
+			ValueAtomic: "1500000000000000000"}}), f.addressMode())
+	if got := f.etherAtA(t, incident); got != "1.5 superseded" {
+		t.Fatalf("once T landed again the ledger holds %s at A, want its 1.5 with the gap superseded once", got)
+	}
 }
 
 // Two credits naming one movement: the movement repeats one of them, the first, and the other stays credited.
 func TestALateEffectSupersedesOneCreditOfItsMovement(t *testing.T) {
 	t.Parallel()
 	f := seedEVMCustomers(t)
-	first := creditGapAtA(t, f, "1.5", lateCallHash)
+	// An earlier payment to A is another movement, and so is the token the late one brings beside its ether.
+	confirmAndName(t, f.db, f.blockchainID, chainevm.Stream, f.transferAt(t, "d3", 90, "0x"+strings.Repeat("e9", 32),
+		f.stranger, f.customerA, "21000000000000"), f.addressMode())
+	first := openGapAtA(t, f, "2.5", "1")
+	creditAgain(t, f, first, "1.5", lateCallHash)
 	// The chain held 1.5 more at the next comparison, and the operator named the same transaction again.
-	second := openGapAtA(t, f, "3", "1.5")
+	second := openGapAtA(t, f, "4", "2.5")
 	creditAgain(t, f, second, "1.5", lateCallHash)
-	f.payLate(t, []string{f.customerA}, "1500000000000000000")
-	if got := f.etherAtA(t, first) + " / " + f.etherAtA(t, second); got != "3 superseded / 3 credited" {
+	f.confirm(t, f.stranger, []chainevm.LogObservation{erc20TransferLog(3, f.contract, f.stranger, f.customerA, 5_000_000)},
+		[]chainevm.InternalTransfer{{TracePath: "0", From: f.caller, To: strings.ToLower(f.customerA),
+			ValueAtomic: "1500000000000000000"}})
+	if got := f.etherAtA(t, first) + " / " + f.etherAtA(t, second); got != "4 superseded / 4 credited" {
 		t.Fatalf("the ledger and the gaps read %s, want the first credit superseded and the second kept", got)
 	}
 	var reversals []string
@@ -200,6 +214,26 @@ func TestALateEffectSupersedesOneCreditOfItsMovement(t *testing.T) {
 		depositrecon.CreditReversedEvent).Scan(&reversals).Error; err != nil ||
 		len(reversals) != 1 || reversals[0] != first.String() {
 		t.Fatalf("reversal events name the credits %v (%v), want the first alone", reversals, err)
+	}
+}
+
+// One transaction repeats the credits of two addresses: both go back, and the merchant is told of each.
+func TestOneTransactionSupersedesTheCreditsOfBothItsAddresses(t *testing.T) {
+	t.Parallel()
+	f := seedEVMCustomers(t)
+	other := f
+	other.depositA = f.depositB
+	credits := []uuid.UUID{creditGapAtA(t, f, "1.5", lateCallHash), creditGapAtA(t, other, "2", lateCallHash)}
+	f.payLate(t, []string{f.customerA, f.customerB}, "1500000000000000000", "2000000000000000000")
+	var repeated uuid.UUID
+	if err := f.db.Raw(`SELECT id FROM chain_transactions WHERE tx_hash = ?`, lateCallHash).Row().Scan(&repeated); err != nil {
+		t.Fatal(err)
+	}
+	for _, credit := range credits {
+		if got := f.etherAtA(t, credit); got != "3.5 superseded" {
+			t.Fatalf("the ledger holds %s, want both payments once and both gaps superseded", got)
+		}
+		testutil.CreditReversedOnce(t, f.db, credit, depositrecon.ReversedByChainEffect, &repeated)
 	}
 }
 

@@ -209,6 +209,11 @@ func TestTheCountRefusesWhatItCannotCount(t *testing.T) {
 		}
 		_, err := f.countTreasury(t, f.assetID, 50, "5")
 		requireCountRefusal(t, err, ops.CountStale, "")
+		token := f.token(t, "TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
+		f.readTreasury(t, token, 50, "3")
+		if _, err := f.countTreasury(t, token, 50, "3"); err != nil {
+			t.Fatalf("the network's other asset at the position of a count: %v", err)
+		}
 	})
 	t.Run("nothing to count", func(t *testing.T) {
 		f := seedTreasuryNetwork(t, tronTreasury)
@@ -263,6 +268,10 @@ func TestTheCountRefusesWhatItCannotCount(t *testing.T) {
 			VALUES (?, ?, 20)`, f.blockchainID, f.assetID)
 		f.record(t, treasuryTransaction{position: 40, effects: []treasuryEffect{
 			{address: f.network.treasury, amount: "5"},
+		}})
+		// A payment to another still confirming is not this movement's.
+		f.record(t, treasuryTransaction{position: 900, pending: true, effects: []treasuryEffect{
+			{address: f.network.foreign, amount: "1"},
 		}})
 		f.readTreasury(t, f.assetID, 50, "5")
 		_, err := f.countTreasury(t, f.assetID, 50, "5")
@@ -460,7 +469,9 @@ func TestAZeroGapStartsEVMCounting(t *testing.T) {
 func TestThePinLeavesOurOtherAddressesDebitToTheBranch(t *testing.T) {
 	t.Parallel()
 	t.Run("EVM before its first Count", func(t *testing.T) {
-		f := seedTreasuryNetwork(t, evmTreasury)
+		f := seedTreasuryNetwork(t, evmChecksummedTreasury)
+		// As the effects spell its wallets.
+		f.network.treasury, f.network.ours = lowerASCII(f.network.treasury), lowerASCII(f.network.ours)
 		f.track(t, 10, "2")
 		recovery, _ := f.record(t, treasuryTransaction{position: 30, effects: []treasuryEffect{
 			{address: f.network.ours, amount: "-2"}, {address: f.network.treasury, amount: "2"},
@@ -511,10 +522,11 @@ func TestThePinLeavesOurOtherAddressesDebitToTheBranch(t *testing.T) {
 func TestACountBelowAnOpenGateOnlyMovesThePin(t *testing.T) {
 	t.Parallel()
 	f := seedTreasuryNetwork(t, tronTreasury)
-	f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
+	token := f.token(t, "tron:trc20:TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t", 1)
+	had, _ := f.record(t, treasuryTransaction{position: 10, effects: []treasuryEffect{
 		{address: f.network.treasury, amount: "100"},
 	}})
-	f.completeHistory(t, 1, f.assetID)
+	f.completeHistory(t, 1, f.assetID, token)
 	f.drain(t)
 	if position, opened := f.gate(t, f.assetID); !opened || position != 10 {
 		t.Fatalf("gate = %d/%t, want the catch-up to open it at 10", position, opened)
@@ -527,9 +539,25 @@ func TestACountBelowAnOpenGateOnlyMovesThePin(t *testing.T) {
 	if position, _ := f.gate(t, f.assetID); position != 10 {
 		t.Fatalf("gate moved to %d; only the pin moves", position)
 	}
+	// Stored after the Count: a movement of its own block, which it took in, and one of an asset it never read.
+	f.record(t, treasuryTransaction{position: 50, pending: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "5"},
+	}})
+	f.record(t, treasuryTransaction{position: 45, pending: true, effects: []treasuryEffect{
+		{address: f.network.treasury, amount: "4", asset: token},
+	}})
 	f.drain(t)
 	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(130)) {
 		t.Fatalf("balance = %s, want 130", got)
+	}
+	projectCanonicalOrphan(t, f.db, had, "treasury-pin-test")
+	f.reinclude(t, had, 11)
+	f.drain(t)
+	if got := f.balance(t, f.assetID); !got.Equal(decimal.NewFromInt(130)) {
+		t.Fatalf("balance = %s once a reorg moved the 100 the ledger had before the Count, want 130", got)
+	}
+	if got := f.balance(t, token); !got.Equal(decimal.NewFromInt(4)) {
+		t.Fatalf("the token nobody counted reads %s, want its 4", got)
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/dbclock"
@@ -53,6 +54,8 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	}
 	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, nil)
 
+	// Its block told no time.
+	mustExec(t, fixture.db, `UPDATE chain_events SET event_time = NULL`)
 	linkTransactionToLedger(t, fixture)
 	requireOwnedArmsAgree(t, fixture.db, fixture.transactionID, []uuid.UUID{fixture.ownedEffectID})
 
@@ -68,9 +71,10 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 		Direction     string          `gorm:"column:direction"`
 		Amount        decimal.Decimal `gorm:"column:amount"`
 		Role          string          `gorm:"column:role"`
+		EffectiveAt   time.Time       `gorm:"column:effective_at"`
 	}
 	if err := fixture.db.Raw(`
-		SELECT chain_effect_id, ledger_account_id, direction, amount, role
+		SELECT chain_effect_id, ledger_account_id, direction, amount, role, effective_at
 		  FROM ledger_postings
 		 WHERE source_type = 'chain_effect'
 		 ORDER BY chain_effect_id
@@ -83,6 +87,9 @@ func TestConfirmedTransactionMaterializesAnEffectItsLinkArrivedTooLateFor(t *tes
 	if posted[0].ChainEffectID != fixture.ownedEffectID {
 		t.Fatalf("posted effect = %s, want the owned one %s",
 			posted[0].ChainEffectID, fixture.ownedEffectID)
+	}
+	if time.Since(posted[0].EffectiveAt) > time.Hour {
+		t.Fatalf("a payment whose block told no time is dated %s, want when it posted", posted[0].EffectiveAt)
 	}
 	if posted[0].Direction != "credit" || posted[0].Role != "chain_effect" ||
 		!posted[0].Amount.Equal(decimal.RequireFromString("12.5")) {

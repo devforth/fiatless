@@ -356,6 +356,15 @@ func TestADepositGapCreditRefusesWhatTheOperatorDidNotSee(t *testing.T) {
 				depositGapConsoleAction, f.incident.String(), "3", gapReason, "", "10 minutes"})
 			return request
 		}, "", true},
+		"a row no person wrote": {func(t *testing.T, f *gapFixture) CreditDepositGapRequest {
+			request, written := f.request(t, f.incident, "3", ""), uuid.New()
+			testutil.MustExec(t, f.db, `
+				INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, after_state, occurred_at)
+				SELECT ?, 'system', actor_id, action, target_type, target_id, after_state, occurred_at
+				  FROM audit_events WHERE id = ?`, written, request.ConsoleAuditEventID)
+			request.ConsoleAuditEventID = written
+			return request
+		}, "", true},
 	}
 	for name, tc := range refusals {
 		t.Run(name, func(t *testing.T) {

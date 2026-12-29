@@ -60,6 +60,9 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 				t.Fatalf("fail the payout: %v", err)
 			}
 
+			f.record(t, treasuryTransaction{position: 50, pending: true, effects: []treasuryEffect{
+				{address: f.network.foreign, amount: "1"},
+			}})
 			landed, _ := f.record(t, treasuryTransaction{position: 60, hash: hash, pending: true,
 				effects: []treasuryEffect{
 					{address: f.network.treasury, amount: "-2.5"}, {address: f.network.foreign, amount: "2.5"},
