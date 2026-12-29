@@ -59,7 +59,7 @@ WORKDIR /code
 COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --omit=optional
 
-FROM postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54 AS postgres
+FROM postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 AS postgres
 
 # The one image: the api, the console and an embedded PostgreSQL, run by application/deploy/omnibus/start.sh.
 FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS omnibus
