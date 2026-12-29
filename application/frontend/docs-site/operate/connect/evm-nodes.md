@@ -87,7 +87,7 @@ It runs on Ethereum's seed, `ETHEREUM_WALLET_MNEMONIC`, so its treasury and cust
    ([Applying a change](../install/configuration.md#apply-a-change)).
 4. Check that `/readyz` answers `ready`, that the network's page shows its last block moving, and that its treasury is
    the one your own tools derive ([Treasuries](../install/launch-checklist.md#bind-treasuries)).
-5. Send small test deposits and payouts. No network added this way has run on mainnet yet.
+5. Send small test deposits and payouts.
 
 After the first start, change the fee limits on the network's page: the settings no longer count.
 

@@ -5,9 +5,8 @@ external: [online_delete]
 
 # Bitcoin, Solana and XRPL
 
-What each node must answer, which plans do, and the lines to set. These networks take deposits, pay out and sweep, but
-their payouts and sweeps have not been run on mainnet yet: start with small amounts. What Fiatless believes of a node
-is under [Nodes](nodes.md#trust-model).
+What each node must answer, which plans do, and the lines to set. These networks take deposits, pay out and sweep. What
+Fiatless believes of a node is under [Nodes](nodes.md#trust-model).
 
 Prices were read in November and December 2026 from each vendor's own page. We have not bought these plans: check a node
 as shown below before you rely on it.
@@ -46,7 +45,7 @@ To check a node, `bitcoin-cli getnetworkinfo` must report a `version` of 250000 
 
 ## Solana {#solana}
 
-Solana support is early and has known issues. It has not been tested against a production mainnet node.
+Solana support is early and has known issues.
 
 | Fiatless needs | Without it |
 |---|---|

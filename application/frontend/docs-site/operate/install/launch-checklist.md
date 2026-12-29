@@ -144,6 +144,5 @@ live.
   else uses ([Overview](../index.md#real-money)).
 - **Backups.** Use point-in-time recovery and test a restore. After a restore from a plain dump, payouts made since could
   be paid again ([Backups](../run/backups-and-recovery.md)).
-- **Bitcoin, XRPL and Solana.** They have passed on their test networks only: run your own funded cycles on mainnet first.
-  On Bitcoin keep Auto sweep on, since payouts spend only the treasury that sweeps fill.
+- **Bitcoin.** Keep Auto sweep on, since payouts spend only the treasury that sweeps fill.
 - **Upgrades.** Read each release's notes, and keep the backup from before the upgrade until you accept the new release.

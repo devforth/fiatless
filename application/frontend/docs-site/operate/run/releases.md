@@ -31,4 +31,3 @@ upgraded: `fiatless migrate` refuses it, and the install starts on a new one
 - Fiatless notifies nobody by itself: route its alert rules to a person ([Monitoring](../connect/monitoring.md)).
 - The API limits no request rate: limit it at your TLS terminator.
 - One merchant per install.
-- Bitcoin, Solana and XRPL payouts and sweeps have passed acceptance on their test networks only.
