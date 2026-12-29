@@ -42,7 +42,7 @@ const (
 	// A running server's superuser DSN (scripts/test-postgres.sh env): StartSharedPostgres then starts no container.
 	postgresDSNEnv = "FIATLESS_TEST_POSTGRES_DSN"
 	// What every test server, script and CI job starts (TestEveryPostgresPinIsTheTestServers).
-	PostgresImage = "postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54"
+	PostgresImage = "postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8"
 )
 
 type sharedState struct {

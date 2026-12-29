@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
 
 # Base images by digest, which a registry cannot move; Dependabot proposes new ones.
-FROM golang:1.27.5-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS backend-builder
+FROM golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS backend-builder
 
 WORKDIR /src
 
@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
         ./cmd/fiatless
 
 # The one image takes only its node binary.
-FROM node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS admin-builder
+FROM node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS admin-builder
 
 ENV CI=true
 # No dependency runs an install script, here or in the SPA's own install.
@@ -52,17 +52,17 @@ RUN --mount=type=cache,target=/root/.npm find . -path ./node_modules -prune -o \
 
 # What the console runs on, without its development tools: CI's --omit=dev audit reads all of this tree. Optional
 # packages go too: --omit=dev alone keeps typescript, an optional peer of vue, which nothing at runtime loads.
-FROM node:26.15.0-alpine3.25@sha256:df75aada7d777a1df91caffb68473c444bd6c9704280d878e6d66b4f638a58d3 AS console-dependencies
+FROM node:26.15.1-alpine3.25@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS console-dependencies
 
 ENV NPM_CONFIG_IGNORE_SCRIPTS=true
 WORKDIR /code
 COPY application/frontend/admin-app/package.json application/frontend/admin-app/package-lock.json ./
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --omit=optional
 
-FROM postgres:19.0-alpine3.25@sha256:ccbaa9d38cdd48ded82d58c008539b7548dc854a5691aa1807f07f64d4104f54 AS postgres
+FROM postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8 AS postgres
 
 # The one image: the api, the console and an embedded PostgreSQL, run by application/deploy/omnibus/start.sh.
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS omnibus
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS omnibus
 
 COPY --from=postgres /usr/local/bin/ /usr/local/bin/
 COPY --from=postgres /usr/local/lib/ /usr/local/lib/
@@ -72,7 +72,7 @@ COPY --from=admin-builder /usr/local/bin/node /usr/local/bin/node
 # the libraries the rest links, found as the postgres image finds them. No home: /app, /code and everything in them
 # are root's, so no service can replace its own code. fiatless runs the api, and each part where it has a container of
 # its own; in the one container the console runs as fiatless-console and PostgreSQL as postgres (omnibus/start.sh).
-# busybox from the repository: 3.25.0's 1.38.0-r9 carries CVE-2026-124747 (wget's FTP resume), fixed in r12.
+# busybox from the repository: 3.25.1's 1.38.0-r9 carries CVE-2026-124747 (wget's FTP resume), fixed in r12.
 RUN rm -rf /usr/local/bin/gosu /usr/local/bin/docker-* /usr/local/lib/postgresql/llvmjit* \
         /usr/local/lib/postgresql/bitcode /usr/local/lib/postgresql/*plperl* /usr/local/lib/postgresql/*plpython* \
         /usr/local/lib/postgresql/pltcl* /usr/local/share/postgresql/extension/*plperl* \
