@@ -59,6 +59,8 @@ One install serves one merchant.
 
 ## Real money {#real-money}
 
+A client of DevForth, which makes Fiatless, runs it on main networks with real money.
+
 Real money runs the production composition: the same image as separate containers, beside your own PostgreSQL
 ([Deploy](install/deploy.md#composition)). The one image will do on a host nobody else uses, since whoever runs Docker
 there reaches the seeds. Either way, work through the [launch checklist](install/launch-checklist.md) before the first

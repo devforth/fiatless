@@ -10,6 +10,8 @@ TRON, Solana and XRPL, with ERC-20 and TRC-20 tokens such as USDT and USDC on
 the chains that carry them; payouts and sweeps run on every one of these
 networks. Ethereum mainnet and BNB Smart Chain are built in; each other EVM
 chain is one setting. Solana support is early and has known issues.
+A client of DevForth, which makes Fiatless, runs it on main networks with real
+money.
 Custody stays with the operator: every address is derived from the
 operator's own seeds and every payout is signed on the operator's server, so no
 third party holds keys or money. Every movement lands in an append-only ledger
