@@ -115,8 +115,8 @@ func mustRequest(t *testing.T, target string) *http.Request {
 	return request
 }
 
-// mempool.space refuses every client that sends Go's own name, however few its requests.
-func TestARequestNeverCarriesGosOwnName(t *testing.T) {
+// mempool.space answers 429 to most requests that carry the name net/http sends over HTTP/2.
+func TestDoNeverSendsGosOwnName(t *testing.T) {
 	var got string
 	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got = r.UserAgent() }))
 	defer server.Close()
@@ -133,7 +133,7 @@ func TestARequestNeverCarriesGosOwnName(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = response.Body.Close()
-		if want := cmp.Or(own, userAgent); got != want {
+		if want := cmp.Or(own, userAgent); got != want || got == "" || strings.HasPrefix(got, "Go-http-client") {
 			t.Errorf("a request naming itself %q was sent as %q, want %q", own, got, want)
 		}
 	}

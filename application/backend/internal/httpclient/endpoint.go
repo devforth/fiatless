@@ -6,13 +6,13 @@ import (
 	"regexp"
 )
 
-// mempool.space answers 429 to Go's own name, Go-http-client, on the first request. This one names no product: a
-// provider need not learn which hosts run a payment gateway.
+// mempool.space answers 429 to most requests named Go-http-client/2.0, net/http's name over HTTP/2, even the first
+// (seen 2026-12-30). This one names no product.
 const userAgent = "blockchain-client/1.0"
 
-// Do is how every node, index and explorer client sends: a redirect is refused, never followed, since a provider's
-// could aim the call at an internal service or move it to plain http; and the error shows the endpoint as scheme and
-// host only, since net/http quotes the whole URL and a provider's key rides in its path, query or user info.
+// Do is how the Bitcoin, Tron and XRPL clients that speak HTTP send: a redirect is refused, never followed, since a
+// provider's could aim the call at an internal service or move it to plain http; and the error shows the endpoint as
+// scheme and host only, since net/http quotes the whole URL and a provider's key rides in its path, query or user info.
 func Do(client *http.Client, request *http.Request) (*http.Response, error) {
 	if request.Header.Get("User-Agent") == "" {
 		request.Header.Set("User-Agent", userAgent)
