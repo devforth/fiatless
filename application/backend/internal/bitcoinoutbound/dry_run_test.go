@@ -108,6 +108,8 @@ func TestTheNodesDryRunDecidesEveryBitcoinSendOfCommittedBytes(t *testing.T) {
 		{name: "a parameter type the node will not take",
 			err: &chainbitcoin.RPCError{Code: -3, Message: "Expected type bool, got number"}, want: "broadcast/1/-/-/2/1/1"},
 		{name: "bytes it holds already", reason: "txn-already-in-mempool", want: "broadcast/1/-/-/2/1/1"},
+		{name: "bytes it holds under another witness", reason: "txn-same-nonwitness-data-in-mempool", want: "broadcast/1/-/-/2/1/1"},
+		{name: "bytes its chain holds", reason: "txn-already-known", want: "broadcast/1/-/-/2/1/1"},
 		{name: "a dust output", reason: "dust", want: dryRunRefused},
 		{name: "a script it will not relay", reason: "scriptpubkey", want: dryRunRefused},
 		{name: "bytes it will not decode", err: &chainbitcoin.RPCError{Code: -22, Message: "TX decode failed"},

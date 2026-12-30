@@ -275,6 +275,8 @@ func TestAMempoolReadingEndsWithTheBlockItWasTakenAt(t *testing.T) {
 	node.tip, node.spenders = Tip{}, map[string]string{oldCoin + ":0": old.TxID}
 	restored.cycle(t, node)
 	restored.requireAcceptWaitsForTheMempool(t, "with the old transaction back in the mempool", old.TxID)
+	restored.landAgain(t, transaction)
+	restored.requireAcceptWaitsForTheMempool(t, "with the old transaction in a block no confirmation counted yet", old.TxID)
 	if node.calls != 0 {
 		t.Fatalf("the restored lane sent %d times", node.calls)
 	}

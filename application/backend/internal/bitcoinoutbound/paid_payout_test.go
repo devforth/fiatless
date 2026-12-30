@@ -614,3 +614,123 @@ func TestAPaymentOfTwoPayoutsHoldsTheSecondOnceTheFirstIsSettled(t *testing.T) {
 		t.Fatalf("the lane claimed %s, want the new payout %s nothing paid", got, again)
 	}
 }
+
+// The schema ends a payout nothing it signed can pay only on a confirmed transaction that paid it, and only while it
+// holds nothing; one linked to a transaction leaves it only once a reorg took that one.
+func TestTheSchemaEndsAPayoutOnNothingButAConfirmedPaymentOfIt(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	f.signAndLoseTheAnswer(t)
+	other := strings.Repeat("7d", 32)
+	f.fund(t, other, 0, 900_000)
+	byHand := f.confirmedSpend(t, foreignSpend, []consolidationCoin{{outpoint: other + ":0", address: f.treasury, sats: 900_000}},
+		[]treasuryOutput{{address: f.destination(t), sats: 500_000}})
+	refused := func(when, state, says, sql string, args ...any) {
+		t.Helper()
+		testutil.RequireRefusal(t, f.runtime(t, func(runtime *gorm.DB) error {
+			return runtime.Exec(sql, args...).Error
+		}), state, says, when)
+	}
+	confirmRefused := func(when string, on uuid.UUID) {
+		t.Helper()
+		mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+			VALUES (?, ?, 'withdrawal') ON CONFLICT DO NOTHING`, on, f.blockchainID)
+		refused("confirmed "+when, "23514", "the ledger was never charged", `
+			UPDATE withdrawals SET status = 'confirmed', chain_transaction_id = landed.id, tx_hash = landed.tx_hash,
+			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+			  FROM chain_transactions AS landed WHERE landed.id = ? AND withdrawals.id = ?`, on, f.withdrawalID)
+	}
+	// A state no lane writes, set past the triggers so that only the rule in question is left to refuse the next one.
+	stand := func(status string, on *uuid.UUID) {
+		t.Helper()
+		testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+			mustExec(t, tx, `UPDATE withdrawals SET status = @status, chain_transaction_id = @on, next_attempt_at = NULL,
+				tx_hash = COALESCE((SELECT tx_hash FROM chain_transactions WHERE id = @on), tx_hash, @hash),
+				broadcast_at = COALESCE(broadcast_at, clock_timestamp()),
+				completed_at = CASE WHEN @status = 'confirmed' THEN clock_timestamp() END WHERE id = @id`,
+				map[string]any{"status": status, "on": on, "hash": paidElsewhere, "id": f.withdrawalID})
+		})
+	}
+	holds := func(status string) {
+		t.Helper()
+		testutil.WithTriggersDisabled(t, f.db, "withdrawal_reservations", func(tx *gorm.DB) {
+			mustExec(t, tx, `UPDATE withdrawal_reservations SET status = @status,
+				release_reason_code = CASE WHEN @status = 'released' THEN @code END,
+				released_by = CASE WHEN @status = 'released' THEN 'operator@example.test' END,
+				terminal_at = CASE WHEN @status = 'released' THEN clock_timestamp() END WHERE withdrawal_id = @id`,
+				map[string]any{"status": status, "code": ops.PaidPayoutCode, "id": f.withdrawalID})
+		})
+	}
+
+	paying := f.landSpend(t, paidElsewhere, []consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury,
+		sats: 900_000}}, []treasuryOutput{{address: f.destination(t), sats: 500_000}, {address: f.treasury, sats: 398_000}})
+	stand("broadcast", nil)
+	holds("released")
+	confirmRefused("on an equal payment by hand while its own version may land", byHand)
+	holds("active")
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		mustExec(t, tx, `UPDATE withdrawals SET status = 'queued', tx_hash = NULL, broadcast_at = NULL,
+			next_attempt_at = clock_timestamp() WHERE id = ?`, f.withdrawalID)
+	})
+
+	f.drainConfirmations(t)
+	f.ingest(t)
+	refused("sent by a transaction that did not pay it", "23514", "invalid withdrawal status transition queued -> broadcast", `
+		UPDATE withdrawals SET status = 'broadcast', tx_hash = (SELECT tx_hash FROM chain_transactions WHERE id = ?),
+		       broadcast_at = clock_timestamp(), next_attempt_at = NULL, updated_at = clock_timestamp() WHERE id = ?`,
+		f.chainTxID, f.withdrawalID)
+	stand("broadcast", nil)
+	confirmRefused("on the spend that paid it with its holds kept", paying)
+	holds("released")
+	confirmRefused("on a transaction that did not pay it", f.chainTxID)
+	holds("active")
+	stand("confirmed", &f.chainTxID)
+	f.requireHoldsKept(t, ops.PaidPayoutCode, "a transaction that paid it")
+	stand("confirming", &paying)
+	refused("back to broadcast while its transaction stands", "23514",
+		"invalid withdrawal status transition confirming -> broadcast", `UPDATE withdrawals SET status = 'broadcast',
+		chain_transaction_id = NULL, updated_at = clock_timestamp() WHERE id = ?`, f.withdrawalID)
+}
+
+// Neither a transaction another live payout signed nor a spend short of its depth ends a payout.
+func TestNoDoorEndsAPayoutOnAnotherOnesSendOrAnUnconfirmedSpend(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.broadcastSigned(t, nonPalindromicTxID)
+	own := f.scalar(t, `SELECT txid FROM bitcoin_transaction_intents WHERE withdrawal_id = ?`, f.withdrawalID)
+	f.confirmedSpend(t, own, []consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury, sats: 900_000}},
+		[]treasuryOutput{{address: f.destination(t), sats: 500_000}, {address: f.treasury, sats: 398_000}})
+	_, err := opstest.PaidBy(t, f.db, f.seedWithdrawal(t, "0.005"), own)
+	opstest.RequireRefusal(t, err, ops.PaidByNotThis, "an equal payout on what this one sent")
+
+	short := newOutboundFixture(t)
+	short.broadcastSigned(t, nonPalindromicTxID)
+	short.observeSpend(t, foreignSpend, []string{nonPalindromicTxID + ":0"})
+	mustExec(t, short.db, `
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count, created_by,
+		       change_reason, activated_at)
+		SELECT gen_random_uuid(), blockchain_id, version + 1, 2, 'test', 'a depth of two', now()
+		  FROM confirmation_policies WHERE blockchain_id = ?`, short.blockchainID)
+	depth := func(required int, state string) {
+		t.Helper()
+		testutil.WithTriggersDisabled(t, short.db, "chain_transactions", func(tx *gorm.DB) {
+			mustExec(t, tx, `
+				UPDATE chain_transactions SET state = ?, effective_policy_id = policy.id,
+				       effective_policy_version = policy.version, required_confirmation_count = policy.required_confirmation_count,
+				       remaining_confirmation_count = policy.required_confirmation_count - 1,
+				       progress_percent = 100 / policy.required_confirmation_count,
+				       confirmed_at = CASE WHEN policy.required_confirmation_count = 1 THEN now() END
+				  FROM confirmation_policies AS policy
+				 WHERE policy.blockchain_id = chain_transactions.blockchain_id AND policy.required_confirmation_count = ?
+				   AND tx_hash = ?`, state, required, foreignSpend)
+		})
+	}
+	depth(2, "confirming")
+	_, err = opstest.Fail(t, short.db, short.withdrawalID, foreignSpend)
+	opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, "a spend short of its depth")
+	depth(1, "confirmed")
+	if failed, err := opstest.Fail(t, short.db, short.withdrawalID, foreignSpend); err != nil || failed.ReleasedHolds != 2 {
+		t.Fatalf("at its depth the door = %+v, %v; want both holds back", failed, err)
+	}
+}

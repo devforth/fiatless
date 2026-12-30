@@ -2,6 +2,7 @@ package bitcoinoutbound
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -140,5 +141,41 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 	if got := f.scalar(t, `SELECT status || '/' || attempt_count FROM withdrawals WHERE id = ?`,
 		payout); got != "broadcast/1" {
 		t.Fatalf("after ten lost races, the reaper and a coin, the payout is %s, want broadcast/1", got)
+	}
+}
+
+// One damaged row fails a step before the claim on every cycle: the lane still sends the payouts it can.
+func TestAFailedStepBeforeTheClaimStopsNoPayout(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	steps := [][2]string{
+		{"adoption", "-- detected transaction is enough"},
+		{"the close of stranded sends", "UPDATE outbound_broadcast_attempts AS attempt"},
+		{"parking", "AS coins_gone"},
+	}
+	for coin := range steps {
+		f.fund(t, nonPalindromicTxID, coin, 900_000)
+		f.seedWithdrawal(t, "0.005")
+	}
+	node := &stubNode{outcome: SendAccepted}
+	worker := f.worker(t, node, &stubFees{rate: 10})
+	var failing string
+	failed := 0
+	fail := func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), failing) {
+			failed++
+			_ = tx.AddError(errors.New("a damaged row"))
+		}
+	}
+	if err := errors.Join(f.db.Callback().Row().Before("gorm:row").Register("test:fail-the-step", fail),
+		f.db.Callback().Raw().Before("gorm:raw").Register("test:fail-the-step", fail)); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range steps {
+		failing, failed, node.calls = step[1], 0, 0
+		if err := worker.ProcessNext(t.Context()); err != nil || failed != 1 || node.calls != 1 {
+			t.Errorf("with %s failing %d time(s) the cycle sent %d payouts and answered %v, want one sent", step[0], failed,
+				node.calls, err)
+		}
 	}
 }
