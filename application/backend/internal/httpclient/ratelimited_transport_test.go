@@ -39,7 +39,7 @@ func namedRequest(t *testing.T, ctx context.Context, name string) *http.Request 
 	return req
 }
 
-func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) {
+func TestAForegroundRequestGoesBeforeTheWaitingBackgroundOnes(t *testing.T) {
 	var mu sync.Mutex
 	var order []string
 	transport := NewRateLimitedTransport(10, roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -50,7 +50,7 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 	}))
 
 	var entered, finished sync.WaitGroup
-	for i := range 6 {
+	for i := range 12 {
 		entered.Add(1)
 		finished.Add(1)
 		go func(i int) {
@@ -65,18 +65,15 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 	entered.Wait()
 	// Every background request is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
-	mu.Lock()
-	served := len(order)
-	mu.Unlock()
 
 	if err := closed(transport.RoundTrip(namedRequest(t, context.Background(), "foreground"))); err != nil {
 		t.Fatal(err)
 	}
 	finished.Wait()
 
-	rank := slices.Index(order, "foreground")
-	if rank < 0 || rank > served+1 {
-		t.Fatalf("the foreground request was served %dth, %d were before it came: %v", rank+1, served, order)
+	// Never behind all of them; that it waits behind one alone is AwaitToken's own test.
+	if rank := slices.Index(order, "foreground"); rank < 0 || rank == len(order)-1 {
+		t.Fatalf("the foreground request was served last: %v", order)
 	}
 }
 

@@ -14,8 +14,7 @@ import (
 	"google.golang.org/grpc"
 )
 
-// On Tron, the live scanner's head read shares this limiter with its 8-deep prefetch, and waits
-// behind at most one prefetch for its token, never behind all of them.
+// On Tron, the live scanner's head read shares this limiter with its 8-deep prefetch, and never waits behind all of it.
 func TestTheScannersOwnCallTakesATokenAheadOfThePrefetches(t *testing.T) {
 	var mu sync.Mutex
 	var order []string
@@ -30,7 +29,7 @@ func TestTheScannersOwnCallTakesATokenAheadOfThePrefetches(t *testing.T) {
 			})
 	}
 	var entered, finished sync.WaitGroup
-	for index := range 6 {
+	for index := range 12 {
 		entered.Add(1)
 		finished.Go(func() {
 			entered.Done()
@@ -43,22 +42,20 @@ func TestTheScannersOwnCallTakesATokenAheadOfThePrefetches(t *testing.T) {
 	entered.Wait()
 	// Every prefetch is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
-	mu.Lock()
-	served := len(order)
-	mu.Unlock()
 	if err := call(context.Background(), "step"); err != nil {
 		t.Fatal(err)
 	}
 	finished.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	if rank := slices.Index(order, "step"); rank < 0 || rank > served+1 {
-		t.Fatalf("the step's call was served %dth, %d were before it came: %v", rank+1, served, order)
+	// Never behind all of them; that it waits behind one alone is AwaitToken's own test.
+	if rank := slices.Index(order, "step"); rank < 0 || rank == len(order)-1 {
+		t.Fatalf("the step's call was served last: %v", order)
 	}
 }
 
-// The Tron node's one client carries the scanner and its prefetch: a scanner call waits behind one prefetch call.
-func TestAForegroundCallQueuesBehindAtMostOneBackgroundCall(t *testing.T) {
+// The Tron node's one client carries the scanner and its prefetch: a scanner call does not wait behind all of them.
+func TestAForegroundCallGoesBeforeTheWaitingBackgroundOnes(t *testing.T) {
 	var mu sync.Mutex
 	var order []string
 	intercept := NewRateLimitedInterceptor(10).UnaryClientInterceptor()
@@ -73,7 +70,7 @@ func TestAForegroundCallQueuesBehindAtMostOneBackgroundCall(t *testing.T) {
 	}
 
 	var entered, finished sync.WaitGroup
-	for i := range 6 {
+	for i := range 12 {
 		entered.Add(1)
 		finished.Go(func() {
 			ctx := httpclient.WithBackgroundPriority(context.Background())
@@ -86,14 +83,12 @@ func TestAForegroundCallQueuesBehindAtMostOneBackgroundCall(t *testing.T) {
 	entered.Wait()
 	// Every background call is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
-	mu.Lock()
-	served := len(order)
-	mu.Unlock()
 	if err := call(context.Background(), "foreground"); err != nil {
 		t.Fatal(err)
 	}
 	finished.Wait()
-	if rank := slices.Index(order, "foreground"); rank < 0 || rank > served+1 {
-		t.Fatalf("the foreground call was served %dth, %d were before it came: %v", rank+1, served, order)
+	// Never behind all of them; that it waits behind one alone is AwaitToken's own test.
+	if rank := slices.Index(order, "foreground"); rank < 0 || rank == len(order)-1 {
+		t.Fatalf("the foreground call was served last: %v", order)
 	}
 }

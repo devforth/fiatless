@@ -171,7 +171,7 @@ func TestARefusedPrefetchIsNotRetried(t *testing.T) {
 	}
 }
 
-// The scanner's own read waits behind at most one prefetch for its token, never behind all of them.
+// The scanner's own read never waits for its token behind all of the prefetches.
 func TestTheScannersOwnReadTakesATokenAheadOfThePrefetches(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -188,7 +188,7 @@ func TestTheScannersOwnReadTakesATokenAheadOfThePrefetches(t *testing.T) {
 	client := NewRPC(node.URL, 10)
 
 	var entered, finished sync.WaitGroup
-	for index := range 6 {
+	for index := range 12 {
 		entered.Add(1)
 		finished.Go(func() {
 			entered.Done()
@@ -202,9 +202,6 @@ func TestTheScannersOwnReadTakesATokenAheadOfThePrefetches(t *testing.T) {
 	entered.Wait()
 	// Every prefetch is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
-	mu.Lock()
-	served := len(order)
-	mu.Unlock()
 	var slot uint64
 	if err := client.RPCCallForInto(context.Background(), &slot, "getSlot", []any{"step"}); err != nil {
 		t.Fatal(err)
@@ -212,8 +209,8 @@ func TestTheScannersOwnReadTakesATokenAheadOfThePrefetches(t *testing.T) {
 	finished.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	// Behind the one that waits, and one more that may be on its way to the node.
-	if rank := slices.Index(order, "step"); rank < 0 || rank > served+2 {
-		t.Fatalf("the step's read was served %dth, %d were before it came: %v", rank+1, served, order)
+	// Never behind all of them; that it waits behind one alone is AwaitToken's own test.
+	if rank := slices.Index(order, "step"); rank < 0 || rank == len(order)-1 {
+		t.Fatalf("the step's read was served last: %v", order)
 	}
 }
