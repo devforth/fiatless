@@ -11,6 +11,7 @@ import (
 
 	eth_client "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	solana_client "github.com/devforth/fiatless/application/backend/internal/blockchains/solana/client"
+	"github.com/devforth/fiatless/application/backend/internal/blockchains/tron/client/jsonrpc"
 	bitcoinsync "github.com/devforth/fiatless/application/backend/internal/chainsync/bitcoin"
 	chainxrpl "github.com/devforth/fiatless/application/backend/internal/chainsync/xrpl"
 	historybitcoin "github.com/devforth/fiatless/application/backend/internal/historybackfill/bitcoin"
@@ -39,6 +40,18 @@ func TestNoNodeClientShowsItsURLKeyOrFollowsARedirect(t *testing.T) {
 		},
 		"Esplora (BITCOIN_HISTORY_INDEX_URL)": func(base string) error {
 			_, err := esplora.NewClient(base, 0, nil).TipHeight(ctx)
+			return err
+		},
+		"Esplora address transactions (BITCOIN_HISTORY_INDEX_URL)": func(base string) error {
+			_, err := esplora.NewClient(base, 0, nil).ListAddressTransactions(ctx, "bc1qwallet", "")
+			return err
+		},
+		"Esplora address stats (BITCOIN_HISTORY_INDEX_URL)": func(base string) error {
+			discovery, err := historybitcoin.NewEsploraDiscovery(base, 0)
+			if err != nil {
+				return err
+			}
+			_, err = discovery.ConfirmedCount(ctx, "bc1qwallet")
 			return err
 		},
 		"Esplora discovery (BITCOIN_HISTORY_INDEX_URL)": func(base string) error {
@@ -78,6 +91,14 @@ func TestNoNodeClientShowsItsURLKeyOrFollowsARedirect(t *testing.T) {
 			_, err := solana_client.NewRPC(base, 0).GetSlot(ctx, "")
 			return err
 		},
+		"Solana blocks (SOLANA_NODE_URL)": func(base string) error {
+			return solana_client.NewRPC(base, 0).RPCCallWithCallback(ctx, "getBlock", nil,
+				func(*http.Request, *http.Response) error { return nil })
+		},
+		"Tron JSON-RPC (TRON_NODE_HTTP_URL)": func(base string) error {
+			_, err := jsonrpc.NewClient(base, "TRON-PRO-API-KEY", "", nil).Head(ctx)
+			return err
+		},
 		"Tronscan (TRONSCAN_BASE_URL)": func(base string) error {
 			_, _, err := tronscan.NewClient(base, "", 0, nil).BlockByNumber(ctx, 1)
 			return err
@@ -90,6 +111,14 @@ func TestNoNodeClientShowsItsURLKeyOrFollowsARedirect(t *testing.T) {
 			defer node.Close()
 			_, err = node.BlockNumber(ctx)
 			return err
+		},
+		"EVM traces (ETHEREUM_NODE_URL)": func(base string) error {
+			node, err := eth_client.NewRestrictedEthereumClient(base, 0)
+			if err != nil {
+				return err
+			}
+			defer node.Close()
+			return node.StreamCall(ctx, "debug_traceBlockByHash", nil, func(*httpclient.JSONStream) error { return nil })
 		},
 	}
 
