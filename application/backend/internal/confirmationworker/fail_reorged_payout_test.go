@@ -201,6 +201,31 @@ func TestTheDoorGivesBackAFeeThatFollowedALanding(t *testing.T) {
 	f.rewind(t, f.reincludeAt(t, first.Block, 70, 765_000, false).Block)
 	testutil.BuryCheckpointBlock(t, f.db, f.blockchainID, chaintron.Stream, chaintron.AbsenceProofDepth)
 	mustExec(t, f.db, `UPDATE chain_blocks SET block_time = now() + interval '1 hour' WHERE status = 'canonical'`)
+
+	// The schema takes the payout as failed once both its charges are back, and not with either still charged.
+	var reorged models.ChainTransaction
+	if err := f.db.First(&reorged, "id = ?", f.transactionID).Error; err != nil {
+		t.Fatal(err)
+	}
+	giveBack := func(charge settledCharge) func(tx *gorm.DB) error {
+		return func(tx *gorm.DB) error {
+			return (&Processor{workerID: "by hand"}).followCharge(tx, &reorged, f.withdrawalID, charge,
+				ledger.ExactAmount{}, time.Now())
+		}
+	}
+	fail := exec(`
+		UPDATE withdrawals
+		   SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'by hand',
+		       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+		 WHERE id = ?`, f.withdrawalID)
+	testutil.RequireRefusal(t, tryAsRuntime(t, f.db, giveBack(settledPrincipal), fail), "55000",
+		"terminal withdrawal is immutable", "fail the dead payout with its fee still charged")
+	testutil.RequireRefusal(t, tryAsRuntime(t, f.db, giveBack(settledFee), fail), "55000",
+		"terminal withdrawal is immutable", "fail the dead payout with its amount still charged")
+	if err := tryAsRuntime(t, f.db, giveBack(settledPrincipal), giveBack(settledFee), fail); err != nil {
+		t.Fatalf("fail the dead payout with both its charges back: %v", err)
+	}
+
 	if failed, err := opstest.Fail(t, f.db, f.withdrawalID); err != nil || failed.Status != "failed" {
 		t.Fatalf("the door = %+v, %v; want the payout failed as one that can land no more", failed, err)
 	}

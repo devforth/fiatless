@@ -106,7 +106,8 @@ func TestTheLateWorkHasItsTurnWhilePendingTransactionsKeepTheLaneBusy(t *testing
 	}
 }
 
-// The same without a clock: a due late turn goes before a pending transaction, and one with nothing late gives way to it.
+// The turn made due by hand, not waited for: a due late turn goes before a pending transaction, and one with nothing
+// late gives way to it.
 func TestADueLateTurnGoesFirstAndAnEmptyOneGivesWay(t *testing.T) {
 	t.Parallel()
 	f := seedConfirmedTransactionWithoutVisibility(t)

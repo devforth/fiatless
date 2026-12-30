@@ -76,6 +76,7 @@ func TestTheMempoolReadingMapsEachOutpointToItsOwnAnswer(t *testing.T) {
 		"one outpoint answered twice":    {[]string{answer(first, 0, ""), answer(first, 0, "")}, "refused"},
 		"one outpoint left out":          {[]string{answer(first, 0, ""), answer(first, 1, "")}, "refused"},
 		"another one's same output":      {[]string{answer(first, 0, ""), answer(first, 3, "")}, "refused"},
+		"its own other output":           {[]string{answer(first, 0, ""), answer(second, 0, "")}, "refused"},
 		"an answer naming no output":     {[]string{answer(first, 0, ""), fmt.Sprintf(`{"txid":%q}`, second)}, "refused"},
 		"answers out of the order asked": {[]string{answer(second, 3, spender), answer(first, 0, "")}, "refused"},
 	} {

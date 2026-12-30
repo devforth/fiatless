@@ -2,6 +2,7 @@ package evmoutbound
 
 import (
 	"bytes"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -97,8 +98,35 @@ func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
 	t.Parallel()
 	fixture, prepared, signed, _ := settledPayoutReorgedOut(t, true)
 	db, withdrawalID := fixture.db, prepared.WithdrawalID
+	// Both charges given back and the payout failed by hand, then rolled back: the schema asks for the same proof.
+	byHand := func() (answer error) {
+		testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {
+			_ = runtime.Transaction(func(tx *gorm.DB) error {
+				audit := uuid.New()
+				testutil.MustExec(t, tx, `
+					INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, metadata, occurred_at)
+					VALUES (?, 'system', 'by hand', 'withdrawal.failed', 'withdrawal', ?, '{}', now())`, audit,
+					withdrawalID.String())
+				testutil.MustExec(t, tx, `
+					INSERT INTO ledger_postings (id, ledger_account_id, blockchain_id, chain_asset_id, direction, amount, role,
+					       source_type, audit_event_id, reverses_posting_id, created_by, effective_at, created_at)
+					SELECT gen_random_uuid(), ledger_account_id, blockchain_id, chain_asset_id, 'credit', amount, 'reversal',
+					       'reversal', ?, id, 'by hand', now(), now()
+					  FROM ledger_postings WHERE withdrawal_id = ? AND source_type = 'withdrawal_settlement'`, audit,
+					withdrawalID)
+				answer = tx.Exec(`
+					UPDATE withdrawals
+					   SET status = 'failed', failure_code = 'failed_by_operator', failure_message = 'by hand',
+					       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE id = ?`, withdrawalID).Error
+				return errors.New("roll back")
+			})
+		})
+		return answer
+	}
 	refused := func(when string) {
 		t.Helper()
+		testutil.RequireRefusal(t, byHand(), "55000", "terminal withdrawal is immutable", "fail it by hand "+when)
 		_, err := opstest.Fail(t, db, withdrawalID)
 		opstest.RequireRefusal(t, err, ops.PayoutSendMayLand, when)
 		if got, want := reorgedBooks(t, db, withdrawalID),
@@ -117,6 +145,9 @@ func TestTheDoorFailsAReorgedEVMPayoutOnlyOnItsNonceProof(t *testing.T) {
 	}
 	refused("on a proof a followed reorg can still take")
 	sinkProofs(t, db, fixture.blockchainID)
+	if err := byHand(); err != nil {
+		t.Fatalf("fail it by hand on the proof: %v", err)
+	}
 
 	failed, err := opstest.Fail(t, db, withdrawalID)
 	if err != nil || failed.Status != "failed" {

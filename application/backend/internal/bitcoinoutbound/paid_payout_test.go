@@ -370,10 +370,11 @@ func TestTheSettlingDoorRefusesWithoutAPayingSpend(t *testing.T) {
 		t.Fatalf("settlement of its own landed version: %v", err)
 	}
 
-	// Someone else's money reached the destination: nothing left the treasury for this payout.
+	// Someone else's money reached the destination and the treasury: nothing left the treasury for this payout.
 	foreign := newOutboundFixture(t)
 	foreign.confirmedSpend(t, foreignSpend, []consolidationCoin{{outpoint: coin + ":0", address: foreign.destination(t),
-		sats: 600_000}}, []treasuryOutput{{address: foreign.destination(t), sats: 500_000}})
+		sats: 600_000}}, []treasuryOutput{{address: foreign.destination(t), sats: 500_000},
+		{address: foreign.treasury, sats: 90_000}})
 	_, err = opstest.PaidBy(t, foreign.db, foreign.withdrawalID, foreignSpend)
 	opstest.RequireRefusal(t, err, ops.PaidByNotThis, "a transaction that spent none of the treasury's coins")
 }
@@ -615,9 +616,10 @@ func TestAPaymentOfTwoPayoutsHoldsTheSecondOnceTheFirstIsSettled(t *testing.T) {
 	}
 }
 
-// The schema ends a payout nothing it signed can pay only on a confirmed transaction that paid it, and only while it
-// holds nothing; one linked to a transaction leaves it only once a reorg took that one.
-func TestTheSchemaEndsAPayoutOnNothingButAConfirmedPaymentOfIt(t *testing.T) {
+// While a payout's amount was never charged, the schema does not confirm it on a transaction that is short of its depth or
+// did not pay it, nor while what it signed may land, nor while it holds anything. And it does not send a linked payout
+// back to broadcast while its transaction stands.
+func TestTheSchemaRefusesTheWrongConfirmationsOfAnUnchargedPayout(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	f.fund(t, nonPalindromicTxID, 0, 900_000)
@@ -632,11 +634,12 @@ func TestTheSchemaEndsAPayoutOnNothingButAConfirmedPaymentOfIt(t *testing.T) {
 			return runtime.Exec(sql, args...).Error
 		}), state, says, when)
 	}
-	confirmRefused := func(when string, on uuid.UUID) {
+	const unpaid = "the ledger was never charged"
+	confirmRefused := func(when, says string, on uuid.UUID) {
 		t.Helper()
 		mustExec(t, f.db, `INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
 			VALUES (?, ?, 'withdrawal') ON CONFLICT DO NOTHING`, on, f.blockchainID)
-		refused("confirmed "+when, "23514", "the ledger was never charged", `
+		refused("confirmed "+when, "23514", says, `
 			UPDATE withdrawals SET status = 'confirmed', chain_transaction_id = landed.id, tx_hash = landed.tx_hash,
 			       completed_at = clock_timestamp(), updated_at = clock_timestamp()
 			  FROM chain_transactions AS landed WHERE landed.id = ? AND withdrawals.id = ?`, on, f.withdrawalID)
@@ -667,7 +670,9 @@ func TestTheSchemaEndsAPayoutOnNothingButAConfirmedPaymentOfIt(t *testing.T) {
 		sats: 900_000}}, []treasuryOutput{{address: f.destination(t), sats: 500_000}, {address: f.treasury, sats: 398_000}})
 	stand("broadcast", nil)
 	holds("released")
-	confirmRefused("on an equal payment by hand while its own version may land", byHand)
+	confirmRefused("on an equal payment by hand while its own version may land", unpaid, byHand)
+	// The debit check refuses this one too, so the text tells which rule answered.
+	confirmRefused("on the spend that pays it, short of its depth", "requires a confirmed chain transaction", paying)
 	holds("active")
 	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
 		mustExec(t, tx, `UPDATE withdrawals SET status = 'queued', tx_hash = NULL, broadcast_at = NULL,
@@ -681,9 +686,9 @@ func TestTheSchemaEndsAPayoutOnNothingButAConfirmedPaymentOfIt(t *testing.T) {
 		       broadcast_at = clock_timestamp(), next_attempt_at = NULL, updated_at = clock_timestamp() WHERE id = ?`,
 		f.chainTxID, f.withdrawalID)
 	stand("broadcast", nil)
-	confirmRefused("on the spend that paid it with its holds kept", paying)
+	confirmRefused("on the spend that paid it with its holds kept", unpaid, paying)
 	holds("released")
-	confirmRefused("on a transaction that did not pay it", f.chainTxID)
+	confirmRefused("on a transaction that did not pay it", unpaid, f.chainTxID)
 	holds("active")
 	stand("confirmed", &f.chainTxID)
 	f.requireHoldsKept(t, ops.PaidPayoutCode, "a transaction that paid it")

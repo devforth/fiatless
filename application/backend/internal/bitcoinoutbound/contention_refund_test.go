@@ -144,14 +144,15 @@ func TestABitcoinPayoutThatLosesCoinRacesToAnotherReplicaKeepsItsAttempts(t *tes
 	}
 }
 
-// One damaged row fails a step before the claim on every cycle: the lane still sends the payouts it can.
-func TestAFailedStepBeforeTheClaimStopsNoPayout(t *testing.T) {
+// One damaged row fails a repair step before the claim on every cycle: the lane still sends the payouts it can.
+func TestAFailedRepairStepBeforeTheClaimStopsNoPayout(t *testing.T) {
 	t.Parallel()
 	f := newOutboundFixture(t)
 	steps := [][2]string{
 		{"adoption", "-- detected transaction is enough"},
 		{"the close of stranded sends", "UPDATE outbound_broadcast_attempts AS attempt"},
 		{"parking", "AS coins_gone"},
+		{"the resend of reorged payouts", "SELECT id, status, tx_hash FROM withdrawals WHERE id = signed.withdrawal_id"},
 	}
 	for coin := range steps {
 		f.fund(t, nonPalindromicTxID, coin, 900_000)
