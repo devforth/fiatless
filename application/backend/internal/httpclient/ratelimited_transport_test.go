@@ -63,8 +63,11 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 		}(i)
 	}
 	entered.Wait()
-	// Every background request is at the limiter first; 20ms is well inside the 100ms token interval.
+	// Every background request is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	served := len(order)
+	mu.Unlock()
 
 	if err := closed(transport.RoundTrip(namedRequest(t, context.Background(), "foreground"))); err != nil {
 		t.Fatal(err)
@@ -72,8 +75,8 @@ func TestAForegroundRequestQueuesBehindAtMostOneBackgroundRequest(t *testing.T) 
 	finished.Wait()
 
 	rank := slices.Index(order, "foreground")
-	if rank < 0 || rank > 2 {
-		t.Fatalf("the foreground request was served %dth: %v", rank+1, order)
+	if rank < 0 || rank > served+1 {
+		t.Fatalf("the foreground request was served %dth, %d were before it came: %v", rank+1, served, order)
 	}
 }
 

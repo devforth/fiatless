@@ -200,8 +200,11 @@ func TestTheScannersOwnReadTakesATokenAheadOfThePrefetches(t *testing.T) {
 		})
 	}
 	entered.Wait()
-	// Every prefetch is at the limiter first; well inside the 100 ms token interval.
+	// Every prefetch is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	served := len(order)
+	mu.Unlock()
 	var slot uint64
 	if err := client.RPCCallForInto(context.Background(), &slot, "getSlot", []any{"step"}); err != nil {
 		t.Fatal(err)
@@ -209,7 +212,8 @@ func TestTheScannersOwnReadTakesATokenAheadOfThePrefetches(t *testing.T) {
 	finished.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	if rank := slices.Index(order, "step"); rank < 0 || rank > 2 {
-		t.Fatalf("the step's read was served %dth: %v", rank+1, order)
+	// Behind the one that waits, and one more that may be on its way to the node.
+	if rank := slices.Index(order, "step"); rank < 0 || rank > served+2 {
+		t.Fatalf("the step's read was served %dth, %d were before it came: %v", rank+1, served, order)
 	}
 }

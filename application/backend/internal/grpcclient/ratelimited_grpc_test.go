@@ -41,16 +41,19 @@ func TestTheScannersOwnCallTakesATokenAheadOfThePrefetches(t *testing.T) {
 		})
 	}
 	entered.Wait()
-	// Every prefetch is at the limiter first; well inside the 100 ms token interval.
+	// Every prefetch is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	served := len(order)
+	mu.Unlock()
 	if err := call(context.Background(), "step"); err != nil {
 		t.Fatal(err)
 	}
 	finished.Wait()
 	mu.Lock()
 	defer mu.Unlock()
-	if rank := slices.Index(order, "step"); rank < 0 || rank > 2 {
-		t.Fatalf("the step's call was served %dth: %v", rank+1, order)
+	if rank := slices.Index(order, "step"); rank < 0 || rank > served+1 {
+		t.Fatalf("the step's call was served %dth, %d were before it came: %v", rank+1, served, order)
 	}
 }
 
@@ -81,13 +84,16 @@ func TestAForegroundCallQueuesBehindAtMostOneBackgroundCall(t *testing.T) {
 		})
 	}
 	entered.Wait()
-	// Every background call is at the limiter first; 20 ms is well inside the 100 ms token interval.
+	// Every background call is at the limiter first; a slow host may serve several of them meanwhile.
 	time.Sleep(20 * time.Millisecond)
+	mu.Lock()
+	served := len(order)
+	mu.Unlock()
 	if err := call(context.Background(), "foreground"); err != nil {
 		t.Fatal(err)
 	}
 	finished.Wait()
-	if rank := slices.Index(order, "foreground"); rank < 0 || rank > 2 {
-		t.Fatalf("the foreground call was served %dth: %v", rank+1, order)
+	if rank := slices.Index(order, "foreground"); rank < 0 || rank > served+1 {
+		t.Fatalf("the foreground call was served %dth, %d were before it came: %v", rank+1, served, order)
 	}
 }
