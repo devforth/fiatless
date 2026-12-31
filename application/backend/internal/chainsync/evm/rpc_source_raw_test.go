@@ -24,6 +24,8 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
+
+	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
 
 func fixtureJSON(t *testing.T, name string) json.RawMessage {
@@ -583,7 +585,7 @@ func TestBlockReadsBorStateSyncBlockRawWhereTypedDecodingRefuses(t *testing.T) {
 	stateSync := envelope.Observations[54]
 	if stateSync.TxHash != polygonStateSyncTx || stateSync.TransactionIndex != 54 || stateSync.From != zeroAddress ||
 		stateSync.To == nil || *stateSync.To != zeroAddress || stateSync.ValueAtomic != "0" || stateSync.FeeAtomic != "0" ||
-		stateSync.Input != "0x" || !stateSync.Succeeded || len(stateSync.Logs) != 4 || stateSync.Logs[0].LogIndex != 594 {
+		stateSync.Input != "0x" || !stateSync.Succeeded || len(stateSync.Logs) != 2 || stateSync.Logs[0].LogIndex != 594 {
 		t.Fatalf("state-sync observation = %#v", stateSync)
 	}
 
@@ -635,5 +637,164 @@ func TestBlockReceiptsAreRequestedByTheDecodedBlocksHash(t *testing.T) {
 	}
 	if rpc.count("eth_getBlockReceipts") != 1 {
 		t.Fatalf("eth_getBlockReceipts called %d times, want once, by hash", rpc.count("eth_getBlockReceipts"))
+	}
+}
+
+// A log the decoder does not read is dropped, and is still held to its receipt's block and transaction and to what
+// go-ethereum requires of a log; a removed one reaches the decoder, which refuses it.
+func TestALogTheDecoderDoesNotReadIsStillChecked(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	transfer := *fixture.receipt.Logs[0]
+	for _, test := range []struct {
+		name string
+		edit func(log, receipt map[string]any)
+		want string
+	}{
+		{"an honest one", func(map[string]any, map[string]any) {}, "[9]"},
+		{"a removed one", func(log, _ map[string]any) { log["removed"] = true }, "[8 9]"},
+		{"another block's", func(log, _ map[string]any) { log["blockHash"] = common.HexToHash("0xbad") }, "identity differs"},
+		{"another height's", func(log, _ map[string]any) { log["blockNumber"] = "0x33" }, "identity differs"},
+		{"another transaction's", func(log, _ map[string]any) { log["transactionHash"] = common.HexToHash("0xbad") }, "identity differs"},
+		{"another index's", func(log, _ map[string]any) { log["transactionIndex"] = "0x1" }, "identity differs"},
+		{"one with no address", func(log, _ map[string]any) { delete(log, "address") }, "has no address"},
+		{"one with no topics", func(log, _ map[string]any) { delete(log, "topics") }, "has no address, topics"},
+		{"one with null topics", func(log, _ map[string]any) { log["topics"] = nil }, "has no address, topics"},
+		{"one with no index", func(log, _ map[string]any) { delete(log, "logIndex") }, "hash or index"},
+		{"one with the first's index", func(log, _ map[string]any) { log["logIndex"] = "0x7" }, "invalid EVM observation: duplicate log index 7"},
+		{"one with the transfer's index", func(log, _ map[string]any) { log["logIndex"] = "0x9" }, "invalid EVM observation: duplicate log index 9"},
+		{"a transfer with the first's index", func(_, receipt map[string]any) {
+			receipt["logs"].([]any)[2].(map[string]any)["logIndex"] = "0x7"
+		}, "invalid EVM observation: duplicate log index 7"},
+		{"one out of order", func(log, _ map[string]any) { log["logIndex"] = "0x1" }, "[9]"},
+		{"a failed transaction's repeated index", func(log, receipt map[string]any) {
+			log["logIndex"], receipt["status"] = "0x9", "0x0"
+		}, "[]"},
+		{"a null one", func(_, receipt map[string]any) { receipt["logs"].([]any)[1] = nil }, "receipt log 1 is nil"},
+		{"a null first one", func(_, receipt map[string]any) { receipt["logs"].([]any)[0] = nil }, "receipt log 0 is nil"},
+		{"a receipt that spells them Logs", func(_, receipt map[string]any) {
+			receipt["Logs"] = receipt["logs"]
+			delete(receipt, "logs")
+		}, "[9]"},
+		{"a receipt with null logs", func(_, receipt map[string]any) { receipt["logs"] = nil }, "missing required field 'logs'"},
+		{"a receipt with no logs", func(_, receipt map[string]any) { delete(receipt, "logs") }, "missing required field 'logs'"},
+	} {
+		for _, method := range []string{"eth_getBlockReceipts " + fixture.block.Hash().Hex(), "eth_getTransactionReceipt " + fixture.tx.Hash().Hex()} {
+			first, second := transfer, transfer
+			first.Topics, second.Topics = []common.Hash{common.HexToHash("0xa1")}, []common.Hash{}
+			first.Index, second.Index = 7, 8
+			receipt := *fixture.receipt
+			receipt.Logs = []*types.Log{&first, &second, &transfer}
+			encoded, err := json.Marshal(&receipt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			test.edit(fields["logs"].([]any)[1].(map[string]any), fields)
+			rpc := rawFixtureRPC(t, fixture)
+			delete(rpc.results, "eth_getBlockReceipts "+fixture.block.Hash().Hex())
+			if strings.HasPrefix(method, "eth_getBlockReceipts") {
+				rpc.set(t, method, []any{fields})
+			} else {
+				rpc.set(t, method, fields)
+			}
+			envelope, err := sourceWith(t, rpc, fixture.chainID, nil).Block(t.Context(), 50)
+			got := fmt.Sprint(err)
+			if err == nil {
+				kept := []uint64{}
+				for _, log := range envelope.Observations[0].Logs {
+					kept = append(kept, log.LogIndex)
+				}
+				got = fmt.Sprint(kept)
+			}
+			if !strings.Contains(got, test.want) {
+				t.Errorf("%s by %s = %s, want %q", test.name, method, got, test.want)
+			}
+		}
+	}
+}
+
+// An exchange's payout or an airdrop: every transfer of one receipt comes out, in order.
+func TestEveryTransferOfAReceiptIsKept(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	const transfers = 5_000
+	receipt := *fixture.receipt
+	receipt.Logs = make([]*types.Log, transfers)
+	for index := range receipt.Logs {
+		transfer := *fixture.receipt.Logs[0]
+		transfer.Index = uint(index)
+		receipt.Logs[index] = &transfer
+	}
+	for method, answer := range map[string]any{
+		"eth_getBlockReceipts " + fixture.block.Hash().Hex():   []*types.Receipt{&receipt},
+		"eth_getTransactionReceipt " + fixture.tx.Hash().Hex(): &receipt,
+	} {
+		rpc := rawFixtureRPC(t, fixture)
+		delete(rpc.results, "eth_getBlockReceipts "+fixture.block.Hash().Hex())
+		rpc.set(t, method, answer)
+		envelope, err := sourceWith(t, rpc, fixture.chainID, nil).Block(t.Context(), 50)
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		logs := envelope.Observations[0].Logs
+		if len(logs) != transfers {
+			t.Fatalf("%s kept %d transfers, want %d", method, len(logs), transfers)
+		}
+		for index, log := range logs {
+			if log.LogIndex != uint64(index) {
+				t.Fatalf("%s: transfer %d has log index %d", method, index, log.LogIndex)
+			}
+		}
+	}
+}
+
+// Keys a receipt has no use for are held escaped, up to six times their length: they are bounded. A long value is not
+// refused: some nodes put a failed transaction's revert data in its receipt.
+func TestAReceiptsKeysAreBoundedAndItsValuesAreNot(t *testing.T) {
+	receipt, err := json.Marshal(newRPCSourceFixture(t).receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		more string
+		want error
+	}{
+		"one long key":  {`"` + strings.Repeat("<", 1<<20) + `":0`, httpclient.ErrResponseTooLarge},
+		"many keys":     {strings.TrimSuffix(strings.Repeat(`"`+strings.Repeat("<", 60)+`":0,`, 1<<15), ","), httpclient.ErrResponseTooLarge},
+		"a long revert": {`"revertReason":"0x` + strings.Repeat("00", 1<<20) + `","type":"0x2"`, nil},
+	} {
+		answer := strings.TrimSuffix(string(receipt), "}") + "," + test.more + "}"
+		read, _, err := readReceipt(httpclient.NewJSONStream(strings.NewReader(answer), traceValueBytes))
+		if !errors.Is(err, test.want) || err == nil && len(read.Logs) != 1 {
+			t.Errorf("a receipt with %s = %v, want %v", name, err, test.want)
+		}
+	}
+}
+
+// A key a receipt repeats, in any spelling, reads as go-ethereum reads it: the last one wins.
+func TestAReceiptsRepeatedKeyReadsAsGoEthereumReadsIt(t *testing.T) {
+	receipt, err := json.Marshal(newRPCSourceFixture(t).receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := func(receipt *types.Receipt, err error) string {
+		if err != nil {
+			return err.Error()
+		}
+		return fmt.Sprintf("status %d, %d gas, %d logs", receipt.Status, receipt.GasUsed, len(receipt.Logs))
+	}
+	for _, repeated := range []string{
+		`"status":"0x0"`, `"Status":"0x0"`, `"Status":"0x0","status":"0x1"`, `"status":null`, `"GasUsed":"0x1"`,
+		`"logs":null`, `"Logs":null`, `"log\u017f":null`, `"logs":[]`, `"Logs":[]`, `"logs":null,"Logs":[]`,
+	} {
+		answer := strings.TrimSuffix(string(receipt), "}") + "," + repeated + "}"
+		var want types.Receipt
+		wantErr := json.Unmarshal([]byte(answer), &want)
+		got, _, err := readReceipt(httpclient.NewJSONStream(strings.NewReader(answer), traceValueBytes))
+		if got, want := view(got, err), view(&want, wantErr); got != want {
+			t.Errorf("a receipt that goes on with %s = %q, go-ethereum reads %q", repeated, got, want)
+		}
 	}
 }

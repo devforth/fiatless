@@ -14,6 +14,8 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/ledger"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/google/uuid"
 )
 
@@ -25,6 +27,8 @@ const (
 	EventKindERC20Transfer  = "evm_erc20_transfer"
 	EventKindTransactionFee = "evm_transaction_fee"
 )
+
+var erc20TransferTopic = common.HexToHash(ERC20TransferTopic)
 
 var (
 	ErrInvalidConfiguration = errors.New("invalid EVM decoder configuration")
@@ -282,6 +286,11 @@ func (d *Decoder) validateAndOrderLogs(logs []LogObservation) ([]validatedLog, e
 	}
 	sort.Slice(validated, func(i, j int) bool { return validated[i].index < validated[j].index })
 	return validated, nil
+}
+
+// The one kind of log decodeTransferLog reads, so the source hands over no other.
+func erc20Transfer(log *types.Log) bool {
+	return len(log.Topics) == 3 && log.Topics[0] == erc20TransferTopic
 }
 
 func (d *Decoder) decodeTransferLog(txHash string, log validatedLog) (scan.Event, bool, error) {

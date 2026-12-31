@@ -43,6 +43,9 @@ type restoreDrill struct {
 	orders []*drillOrder
 	// Every deposit address handed out, by the database that did.
 	given map[string]string
+	// When the last accept passed, and how many addresses were handed out since.
+	accepted    time.Time
+	handedSince int
 }
 
 type drillOrder struct{ external, destination, txHash string }
@@ -80,6 +83,7 @@ func (d *restoreDrill) handOut(t *testing.T, database string) string {
 		t.Fatalf("%s handed out %s, which %s gave another customer", database, address, before)
 	}
 	d.given[address] = database
+	d.handedSince++
 	return address
 }
 
@@ -180,9 +184,13 @@ func (d *restoreDrill) statusThenAccept(t *testing.T) {
 			break
 		}
 	}
+	// The index an accept sets rises a second at a time (ops.restoredIndex): with more addresses than seconds since the
+	// last one, another copy hands an address out again.
+	time.Sleep(time.Until(d.accepted.Add(time.Duration(d.handedSince) * time.Second)))
 	if out, err = d.command(t, accept...); err != nil {
 		t.Fatalf("accept: %v\n%s\nstatus:\n%s", err, out, status)
 	}
+	d.accepted, d.handedSince = time.Now(), 0
 }
 
 // After the accept the merchant repeats every order this database lost, a person approves every payout, whatever they

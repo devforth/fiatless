@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ethclient "github.com/devforth/fiatless/application/backend/internal/blockchains/ethereum/utils/client"
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
@@ -128,19 +129,99 @@ func TestBlockReceiptsPastTheBlocksCountAreRefusedBeforeTheyDecode(t *testing.T)
 	}
 }
 
-type clientRPC struct{ *ethclient.EthereumClient }
+// A receipt fewer than the block's transactions refuses the answer: none is read without its receipt.
+func TestBlockReceiptsShortOfTheBlocksCountAreRefused(t *testing.T) {
+	block, rpc := receiptBlock(60_000_000, 2), newRawFakeRPC(nil)
+	rpc.set(t, "eth_getBlockReceipts "+block.hash.Hex(),
+		[]*types.Receipt{{TxHash: block.transactions[0].Hash, Logs: []*types.Log{}}})
+	receipts, _, err := (&RPCSource{rpc: rpc}).blockReceipts(t.Context(), block)
+	if err == nil || !strings.Contains(err.Error(), "returned 1 receipts for 2 transactions") {
+		t.Fatalf("one receipt for two transactions = %d receipts, %v; want the answer refused", len(receipts), err)
+	}
+}
 
-func (r clientRPC) HeaderByNumber(ctx context.Context, n *big.Int) (*types.Header, error) {
-	return r.Client().HeaderByNumber(ctx, n)
+// Of a receipt's logs only the first and the transfers are held, whatever their number.
+func TestAReceiptHoldsOnlyItsFirstLogAndItsTransfers(t *testing.T) {
+	receipt := *newRPCSourceFixture(t).receipt
+	transfer := *receipt.Logs[0]
+	receipt.Logs = nil
+	for index := range uint(4) {
+		log := transfer
+		if log.Index = index; index != 2 {
+			log.Topics = []common.Hash{}
+		}
+		receipt.Logs = append(receipt.Logs, &log)
+	}
+	encoded, err := json.Marshal(&receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, _, err := readReceipt(httpclient.NewJSONStream(strings.NewReader(string(encoded)), traceValueBytes))
+	if err != nil || len(read.Logs) != 2 || !erc20Transfer(read.Logs[1]) {
+		t.Fatalf("the reader holds %+v, %v; want the first log and the transfer", read, err)
+	}
 }
-func (r clientRPC) BlockByNumber(ctx context.Context, n *big.Int) (*types.Block, error) {
-	return r.Client().BlockByNumber(ctx, n)
+
+// Streams its receipts answer a part a read, through the transport that counts a read's budget.
+type partsRPC struct {
+	*rawFakeRPC
+	parts []string
 }
-func (r clientRPC) TransactionReceipt(ctx context.Context, h common.Hash) (*types.Receipt, error) {
-	return r.Client().TransactionReceipt(ctx, h)
+
+func (r *partsRPC) RoundTrip(*http.Request) (*http.Response, error) {
+	var parts []io.Reader
+	for _, part := range r.parts {
+		parts = append(parts, strings.NewReader(part))
+	}
+	return &http.Response{Body: io.NopCloser(io.MultiReader(parts...))}, nil
 }
-func (r clientRPC) CallContext(ctx context.Context, result any, method string, args ...any) error {
-	return r.Client().Client().CallContext(ctx, result, method, args...)
+
+func (r *partsRPC) StreamCall(ctx context.Context, method string, _ []any, read func(*httpclient.JSONStream) error) error {
+	if method != "eth_getBlockReceipts" {
+		return methodMissing(method)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://node.invalid", nil)
+	if err != nil {
+		return err
+	}
+	response, err := httpclient.NewRateLimitedTransport(0, r).RoundTrip(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	return read(httpclient.NewJSONStream(response.Body, traceValueBytes))
+}
+
+// The part that passes a read ahead's budget is exactly one log, the transfer, so what follows it still parses and
+// still fits: the block is refused, never read without that transfer. Go's present JSON decoder remembers the refusal
+// by itself; its older one (GOEXPERIMENT=nojsonv2) does not.
+func TestReceiptsWhoseMiddlePartIsRefusedAreNeverReadWithoutItsTransfer(t *testing.T) {
+	fixture := newRPCSourceFixture(t)
+	receipt, transfer := *fixture.receipt, *fixture.receipt.Logs[0]
+	first := transfer
+	first.Topics, transfer.Index = []common.Hash{}, first.Index+1
+	receipt.Logs = []*types.Log{&first, &transfer}
+	answer, err := json.Marshal([]*types.Receipt{&receipt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := json.Marshal(&transfer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	middle := "," + string(log)
+	before, after, found := strings.Cut(string(answer), middle)
+	if !found || len(after) >= len(middle) {
+		t.Fatalf("the answer %s has no transfer longer than what follows it", answer)
+	}
+	source := sourceWith(t, &partsRPC{rawFixtureRPC(t, fixture), []string{before, middle, after}}, fixture.chainID, nil)
+	for budget, want := range map[int]error{len(answer): nil, len(before) + len(middle) - 1: httpclient.ErrOverReadBudget} {
+		envelope, err := source.Block(httpclient.WithReadBudget(t.Context(), int64(budget)), 50)
+		if !errors.Is(err, want) || err == nil && len(envelope.Observations[0].Logs) != 1 {
+			t.Errorf("%d bytes of receipts on a budget of %d = %+v, %v; want %v", len(answer), budget,
+				envelope.Observations, err, want)
+		}
+	}
 }
 
 // A node with no eth_getBlockReceipts that answers each receipt with about size bytes of empty logs, read through
@@ -149,8 +230,15 @@ func receiptNode(t *testing.T, size int) (*RPCSource, *atomic.Int64) {
 	t.Helper()
 	log := `{"address":"0x3000000000000000000000000000000000000003","topics":[],"data":"0x","blockNumber":"0x32",` +
 		`"transactionHash":"0x` + strings.Repeat("1", 64) + `","transactionIndex":"0x0","blockHash":"0x` +
-		strings.Repeat("2", 64) + `","logIndex":"0x0","removed":false}`
-	logs := strings.Repeat(log+",", size/len(log)) + log
+		strings.Repeat("2", 64) + `","removed":false,"logIndex":"0x%x"}`
+	var list strings.Builder
+	for index := 0; list.Len() < size; index++ {
+		if index > 0 {
+			list.WriteByte(',')
+		}
+		fmt.Fprintf(&list, log, index)
+	}
+	logs := list.String()
 	sent := &atomic.Int64{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
@@ -181,7 +269,7 @@ func receiptNode(t *testing.T, size int) (*RPCSource, *atomic.Int64) {
 		t.Fatal(err)
 	}
 	t.Cleanup(client.Close)
-	return &RPCSource{rpc: clientRPC{client}, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, sent
+	return &RPCSource{rpc: client, logger: slog.New(slog.NewTextHandler(io.Discard, nil))}, sent
 }
 
 func receiptBlock(gasLimit uint64, transactions int) blockRead {
@@ -232,10 +320,14 @@ func TestConcurrentReceiptAnswersShareOneBudgetWithBoundedHeap(t *testing.T) {
 }
 
 // The densest honest block, empty LOG0s at 375 gas each in geth's form, at each configured network's gas limit
-// (Ethereum 60M, BSC 70M on 2026-10-27, Base 40M since its Denim upgrade) stays under its budget, with half as much
-// again to spare for a client whose JSON says more about each log.
+// (Ethereum 200M from Amsterdam on, BSC 80M on 2026-12-30, Base 40M since its Denim upgrade) stays under its budget,
+// with half as much again to spare, on Ethereum a quarter, for a client whose JSON says more about each log.
 func TestTheDensestHonestReceiptsOfEachConfiguredNetworkFitItsBudget(t *testing.T) {
-	for network, gasLimit := range map[string]uint64{"Ethereum": 60_000_000, "BSC": 70_000_000, "Base": 40_000_000} {
+	for network, limit := range map[string]struct {
+		gas           uint64
+		spareQuarters int64
+	}{"Ethereum": {200_000_000, 1}, "BSC": {80_000_000, 2}, "Base": {40_000_000, 2}} {
+		gasLimit := limit.gas
 		logs := gasLimit / 375
 		widest := &types.Log{Address: common.HexToAddress("0x3000000000000000000000000000000000000003"),
 			Topics: []common.Hash{}, Data: []byte{}, BlockNumber: 1 << 40, TxHash: common.HexToHash("0x1"),
@@ -253,12 +345,85 @@ func TestTheDensestHonestReceiptsOfEachConfiguredNetworkFitItsBudget(t *testing.
 		t.Logf("%s at %dM gas: %d logs of %d bytes, %d MB of receipts; budget %d MB (%.2f bytes a gas)", network,
 			gasLimit/1_000_000, logs, len(encoded)+1, answer/1_000_000, budget/1_000_000,
 			float64(answer)/float64(gasLimit))
-		if answer*3/2 > budget || budget > ethclient.MaxAnswerBytes {
+		if answer*(4+limit.spareQuarters)/4 > budget || budget > ethclient.MaxAnswerBytes {
 			t.Fatalf("%s: %d bytes of honest receipts against a %d-byte budget", network, answer, budget)
 		}
 	}
 	// The budget's cap is one answer's ceiling, which the client keeps and this package cannot import.
 	if answerCeiling != ethclient.MaxAnswerBytes || receiptsBudget(1<<62) != ethclient.MaxAnswerBytes {
 		t.Fatalf("the receipts budget caps at %d, the client's ceiling is %d", answerCeiling, ethclient.MaxAnswerBytes)
+	}
+}
+
+// A node gone silent after the block's last receipt or trace, before the list ends: the read ends at the run's
+// deadline and says so, not that the node sent a row too many.
+func TestANodeSilentAfterTheLastRowIsReadToTheDeadline(t *testing.T) {
+	block := receiptBlock(60_000_000, 1)
+	receipt := &types.Receipt{Status: types.ReceiptStatusSuccessful, TxHash: block.transactions[0].Hash, Logs: []*types.Log{}}
+	encoded, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]string{"eth_getBlockReceipts": string(encoded),
+		"debug_traceBlockByNumber": `{"result":{"type":"CALL","from":"0x01","to":"0x02","value":"0x0"}}`}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Method string `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Errorf("decode request: %v", err)
+		}
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":[`+rows[request.Method])
+		_ = http.NewResponseController(w).Flush()
+		// A read that outlives its deadline ends here, with another error.
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := ethclient.NewRestrictedEthereumClient(server.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	source := &RPCSource{rpc: client}
+	for method, read := range map[string]func(context.Context) error{
+		"eth_getBlockReceipts": func(ctx context.Context) error {
+			_, _, err := source.readBlockReceipts(ctx, client, block)
+			return err
+		},
+		"debug_traceBlockByNumber": func(ctx context.Context) error {
+			_, err := source.traceBlock(ctx, client, traceModeCallTracer, 50, block, []*types.Receipt{receipt})
+			return err
+		},
+	} {
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		if err := read(ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%s from a node gone silent = %v, want the deadline", method, err)
+		}
+		cancel()
+	}
+}
+
+// A trace has no size to hold it to: one far past the budget of the read it belongs to is read to its end.
+func TestATraceMeetsNoSizeLimit(t *testing.T) {
+	const entries = 1001
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":[`+strings.Repeat(`{"calls":[]},`, entries-1)+`{}]}`)
+	}))
+	t.Cleanup(server.Close)
+	client, err := ethclient.NewRestrictedEthereumClient(server.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	read := 0
+	err = (&RPCSource{rpc: client}).traceCall(httpclient.WithReadBudget(t.Context(), 1<<10), client,
+		"debug_traceBlockByNumber", []any{"0x32"}, func(stream *httpclient.JSONStream) error {
+			return readTraceList(stream, func() error { read++; return stream.Skip() })
+		})
+	if err != nil || read != entries {
+		t.Fatalf("read %d traces of %d on a budget of 1 KiB: %v", read, entries, err)
 	}
 }

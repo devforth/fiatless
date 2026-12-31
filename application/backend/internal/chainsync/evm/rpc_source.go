@@ -557,6 +557,9 @@ func (s *RPCSource) observation(
 		if entry.TxHash != transaction.Hash || entry.BlockHash != blockHash || entry.BlockNumber != blockNumber || uint64(entry.TxIndex) != index {
 			return Observation{}, fmt.Errorf("receipt log %d identity differs from parent transaction/block", logPosition)
 		}
+		if !entry.Removed && !erc20Transfer(entry) {
+			continue
+		}
 		topics := make([]string, len(entry.Topics))
 		for topicIndex, topic := range entry.Topics {
 			topics[topicIndex] = canonicalHash(topic)

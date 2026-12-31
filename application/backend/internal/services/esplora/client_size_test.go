@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -86,5 +87,20 @@ func TestAValueNoRowCouldHoldIsRefusedByName(t *testing.T) {
 	client.maxValueBytes = 1 << 10
 	if _, err := client.ListAddressTransactions(context.Background(), "bc1qwallet", ""); !errors.Is(err, httpclient.ErrResponseTooLarge) {
 		t.Fatalf("a 2,000-byte value at a 1 KiB limit = %v, want the named refusal", err)
+	}
+}
+
+// A connection broken after a full page is a failed read, which history tries again, not a page of too many rows, which
+// it never does.
+func TestAPageCutAfterItsLastRowIsAFailedRead(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprint(w, "["+strings.TrimSuffix(strings.Repeat(`{"status":{}},`, PageSize), ","))
+		_ = http.NewResponseController(w).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	page, err := NewClient(server.URL, 0, nil).ListAddressTransactions(context.Background(), "bc1qwallet", "")
+	if !errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, httpclient.ErrTooManyRows) {
+		t.Fatalf("a page cut after %d rows = %d rows, %v; want the broken connection", PageSize, len(page), err)
 	}
 }

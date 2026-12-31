@@ -100,6 +100,10 @@ func readRows(stream *httpclient.JSONStream) ([]Transaction, error) {
 	var rows []Transaction
 	err := stream.Elements(func() error {
 		if len(rows) == PageSize {
+			// A read that failed after the last row also reads as one more.
+			if _, err := stream.Token(); err != nil {
+				return err
+			}
 			return fmt.Errorf("%w: more than %d", httpclient.ErrTooManyRows, PageSize)
 		}
 		var row Transaction

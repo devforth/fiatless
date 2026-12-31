@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/httpclient"
 )
@@ -15,7 +17,8 @@ import (
 const streamValueBytes = 64 << 20
 
 // StreamCall sends one call and hands its result to read as it arrives, so an answer of any size is held a value
-// at a time. Failures keep go-ethereum's shapes: a JSON-RPC error is an rpc.Error, a status the transport's.
+// at a time; ctx's byte budget, or its lack of one, holds for it. Failures keep go-ethereum's shapes: a JSON-RPC
+// error is an rpc.Error, a status the transport's.
 func (c *EthereumClient) StreamCall(
 	ctx context.Context, method string, args []any, read func(*httpclient.JSONStream) error,
 ) error {
@@ -33,8 +36,10 @@ func (c *EthereumClient) StreamCall(
 	if err != nil {
 		return fmt.Errorf("encode %s: %w", method, err)
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	// The endpoint transport puts the real URL in; this placeholder is all an error can show.
-	request, err := http.NewRequestWithContext(httpclient.Unbudgeted(ctx), http.MethodPost,
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost,
 		withheldEndpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("build %s: %w", method, err)
@@ -79,6 +84,12 @@ func (c *EthereumClient) StreamCall(
 	}
 	if !answered {
 		return errors.New("the answer has no result")
+	}
+	if ofNull == nil {
+		// As go-ethereum: a body read to its end keeps its connection. Never after an error, whose rest can be gigabytes,
+		// and not for long: a node may never end a message whose answer is complete.
+		defer time.AfterFunc(100*time.Millisecond, cancel).Stop()
+		_, _ = io.CopyN(io.Discard, response.Body, 1<<10)
 	}
 	return ofNull
 }

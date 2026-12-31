@@ -66,8 +66,8 @@ func (m traceMode) metadata() map[string]any {
 	return nil
 }
 
-// For answers no ceiling holds: a trace frame's input repeats its caller's memory, which costs no gas, so a block's
-// traces can run to gigabytes. Read a value at a time as they arrive, keeping only value transfers.
+// For answers read a value at a time. Only a call marked Unbudgeted, the traces, skips the client's ceiling: a trace
+// frame's input repeats its caller's memory, which costs no gas, so a block's traces can run to gigabytes.
 type StreamRPC interface {
 	StreamCall(ctx context.Context, method string, args []any, read func(*httpclient.JSONStream) error) error
 }
@@ -386,8 +386,15 @@ func (s *RPCSource) traceBlock(
 	return transfers, err
 }
 
-// Streamed where the node client can; otherwise the whole answer, read through the same parser.
+// Traces have no size a budget could hold them to.
 func (s *RPCSource) traceCall(
+	ctx context.Context, raw RawRPC, method string, args []any, read func(*httpclient.JSONStream) error,
+) error {
+	return s.streamCall(httpclient.Unbudgeted(ctx), raw, method, args, read)
+}
+
+// Streamed where the node client can; otherwise the whole answer, read through the same parser.
+func (s *RPCSource) streamCall(
 	ctx context.Context, raw RawRPC, method string, args []any, read func(*httpclient.JSONStream) error,
 ) error {
 	if streaming, ok := s.rpc.(StreamRPC); ok {
@@ -409,7 +416,7 @@ func (s *RPCSource) traceCall(
 	return nil
 }
 
-// A string result is a hosted provider's word for an unsupported method; null lists no traces.
+// A string result is a hosted provider's word for an unsupported method; null lists none.
 func readTraceList(stream *httpclient.JSONStream, element func() error) error {
 	token, err := stream.Token()
 	if err != nil {
@@ -425,7 +432,7 @@ func readTraceList(stream *httpclient.JSONStream, element func() error) error {
 			return stream.Elements(element)
 		}
 	}
-	return fmt.Errorf("want a list of traces, got %v", token)
+	return fmt.Errorf("want a list, got %v", token)
 }
 
 // Counts every frame or trace read: past maximumTraceFrames the node is broken, not the block large.
@@ -444,6 +451,9 @@ func callTracerTransfers(stream *httpclient.JSONStream, block blockRead, receipt
 	index := 0
 	err := readTraceList(stream, func() error {
 		if index == len(block.transactions) {
+			if _, err := stream.Token(); err != nil {
+				return err
+			}
 			return fmt.Errorf("node returned more than %d traces for %d transactions", index, len(block.transactions))
 		}
 		var txHash *common.Hash

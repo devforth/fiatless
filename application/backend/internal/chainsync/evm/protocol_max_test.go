@@ -18,9 +18,10 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
-// Ethereum's 60M gas a block, EIP-7825's 2^24 a transaction; a value transfer to a warm account nets 6,800 gas.
+// Ethereum's 200M gas a block from Amsterdam on, EIP-7825's 2^24 a transaction; a value transfer to a warm account
+// nets 6,800 gas.
 const (
-	blockGas    = 60_000_000
+	blockGas    = 200_000_000
 	txGas       = 1 << 24
 	transferGas = 6_800
 )
@@ -64,6 +65,8 @@ func tracerAnswer(txs, calls, inputBytes int) (io.Reader, blockRead, []*types.Re
 
 func livePeak(read func()) uint64 {
 	live := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	// Twice: a pool, as the JSON encoder's, keeps a buffer through the first.
+	runtime.GC()
 	runtime.GC()
 	metrics.Read(live)
 	base := live[0].Value.Uint64()
@@ -135,44 +138,48 @@ func TestAProtocolMaximumTraceAnswerIsReadInBoundedMemory(t *testing.T) {
 	}
 }
 
-// A block's body and receipts are bounded by gas, unlike its traces: 6 MB of calldata at EIP-7623's 10 gas a byte,
-// and 160,000 empty logs at 375 gas each, the receipts' largest answer. Held whole, as go-ethereum hands them over.
-func TestAProtocolMaximumBlockAndItsReceiptsAreHeldWithinAFewHundredMB(t *testing.T) {
+// A block's body is held whole, as go-ethereum hands it over: 20 MB of calldata at EIP-7623's 10 gas a byte. Its
+// receipts, 533,333 empty logs at 375 gas each at most, are read a log at a time, and a transfer after them is kept.
+func TestAProtocolMaximumBlockIsReadWithoutHoldingItsLogs(t *testing.T) {
 	fixture := newRPCSourceFixture(t)
-	rpc := rawFixtureRPC(t, fixture)
+	rpc := &streamingFakeRPC{rawFakeRPC: rawFixtureRPC(t, fixture)}
 	var block map[string]any
 	if err := json.Unmarshal(rpc.results["eth_getBlockByNumber 0x32"], &block); err != nil {
 		t.Fatal(err)
 	}
 	block["transactions"].([]any)[0].(map[string]any)["input"] = "0x" + strings.Repeat("00", blockGas/10)
 	rpc.set(t, "eth_getBlockByNumber 0x32", block)
-	receipt := *fixture.receipt
-	receipt.Logs = make([]*types.Log, blockGas/375)
+	receipt, transfer := *fixture.receipt, *fixture.receipt.Logs[0]
+	receipt.Logs = make([]*types.Log, blockGas/375, blockGas/375+1)
 	for index := range receipt.Logs {
 		receipt.Logs[index] = &types.Log{Address: common.HexToAddress("0x3000000000000000000000000000000000000003"),
 			Topics: []common.Hash{}, Data: []byte{}, BlockNumber: 50, TxHash: receipt.TxHash, BlockHash: receipt.BlockHash,
 			Index: uint(index)}
 	}
+	transfer.Index = uint(len(receipt.Logs))
+	receipt.Logs = append(receipt.Logs, &transfer)
 	rpc.set(t, "eth_getBlockReceipts "+fixture.block.Hash().Hex(), []*types.Receipt{&receipt})
-	answered := len(rpc.results["eth_getBlockByNumber 0x32"]) + len(rpc.results["eth_getBlockReceipts "+fixture.block.Hash().Hex()])
+	receipt.Logs = nil
+	answered := len(rpc.results["eth_getBlockByNumber 0x32"])
+	logs := len(rpc.results["eth_getBlockReceipts "+fixture.block.Hash().Hex()])
 	source := sourceWith(t, rpc, fixture.chainID, nil)
 
-	var logs int
+	var kept []LogObservation
 	started := time.Now()
 	grew := livePeak(func() {
 		envelope, err := source.Block(t.Context(), 50)
 		if err != nil {
 			t.Fatal(err)
 		}
-		logs = len(envelope.Observations[0].Logs)
+		kept = envelope.Observations[0].Logs
 	})
-	if logs != blockGas/375 {
-		t.Fatalf("read %d logs, want %d", logs, blockGas/375)
+	if len(kept) != 1 || kept[0].LogIndex != blockGas/375 {
+		t.Fatalf("kept %d logs, want the transfer after %d empty ones", len(kept), blockGas/375)
 	}
-	t.Logf("%d MiB answered (6 MB of calldata, %d logs): read in %s, live heap +%d MiB (%.1fx)", answered>>20, logs,
-		time.Since(started).Round(time.Millisecond), grew>>20, float64(grew)/float64(answered))
-	if grew > 512<<20 {
-		t.Errorf("the live heap grew %d MiB for a %d MiB answer", grew>>20, answered>>20)
+	t.Logf("%d MiB of block and %d MiB of logs: read in %s, live heap +%d MiB", answered>>20, logs>>20,
+		time.Since(started).Round(time.Millisecond), grew>>20)
+	if grew > uint64(4*answered) {
+		t.Errorf("the live heap grew %d MiB: the %d MiB of logs were held", grew>>20, logs>>20)
 	}
 }
 

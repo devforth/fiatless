@@ -45,7 +45,7 @@ func (t *RateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, err
 
 	response, err := t.baseTransport.RoundTrip(req)
 	if budget := ReadBudgetOf(ctx); budget != nil && err == nil && response != nil && response.Body != nil {
-		response.Body = budgetedBody{ReadCloser: response.Body, budget: budget}
+		response.Body = &budgetedBody{ReadCloser: response.Body, budget: budget}
 	}
 	return response, err
 }

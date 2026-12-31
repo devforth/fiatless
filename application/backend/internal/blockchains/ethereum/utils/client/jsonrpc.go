@@ -94,8 +94,9 @@ func (t *restrictedRPCEndpointTransport) RoundTrip(req *http.Request) (*http.Res
 	return response, nil
 }
 
-// go-ethereum holds an answer whole, read before any check. A block's receipts at a 120M gas limit, all of them the
-// cheapest logs, run to some 110 MB; StreamCall's answers (traces) are read a value at a time and never meet this.
+// go-ethereum holds a block whole, read before any check. Its receipts are streamed under the same ceiling: at a 120M gas
+// limit, all of them the cheapest logs, they run to some 120 MB. Only a call marked Unbudgeted (the traces) never meets
+// it.
 const MaxAnswerBytes = 256 << 20
 
 func (e *RPCTransportError) Error() string { return "ethereum RPC transport initialization failed" }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
@@ -230,6 +232,17 @@ func TestAPageListingMoreRowsThanAnyNodeServesFailsTheWalletByName(t *testing.T)
 		if refused != (rows > maximumPageRows) || (!refused && err != nil) {
 			t.Fatalf("a page of %d rows = %v; want it refused by name only past %d", rows, err, maximumPageRows)
 		}
+	}
+}
+
+// A connection broken after the most rows a page holds is a failed read, not a row too many.
+func TestAPageCutAfterItsLastRowIsAFailedRead(t *testing.T) {
+	broken := errors.New("connection reset")
+	page := `{"transactions":[` + strings.TrimSuffix(strings.Repeat(`{"ledger_index":800},`, maximumPageRows), ",")
+	err := readAccountTx(httpclient.NewJSONStream(io.MultiReader(strings.NewReader(page), iotest.ErrReader(broken)),
+		1<<20), walletAddress, &accountTxResult{})
+	if !errors.Is(err, broken) {
+		t.Fatalf("a page cut after %d rows = %v, want the broken connection", maximumPageRows, err)
 	}
 }
 

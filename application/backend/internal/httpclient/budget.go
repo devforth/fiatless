@@ -53,13 +53,18 @@ func (b *ReadBudget) Take(n int64) error {
 type budgetedBody struct {
 	io.ReadCloser
 	budget *ReadBudget
+	// The refused bytes are gone, so no later read may pass as the answer's next.
+	refused error
 }
 
-func (b budgetedBody) Read(p []byte) (int, error) {
+func (b *budgetedBody) Read(p []byte) (int, error) {
+	if b.refused != nil {
+		return 0, b.refused
+	}
 	n, err := b.ReadCloser.Read(p)
 	if n > 0 {
-		if refused := b.budget.Take(int64(n)); refused != nil {
-			return 0, refused
+		if b.refused = b.budget.Take(int64(n)); b.refused != nil {
+			return 0, b.refused
 		}
 	}
 	return n, err

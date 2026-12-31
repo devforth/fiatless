@@ -44,3 +44,14 @@ func TestABudgetedBodyReadsWhatIsLeftAndNoMore(t *testing.T) {
 		t.Fatalf("a call read a value at a time was counted: %v", err)
 	}
 }
+
+// The bytes past the budget are lost, so a body that refused once refuses every later read, even one that would fit.
+func TestABudgetedBodyThatRefusedOnceRefusesEveryLaterRead(t *testing.T) {
+	budget := ReadBudgetOf(WithReadBudget(context.Background(), 4))
+	body := &budgetedBody{ReadCloser: io.NopCloser(strings.NewReader("refused, then fits")), budget: budget}
+	for _, size := range []int{5, 1} {
+		if n, err := body.Read(make([]byte, size)); n != 0 || !errors.Is(err, ErrOverReadBudget) {
+			t.Fatalf("a read of %d bytes, %d left = %d bytes, %v; want the budget's refusal", size, budget.Remaining(), n, err)
+		}
+	}
+}

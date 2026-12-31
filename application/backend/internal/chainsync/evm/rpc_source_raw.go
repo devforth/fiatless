@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 
@@ -28,7 +29,7 @@ const receiptWorkers = 8
 // geth's core/history.PrunedHistoryError: the node expired that block's body or receipts.
 const prunedHistoryCode = 4444
 
-// A block or its receipts answered past the client's ceiling, more than such an answer holds below some 280M gas.
+// A block or its receipts answered past the client's ceiling, more than such an answer holds below some 265M gas.
 const NodeResponseTooLarge = "evm_node_response_too_large"
 
 func namedHistoryError(err error) error {
@@ -269,16 +270,33 @@ func (s *RPCSource) budgetedReceipts(
 func (s *RPCSource) readBlockReceipts(
 	ctx context.Context, raw RawRPC, block blockRead,
 ) ([]*types.Receipt, []rollupReceiptFields, error) {
-	var payload json.RawMessage
+	receipts := make([]*types.Receipt, 0, len(block.transactions))
+	rollup := make([]rollupReceiptFields, 0, len(block.transactions))
 	// By hash, never number: a load-balanced provider can pair one fork's block with another's receipts.
-	if err := raw.CallContext(ctx, &payload, "eth_getBlockReceipts", block.hash); err != nil {
-		return nil, nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
+	err := s.streamCall(ctx, raw, "eth_getBlockReceipts", []any{block.hash}, func(stream *httpclient.JSONStream) error {
+		return readTraceList(stream, func() error {
+			index := len(receipts)
+			if index == len(block.transactions) {
+				// A read that failed after the last receipt also reads as one more.
+				if _, err := stream.Token(); err != nil {
+					return err
+				}
+				return fmt.Errorf("%w: more than %d receipts", httpclient.ErrTooManyRows, index)
+			}
+			receipt, fields, err := readReceipt(stream)
+			if err != nil {
+				return fmt.Errorf("receipt %d: %w", index, err)
+			}
+			if receipt != nil && receipt.TxHash != block.transactions[index].Hash {
+				return fmt.Errorf("receipt %d is for transaction %s, block has %s", index, receipt.TxHash.Hex(), block.transactions[index].Hash.Hex())
+			}
+			receipts, rollup = append(receipts, receipt), append(rollup, fields)
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, nil, err
 	}
-	list := receiptList{limit: len(block.transactions)}
-	if err := decodeResult(payload, &list); err != nil {
-		return nil, nil, fmt.Errorf("eth_getBlockReceipts: %w", err)
-	}
-	receipts := list.receipts
 	if len(receipts) == 0 && len(block.transactions) > 0 {
 		return nil, nil, &scan.ReadFailure{Reason: NodeHistoryUnavailable,
 			Err: fmt.Errorf("node returned 0 receipts for %d transactions", len(block.transactions))}
@@ -286,29 +304,122 @@ func (s *RPCSource) readBlockReceipts(
 	if len(receipts) != len(block.transactions) {
 		return nil, nil, fmt.Errorf("node returned %d receipts for %d transactions", len(receipts), len(block.transactions))
 	}
-	for index, receipt := range receipts {
-		if receipt != nil && receipt.TxHash != block.transactions[index].Hash {
-			return nil, nil, fmt.Errorf("receipt %d is for transaction %s, block has %s", index, receipt.TxHash.Hex(), block.transactions[index].Hash.Hex())
-		}
-	}
-	rollup := make([]rollupReceiptFields, len(receipts))
-	if len(receipts) > 0 {
-		if err := json.Unmarshal(payload, &rollup); err != nil {
-			return nil, nil, fmt.Errorf("eth_getBlockReceipts rollup fees: %w", err)
-		}
-	}
 	return receipts, rollup, nil
 }
 
-// Decoded one at a time and refused past the block's count, not decoded whole before the count is checked.
-type receiptList struct {
-	limit    int
-	receipts []*types.Receipt
+// A receipt has some twenty keys of its own.
+const receiptKeyBytes = 1 << 20
+
+// One receipt, its logs read one at a time and only those keepLog names held; null is no receipt.
+func readReceipt(stream *httpclient.JSONStream) (*types.Receipt, rollupReceiptFields, error) {
+	var receipt types.Receipt
+	var rollup rollupReceiptFields
+	var logs []*types.Log
+	var indexes []uint
+	readLog := func() error {
+		var read *receiptLog
+		if err := stream.Decode(&read); err != nil {
+			return err
+		}
+		log, err := read.log()
+		if err != nil {
+			return err
+		}
+		if log != nil {
+			indexes = append(indexes, log.Index)
+		}
+		if len(logs) == 0 || keepLog(log, logs[0]) {
+			logs = append(logs, log)
+		}
+		return nil
+	}
+	// The receipt without its logs, its keys in the order they came: encoding/json keeps the last of a repeated one.
+	rest, keys := []byte{'{'}, 0
+	null, err := stream.Value(func(*httpclient.JSONStream) error {
+		return traceObject(stream, func(key string) error {
+			// Escaping can make a key six times longer. Its value may be long: revert data in a failed one's receipt.
+			if keys += len(key); keys > receiptKeyBytes {
+				return fmt.Errorf("%w: a receipt's keys alone pass %d bytes", httpclient.ErrResponseTooLarge, receiptKeyBytes)
+			}
+			name, err := json.Marshal(key)
+			if err != nil {
+				return err
+			}
+			var value json.RawMessage
+			// As encoding/json matches a key.
+			if strings.EqualFold(key, "logs") {
+				logs, indexes, value = nil, nil, json.RawMessage("[]")
+				none, err := stream.Value(func(*httpclient.JSONStream) error { return stream.Array(readLog) })
+				if err != nil {
+					return err
+				}
+				if none {
+					value = json.RawMessage("null")
+				}
+			} else if err := stream.Decode(&value); err != nil {
+				return err
+			}
+			if len(rest) > 1 {
+				rest = append(rest, ',')
+			}
+			rest = append(append(append(rest, name...), ':'), value...)
+			return nil
+		})
+	})
+	if null || err != nil {
+		return nil, rollup, err
+	}
+	rest = append(rest, '}')
+	if err := json.Unmarshal(rest, &receipt); err != nil {
+		return nil, rollup, err
+	}
+	if err := json.Unmarshal(rest, &rollup); err != nil {
+		return nil, rollup, fmt.Errorf("rollup fees: %w", err)
+	}
+	// The decoder's own check no longer sees the dropped logs; a failed transaction's it never saw.
+	if receipt.Status == types.ReceiptStatusSuccessful {
+		slices.Sort(indexes)
+		for i := 1; i < len(indexes); i++ {
+			if indexes[i] == indexes[i-1] {
+				return nil, rollup, observationError(fmt.Errorf("duplicate log index %d", indexes[i]))
+			}
+		}
+	}
+	receipt.Logs = logs
+	return &receipt, rollup, nil
 }
 
-func (l *receiptList) UnmarshalJSON(data []byte) (err error) {
-	l.receipts, err = httpclient.DecodeRows[*types.Receipt](data, l.limit)
-	return err
+// types.Log as nodes write it, decoded in one pass: go-ethereum's own method parses each log three times over.
+type receiptLog struct {
+	Address     *common.Address `json:"address"`
+	Topics      []common.Hash   `json:"topics"`
+	Data        *hexutil.Bytes  `json:"data"`
+	BlockNumber hexutil.Uint64  `json:"blockNumber"`
+	TxHash      *common.Hash    `json:"transactionHash"`
+	TxIndex     hexutil.Uint    `json:"transactionIndex"`
+	BlockHash   common.Hash     `json:"blockHash"`
+	Index       *hexutil.Uint   `json:"logIndex"`
+	Removed     bool            `json:"removed"`
+}
+
+func (l *receiptLog) log() (*types.Log, error) {
+	switch {
+	case l == nil:
+		return nil, nil
+	case l.Address == nil || l.Topics == nil || l.Data == nil || l.TxHash == nil || l.Index == nil:
+		return nil, errors.New("a log has no address, topics, data, transaction hash or index")
+	}
+	return &types.Log{
+		Address: *l.Address, Topics: l.Topics, Data: *l.Data, BlockNumber: uint64(l.BlockNumber), TxHash: *l.TxHash,
+		TxIndex: uint(l.TxIndex), BlockHash: l.BlockHash, Index: uint(*l.Index), Removed: l.Removed,
+	}, nil
+}
+
+// Any other log is dropped only when its receipt's first, always kept, names the same block and transaction: the
+// check of that one's identity is then its own.
+func keepLog(log, first *types.Log) bool {
+	return log == nil || first == nil || log.Removed || erc20Transfer(log) || log.TxHash != first.TxHash ||
+		log.TxIndex != first.TxIndex || log.BlockHash != first.BlockHash || log.BlockNumber != first.BlockNumber
 }
 
 // A worker goroutine is past the task's recover: a panic reading the node's answer fails this read, not the process.
@@ -332,23 +443,17 @@ func (s *RPCSource) transactionReceipt(
 		receipt, err := s.rpc.TransactionReceipt(ctx, hash)
 		return receipt, rollupReceiptFields{}, err
 	}
-	var payload json.RawMessage
-	if err := raw.CallContext(ctx, &payload, "eth_getTransactionReceipt", hash); err != nil {
-		return nil, rollupReceiptFields{}, err
-	}
 	var receipt *types.Receipt
-	if err := decodeResult(payload, &receipt); err != nil {
-		return nil, rollupReceiptFields{}, err
-	}
-	if receipt == nil {
-		// As ethclient answers a null receipt.
-		return nil, rollupReceiptFields{}, ethereum.NotFound
-	}
 	var rollup rollupReceiptFields
-	if err := json.Unmarshal(payload, &rollup); err != nil {
-		return nil, rollupReceiptFields{}, fmt.Errorf("receipt rollup fees: %w", err)
+	err := s.streamCall(ctx, raw, "eth_getTransactionReceipt", []any{hash}, func(stream *httpclient.JSONStream) (err error) {
+		receipt, rollup, err = readReceipt(stream)
+		return err
+	})
+	if err == nil && receipt == nil {
+		// As ethclient answers a null receipt.
+		err = ethereum.NotFound
 	}
-	return receipt, rollup, nil
+	return receipt, rollup, err
 }
 
 func (s *RPCSource) blockReceiptsDisabled() bool {

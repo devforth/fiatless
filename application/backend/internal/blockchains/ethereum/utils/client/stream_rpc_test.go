@@ -1,11 +1,13 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -160,7 +162,7 @@ func TestAStreamedResultOfAnySizeIsHeldAValueAtATime(t *testing.T) {
 		}
 	}()
 	read := 0
-	err := client.StreamCall(context.Background(), "debug_traceBlockByNumber", nil,
+	err := client.StreamCall(httpclient.Unbudgeted(context.Background()), "debug_traceBlockByNumber", nil,
 		func(stream *httpclient.JSONStream) error {
 			return stream.Array(func() error { read++; return stream.Skip() })
 		})
@@ -175,4 +177,91 @@ func TestAStreamedResultOfAnySizeIsHeldAValueAtATime(t *testing.T) {
 		t.Fatalf("the live heap grew %d MiB reading a 384 MiB answer: more than a value was held", grew>>20)
 	}
 	t.Logf("384 MiB answer read a value at a time, live heap +%d MiB", grew>>20)
+}
+
+// A node often sends an answer's end after its last brace: the body is read to that end, so every call has the same
+// connection. Of a refused answer nothing more is read; here its end never comes.
+func TestAStreamedCallKeepsItsConnectionAndLeavesARefusedAnswer(t *testing.T) {
+	var connections atomic.Int64
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked, _ := io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":[1,2,3]}`)
+		_ = http.NewResponseController(w).Flush()
+		if strings.Contains(string(asked), "refused") || strings.Contains(string(asked), "unended") {
+			<-r.Context().Done()
+			return
+		}
+		for strings.Contains(string(asked), "trailed") {
+			if _, err := w.Write(bytes.Repeat([]byte(" "), 1<<10)); err != nil {
+				return
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	client, err := NewRestrictedEthereumClient(server.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	for range 30 {
+		if err := client.StreamCall(t.Context(), "read", nil, (*httpclient.JSONStream).Skip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A loaded host can hold a call past the client's 100 ms, which closes its connection; undrained, nearly all close.
+	if opened := connections.Load(); opened > 10 {
+		t.Errorf("30 calls opened %d connections, want them kept", opened)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	refusal := errors.New("refused")
+	err = client.StreamCall(ctx, "refused", nil, func(*httpclient.JSONStream) error { return refusal })
+	if !errors.Is(err, refusal) || ctx.Err() != nil {
+		t.Errorf("a refused answer = %v with the deadline at %v, want the refusal at once", err, ctx.Err())
+	}
+	if err := client.StreamCall(ctx, "unended", nil, (*httpclient.JSONStream).Skip); err != nil || ctx.Err() != nil {
+		t.Errorf("a whole answer whose message never ends = %v with the deadline at %v, want it read at once", err, ctx.Err())
+	}
+	fastest := time.Hour
+	for range 5 {
+		started := time.Now()
+		if err := client.StreamCall(ctx, "trailed", nil, (*httpclient.JSONStream).Skip); err != nil {
+			t.Fatal(err)
+		}
+		fastest = min(fastest, time.Since(started))
+	}
+	if fastest > 50*time.Millisecond {
+		t.Errorf("a whole answer that goes on with spaces took %s, want its first KiB read and no more", fastest)
+	}
+}
+
+// The traces have no ceiling: this bounds one value of theirs.
+func TestAStreamedValuePastItsLimitIsRefused(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":1,"result":"`)
+		for chunk, written := bytes.Repeat([]byte("0"), 1<<20), 0; written <= 64<<20; written += len(chunk) {
+			if _, err := w.Write(chunk); err != nil {
+				return
+			}
+		}
+		_, _ = io.WriteString(w, `"}`)
+	}))
+	t.Cleanup(server.Close)
+	client, err := NewRestrictedEthereumClient(server.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	err = client.StreamCall(httpclient.Unbudgeted(t.Context()), "debug_traceBlockByNumber", nil, (*httpclient.JSONStream).Skip)
+	if !errors.Is(err, httpclient.ErrElementTooLarge) {
+		t.Errorf("a 65 MiB value = %v, want ErrElementTooLarge", err)
+	}
 }

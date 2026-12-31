@@ -145,6 +145,10 @@ func readAccountTx(stream *httpclient.JSONStream, account string, result *accoun
 		case "transactions":
 			return stream.Array(func() error {
 				if len(result.Ledgers) == maximumPageRows {
+					// A read that failed after the last row also reads as one more.
+					if _, err := stream.Token(); err != nil {
+						return err
+					}
 					return fmt.Errorf("%w: more than %d", httpclient.ErrTooManyRows, maximumPageRows)
 				}
 				var entry accountTxEntry
