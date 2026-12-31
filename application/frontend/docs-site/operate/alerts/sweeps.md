@@ -65,7 +65,7 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
 |---|---|
 | `history_sync_status` is not `completed`, `not_checked_yet` | [WalletHistoryNeverCompletes](history.md#wallethistorynevercompletes) |
 | `used_before_fiatless` | Never swept by itself: [UsedBeforeFiatless](history.md#usedbeforefiatless) |
-| No sweep and no verdict | Nothing plans the network. Its page says why: no sweep policy for the coin, or the reason after `sweeping nothing on these networks` |
+| No sweep and no verdict | Nothing plans the network. Its page says why: no sweep policy for the coin, or the reason after `sweeping nothing on these networks`. On an EVM network the gas price may be over **Fee limits**: planning then stops until it falls |
 | `payment_waits` | A payment at the address waits for the merchant's answer ([the list](payouts.md#payments-that-wait)). Nothing to do |
 | `below_minimum` | The balance is under the policy's minimum. Nothing to do |
 | `in_flight`, or a sweep `queued` or `broadcast` | A sweep is on its way. `last_error` says what it waits for ([the table](#queued-sweeps)) |
@@ -73,7 +73,7 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
 | `token_refused`, `token_refuses_the_transfer` | The coin's issuer froze that address. Settle it with the issuer and the merchant; it is swept by itself once it is free |
 | `treasury_refuses`, `token_refuses_the_treasury` | The issuer froze the treasury or paused the coin. Payouts of the coin stop too. Settle it with the issuer |
 | `fee_payer_short`, `waiting` | The treasury is short of the native coin ([below](#sweepswaitingfornativefunds)), or the node or scanner is behind |
-| `fee_above_cap`, `network_fee_above_limit` | The fee is above your limit. Wait, or raise it ([PayoutsOverTheFeeLimit](payouts.md#payoutsoverthefeelimit)) |
+| `fee_above_cap`, `network_fee_above_limit` | The fee is above your limit. Wait, or raise it ([PayoutsOverTheFeeLimit](payouts.md#payoutsoverthefeelimit)). An address left out as `fee_above_cap` is planned again within an hour after that, or at once with **Sweep now** |
 | `sweep_stale`, `sweep_not_admitted`, `source_refuses_the_sweep` | Nothing was sent or charged. The next pass plans again within an hour |
 
 If the lanes succeed and the backlog still grows, deposits come faster than one sweep a run
@@ -112,6 +112,7 @@ It spends no attempt and goes on by itself.
 | `treasury_requires_destination_tag`, `treasury_requires_deposit_authorization` | On XRPL, clear that flag on the treasury: an AccountSet with `ClearFlag` 1 or 9 |
 | `treasury_account_unfunded` | On XRPL, send the treasury the base reserve from outside |
 | `fee_below_node_floor` | On XRPL, raise `XRPL_OUTBOUND_FEE_DROPS`, or wait |
+| `network_fee_above_limit` | The fee rose after the sweep was planned. It goes on once the fee falls; nothing else at that address is swept until then |
 
 ### SweepsWaitingForNativeFunds {#sweepswaitingfornativefunds}
 

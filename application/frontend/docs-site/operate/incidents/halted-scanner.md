@@ -126,19 +126,28 @@ with a public explorer, newest first, until a hash agrees.
 ```sql
 SELECT position, block_hash FROM chain_blocks
  WHERE blockchain_id = '<network id>' AND status = 'canonical'
- ORDER BY position DESC LIMIT 200;
+ ORDER BY position DESC LIMIT 2000;
 ```
 
-1. Raise the network's confirmation count above that number
+**On EVM, first switch Hold sends on and ask your merchants not to repeat any payout on that network.** One that the
+reorg took can still arrive, and the customer would be paid twice.
+
+1. **On Bitcoin only,** raise the network's confirmation count above that number
    ([Changing a depth](../run/confirmation-depths.md#rotate-a-policy)). Do this first: Bitcoin does not start while the
    depth reaches the count.
-2. Set `BITCOIN_CANONICAL_MAX_REORG_DEPTH` or `EVM_MAX_REORG_DEPTH` to at least that number and below the count, and
-   [recreate the `api`](../install/configuration.md#apply-a-change).
+2. Set the depth to at least that number, and [recreate the `api`](../install/configuration.md#apply-a-change):
+   - Bitcoin: `BITCOIN_CANONICAL_MAX_REORG_DEPTH`, below the count.
+   - EVM: `EVM_MAX_REORG_DEPTH`. Set the network's requests per second, for example `ETHEREUM_RPS`, to at least a
+     quarter of that number too, until the scanner has caught up. It must go back over all those blocks within 8
+     seconds, one request after another, or it starts again from the beginning. So the node must answer fast: in 40 ms
+     or less for 130 blocks, 20 ms for 250, 10 ms for 600 and 6 ms for 1000.
 3. Clear the halt. The scanner takes the replaced blocks back and reads the new ones. A payment that is in them confirms
    again; one that is not is taken back.
 
 For the payouts the reorg took, see [PayoutOffChain](../alerts/payouts.md#payoutoffchain) and
-[FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded).
+[FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded). On EVM, [check the
+payouts](../connect/evm-nodes.md#ethereum-payouts-after-wrong-blocks), then switch **Hold sends** off and tell your
+merchants which payouts they may repeat.
 
 If someone pressed **Count** at a block the reorg replaced, the gateway books what is new in the blocks that replaced it.
 A payment that Count took in and the new blocks do not hold stays in the ledger. If it lands again above the Count's

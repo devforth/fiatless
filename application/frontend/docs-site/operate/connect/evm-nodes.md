@@ -39,13 +39,50 @@ rate, 10 unless set, on each api replica:
 
 Each call on a full block must answer well under 0.7 seconds on BSC.
 
+## Ethereum changes on 26 January 2027 {#ethereum-january-2027}
+
+On **26 January 2027 at 14:40 UTC** Ethereum gets new rules. The upgrade is called Glamsterdam. Sending ETH to an address
+that was never used then takes about ten times more gas, and blocks may be more than three times bigger. BSC does not change that
+day.
+
+**Before that day:**
+
+1. **Update Fiatless and set the gas limit.** Open **Fee limits** on Ethereum's page. The gas must be 800,000 or more. An
+   install first started on an earlier release still has 200,000: set 800,000 and
+   [recreate the `api`](../install/configuration.md#apply-a-change), which reads the limits when it starts. With 200,000,
+   ETH payouts to new addresses fail and most token sweeps stop.
+2. **If you run your own node, update both of its programs:** the consensus client **before 7 January**, when another rule
+   changes, and the execution client before the 26th. Take versions whose release notes name Glamsterdam, Gloas or
+   Amsterdam on mainnet. If yours has none in time, use another client. If it has the other
+   [trace method](#node-requirements), change it only when no deposit is confirming.
+3. **If you use a provider, ask it:** "Are your Ethereum mainnet nodes ready for Glamsterdam?" Without a clear yes by 15
+   January, move to another. If it has the other trace method, move only when no deposit is confirming.
+
+**On that day:**
+
+1. At 12:00 UTC switch **Auto sweep** off on Ethereum's page, and on again at 15:30. Payouts go on meanwhile. Sweeps
+   already queued still go out: at 14:00 this query should return no rows. Leave any that are left: one that fails costs
+   only its network fee.
+
+   ```sql
+   SELECT id, kind, status FROM withdrawals
+    WHERE blockchain_id = '<network id>' AND kind <> 'payout'
+      AND status IN ('queued', 'signing', 'broadcast', 'confirming');
+   ```
+
+2. After 14:45 UTC compare the hash of one new block on your node with a public explorer. They must be the same. If they
+   are not, see [Your node was not updated in time](#ethereum-node-not-updated).
+
+A send that was signed just before 14:40 can fail on chain: a payout to a new address, a token payout to an address that
+holds none of the token, or a sweep's gas. Only the network fee is lost, and the amount comes back.
+
 ## Providers {#providers}
 
 Prices were read on 2026-12-04. We have not run these on mainnet.
 
 | Option | About a month |
 |---|---|
-| Your own node with its trace API on (Geth `--http.api eth,net,web3,debug`, or Erigon, reth or Nethermind with `trace`) | The server. Ethereum on Geth: 4 cores, 16 GB of RAM, a 2 TB SSD. A BSC archive on Erigon: 16 cores, 128 GB of RAM, 10 TB of NVMe |
+| Your own node with its trace API on (Geth `--http.api eth,net,web3,debug`, or Erigon, reth or Nethermind with `trace`) | The server. Ethereum on Geth: 4 cores, 32 GB of RAM, a 4 TB NVMe disk. A BSC archive on Erigon: 16 cores, 128 GB of RAM, 10 TB of NVMe |
 | [Chainstack](https://chainstack.com/pricing/), Growth plan or higher; its free plan has no traces | About $125 for Ethereum and BSC together, extra units included |
 | A free public endpoint | Test networks only: few trace |
 
@@ -89,7 +126,8 @@ It runs on Ethereum's seed, `ETHEREUM_WALLET_MNEMONIC`, so its treasury and cust
    the one your own tools derive ([Treasuries](../install/launch-checklist.md#bind-treasuries)).
 5. Send small test deposits and payouts.
 
-After the first start, change the fee limits on the network's page: the settings no longer count.
+After the first start, change the fee limits on the network's page: the settings no longer count. If the network later
+takes [Ethereum's rules of January 2027](#ethereum-january-2027), raise its gas limit there first.
 
 To remove a network, delete its settings, create the api's container again, then
 [retire it](../install/deploy.md#a-network-nothing-runs). Its addresses are then no longer watched.
@@ -111,13 +149,72 @@ block.
 | `evm_node_state_unavailable`, `evm_node_history_unavailable` | The block is older than what the node keeps. Point the network at an archive node |
 | `evm_node_no_trace_method`, `evm_node_trace_refused` | Use a plan or a node that answers a trace method |
 | `evm_node_trace_failed` | See [A block its node cannot trace](#untraceable-block) |
-| `evm_node_slower_than_run` | No block finished in 8 seconds. Use a faster node |
+| `evm_node_slower_than_run` | No block finished in 8 seconds. Use a faster node, or give the api a faster processor |
 | `evm_node_response_too_large` | The node, or a proxy in front of it, is broken. Use another |
 
 To change the node, change its setting and recreate the api with `up -d --force-recreate api`. Never start the network
 over to get past a wait: that skips blocks, with the deposits in them.
 
 ## Rare cases {#rare-cases}
+
+### Your node was not updated in time {#ethereum-node-not-updated}
+
+A node that missed [the change of 26 January 2027](#ethereum-january-2027) follows blocks that the rest of Ethereum does
+not have. A payout can then look confirmed and never arrive.
+
+**Do step 1 at once. Then ask your merchants which Ethereum payouts they repeated, and to repeat no more, confirmed or
+failed, until you tell them to.** Do not pay one a second time by hand either. The first one can still arrive, and the
+customer would be paid twice.
+
+1. Stop Ethereum on every replica of the `api`: leave both `ETHEREUM_NODE_URL` and `ETHEREUM_NODE_URL_FILE` empty in its
+   settings, and [recreate it](../install/configuration.md#apply-a-change). Do not empty the file itself: the api then
+   does not start. The other networks go on. `/readyz` answers `degraded` and, with an `admin:metrics` key, names
+   Ethereum.
+2. Update the node. Wait until its newest block has the same hash as on a public explorer.
+3. Switch **Hold sends** on, on the console's **Payouts** page (it takes `custom:payouts.hold`): a repeat that is
+   already in the queue then waits. It holds new payouts and sweeps on every network until step 5.
+4. Put the setting back, set `ETHEREUM_RPS` to 50 or more if your node allows it, and recreate the `api`. The scanner
+   asks for the wrong blocks one after another and must reach the last good one within 8 seconds. If it does not, it
+   starts from the beginning, again and again. At 10, the default, it can go back about 50 blocks. At 50 it can go back
+   128, if the node answers in 40 ms or less. If Ethereum still waits, use a node closer to the `api`. Set the old value
+   again once the scanner has caught up.
+   - If the scanner halts, follow [A reorg deeper than the depth](../incidents/halted-scanner.md#reorg-past-depth).
+   - If it waits as `evm_node_state_unavailable`, use an archive node until it has caught up.
+5. Once the scanner has caught up, [check the payouts](#ethereum-payouts-after-wrong-blocks). Then switch **Hold sends**
+   off, and tell your merchants which payouts they may repeat.
+
+#### Check the payouts {#ethereum-payouts-after-wrong-blocks}
+
+Take every payout of the network that became confirmed or failed since your node left the right blocks. Look its
+`tx_hash` up on a public explorer, and trust only a finalized block. **A payout, its repeats and a payment by hand for
+it are one debt: the merchant may repeat it only when none of them paid the customer and none can still arrive.** Tell
+the merchant the result.
+
+**Confirmed.** If the explorer does not know it, Fiatless sends it again by itself, but not one that you confirmed with
+[**This transaction paid it**](../alerts/payouts.md#paid-by-reorged). If it does not arrive, see
+[PayoutOffChain](../alerts/payouts.md#payoutoffchain). If it failed, press **It was not paid** on its page once Home
+shows [`confirmed_payout_failed`](../alerts/payouts.md#treasuryincidentsunacknowledged).
+
+**Failed.** Run [this query](../alerts/payouts.md#nonce-taken) with its id. No row means a wrong id.
+
+- `failure_code` is `failed_by_operator`: first ask the person who ended it whether it was paid another way.
+- `tx_hash` is empty: it was never signed, so it cannot arrive.
+- The transaction paid the customer: they have the money
+  ([FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded)).
+- The transaction failed, or moved no money: it cannot arrive any more.
+- The explorer does not know it: it can still arrive, until a finalized block holds another transaction from the
+  treasury with the same `nonce`. Check that this one did not pay the customer.
+
+**Still waiting.** Before you switch **Hold sends** off, end every waiting payout whose debt another payment paid or can
+still pay. If its page says **Looks paid by** and that transaction paid the debt, press **This transaction paid it**
+with that hash. Otherwise press **Reject**, or **It was not paid** once it is an hour old. A repeat that was already
+sent cannot be stopped.
+
+**Empty nonce.** A failed payout that the explorer does not know holds every later one. Press **Fill empty nonce** on
+the page of the next payout ([how](../alerts/payouts.md#payoutnotonchain)): at once if a repeat was already sent,
+otherwise after **Hold sends** is off. The button shows once that payout is an hour old. If there is no later payout,
+make a small one to a wallet of your own outside Fiatless. If there is no button, escalate it to whoever owns the
+deployment's funds. Once a finalized block holds the fill, the failed payout cannot arrive any more: tell the merchant.
 
 ### A block its node cannot trace {#untraceable-block}
 

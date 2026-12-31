@@ -83,7 +83,7 @@ is spent, until the fee falls or you raise the limit
 
 | Network | Limit | Default |
 |---|---|---|
-| Ethereum, Sepolia | **Fee limits** on the network's page | 200,000 gas, 50 gwei, 0.005 ETH a payout |
+| Ethereum, Sepolia | **Fee limits** on the network's page | 800,000 gas, 50 gwei, 0.005 ETH a payout |
 | BSC, BSC testnet | **Fee limits** on the network's page | 200,000 gas, 5 gwei, 0.001 BNB a payout |
 | [Any other EVM network](../connect/evm-nodes.md#dynamic-networks) | **Fee limits** on the network's page | None: it pays and sweeps nothing until you set them |
 | Tron | `TRON_OUTBOUND_FEE_LIMIT_SUN` | 15 TRX a token payout. A USDT payout signs about 13.25 TRX at 100 sun an energy |
@@ -91,9 +91,14 @@ is spent, until the fee falls or you raise the limit
 | XRPL | `XRPL_OUTBOUND_FEE_DROPS`, the fee each send pays | 20 drops |
 | Solana | None | 5,000 lamports a signature |
 
-A change on a network's page asks for a code and applies at the api's next start. An EVM payout that needs more gas than
-the limit fails. While a payout waits, the treasury must hold the most that payout may spend as its fee, besides its
-amount.
+A change on a network's page asks for a code, applies at the api's next start and raises
+[SecurityControlChanged](../alerts/payouts.md#securitycontrolchanged). A new release does not change limits that are
+already stored. An EVM payout that needs more gas than the limit fails. While a payout waits, the treasury must hold the
+most that payout may spend as its fee, besides its amount.
+
+On Ethereum [from 26 January 2027](../connect/evm-nodes.md#ethereum-january-2027), 0.005 ETH covers an ETH payout to a new
+address up to a base fee of about 10 gwei, and the dearest token we priced up to about 3.4 gwei. Above that the payout
+waits. The gas limit also bounds what a payout to a contract, or a hostile token, can burn while gas is cheap.
 
 ## Sweeps {#sweep-policies}
 

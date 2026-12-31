@@ -34,6 +34,7 @@ cause ends.
 | `network_fee_above_limit` | [PayoutsOverTheFeeLimit](#payoutsoverthefeelimit) |
 | `treasury_nonce_drift` | [TreasuryNonceDrift](#treasurynoncedrift) |
 | `canonical_checkpoint_unavailable` | The scanner is behind: [ScannerBehindHead](scanners.md#scannerbehindhead) |
+| `rpc_estimate_refused` | On EVM: the transfer would fail, or it needs more gas than **Fee limits** allow. If the gas there is too low, raise it. This one does spend attempts: after ten the payout fails and its amount comes back |
 | `rpc_estimate_failed`, `reference_block_unavailable`, `blockhash_unavailable`, `destination_token_account_unknown`, `node_not_ready` | The node does not answer, or refuses for now. Fix or replace it |
 | `validated_ledger_unchanged` | The XRPL node's ledger does not move. Use another node |
 | `fee_below_node_floor` | The network's fee is above what the payout pays. On XRPL raise `XRPL_OUTBOUND_FEE_DROPS`; on Bitcoin wait, or raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` |
@@ -133,6 +134,10 @@ spent. It goes out by itself once the fee falls. Payouts of other coins go on.
 - **Bitcoin.** The node's estimate is above `BITCOIN_OUTBOUND_MAX_FEE_RATE`. Raise it to at least the logged estimate and
   [recreate the `api`](../install/configuration.md#apply-a-change), but only on a node you trust: this limit is
   what stops a node that inflates its estimate. On a test network set `BITCOIN_OUTBOUND_CONFIRMATION_TARGET` to `144` instead.
+- **EVM.** The gas price or the whole fee is above **Fee limits** on the network's page. To send now, raise them there and
+  [recreate the `api`](../install/configuration.md#apply-a-change). The payout shows this reason until its next try, and
+  newer payouts may go before it for about 10 minutes. When about 50 payouts wait like this, the gas for token sweeps
+  waits too, on every EVM network.
 
 If the payout is not worth waiting for, [end it as not paid](#stuck-payout).
 
@@ -475,17 +480,21 @@ withdrawing the proof (the log says "a lower EVM nonce answer at a newer confirm
 network at one good node. Read the proof:
 
 ```sql
-SELECT allocation.nonce, intent.tx_hash, proof.block_position,
-       proof.block_hash, proof.account_nonce, proof.observed_at
-  FROM evm_nonce_allocations AS allocation
-  JOIN signed_transaction_intents AS intent
+SELECT payout.status, payout.failure_code, allocation.nonce, intent.tx_hash,
+       proof.block_position, proof.block_hash, proof.account_nonce, proof.observed_at
+  FROM withdrawals AS payout
+  LEFT JOIN evm_nonce_allocations AS allocation
+    ON allocation.withdrawal_id = payout.id
+  LEFT JOIN signed_transaction_intents AS intent
     ON intent.evm_nonce_allocation_id = allocation.id
   LEFT JOIN evm_nonce_consumption_proofs AS proof
     ON proof.blockchain_id = allocation.blockchain_id
    AND proof.address = lower(allocation.address)
    AND proof.nonce = allocation.nonce
    AND proof.retired_at IS NULL
- WHERE allocation.withdrawal_id = '<withdrawal id>';
+   AND EXISTS (SELECT 1 FROM chain_blocks
+                WHERE id = proof.block_id AND status = 'canonical')
+ WHERE payout.id = '<withdrawal id>';
 ```
 
 ### Another transaction spent its coins (Bitcoin) {#coins-spent}

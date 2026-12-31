@@ -19,7 +19,8 @@ you can, or use a reputable provider's paid plan over `https://`. Never use a fr
   `TRON_NODE_TLS=true` for a public host. A free TronGrid account reads mainnet only cheaply.
 - **BSC** ([EVM nodes](../connect/evm-nodes.md)): an archive node, or a plan that traces old blocks, at 25 requests a
   second.
-- **Ethereum** ([EVM nodes](../connect/evm-nodes.md)): a full node or plan with traces and receipts.
+- **Ethereum** ([EVM nodes](../connect/evm-nodes.md)): a full node or plan with traces and receipts, ready for
+  [the change of 26 January 2027](../connect/evm-nodes.md#ethereum-january-2027).
 
 Start leaves out a network whose node serves another chain or does not answer, and `/readyz` names it.
 
