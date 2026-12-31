@@ -138,7 +138,9 @@ QR code. Fund it before the first payout, with the native coin for the fees too.
 
 On an EVM network the ledger counts the treasury's money only after a first **Count**. Once you have funded an asset,
 press **Count…** or **Start counting…** beside it on the network's page, wherever one of them shows. Later top-ups count
-by themselves.
+by themselves. Count before anyone pays a payout by hand: until then Fiatless does not notice such a payment, and can
+still send that payout or an equal one. The same holds on any other network while its page says that top-ups do not count
+by themselves yet.
 
 ## How fast the lanes go {#lane-pace}
 

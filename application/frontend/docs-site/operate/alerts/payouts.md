@@ -39,7 +39,7 @@ cause ends.
 | `validated_ledger_unchanged` | The XRPL node's ledger does not move. Use another node |
 | `fee_below_node_floor` | The network's fee is above what the payout pays. On XRPL raise `XRPL_OUTBOUND_FEE_DROPS`; on Bitcoin wait, or raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` |
 | `signing_interrupted` | The database is too slow for the lane. Relieve it |
-| `needs_operator` | [End it](#stuck-payout), or remove what holds it: a set-aside payout goes on with **Return** on Home, one whose coin is off once its **Payouts** switch is on. If a transfer that looks like it paid something else, **Send anyway**. If its page names an earlier payout that failed, see [what ends that wait](#repeat-waits) |
+| `needs_operator` | [End it](#stuck-payout), or remove what holds it: a set-aside payout goes on with **Return** on Home, one whose coin is off once its **Payouts** switch is on. If a transfer that looks like it paid something else, **Send anyway**. If its page names an earlier payout that may still arrive, see [what ends that wait](#repeat-waits) |
 | Nothing | The payout lane does not run or fails: [LaneFailingEveryCycle](lanes.md#lanefailingeverycycle). On EVM a sent payout or gas top-up that does not land also holds the ones behind it: [PayoutNotOnChain](#payoutnotonchain) |
 
 After you change a setting, [recreate the `api`](../install/configuration.md#apply-a-change).
@@ -244,8 +244,8 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
            AND ended_payout_may_land(payout.id));
 ```
 
-- **A confirmed payout on EVM or Bitcoin.** The gateway sends the same bytes again, so it pays once. If the node refuses
-  them, the log says why: remove the reason.
+- **A payout on EVM or Bitcoin confirmed on its own transaction.** The gateway sends the same bytes again, so it pays
+  once. If the node refuses them, the log says why: remove the reason.
 - **A failed payout on EVM.** It is never sent again, and its empty nonce holds every later payout. Fill it at once, since
   the merchant's new payout for the same debt [waits for it](#repeat-waits): on the page of the payout with the next nonce
   ([PayoutNotOnChain](#payoutnotonchain)).
@@ -253,7 +253,11 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
   and it used this payout's nonce, **do not fill the nonce**: the fill would take the payment's place, and the customer
   would get nothing. Wait for it to land again, or send its raw bytes again. If it used another nonce, fill this payout's
   own (`nonce` above), since its transaction could pay a second time. Type it in: the button may offer the payment's nonce,
-  which you must not fill.
+  which you must not fill. If that one is lower and still empty, the page refuses yours and says to fill the lower one
+  first: do not. Wait for the payment to land again, or send its raw bytes again, then fill yours.
+- **A payout on Bitcoin confirmed on another transaction.** The gateway sends nothing for it. Look that transaction up on
+  an explorer. If no block holds it, wait for it to land again, or send its raw bytes again. Do not pay again with another
+  coin: both payments could arrive.
 - **A failed payout on Bitcoin.** Its coin is free again, so it can still arrive, and a new payout for the same debt
   [waits](#repeat-waits-bitcoin).
 - **A sweep or gas top-up.** Its address is swept again once it lands, or once it can land no more. Did a `confirmed` one
@@ -263,14 +267,15 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
   asked again. Do not send it by hand either: that address could be paid twice. Nothing at the customer's address moves
   until it lands by itself or another transaction takes its nonce. No button does that yet: with the customer address's
   own key, send 0 from the address to itself at that `nonce`. The failed send can then never pay.
-- **A confirmed payout on Tron, Solana or XRPL.** It has expired and nothing sends it again. Check your node first: this
-  takes a failure of the network, or a node that lost its chain.
+- **A payout on Tron, Solana or XRPL.** Nothing sends it again, and its own transaction expires. Check your node first:
+  this takes a failure of the network, or a node that lost its chain. If it was confirmed on another transaction, that one
+  may still land: [tell the merchant what the chain shows](#paid-by-reorged).
 
 Look a confirmed payout up on an explorer that is not your node. If a block holds it, it paid: replace your node. If none
-does, press **It was not paid** in **Details** on its page. The money goes back to the ledger, and the merchant gets
-`payout.failed` and pays with a new payout. The button accepts this on Tron once the transaction has expired, and on EVM
-once another transaction holds its nonce. On Bitcoin, Solana and XRPL there is no button: escalate it to whoever owns the
-deployment's funds.
+does, and the payout was confirmed on its own transaction, press **It was not paid** in **Details** on its page. The
+money goes back to the ledger, and the merchant gets `payout.failed` and pays with a new payout. The button accepts this
+on Tron once the transaction has expired, and on EVM once another transaction holds its nonce. On Bitcoin, Solana and
+XRPL there is no button: escalate it to whoever owns the deployment's funds.
 
 On Bitcoin another transaction may have spent the coin meanwhile: [Rare cases](#reorged-coin-spent).
 
@@ -349,7 +354,7 @@ have sent the payout again. The same alert names a payout confirmed on another t
 whose own transaction then landed. Look that other transaction up: if it stands, the customer was paid twice. If a reorg
 took it, the customer was paid once and the ledger is right. But if it used another nonce or coin than the payout, it can
 still land and pay a second time, and no alert names that. Acknowledge only once another transaction holds that nonce or
-coin: on EVM you can fill it now.
+coin: on EVM the next payout takes it, or [fill it](#payoutnotonchain) if a payout already waits above it.
 
 ```sql
 SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id,
@@ -494,14 +499,19 @@ the console's **Audit log** and check that a person you know made it. If nobody 
 | A reorganisation took back the transaction that paid it | It may land again: [tell the merchant what the chain shows](#paid-by-reorged) |
 | Something about a restored database | [Finish the recovery](../run/backups-and-recovery.md#recovering-after-a-restore) first |
 
-### A payout that waits for an earlier one that failed {#repeat-waits}
+### A payout that waits for an earlier one {#repeat-waits}
 
-Its page says **An earlier payout that failed may still arrive**. A reorg took back what had ended the earlier payout,
+Its page says **An earlier payout may still arrive**. Most often that one failed, and a reorg took back what had ended it,
 or, on Tron, Solana and XRPL, the scanner is behind or failing and cannot prove that it expired. This one has the same
 amount and address, and if both arrived, the customer would be paid twice. So it waits, also when it is for a different
-debt, and no button sends it. Once the earlier one can no longer arrive, it goes out by itself, or fails if its attempts
-are spent. If the network's scanner halted, [clear the halt](../incidents/halted-scanner.md) first: nothing ends the wait
-before that.
+debt, and no button sends it. Once the earlier one can no longer arrive, it goes out by itself, or its page offers **Send
+anyway**, or it fails if its attempts are spent. If the network's scanner halted, [clear the
+halt](../incidents/halted-scanner.md) first: nothing ends the wait before that.
+
+If the earlier payout is `confirmed`, someone paid it by hand, and a reorg took that payment or the payout's own
+transaction. Do not use the steps below, which could lose that payment: follow [PayoutOffChain](#payoutoffchain) for the
+earlier payout. If this one is for the same debt, [end it](#stuck-payout): once the payment is confirmed again, this one
+goes out by itself.
 
 - **On Tron, Solana and XRPL** it ends by itself, usually within minutes.
 - **On EVM** press **Fill empty nonce** in **Details** on its page. The button shows once a later payout is sent. If
@@ -513,7 +523,7 @@ before that.
 If the earlier one arrives, the page says **Looks paid by** once it is confirmed, and the usual buttons are back. Press
 **This transaction paid it** if it paid this debt, or **Send anyway** if this payout is for a different one. A reorg can
 take back one that had already arrived, and the page says **Looks paid by** even when it can no longer arrive. Look the
-hash up on an explorer. If no block holds it, it is the earlier payout's own and the network's scanner is up to date,
+hash up on an explorer. If no block holds it, it is a `failed` payout's own and the network's scanner is up to date,
 **Send anyway** is right for this same debt. If it is a payment someone made by hand, wait: it can still arrive, and the
 customer would be paid twice.
 

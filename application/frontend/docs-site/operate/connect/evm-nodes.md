@@ -206,7 +206,7 @@ shows [`confirmed_payout_failed`](../alerts/payouts.md#treasuryincidentsunacknow
 still pay. If its page says **Looks paid by** and that transaction paid the debt, press **This transaction paid it**
 with that hash. Otherwise press **Reject**, or **It was not paid** once it is an hour old. If a payout and its repeat both
 wait, keep one. If only an earlier failed payout can still pay the debt, you can leave the repeat: its page says **An
-earlier payout that failed may still arrive**, and [it waits](../alerts/payouts.md#repeat-waits) until that one no longer
+earlier payout may still arrive**, and [it waits](../alerts/payouts.md#repeat-waits) until that one no longer
 can. A repeat that was already sent cannot be stopped.
 
 **Empty nonce.** A failed payout that the explorer does not know holds every later one. Press **Fill empty nonce** on
