@@ -12,8 +12,13 @@ import (
 func LiveStatistics(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	MustExec(t, db, `VACUUM ANALYZE`)
-	for _, table := range []string{"chains", "blockchains", "chain_assets", "chain_runtime_identities",
-		"chain_signer_bindings", "coins"} {
+	NeverAnalyzed(t, db, "chains", "blockchains", "chain_assets", "chain_runtime_identities", "chain_signer_bindings", "coins")
+}
+
+// NeverAnalyzed takes the tables' planner statistics away: a new install, or a restored one, before autovacuum's pass.
+func NeverAnalyzed(t *testing.T, db *gorm.DB, tables ...string) {
+	t.Helper()
+	for _, table := range tables {
 		MustExec(t, db, `SELECT pg_clear_relation_stats('public', ?)`, table)
 		MustExec(t, db, `
 			SELECT pg_clear_attribute_stats('public', ?, attname::text, false) FROM pg_attribute

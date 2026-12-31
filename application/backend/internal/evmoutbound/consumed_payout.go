@@ -35,7 +35,7 @@ func (s *Store) consumedPayoutCandidates(
 		       SELECT live.* FROM withdrawals AS live
 		        WHERE live.blockchain_id IN ? AND live.status IN ('signing', 'broadcast')
 		       UNION ALL
-		       -- Linked or settled, then a reorg took the block.
+		       -- Linked, settled or ended on a proof, then a reorg took the block.
 		       SELECT linked.* FROM `+outbound.TakenByReorg("blockchain_id IN ?", "linked")+`
 		        WHERE linked.status IN ('confirming', 'confirmed', 'failed')
 		       ) AS withdrawal
@@ -43,10 +43,10 @@ func (s *Store) consumedPayoutCandidates(
 		 CROSS JOIN LATERAL (
 		       SELECT * FROM evm_nonce_allocations
 		        WHERE withdrawal_id = withdrawal.id AND blockchain_id = withdrawal.blockchain_id OFFSET 0) AS allocation
-		  JOIN signed_transaction_intents AS intent
-		    ON intent.evm_nonce_allocation_id = allocation.id
-		   AND intent.withdrawal_id = withdrawal.id
-		   AND intent.protocol = 'evm'
+		 CROSS JOIN LATERAL (
+		       SELECT * FROM signed_transaction_intents
+		        WHERE evm_nonce_allocation_id = allocation.id AND withdrawal_id = withdrawal.id
+		          AND protocol = 'evm' OFFSET 0) AS intent
 		 CROSS JOIN LATERAL (
 		       SELECT block.id, block.position, block.block_hash FROM chain_blocks AS block
 		        WHERE block.blockchain_id = withdrawal.blockchain_id AND block.status = 'canonical'
@@ -69,11 +69,13 @@ func (s *Store) consumedPayoutCandidates(
 		             WHERE flag.signed_transaction_intent_id = intent.id
 		               AND flag.reason_code = ?))) OR
 		        (withdrawal.status = 'confirming' AND allocation.status = 'broadcast') OR
-		        (withdrawal.status IN ('confirmed', 'failed') AND allocation.status = 'confirmed'))
+		        (withdrawal.status IN ('confirmed', 'failed') AND
+		         -- One given up is read once more, until a proof stands again.
+		         (allocation.status = 'confirmed' OR allocation.status = 'replaced' AND proof.position IS NULL)))
 		   AND (proof.position IS NULL OR proof.position < confirmed.position)
 		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()
-	`, int64(reorgDepth), allowed, allowed, consumedPayoutCode). //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
+	`, int64(reorgDepth), allowed, allowed, allowed, consumedPayoutCode). //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		Scan(&payouts).Error; err != nil {
 		return nil, fmt.Errorf("find signed EVM withdrawals a consumed nonce may end: %w", err)
 	}

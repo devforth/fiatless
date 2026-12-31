@@ -8,14 +8,18 @@
       </template>
 
       <div class="space-y-3 text-sm text-consoleText">
+        <p v-if="approve && mayLand?.length">
+          An earlier payout of this amount to this address failed, but may still arrive. Approved, this one is queued
+          but not sent until the earlier one can no longer arrive.
+        </p>
         <p v-if="approve && heldBy?.length">
           A transfer already paid this amount to this address. Approved, the payout is queued but not sent until you say
           whether that transfer paid it.
         </p>
-        <p v-else-if="approve">
+        <p v-if="approve && !mayLand?.length && !heldBy?.length">
           It is queued at once and sent like any other payout. It cannot be taken back once sent.
         </p>
-        <p v-else>It fails, and the merchant is told an operator rejected it.</p>
+        <p v-if="!approve">It fails, and the merchant is told an operator rejected it.</p>
         <dl class="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1.5">
           <dt class="s-muted">Payout</dt>
           <dd class="m-0 [overflow-wrap:anywhere] tabular-nums">{{ withdrawalId }}</dd>
@@ -43,7 +47,7 @@
           />
         </label>
         <p :class="reasonError ? 's-bad' : 's-muted'">{{ reasonError || "Kept in the audit log with your name." }}</p>
-        <NotPaidBy v-if="!approve" v-model="otherwise" :held-by="heldBy ?? []" />
+        <NotPaidBy v-if="!approve" v-model="otherwise" :held-by="heldBy ?? []" :may-land="mayLand ?? []" />
         <p v-if="failure" role="alert" class="s-bad">{{ failure }}</p>
       </div>
     </Dialog>
@@ -68,6 +72,8 @@ const props = defineProps<{
   /** The hashes of the transfers Fiatless knows that paid exactly this payout: they hold it, and a rejection says what
    * else they paid. */
   heldBy?: string[];
+  /** The hashes of an equal failed payout, which may still arrive. */
+  mayLand?: string[];
 }>();
 // decided: approved or rejected; changed: refused, and the payout may have moved.
 const emit = defineEmits<{ (e: "decided"): void; (e: "changed"): void }>();
@@ -82,7 +88,10 @@ const body = computed(() =>
 );
 const check = computed(() => parsePayoutDecision(props.withdrawalId, props.approve, body.value));
 const ready = computed(
-  () => check.value.ok && (props.approve || (props.heldBy ?? []).every((hash) => otherwise.value.includes(hash))),
+  () =>
+    check.value.ok &&
+    (props.approve ||
+      [...(props.heldBy ?? []), ...(props.mayLand ?? [])].every((hash) => otherwise.value.includes(hash))),
 );
 // What the code's dialog says an approval does; a rejection asks no code.
 const approving = computed(() =>

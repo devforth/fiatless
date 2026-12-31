@@ -105,7 +105,7 @@ thousands of rows, and three planner behaviours made them slow without the setti
 - **Sequential scans off** (9 functions, each also with JIT off). A session keeps a statement's first plan. Made
   while a table was small, that plan scanned the whole table once per row as it grew: an airdrop of 10,000
   payments went from 7 s to 65 s. With sequential scans off, the first plan reads by key.
-- **`OFFSET 0` fences** (13 function bodies and 4 views). On stale statistics, a lookup joined to its network
+- **`OFFSET 0` fences** (16 function bodies and 4 views). On stale statistics, a lookup joined to its network
   picked an index that leads with the network and read every row of the network once per row looked up. The fence
   makes the subquery look up by its own key first.
 

@@ -107,6 +107,30 @@ func setCheckpointBefore(t *testing.T, db *gorm.DB, table, set string) (stop fun
 	return func() { MustExec(t, db, `DROP TRIGGER a_test_set_checkpoint ON `+table) }
 }
 
+// ReorgAsThePayoutFails has a reorg take the payout's transaction each time a lane ends the payout as failed on it: at
+// the commit, right before the guard of a payout's end reads it (triggers fire in name order).
+func ReorgAsThePayoutFails(t *testing.T, db *gorm.DB, payout uuid.UUID) (stop func()) {
+	t.Helper()
+	MustExec(t, db, `
+		CREATE FUNCTION test_reorg_the_failure() RETURNS trigger
+		LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+		BEGIN
+			UPDATE chain_transactions
+			   SET state = 'reverted', inclusion_block_id = NULL, inclusion_position = NULL, inclusion_block_hash = NULL,
+			       current_confirmation_count = 0, remaining_confirmation_count = required_confirmation_count,
+			       progress_percent = 0, required_position = NULL, processed_position = NULL, scanner_stale = true,
+			       reverted_at = clock_timestamp(), confirmation_calculated_at = clock_timestamp(),
+			       updated_at = clock_timestamp()
+			 WHERE id = NEW.chain_transaction_id;
+			RETURN NULL;
+		END $$`)
+	MustExec(t, db, `
+		CREATE CONSTRAINT TRIGGER a_test_reorg_the_failure AFTER UPDATE ON withdrawals DEFERRABLE INITIALLY DEFERRED
+		FOR EACH ROW WHEN (NEW.id = '`+payout.String()+`' AND NEW.status = 'failed')
+		EXECUTE FUNCTION test_reorg_the_failure()`)
+	return func() { MustExec(t, db, `DROP TRIGGER a_test_reorg_the_failure ON withdrawals`) }
+}
+
 func SetCheckpoint(t *testing.T, db *gorm.DB, blockchainID uuid.UUID, stream, set string) {
 	t.Helper()
 	MustExec(t, db, `

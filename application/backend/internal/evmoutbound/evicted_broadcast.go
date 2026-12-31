@@ -78,14 +78,15 @@ func (s *Store) broadcastPayoutsNotLanded(
 		       SELECT settled.*, TRUE FROM `+outbound.TakenByReorg("blockchain_id IN ?", "settled")+`
 		        WHERE settled.status = 'confirmed' OR settled.status = 'failed' AND settled.kind <> 'payout'
 		       ) AS withdrawal
-		  JOIN signed_transaction_intents AS intent
-		    ON intent.withdrawal_id = withdrawal.id
-		   AND intent.blockchain_id = withdrawal.blockchain_id
-		   AND intent.tx_hash = withdrawal.tx_hash
-		  JOIN evm_nonce_allocations AS allocation
-		    ON allocation.id = intent.evm_nonce_allocation_id
-		   AND allocation.withdrawal_id = withdrawal.id
-		   AND allocation.blockchain_id = withdrawal.blockchain_id
+		 -- By key alone (OFFSET 0): without statistics it read every signed transaction.
+		 CROSS JOIN LATERAL (
+		       SELECT * FROM signed_transaction_intents
+		        WHERE withdrawal_id = withdrawal.id AND blockchain_id = withdrawal.blockchain_id
+		          AND tx_hash = withdrawal.tx_hash OFFSET 0) AS intent
+		 CROSS JOIN LATERAL (
+		       SELECT * FROM evm_nonce_allocations
+		        WHERE id = intent.evm_nonce_allocation_id AND withdrawal_id = withdrawal.id
+		          AND blockchain_id = withdrawal.blockchain_id OFFSET 0) AS allocation
 		  JOIN chain_sync_checkpoints AS checkpoint
 		    ON checkpoint.blockchain_id = withdrawal.blockchain_id
 		   AND checkpoint.stream = 'live:evm:canonical:v1'
@@ -96,7 +97,7 @@ func (s *Store) broadcastPayoutsNotLanded(
 		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()
 		 LIMIT ?
-	`, allowed, allowed, olderThan.Microseconds(), evictedPayoutBatch).Scan(&payouts).Error; err != nil {
+	`, allowed, allowed, allowed, olderThan.Microseconds(), evictedPayoutBatch).Scan(&payouts).Error; err != nil {
 		return nil, fmt.Errorf("find broadcast EVM withdrawals not on chain: %w", err)
 	}
 	return payouts, nil

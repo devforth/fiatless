@@ -1,7 +1,9 @@
--- Rule: lists the treasury incidents whose transaction still has a transfer for a payout, unless an operator released
---   the payout past that transaction.
--- Mechanism: read only: the console's Send anyway and the payout claims read it.
--- Without it: a payout another transfer already paid could be sent again.
+-- Rule: lists what already paid a payout, or still may: a treasury incident's transaction with a transfer left for it,
+--   or that a reorg took and may land again, unless an operator released the payout past it; and, without an incident,
+--   an equal failed payout whose own bytes, or another spend of its Bitcoin coins, paid after all, or whose bytes
+--   still may: nobody releases it while they may.
+-- Mechanism: read only: the claims, the signing check, the operator doors and the console's payout page read it.
+-- Without it: a payout another transfer paid, or a failed one still can, could be sent again.
 CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS TABLE(incident_id uuid, chain_transaction_id uuid, tx_hash text)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'public'
@@ -9,7 +11,10 @@ CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS T
     -- DISTINCT: a transaction may pay the destination its amount twice.
     SELECT DISTINCT incident.id, incident.chain_transaction_id, landed.tx_hash
       FROM public.withdrawals AS withdrawal
-     -- As payout_repeats_outflow reads them.
+     -- From the payout, each step by key alone (OFFSET 0): asked of every incident, thousands of held payouts beside
+     -- as many incidents took the claim past its deadline.
+     -- shortcut: reads every past credit at a shared address (35 s for 2,500 held payouts to one that took 100,000);
+     -- add the amount to idx_chain_effects_asset_address when an address holds several times that.
      CROSS JOIN LATERAL (
            SELECT event_id FROM public.chain_effects
             WHERE chain_asset_id = withdrawal.chain_asset_id AND amount = withdrawal.amount
@@ -25,13 +30,62 @@ CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS T
               AND NOT paid_no_payout
            OFFSET 0) AS incident
       JOIN public.chain_transactions AS landed ON landed.id = incident.chain_transaction_id
-     WHERE withdrawal.id = p_withdrawal_id
-       AND public.transaction_pays_payout(withdrawal.id, incident.chain_transaction_id)
+     WHERE withdrawal.id = p_withdrawal_id AND withdrawal.kind = 'payout'
+       AND (landed.state <> 'confirmed' OR
+            public.transaction_pays_payout(withdrawal.id, incident.chain_transaction_id))
        AND NOT EXISTS (
            SELECT 1 FROM public.repeated_payout_releases AS released
             WHERE released.withdrawal_id = withdrawal.id
               AND released.chain_transaction_id = incident.chain_transaction_id)
-     ORDER BY landed.tx_hash, incident.id
+    UNION
+    -- An equal failed payout: what it signed holds this one until it can land no more or the chain holds its failure.
+    -- In no block, or in one not confirmed, nobody releases it; confirmed and paid, a person answers as for an incident.
+    SELECT incident.id, CASE WHEN landed.state = 'confirmed' THEN landed.id END, own.tx_hash
+      FROM public.withdrawals AS withdrawal
+     -- By idx_withdrawals_failed (OFFSET 0): the equal ones alone. The kind is asked outside: inside, statistics from
+     -- before the rows called every index of payouts one row long, and each held payout read them all.
+     CROSS JOIN LATERAL (
+           SELECT id, kind FROM public.withdrawals
+            WHERE blockchain_id = withdrawal.blockchain_id AND chain_asset_id = withdrawal.chain_asset_id
+              AND amount = withdrawal.amount
+              AND lower(destination_address) = lower(withdrawal.destination_address)
+              AND status = 'failed'
+              AND destination_tag IS NOT DISTINCT FROM withdrawal.destination_tag
+           OFFSET 0) AS earlier
+     CROSS JOIN LATERAL (
+           SELECT blockchain_id, tx_hash, FALSE AS by_hand
+             FROM public.signed_transaction_intents WHERE withdrawal_id = earlier.id
+           UNION ALL
+           -- A payment by hand with its Bitcoin coin ends the wait and pays: an uncounted treasury raises no incident.
+           -- It may pay several payouts, and is named only while a transfer is left for one more.
+           SELECT withdrawal.blockchain_id, spender.tx_hash, TRUE
+             FROM public.bitcoin_payout_coin_spender(earlier.id, withdrawal.blockchain_id, TRUE) AS spender (tx_hash)
+            WHERE spender.tx_hash IS NOT NULL
+           OFFSET 0) AS own
+      -- The first at or after its unique key, as in ended_payout_may_land.
+      LEFT JOIN LATERAL (
+           SELECT id, blockchain_id, tx_hash, state FROM public.chain_transactions AS nearest
+            WHERE (nearest.blockchain_id, nearest.tx_hash) >= (own.blockchain_id, own.tx_hash)
+            ORDER BY nearest.blockchain_id, nearest.tx_hash
+            LIMIT 1) AS landed
+        ON landed.blockchain_id = own.blockchain_id AND landed.tx_hash = own.tx_hash AND landed.state <> 'reverted'
+      LEFT JOIN public.treasury_incidents AS incident
+        ON incident.chain_transaction_id = landed.id AND incident.chain_asset_id = withdrawal.chain_asset_id
+       AND incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
+       AND landed.state = 'confirmed'
+     WHERE withdrawal.id = p_withdrawal_id AND withdrawal.kind = 'payout' AND earlier.kind = 'payout'
+       AND incident.paid_no_payout IS NOT TRUE
+       AND CASE WHEN landed.id IS NULL THEN public.ended_payout_may_land(earlier.id)
+                ELSE landed.state <> 'confirmed' OR own.by_hand
+                     OR public.withdrawal_transaction_outcome(earlier.id, landed.id) IS NOT FALSE
+                        -- One transfer ends one payout.
+                        AND NOT EXISTS (SELECT 1 FROM (SELECT kind, status FROM public.withdrawals
+                                                        WHERE chain_transaction_id = landed.id OFFSET 0) AS ended
+                                         WHERE ended.kind = 'payout' AND ended.status = 'confirmed') END
+       AND NOT EXISTS (
+           SELECT 1 FROM public.repeated_payout_releases AS released
+            WHERE released.withdrawal_id = withdrawal.id AND released.chain_transaction_id = landed.id)
+     ORDER BY 3, 1
 $$;
 
 REVOKE ALL ON FUNCTION public.payout_held_by(p_withdrawal_id uuid) FROM PUBLIC;

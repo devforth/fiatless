@@ -439,14 +439,14 @@ func seedConfirmedWithdrawal(
 		t.Fatalf("broadcast fixture withdrawal: %v", err)
 	}
 	testutil.SeedChargedPrincipal(t, db, withdrawal.ID)
-	if err := db.Exec(`
-		UPDATE withdrawals
-		   SET status = 'confirmed', chain_transaction_id = ?, completed_at = ?,
-		       updated_at = ?
-		 WHERE id = ?
-	`, transactionID, now, now, withdrawal.ID).Error; err != nil {
-		t.Fatalf("bind withdrawal to its chain transaction: %v", err)
-	}
+	// The fixture's payout signed nothing.
+	testutil.PastThePayoutEndingRules(t, db, func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE withdrawals
+			   SET status = 'confirmed', chain_transaction_id = ?, completed_at = ?,
+			       updated_at = ?
+			 WHERE id = ?`, transactionID, now, now, withdrawal.ID)
+	})
 	return withdrawal.ID
 }
 

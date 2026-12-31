@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+
+	"gorm.io/gorm"
 )
 
 func TestResolveObservedReconciliationUsesExactEvidenceAndReplays(t *testing.T) {
@@ -132,18 +134,20 @@ func TestResolveObservedReconciliationEvidenceConflictsRollBack(t *testing.T) {
 	t.Run("inactive hold", func(t *testing.T) {
 		fixture, lease := claimObservedReconciliationFixture(t, "hold-conflict-observed-worker", time.Minute)
 		now := databaseTime(t, fixture.db)
-		result := fixture.db.Exec(`
-			UPDATE withdrawal_reservations
-			   SET status = 'released', release_reason_code = 'test_evidence_conflict',
-			       released_by = 'test-fixture', terminal_at = ?, updated_at = ?
-			 WHERE withdrawal_id = ?
-			   AND withdrawal_fencing_token = ?
-			   AND purpose = 'principal'
-			   AND status = 'active'
-		`, now, now, lease.WithdrawalID, lease.WithdrawalFencingToken)
-		if result.Error != nil || result.RowsAffected != 1 {
-			t.Fatalf("create inactive-hold conflict rows=%d err=%v", result.RowsAffected, result.Error)
-		}
+		testutil.PastThePayoutEndingRules(t, fixture.db, func(tx *gorm.DB) {
+			result := tx.Exec(`
+				UPDATE withdrawal_reservations
+				   SET status = 'released', release_reason_code = 'test_evidence_conflict',
+				       released_by = 'test-fixture', terminal_at = ?, updated_at = ?
+				 WHERE withdrawal_id = ?
+				   AND withdrawal_fencing_token = ?
+				   AND purpose = 'principal'
+				   AND status = 'active'
+			`, now, now, lease.WithdrawalID, lease.WithdrawalFencingToken)
+			if result.Error != nil || result.RowsAffected != 1 {
+				t.Fatalf("create inactive-hold conflict rows=%d err=%v", result.RowsAffected, result.Error)
+			}
+		})
 		if err := fixture.store.ResolveObservedReconciliation(
 			t.Context(), lease,
 		); !errors.Is(err, ErrObservedReconciliationConflict) {

@@ -90,9 +90,11 @@ func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, r
 		          AND proof.retired_at IS NULL
 		        ORDER BY proof.block_position
 		        LIMIT 1) AS proof ON TRUE
-		 WHERE fill.blockchain_id IN ? AND fill.status IN (?, ?)
+		 WHERE fill.blockchain_id IN ? AND (fill.status IN (?, ?) OR
+		       -- A reorg took the block it ended on.
+		       fill.status = ? AND proof.block_position IS NULL)
 		 ORDER BY fill.created_at, fill.id
-		 LIMIT ?`, int64(reorgDepth), allowed, nonceGapFillRequested, nonceGapFillSigned, //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
+		 LIMIT ?`, int64(reorgDepth), allowed, nonceGapFillRequested, nonceGapFillSigned, nonceGapFillFilled, //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 		nonceGapFillBatch).Scan(&fills).Error; err != nil {
 		return nil, fmt.Errorf("find the requested EVM nonce gap fills: %w", err)
 	}
@@ -165,7 +167,7 @@ func (w *Worker) fillNonceGap(ctx context.Context, network Network, fill nonceGa
 	if err != nil {
 		return &nodeRequestError{"read the EVM treasury nonce at the scanner's block", err}
 	}
-	if fill.Status == nonceGapFillSigned {
+	if fill.Status != nonceGapFillRequested {
 		if account <= nonce {
 			return w.sendNonceGapFill(ctx, network, fill)
 		}

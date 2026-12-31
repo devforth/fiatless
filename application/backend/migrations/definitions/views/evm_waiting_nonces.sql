@@ -13,25 +13,21 @@ SELECT waiting.withdrawal_id, waiting.blockchain_id, waiting.address, waiting.no
     ON intent.evm_nonce_allocation_id = waiting.id AND intent.withdrawal_id = waiting.withdrawal_id
   JOIN public.withdrawals AS withdrawal ON withdrawal.id = waiting.withdrawal_id
   LEFT JOIN LATERAL (
-       SELECT taken.nonce
-         FROM (SELECT ours.nonce
-                 FROM public.evm_nonce_allocations AS ours
-                 JOIN public.signed_transaction_intents AS signed ON signed.evm_nonce_allocation_id = ours.id
-                WHERE ours.nonce_state_id = waiting.nonce_state_id AND ours.nonce < waiting.nonce
-                  -- A failed payout a reorg took is never sent again, so its nonce is free to fill.
-                  AND NOT EXISTS (
-                      SELECT 1
-                        FROM public.withdrawals AS payout
-                        JOIN public.chain_transactions AS reverted ON reverted.id = payout.chain_transaction_id
-                       WHERE payout.id = ours.withdrawal_id AND payout.kind = 'payout' AND payout.status = 'failed'
-                         AND reverted.tx_hash = signed.tx_hash AND reverted.state = 'reverted')
+       SELECT max(taken.nonce) AS nonce
+         -- The nearest first, by its key: an address may have signed at thousands.
+         FROM ((SELECT ours.nonce
+                  FROM public.evm_nonce_allocations AS ours
+                 WHERE ours.nonce_state_id = waiting.nonce_state_id AND ours.nonce < waiting.nonce
+                   AND EXISTS (SELECT 1 FROM public.signed_transaction_intents AS signed
+                                WHERE signed.evm_nonce_allocation_id = ours.id)
+                   AND NOT public.evm_nonce_left_empty(ours.id)
+                 ORDER BY ours.nonce DESC
+                 LIMIT 1)
                 UNION ALL
-               SELECT filled.nonce
+               SELECT max(filled.nonce)
                  FROM public.evm_nonce_gap_fills AS filled
                 WHERE filled.blockchain_id = waiting.blockchain_id AND filled.address = waiting.address
-                  AND filled.nonce < waiting.nonce AND filled.status <> 'refused') AS taken
-        ORDER BY taken.nonce DESC
-        LIMIT 1) AS below ON true
+                  AND filled.nonce < waiting.nonce AND filled.status <> 'refused') AS taken) AS below ON true
   LEFT JOIN LATERAL (
        SELECT asked.nonce, asked.status, asked.refusal_code
          FROM public.evm_nonce_gap_fills AS asked

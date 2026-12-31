@@ -1,5 +1,5 @@
 -- Rule: answers whether a payout may end on a transaction it did not sign: a confirmed one with a transfer left for it,
---   which took money out of the treasury and which no payout signed but a failed one.
+--   which took money out of the treasury and which no payout signed but a failed one or one another transaction paid.
 -- Mechanism: read only: the operator's door and the checks that end a payout on another transaction ask it.
 -- Without it: a payout could be confirmed on another payout's transfer, or on money that never left the treasury.
 CREATE OR REPLACE FUNCTION public.payout_is_paid_by(p_withdrawal_id uuid, p_transaction_id uuid) RETURNS boolean
@@ -24,7 +24,11 @@ CREATE OR REPLACE FUNCTION public.payout_is_paid_by(p_withdrawal_id uuid, p_tran
                      FROM public.signed_transaction_intents AS intent
                      JOIN public.withdrawals AS own ON own.id = intent.withdrawal_id
                     WHERE intent.blockchain_id = landed.blockchain_id AND intent.tx_hash = landed.tx_hash
-                      AND (own.id = payout.id OR own.kind <> 'payout' OR own.status <> 'failed'))
+                      -- Nor one confirmed on another transaction that stands: this one is a second payment.
+                      AND (own.id = payout.id OR own.kind <> 'payout' OR own.status <> 'failed' AND NOT EXISTS (
+                           SELECT 1 FROM public.chain_transactions AS settled
+                            WHERE own.status = 'confirmed' AND settled.id = own.chain_transaction_id
+                              AND settled.id <> landed.id AND settled.state = 'confirmed')))
           FROM public.withdrawals AS payout
           JOIN public.chain_transactions AS landed
             ON landed.id = p_transaction_id AND landed.blockchain_id = payout.blockchain_id

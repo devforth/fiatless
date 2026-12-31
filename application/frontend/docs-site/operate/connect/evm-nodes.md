@@ -182,7 +182,7 @@ customer would be paid twice.
 
 #### Check the payouts {#ethereum-payouts-after-wrong-blocks}
 
-Take every payout of the network that became confirmed or failed since your node left the right blocks. Look its
+Take every payout of the network that became confirmed or failed since the first wrong or replaced block. Look its
 `tx_hash` up on a public explorer, and trust only a finalized block. **A payout, its repeats and a payment by hand for
 it are one debt: the merchant may repeat it only when none of them paid the customer and none can still arrive.** Tell
 the merchant the result.
@@ -204,14 +204,17 @@ shows [`confirmed_payout_failed`](../alerts/payouts.md#treasuryincidentsunacknow
 
 **Still waiting.** Before you switch **Hold sends** off, end every waiting payout whose debt another payment paid or can
 still pay. If its page says **Looks paid by** and that transaction paid the debt, press **This transaction paid it**
-with that hash. Otherwise press **Reject**, or **It was not paid** once it is an hour old. A repeat that was already
-sent cannot be stopped.
+with that hash. Otherwise press **Reject**, or **It was not paid** once it is an hour old. If a payout and its repeat both
+wait, keep one. If only an earlier failed payout can still pay the debt, you can leave the repeat: its page says **An
+earlier payout that failed may still arrive**, and [it waits](../alerts/payouts.md#repeat-waits) until that one no longer
+can. A repeat that was already sent cannot be stopped.
 
 **Empty nonce.** A failed payout that the explorer does not know holds every later one. Press **Fill empty nonce** on
 the page of the next payout ([how](../alerts/payouts.md#payoutnotonchain)): at once if a repeat was already sent,
-otherwise after **Hold sends** is off. The button shows once that payout is an hour old. If there is no later payout,
-make a small one to a wallet of your own outside Fiatless. If there is no button, escalate it to whoever owns the
-deployment's funds. Once a finalized block holds the fill, the failed payout cannot arrive any more: tell the merchant.
+otherwise after **Hold sends** is off. The button shows once that payout is an hour old, and at once on the page of a
+repeat that waits for the failed one. If there is no later payout, make a small one to a wallet of your own outside
+Fiatless. If there is no button, escalate it to whoever owns the deployment's funds. Once a finalized block holds the
+fill, the failed payout cannot arrive any more: tell the merchant.
 
 ### A block its node cannot trace {#untraceable-block}
 

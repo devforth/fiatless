@@ -167,9 +167,9 @@ func (s *Store) nameHeldPayouts(ctx context.Context, networkIDs []uuid.UUID, swe
 	}
 }
 
-// What a lane logs while a due payout repeats an outflow a treasury incident names (sqlfrag.NoRepeatHold).
-const RepeatHoldWaiting = "a payout waits: a treasury incident's transaction already paid it exactly; on its console " +
-	"page press This transaction paid it, or, if that transaction paid something else, It was not paid or Send anyway " +
+// What a lane logs while a due payout repeats an outflow (sqlfrag.NoRepeatHold).
+const RepeatHoldWaiting = "a payout waits: a transaction already paid it exactly, or an equal failed payout's may still " +
+	"land; its console page names the transaction: if it paid this payout, press This transaction paid it " +
 	"(https://fiatless.devforth.io/operate/alerts/payouts#withdrawalsnotleavingthequeue)"
 
 type ClaimOptions struct {
@@ -455,17 +455,20 @@ func (s *Store) failUnsigned(tx *gorm.DB, lease Lease, code, message string) (bo
 	// Never absent once an EVM or Bitcoin send is signed: its holds wait for an operator.
 	var held struct {
 		Holding bool `gorm:"column:holding"`
+		Signed  bool `gorm:"column:signed"`
 		Absent  bool `gorm:"column:absent"`
 	}
 	if err := tx.Raw(`
 		SELECT EXISTS (SELECT 1 FROM withdrawal_reservations AS hold
 		                WHERE hold.withdrawal_id = withdrawal.id AND hold.status = 'active') AS holding,
+		       EXISTS (SELECT 1 FROM signed_transaction_intents AS intent
+		                WHERE intent.withdrawal_id = withdrawal.id) AS signed,
 		       signed_sends_are_provably_absent(withdrawal.id, withdrawal.blockchain_id) AS absent
 		  FROM withdrawals AS withdrawal WHERE withdrawal.id = ?
 	`, lease.WithdrawalID).Scan(&held).Error; err != nil {
 		return false, fmt.Errorf("read the %s withdrawal's earlier sends: %w", s.lane.Name, err)
 	}
-	if held.Holding && !held.Absent {
+	if (held.Holding || held.Signed) && !held.Absent {
 		return false, s.releaseClaim(tx, lease, unprovenSendRetryDelay, code, 0)
 	}
 	if held.Holding {

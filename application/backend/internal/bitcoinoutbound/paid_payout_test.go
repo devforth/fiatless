@@ -130,6 +130,10 @@ func TestAPayoutAnotherTransactionPaidIsConfirmedOnItAndCountedOnce(t *testing.T
 		t.Fatalf("failed = %v, want %s: a paid payout is never failed", err, ops.FailPayoutPaidByItsCoins)
 	}
 
+	testutil.RequireRefusal(t, f.db.Exec(`UPDATE withdrawals SET status = 'failed', failure_code = 'attempts_exhausted',
+		failure_message = 'x', completed_at = clock_timestamp(), next_attempt_at = NULL WHERE id = ?`, f.withdrawalID).Error,
+		"23514", "failed_payout_can_land_no_more", "a payout its coins' spender paid written as failed")
+
 	if paid, err := f.settleSpent(t); err != nil || paid.TxHash != paidElsewhere || paid.PostedEffects != 0 ||
 		paid.ReleasedHolds != 2 {
 		t.Fatalf("the door = %+v, %v; want nothing posted and both holds back", paid, err)
@@ -522,7 +526,7 @@ func TestTheSchemaEndsNoPayoutOnAPaymentWhileItsOwnVersionMayLand(t *testing.T) 
 			return err
 		})
 	}
-	testutil.RequireRefusal(t, end(false), "23514", "payout_confirmed_is_debited", "confirm it on the payment")
+	testutil.RequireRefusal(t, end(false), "23514", "payout_ends_on_its_own_transaction", "confirm it on the payment")
 	testutil.RequireRefusal(t, end(true), "55000", "nothing it signed can land", "free its holds")
 }
 
@@ -670,7 +674,7 @@ func TestTheSchemaRefusesTheWrongConfirmationsOfAnUnchargedPayout(t *testing.T) 
 		sats: 900_000}}, []treasuryOutput{{address: f.destination(t), sats: 500_000}, {address: f.treasury, sats: 398_000}})
 	stand("broadcast", nil)
 	holds("released")
-	confirmRefused("on an equal payment by hand while its own version may land", unpaid, byHand)
+	confirmRefused("on an equal payment by hand while its own version may land", "did not sign transaction", byHand)
 	// The debit check refuses this one too, so the text tells which rule answered.
 	confirmRefused("on the spend that pays it, short of its depth", "requires a confirmed chain transaction", paying)
 	holds("active")
@@ -688,7 +692,7 @@ func TestTheSchemaRefusesTheWrongConfirmationsOfAnUnchargedPayout(t *testing.T) 
 	stand("broadcast", nil)
 	confirmRefused("on the spend that paid it with its holds kept", unpaid, paying)
 	holds("released")
-	confirmRefused("on a transaction that did not pay it", unpaid, f.chainTxID)
+	confirmRefused("on a transaction that did not pay it", "did not sign transaction", f.chainTxID)
 	holds("active")
 	stand("confirmed", &f.chainTxID)
 	f.requireHoldsKept(t, ops.PaidPayoutCode, "a transaction that paid it")

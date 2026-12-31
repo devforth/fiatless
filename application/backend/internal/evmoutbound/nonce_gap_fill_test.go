@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -424,4 +425,55 @@ func TestTheSchemaKeepsAGapFillToAnEmptyNonce(t *testing.T) {
 	testutil.RequireRefusal(t, fixture.db.Exec(`UPDATE evm_nonce_gap_fills SET status = 'refused',
 		refusal_code = 'probe', tx_hash = NULL, signed_transaction_bytes = NULL WHERE id = ?`, id).Error,
 		"55000", "a nonce gap fill changes only its status, once signed never its bytes", "refuse a signed fill")
+}
+
+// A failed payout's bytes land again before the scanner's newest block shows their nonce taken, so the schema refuses the
+// fill at it: another network's fill goes out in the same tick, the refusal is reported every tick, and the fill ends as
+// refused once that block shows the nonce taken.
+func TestAFillTheSchemaRefusesStopsNoOtherNetwork(t *testing.T) {
+	t.Parallel()
+	r := evictedProof(t)
+	r.prove(t, 2)
+	r.fail(t)
+	r.sendNext(t)
+	rollBackAbove(t, r.fixture, 0, 9)
+	refused, err := opstest.FillNonceGap(t, r.fixture.db, r.next, 7)
+	if err != nil {
+		t.Fatalf("ask for the fill of the emptied nonce 7: %v", err)
+	}
+	landWithdrawalTransaction(t, r.fixture.db, r.fixture.blockchainID, r.first.TxHash, "detected")
+
+	other := seedPreparationNetwork(t, r.fixture.db, "8454")
+	waiting := prepareReconciliationPayout(t, other)
+	if err := other.store.AcceptBroadcast(t.Context(), waiting, waiting.TxHash); err != nil {
+		t.Fatal(err)
+	}
+	honest, err := opstest.FillNonceGap(t, r.fixture.db, waiting.WithdrawalID, 6)
+	if err != nil {
+		t.Fatalf("ask for the other network's fill: %v", err)
+	}
+	node, otherNode := treasuryNonceNode(r.signed, 7), treasuryNonceNode(r.signed, 6)
+	nodes := map[uuid.UUID]NodeRPC{r.fixture.blockchainID: node, other.blockchainID: otherNode}
+	asRuntime(t, r.fixture, nodes, func(worker *Worker) {
+		for tick := range 3 {
+			testutil.RequireRefusal(t, worker.ReconcileNext(t.Context()), "23514",
+				"a nonce gap fill takes only a nonce never signed by the gateway, below a waiting payout", "the tick")
+			if fill := loadGapFill(t, r.fixture.db, honest.ID); fill.Status != "signed" ||
+				!slices.Contains(sentNonces(t, otherNode), 6) {
+				t.Fatalf("tick %d: the other network's fill is %+v, its node got %v; want it signed and sent", tick, fill,
+					sentNonces(t, otherNode))
+			}
+			if fill := loadGapFill(t, r.fixture.db, refused.ID); fill.Status != "requested" || fill.TxHash != nil {
+				t.Fatalf("tick %d: the refused fill is %+v, want requested and unsigned", tick, fill)
+			}
+		}
+		node.nonce, node.canonicalNonce = 8, 8
+		if err := worker.ReconcileNext(t.Context()); err != nil {
+			t.Fatalf("the tick after the newest block shows nonce 7 taken: %v", err)
+		}
+	})
+	if fill := loadGapFill(t, r.fixture.db, refused.ID); fill.Status != "refused" || fill.Refusal == nil ||
+		*fill.Refusal != gapNonceTakenCode || slices.Contains(sentNonces(t, node), 7) {
+		t.Fatalf("the fill is %+v and the node got %v, want refused as taken and never sent", fill, sentNonces(t, node))
+	}
 }

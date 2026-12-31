@@ -1,6 +1,7 @@
 -- Rule: answers whether nothing a payout signed can land any more: it signed nothing and holds no EVM nonce, or its
 --   family proves it: another transaction took its nonce or spent one of its coins, or its window closed.
--- Mechanism: read only: the operator's two doors and the checks that end a payout on another transaction ask it.
+-- Mechanism: read only: the operator's doors, a recovery, and every check that ends a payout, frees its holds or holds
+--   its repeat ask it.
 -- Without it: a payout could end while its own transaction can still land, and be paid twice.
 CREATE OR REPLACE FUNCTION public.payout_can_land_no_more(p_withdrawal_id uuid) RETURNS boolean
     LANGUAGE sql STABLE
@@ -16,7 +17,10 @@ CREATE OR REPLACE FUNCTION public.payout_can_land_no_more(p_withdrawal_id uuid) 
                    SELECT bool_and(public.evm_payout_nonce_consumed_elsewhere(
                               payout.blockchain_id, allocation.address, allocation.nonce, intent.tx_hash))
                      FROM public.signed_transaction_intents AS intent
-                     JOIN public.evm_nonce_allocations AS allocation ON allocation.id = intent.evm_nonce_allocation_id
+                    -- By key alone (OFFSET 0): without statistics it read every allocation for each payout asked.
+                    CROSS JOIN LATERAL (
+                         SELECT address, nonce FROM public.evm_nonce_allocations
+                          WHERE id = intent.evm_nonce_allocation_id OFFSET 0) AS allocation
                     WHERE intent.withdrawal_id = payout.id)
                WHEN signed.protocol = 'bitcoin' THEN
                    public.bitcoin_payout_coin_spender(payout.id, payout.blockchain_id, FALSE) IS NOT NULL

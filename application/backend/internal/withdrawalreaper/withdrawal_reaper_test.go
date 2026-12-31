@@ -56,6 +56,38 @@ func TestAnUnsignableWithdrawalIsFailedOnceItsAttemptsAreSpent(t *testing.T) {
 	}
 }
 
+// The schema refuses to fail a payout that holds a nonce, a state only a fault leaves: it is passed by, and the ones
+// beside it end.
+func TestAPayoutTheSchemaWouldRefuseToFailStopsNoOther(t *testing.T) {
+	t.Parallel()
+	db := testutil.NewPostgresDB(t)
+	fixture := testutil.SeedOutboundAssetFixture(t, db)
+	holds := testutil.SeedExhaustibleWithdrawal(t, db, fixture, 10, 10)
+	beside := testutil.SeedExhaustibleWithdrawal(t, db, fixture, 10, 10)
+	const address = "0x00000000000000000000000000000000000000aa"
+	state := uuid.New()
+	testutil.MustExec(t, db, `INSERT INTO evm_account_nonce_states (id, blockchain_id, address, next_nonce)
+		VALUES (?, ?, ?, 8)`, state, fixture.BlockchainID, address)
+	testutil.WithTriggersDisabled(t, db, "evm_nonce_allocations", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO evm_nonce_allocations (id, nonce_state_id, blockchain_id, address, withdrawal_id, nonce,
+			       allocation_fencing_token, withdrawal_fencing_token, allocated_by)
+			VALUES (gen_random_uuid(), ?, ?, ?, ?, 7, 1, 1, 'lane')`, state, fixture.BlockchainID, address, holds)
+	})
+	store, err := withdrawalreaper.NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reaped, err := store.FailExhausted(t.Context(), []uuid.UUID{fixture.BlockchainID}, 50)
+	if err != nil || reaped != 1 {
+		t.Fatalf("reaped %d (%v), want the one beside it", reaped, err)
+	}
+	if held, other := testutil.WithdrawalStatus(t, db, holds), testutil.WithdrawalStatus(t, db, beside); held != "queued" ||
+		other != "failed" {
+		t.Fatalf("the payout with a nonce is %s and the one beside it %s, want queued and failed", held, other)
+	}
+}
+
 // A signed tx can still confirm, so reaping it would orphan a payment on its way.
 func TestASignedWithdrawalIsNeverReaped(t *testing.T) {
 	t.Parallel()
@@ -151,8 +183,10 @@ func TestTheOpenCasesOfEndedPayoutsAreCancelled(t *testing.T) {
 			testutil.MustExec(t, tx, `UPDATE outbound_reconciliation_cases SET `+state+` WHERE id = ?`, open)
 		})
 		if payout == "failed" {
-			testutil.MustExec(t, db, `UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
-				failure_message = 'ended', completed_at = now(), next_attempt_at = NULL WHERE id = ?`, id)
+			testutil.PastThePayoutEndingRules(t, db, func(tx *gorm.DB) {
+				testutil.MustExec(t, tx, `UPDATE withdrawals SET status = 'failed', failure_code = 'failed_by_operator',
+					failure_message = 'ended', completed_at = now(), next_attempt_at = NULL WHERE id = ?`, id)
+			})
 		}
 		if err := quarantine.SetAside(db, quarantine.Item{Lane: quarantine.Reconciliation, ID: open,
 			BlockchainID: fixture.BlockchainID}, "refused"); err != nil {

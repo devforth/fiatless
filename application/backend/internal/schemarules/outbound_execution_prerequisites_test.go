@@ -513,6 +513,15 @@ func seedSettlementWithoutTransactionRole(
 	if includeTransfer {
 		insertOutboundTransferEvidence(t, db, scenario)
 	}
+	// The payout signed it. A Tron intent stands in for any family's: it needs no nonce row.
+	testutil.WithTriggersDisabled(t, db, "signed_transaction_intents", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO signed_transaction_intents (id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation,
+			       withdrawal_fencing_token, protocol, protocol_identity, tron_expiration, tx_hash,
+			       signed_transaction_bytes, signed_transaction_sha256, signer_key_reference, signed_by, signed_at)
+			SELECT gen_random_uuid(), id, blockchain_id, chain_asset_id, 1, 1, 'tron', '{}', now(), ?, '\x01',
+			       sha256('\x01'), 'key', 'worker', now() FROM withdrawals WHERE id = ?`, transaction.TxHash, withdrawal.ID)
+	})
 	// A fresh stamp, not `now` above: a payout is broadcast after it was created.
 	broadcastAt := time.Now().UTC()
 	if err := db.Table("withdrawals").Where("id = ?", withdrawal.ID).Updates(map[string]any{
@@ -554,7 +563,7 @@ func createConfirmedOutboundTransaction(
 	progress := int16(100)
 	mainAddress := testutil.OutboundSettlementSigner
 	destination := "0x52908400098527886e0f7030069857d2e4169ee7"
-	txHash := "0x" + strings.ReplaceAll(uuid.NewString(), "-", "") + strings.ReplaceAll(uuid.NewString(), "-", "")
+	txHash := tronHash()
 	transaction := models.ChainTransaction{
 		ID: uuid.New(), BlockchainID: blockchainID, TxHash: txHash,
 		InclusionBlockID: &block.ID, InclusionPosition: &position, InclusionBlockHash: &blockHash,

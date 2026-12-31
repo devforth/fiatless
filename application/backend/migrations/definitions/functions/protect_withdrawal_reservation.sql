@@ -1,5 +1,6 @@
 -- Rule: a payout hold is never deleted, keeps its identity and amount, moves only along its lifecycle, and is released
---   as failed by an operator or as paid by another transaction only once nothing the payout signed can land.
+--   only once nothing the payout signed can land, once the chain confirmed its own transaction, or to be taken again by
+--   the same payout for another version of the send that holds it.
 -- Mechanism: re-check only, before the update or delete.
 -- Without it: a hold could be released while its payout can still spend it, so the money is spent twice.
 CREATE OR REPLACE FUNCTION public.protect_withdrawal_reservation() RETURNS trigger
@@ -51,7 +52,17 @@ BEGIN
                 RAISE EXCEPTION 'a payout hold is released as paid by another transaction only once the payout is confirmed on a transaction that paid it and nothing it signed can land'
                     USING ERRCODE = '55000';
             END IF;
-        ELSE NULL;
+        WHEN 'resigned_over_the_same_coins', 'resigned_at_the_same_account_sequence' THEN NULL;
+        ELSE
+            IF NOT public.payout_can_land_no_more(NEW.withdrawal_id) AND NOT EXISTS (
+                SELECT 1
+                  FROM public.signed_transaction_intents AS own
+                  JOIN public.chain_transactions AS landed
+                    ON landed.blockchain_id = own.blockchain_id AND landed.tx_hash = own.tx_hash
+                 WHERE own.withdrawal_id = NEW.withdrawal_id AND landed.state = 'confirmed') THEN
+                RAISE EXCEPTION 'a payout hold is released only once nothing the payout signed can land or its own transaction is confirmed'
+                    USING ERRCODE = '55000';
+            END IF;
         END CASE;
     END IF;
     RETURN NEW;

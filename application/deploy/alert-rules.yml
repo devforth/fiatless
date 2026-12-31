@@ -242,8 +242,8 @@ groups:
 
       - alert: TreasuryOutflowNotByTheGateway
         # Money left the treasury in a transaction the gateway did not make, or a coin a payout reserved was spent
-        # elsewhere: its key signed outside the gateway. On Tron nothing else signals it. Or a payout failed on a proof
-        # that none of its transactions could land, and one confirmed after all.
+        # elsewhere: its key signed outside the gateway. On Tron nothing else signals it. Or a payout failed, or was
+        # confirmed on another transaction, on a proof that none of its own could land, and one confirmed after all.
         expr: >-
           max by (kind) (fiatless_treasury_incidents_unacknowledged{
             kind=~"outside_outflow|reserved_input_spent|failed_payout_landed"}) > 0
@@ -251,7 +251,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "Money left a treasury that the ledger did not expect ({{ $labels.kind }}): in a transaction the gateway did not make, or for a payout it had failed."
+          summary: "Money left a treasury that the ledger did not expect ({{ $labels.kind }}): in a transaction the gateway did not make, or for a payout it had failed or confirmed on another transaction."
           runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryoutflownotbythegateway
 
       - alert: TreasuryIncidentsUnacknowledged

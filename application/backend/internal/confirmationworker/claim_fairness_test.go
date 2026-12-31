@@ -271,6 +271,42 @@ func TestALateMaterialisationRefusedAtCommitDoesNotHoldTheQueue(t *testing.T) {
 	}
 }
 
+// The rules of a payout's end are read at the commit that links it: one refused there keeps its transaction unconfirmed
+// and reported on every drain, and the deposit behind it is credited in the same one.
+func TestAPayoutLinkRefusedAtCommitDoesNotHoldTheDepositsBehindIt(t *testing.T) {
+	t.Parallel()
+	m := seedMoveNetwork(t, evmChecksummedTreasury, "evm")
+	payout := uuid.New()
+	mustExec(t, m.db, `
+		INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type, destination_address,
+			fee_policy, status, next_attempt_at, requested_by, external_id)
+		VALUES (?, ?, ?, 2.5, 'address', ?, 'normal', 'queued', now(), 'commit-refusal-test', 'refused')`,
+		payout, m.blockchainID, m.assetID, m.network.foreign)
+	hash, _ := m.sign(t, payout, m.network.treasury)
+	m.broadcast(t, payout, hash)
+	sent := m.land(t, 30, hash, treasuryEffect{address: m.at(m.network.treasury), amount: "-2.5"},
+		treasuryEffect{address: m.at(m.network.foreign), amount: "2.5"})
+	deposit := m.land(t, 40, m.nextHash(), treasuryEffect{address: m.at(m.network.foreign), amount: "-10"},
+		treasuryEffect{address: m.at(m.network.ours), amount: "10", wallet: &m.oursWalletID})
+	refuseAtCommit(t, m.db, "withdrawals", "UPDATE", "NEW.id = '"+payout.String()+"' AND NEW.status = 'confirming'")
+	for range 2 {
+		result, err := drainAsRuntime(t, m.db, m.blockchainID, m.stream)
+		requireParkedAtCommit(t, result, err, sent)
+		if got := m.posted(t, deposit); len(got) != 1 {
+			t.Fatalf("the deposit behind the refused payout posted %q, want its credit in the first drain, once", got)
+		}
+		if status, linked := m.status(t, payout); status != "broadcast" || linked != nil {
+			t.Fatalf("the refused payout is %s linked to %v, want broadcast and unlinked", status, linked)
+		}
+	}
+
+	mustExec(t, m.db, `DROP TRIGGER test_refuse_at_commit ON withdrawals`)
+	m.confirm(t)
+	if status, linked := m.status(t, payout); status != "confirming" || linked == nil || *linked != sent {
+		t.Fatalf("once admitted the payout is %s linked to %v, want confirming on %s", status, linked, sent)
+	}
+}
+
 // A failure before any claim names no transaction: the drain stops at once instead of parking one never claimed.
 func TestAFailureBeforeAnyClaimStopsTheDrain(t *testing.T) {
 	t.Parallel()

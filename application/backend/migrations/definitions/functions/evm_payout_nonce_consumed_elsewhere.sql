@@ -24,8 +24,13 @@ CREATE OR REPLACE FUNCTION public.evm_payout_nonce_consumed_elsewhere(checked_bl
                   AND proof.retired_at IS NULL
            )
        AND NOT EXISTS (
+               -- The first at or after its key: on stale statistics a plain probe reads the network's every transaction.
                SELECT 1
-                 FROM public.chain_transactions AS landed
+                 FROM (SELECT nearest.blockchain_id, nearest.tx_hash, nearest.state
+                         FROM public.chain_transactions AS nearest
+                        WHERE (nearest.blockchain_id, nearest.tx_hash) >= (checked_blockchain_id, own_tx_hash)
+                        ORDER BY nearest.blockchain_id, nearest.tx_hash
+                        LIMIT 1) AS landed
                 WHERE landed.blockchain_id = checked_blockchain_id
                   AND landed.tx_hash = own_tx_hash
                   AND landed.state <> 'reverted'

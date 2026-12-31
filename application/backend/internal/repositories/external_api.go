@@ -1280,8 +1280,6 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	WHEN NOT ` + quarantine.Filter("withdrawal.id", "", quarantine.Payout) + ` OR EXISTS (
 	    SELECT 1 FROM outbound_reconciliation_cases AS parked
 	     WHERE parked.withdrawal_id = withdrawal.id AND parked.status NOT IN ('resolved', 'cancelled'))
-	  -- A treasury incident's transaction already paid it: failing or releasing it ends the wait.
-	  OR NOT ` + sqlfrag.NoRepeatHold("withdrawal") + `
 	  -- An operator turned its asset's payouts off: no lane claims it until they are on again or it is failed.
 	  OR (withdrawal.kind <> 'sweep' AND NOT EXISTS (
 	    SELECT 1 FROM chain_assets AS asset WHERE asset.id = withdrawal.chain_asset_id AND asset.withdraw_enabled))
@@ -1296,6 +1294,9 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	       AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
 	       AND checkpoint.last_successful_scan_at > clock_timestamp() - interval '10 minutes')
 	THEN 'network_unavailable'
+	-- A treasury incident's transaction already paid it, or an equal failed payout may still land. Read after the
+	-- scanner's: while the network is unread nothing proves a failed payout dead.
+	WHEN NOT ` + sqlfrag.NoRepeatHold("withdrawal") + ` THEN 'needs_operator'
 	WHEN EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift WHERE drift.blockchain_id = withdrawal.blockchain_id)
 	THEN 'treasury_nonce_drift'
 	-- A Tron or EVM lane names it once per asset, the others on the payout.

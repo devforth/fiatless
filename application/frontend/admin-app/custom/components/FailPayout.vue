@@ -6,7 +6,7 @@
     :path="`/withdrawals/${encodeURIComponent(withdrawalId)}/fail`"
     :body="{ checked_not_paid: checked, not_paid_by: otherwise }"
     :facts="facts"
-    :unready="!checked || heldBy.some((hash) => !otherwise.includes(hash))"
+    :unready="!checked || [...heldBy, ...mayLand].some((hash) => !otherwise.includes(hash))"
     slow
     :note="move === 'Held payment' ? HELD_NOTE : move ? MOVE_NOTE : PAYOUT_NOTE"
     confirm="End as not paid"
@@ -15,7 +15,7 @@
     @refused="emit('refused')"
     @toggle="toggle"
   >
-    <NotPaidBy v-model="otherwise" :held-by="heldBy" />
+    <NotPaidBy v-model="otherwise" :held-by="heldBy" :may-land="mayLand" />
     <label class="case-dialog-check">
       <input v-model="checked" type="checkbox" class="h-5 w-5 flex-none" />
       <span>I checked on chain: {{ move ? "it did not go through" : "the treasury did not pay it" }}</span>
@@ -35,11 +35,17 @@ const MOVE_NOTE =
   "What it held is available again. While Auto sweep is on, its address is swept again by itself in about an hour.";
 const HELD_NOTE =
   "The payment waits for a new answer, and the merchant is told. A new send pays it again, so check the chain first.";
-// heldBy: the hashes of the transfers Fiatless knows that paid exactly this payout. move: "Sweep", "Gas top-up" or
-// "Held payment".
+// heldBy: the hashes of the transfers Fiatless knows that paid exactly this payout. mayLand: an equal failed payout's,
+// which may still arrive. move: "Sweep", "Gas top-up" or "Held payment".
 withDefaults(
-  defineProps<{ withdrawalId: string; facts: { k: string; v: string }[]; heldBy?: string[]; move?: string }>(),
-  { heldBy: () => [], move: "" },
+  defineProps<{
+    withdrawalId: string;
+    facts: { k: string; v: string }[];
+    heldBy?: string[];
+    mayLand?: string[];
+    move?: string;
+  }>(),
+  { heldBy: () => [], mayLand: () => [], move: "" },
 );
 // refused: the payout or what is known about it may have changed.
 const emit = defineEmits<{ (e: "done"): void; (e: "refused"): void; (e: "toggle", open: boolean): void }>();

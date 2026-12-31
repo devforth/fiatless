@@ -129,8 +129,9 @@ SELECT position, block_hash FROM chain_blocks
  ORDER BY position DESC LIMIT 2000;
 ```
 
-**On EVM, first switch Hold sends on and ask your merchants not to repeat any payout on that network.** One that the
-reorg took can still arrive, and the customer would be paid twice.
+**On EVM, first switch Hold sends on, on the console's Payouts page (it takes `custom:payouts.hold`), and ask your
+merchants not to repeat any payout on that network.** One that the reorg took can still arrive, and the customer would be
+paid twice.
 
 1. **On Bitcoin only,** raise the network's confirmation count above that number
    ([Changing a depth](../run/confirmation-depths.md#rotate-a-policy)). Do this first: Bitcoin does not start while the

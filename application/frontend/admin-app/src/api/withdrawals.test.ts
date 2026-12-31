@@ -465,11 +465,13 @@ test("a queued payout's own read names what its asset's queue is short, and who 
 // incidents (the balances key) and for whoever approves, sends or ends the payout; for anyone else unknown and not read.
 test("a payout's own read names the transfers that paid exactly it, as the doors list them", async () => {
   const INCIDENT_ID = "0b6f2a1e-7c3d-4e5f-8a9b-0c1d2e3f4a5b";
-  const holder = { incident_id: INCIDENT_ID, tx_hash: "ab".repeat(32) };
+  const holder = { incident_id: INCIDENT_ID, chain_transaction_id: PAYOUT_ID, tx_hash: "ab".repeat(32) };
   const heldOf = (status: string) => (sql: string) => (sql === HELD_BY_SQL ? [holder] : shortOf(status)(sql));
   const reader = session(["withdrawals:show", "custom:balances.read"]);
   const held = withdrawals({ query: heldOf("queued"), backend: treasuryOverview("125.5") });
   assert.deepEqual((await shortfallOf(held, reader)).body.held_by, [holder]);
+  // The page tells a transfer on chain from a failed payout that may still arrive by this id alone.
+  assert.match(HELD_BY_SQL, /held\.chain_transaction_id/);
   assert.deepEqual(held.queries.find((query) => query.sql === HELD_BY_SQL)?.params, [PAYOUT_ID]);
   const blind = withdrawals({ query: heldOf("queued"), backend: treasuryOverview("125.5") });
   assert.equal((await shortfallOf(blind, session(["withdrawals:show"]))).body.held_by, null);

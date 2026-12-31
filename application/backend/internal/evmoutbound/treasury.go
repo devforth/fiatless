@@ -111,11 +111,13 @@ func (s *Store) claimFundable(
 func (s *Store) namePayoutSendHold(ctx context.Context) {
 	var repeated []uuid.UUID
 	if err := s.db.WithContext(ctx).Raw(`
-		SELECT DISTINCT withdrawal.blockchain_id FROM withdrawals AS withdrawal
+		SELECT withdrawal.blockchain_id FROM withdrawals AS withdrawal
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = withdrawal.blockchain_id AND runtime.namespace = 'eip155'
 		 WHERE ` + outbound.Due("withdrawal") + `
-		   AND NOT ` + sqlfrag.NoRepeatHold("withdrawal")).Scan(&repeated).Error; err != nil {
+		 GROUP BY withdrawal.blockchain_id
+		 -- Not in WHERE: there the planner asks payout_repeats_outflow of every due payout first.
+		HAVING bool_or(NOT ` + sqlfrag.NoRepeatHold("withdrawal") + `)`).Scan(&repeated).Error; err != nil {
 		applog.L().Warn("could not read what holds a payout back", "lane", "evm", "error", err)
 	}
 	for _, network := range repeated {

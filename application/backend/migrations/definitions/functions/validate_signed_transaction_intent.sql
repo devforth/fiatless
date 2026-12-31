@@ -1,7 +1,8 @@
--- Rule: a signed intent is written only by the payout's live signing claim, and an EVM one only over the live nonce
---   allocation of that claim.
--- Mechanism: row lock on the payout, before the insert.
--- Without it: a worker that lost its lease could sign, or an EVM payout sign with a nonce it does not hold.
+-- Rule: a signed intent is written only by the payout's live signing claim, never for a payout a transaction already
+--   paid or still may, and an EVM one only over the live nonce allocation of that claim.
+-- Mechanism: row lock on the payout, before the insert: nothing is sent before its intent is stored.
+-- Without it: a worker that lost its lease could sign, a customer be paid twice, or an EVM payout sign with a nonce it
+--   does not hold.
 CREATE OR REPLACE FUNCTION public.validate_signed_transaction_intent() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -15,6 +16,10 @@ BEGIN
                                            NEW.withdrawal_fencing_token, NEW.signed_by) THEN
         RAISE EXCEPTION 'signed transaction intent was created by a stale, expired, or non-signing worker'
             USING ERRCODE = '40001';
+    END IF;
+    IF public.payout_repeats_outflow(NEW.withdrawal_id) THEN
+        RAISE EXCEPTION 'payout % is not signed: a transaction already paid it, or still may', NEW.withdrawal_id
+            USING ERRCODE = '55000', CONSTRAINT = 'payout_repeats_outflow';
     END IF;
     IF NEW.protocol = 'evm' THEN
         SELECT status, withdrawal_fencing_token, allocated_by

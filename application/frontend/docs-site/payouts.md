@@ -94,7 +94,7 @@ While a payout is `queued`, `getPayout` names what holds it in `waiting_reason`,
 | `treasury_busy` | On EVM the treasury sends one transaction at a time, and an earlier payout or a sweep's gas top-up is in flight. | That transaction confirms. |
 | `treasury_nonce_drift` | On EVM the treasury sent a transaction this gateway did not sign, or the network's node reports the treasury's transactions out of date. | That transaction is final, up to about 26 minutes on Ethereum, or the node reports them correctly again. |
 | `network_unavailable` | The gateway cannot use the network now: its scanner is behind its node or stopped, its node did not answer or will not take the payout yet, or the network fee is above the gateway's ceiling on EVM, Tron or Bitcoin, or above the fee it pays on XRPL. On XRPL, also while its node's validated ledger has not moved since the payout was signed. A stop, or a slow database, that cuts the payout's signing short leaves it here too, and so does a restored database until its operator accepts the recovery, and an operator's hold on every payout's send for a planned backup. | The network is usable again, the ledger moves, the operator accepts the recovery or releases the hold, or the next attempt starts. |
-| `needs_operator` | The payout failed the same way several times, its last send waits for the operator's ruling, or a transaction sent outside Fiatless already paid this amount to this address. | The operator [confirms it](#a-stuck-payout-the-operator-ends) on that transaction, or returns it to the line, releases it or ends it. |
+| `needs_operator` | The payout failed the same way several times, its last send waits for the operator's ruling, a transaction sent outside Fiatless already paid this amount to this address, or an earlier payout of this amount to this address failed but [may still arrive](#a-new-payout-after-one-that-failed). | The operator [confirms it](#a-stuck-payout-the-operator-ends) on that transaction, or returns it to the line, releases it or ends it. Behind an earlier payout, once that one can no longer arrive. |
 | `retry_scheduled` | An attempt ended without paying. | The next attempt starts, shortly. When no attempt is left, the payout fails with `attempts_exhausted`. |
 
 While the operator recovers the gateway's database after a restore, a queued payout waits as `network_unavailable` until the recovery ends. Then a payout not yet sent goes back to `needs_approval`, and its `approval_reason` says that a backup was restored: tell the operator if you were already told that it was paid or failed. Do not send it again meanwhile.
@@ -135,6 +135,10 @@ The `status` of the last event you applied is the payout's status as that event 
 So once `getPayout` shows `confirmed` or `failed`, the payout's newest event says the same.
 
 ## Rare cases
+
+### A new payout after one that failed
+
+A network can undo its last blocks, and then a payout that had failed can still arrive. While it can, a new payout of the same amount to the same address waits with `needs_operator`, so that the customer is not paid twice. It goes out by itself once the failed one can no longer arrive. If the failed one arrives, the operator [confirms the new one](#a-stuck-payout-the-operator-ends) on its transaction and sends nothing more. Do not pay the customer another way meanwhile. A payout for a different debt of the same amount to the same address waits too.
 
 ### A Solana payout on a congested cluster
 

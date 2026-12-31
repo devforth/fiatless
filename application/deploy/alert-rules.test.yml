@@ -123,15 +123,15 @@ tests:
         exp_alerts:
           - exp_labels: {kind: failed_payout_landed, severity: page}
             exp_annotations:
-              summary: "Money left a treasury that the ledger did not expect (failed_payout_landed): in a transaction the gateway did not make, or for a payout it had failed."
+              summary: "Money left a treasury that the ledger did not expect (failed_payout_landed): in a transaction the gateway did not make, or for a payout it had failed or confirmed on another transaction."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryoutflownotbythegateway
           - exp_labels: {kind: outside_outflow, severity: page}
             exp_annotations:
-              summary: "Money left a treasury that the ledger did not expect (outside_outflow): in a transaction the gateway did not make, or for a payout it had failed."
+              summary: "Money left a treasury that the ledger did not expect (outside_outflow): in a transaction the gateway did not make, or for a payout it had failed or confirmed on another transaction."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryoutflownotbythegateway
           - exp_labels: {kind: reserved_input_spent, severity: page}
             exp_annotations:
-              summary: "Money left a treasury that the ledger did not expect (reserved_input_spent): in a transaction the gateway did not make, or for a payout it had failed."
+              summary: "Money left a treasury that the ledger did not expect (reserved_input_spent): in a transaction the gateway did not make, or for a payout it had failed or confirmed on another transaction."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#treasuryoutflownotbythegateway
       - eval_time: 25m
         alertname: TreasuryIncidentsUnacknowledged

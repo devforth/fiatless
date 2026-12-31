@@ -11,10 +11,12 @@ import (
 )
 
 // A queued payout an incident's outflow pays exactly waits (sqlfrag.NoRepeatHold) until the fail door fails it, or an
-// operator states that outflow paid something else: here per payout, or once for the outflow as they acknowledge it.
+// operator states that outflow paid something else: here per payout, or once for the outflow as they acknowledge it. One
+// equal to a failed payout that may still land waits until that one cannot: nobody releases it, since both would pay.
 
 const (
-	RepeatedPayoutNotHeld = "payout_not_held_by_an_outflow"
+	RepeatedPayoutNotHeld        = "payout_not_held_by_an_outflow"
+	RepeatedPayoutEarlierMayLand = "earlier_payout_may_land"
 
 	releasePayoutConsoleAction = "admin_console.payouts.release_repeated"
 	releasePayoutAuditAction   = "withdrawal.repeated_payout_released"
@@ -90,6 +92,11 @@ func ReleaseRepeatedPayout(
 		}
 		hashes := make([]string, 0, len(outflows))
 		for _, outflow := range outflows {
+			if outflow.TransactionID == uuid.Nil {
+				return &DoorRefusal{Code: RepeatedPayoutEarlierMayLand, Message: "a failed payout of the same amount to " +
+					"the same address may still land with transaction " + outflow.TxHash + ", and then both would pay; " +
+					"once that transaction cannot land, this payout goes out by itself or can be released"}
+			}
 			hashes = append(hashes, outflow.TxHash)
 		}
 		answer, err := recordDoorAudit(tx, door, person, auditEntry{

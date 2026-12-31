@@ -58,7 +58,7 @@ const withdrawalsOverTheFeeLimitSQL = `
 
 // What a reorg took and has not landed again: confirmed payouts, and any other settled move that still may. A failed EVM
 // payout is never sent again, so every later payout waits on its empty nonce; a sweep's address waits for the sweep. From
-// each network's reverted transactions.
+// each network's reverted transactions and lost proofs.
 var payoutsOffChainSQL = `
 	SELECT moved.blockchain_id::text, count(*)
 	  FROM blockchains AS network
@@ -251,8 +251,8 @@ var metricsStateQueries = []stateCountQuery{
 	},
 	{
 		metric: "fiatless_treasury_incidents_unacknowledged",
-		help: "Treasury incidents no operator has acknowledged, by kind; failed_payout_landed is a failed payout " +
-			"the treasury paid after all.",
+		help: "Treasury incidents no operator has acknowledged, by kind; failed_payout_landed is a payout that failed, " +
+			"or was confirmed on another transaction, and that the treasury paid after all.",
 		label: "kind",
 		sql:   `SELECT kind, count(*) FROM treasury_incidents WHERE acknowledged_at IS NULL GROUP BY kind`,
 	},

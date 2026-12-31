@@ -234,3 +234,47 @@ func TestASettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *testin
 		t.Fatalf("the settled payout still carries %s", got)
 	}
 }
+
+// A reorg takes the failed transaction of one payout under each settlement of it, so the schema refuses to end it: the
+// others settle in the same passes, and it is set aside for an operator until the chain holds its failure.
+func TestAPayoutTheSchemaRefusesToFailIsSetAsideAndTheOthersSettle(t *testing.T) {
+	t.Parallel()
+	f := newAdoptionFixture(t)
+	others := []uuid.UUID{f.seedPayout(t, f.assetID, "1"), f.seedPayout(t, f.assetID, "2"), f.seedPayout(t, f.assetID, "3")}
+	node := &treasuryNode{trx: plentySun, tokens: plentySun}
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) { f.cycle(t, worker, 1+len(others)) })
+	hash := func(payout uuid.UUID) string {
+		return f.text(t, `SELECT tx_hash FROM signed_transaction_intents WHERE withdrawal_id = ?`, payout)
+	}
+	f.observeOutcome(t, hash(f.withdrawalID), 268_000, false)
+	for index, id := range others {
+		f.landAt(t, hash(id), 268_000, int64(43+index), fmt.Sprintf("%02x", 0x60+index))
+	}
+	stop := testutil.ReorgAsThePayoutFails(t, f.db, f.withdrawalID)
+	f.asRuntime(t, node, func(_ *Store, worker *Worker) {
+		for pass := range len(others) + quarantine.Threshold {
+			if err := worker.SettleNext(context.Background()); err != nil {
+				testutil.RequireRefusal(t, err, "23514", "payout_failed_on_chain", fmt.Sprintf("pass %d", pass))
+			}
+			if got := f.payoutStates(t, others); pass == len(others) && got != "confirmed/1" {
+				t.Fatalf("after %d passes the others are %s, want all confirmed", pass+1, got)
+			}
+		}
+		if err := worker.SettleNext(context.Background()); err != nil {
+			t.Fatalf("the pass after it was set aside = %v, want nothing to settle", err)
+		}
+		if got := f.settlementState(t, f.withdrawalID) + " " + testutil.SetAsideState(t, f.db, quarantine.Payout,
+			f.withdrawalID); got != "broadcast/settlement_refused/holds=2/postings=0 operator_attention/5/"+
+			"settlement_refused SQLSTATE 23514 payout_failed_on_chain" {
+			t.Fatalf("the refused payout is %s", got)
+		}
+		stop()
+		testutil.ReturnSetAside(t, f.db, f.withdrawalID)
+		if err := worker.SettleNext(context.Background()); err != nil {
+			t.Fatalf("settle it once the chain holds its failure: %v", err)
+		}
+	})
+	if got := f.payoutStates(t, []uuid.UUID{f.withdrawalID}); got != "failed/1" {
+		t.Fatalf("the payout is %s, want failed on its own transaction", got)
+	}
+}

@@ -221,7 +221,6 @@ func TestAQueuedPayoutsLeaseAndAnotherTransactionsHashAreRefused(t *testing.T) {
 	}
 	testutil.RequireRefusal(t, confirming("another-hash"), "23514",
 		"withdrawal transaction hash differs from linked chain transaction", "link a payout to a transaction with another hash")
-	if err := confirming("linked-hash"); err != nil {
-		t.Fatalf("link a payout to the transaction with its hash: %v", err)
-	}
+	testutil.RequireRefusal(t, confirming("linked-hash"), "23514", "payout_ends_on_its_own_transaction",
+		"link a payout to a transaction it did not sign")
 }

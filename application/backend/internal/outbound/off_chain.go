@@ -1,11 +1,46 @@
 package outbound
 
-// TakenByReorg reads, as alias, the withdrawals whose transaction a reorg took, from the few reverted transactions the
-// network condition names. Each step is by key alone (OFFSET 0): stale statistics start from every settled withdrawal.
+// TakenByReorg reads, as alias, the withdrawals whose transaction a reorg took, or the proof they ended on (another
+// transaction that spent their Bitcoin coins, or at their EVM nonce; a newer answer may have retired that one too), from
+// the few reverted transactions and lost proofs of the network condition, which is asked twice. Each step is by key
+// alone (OFFSET 0): stale statistics start from every settled withdrawal.
 func TakenByReorg(network, alias string) string {
-	return `(SELECT id FROM chain_transactions AS taken WHERE ` + network + ` AND state = 'reverted' OFFSET 0) AS reverted
+	return `(
+	       SELECT settled.id
+	         FROM (SELECT id FROM chain_transactions AS taken
+	                WHERE ` + network + ` AND state = 'reverted' OFFSET 0) AS reverted
+	        CROSS JOIN LATERAL (
+	              SELECT id FROM withdrawals WHERE chain_transaction_id = reverted.id
+	              UNION ALL
+	              SELECT version.withdrawal_id
+	                FROM (SELECT id, blockchain_id FROM chain_events
+	                       WHERE chain_transaction_id = reverted.id OFFSET 0) AS event
+	               CROSS JOIN LATERAL (
+	                     SELECT split_part(effect_key, ':', 2) AS txid, split_part(effect_key, ':', 3)::integer AS vout
+	                       FROM chain_effects WHERE event_id = event.id AND left(effect_key, 3) = 'in:' OFFSET 0) AS spent
+	               CROSS JOIN LATERAL (
+	                     SELECT spent_by_reservation_id AS id FROM bitcoin_utxos
+	                      WHERE blockchain_id = event.blockchain_id AND txid = spent.txid AND vout = spent.vout
+	                     OFFSET 0) AS reservation
+	               CROSS JOIN LATERAL (
+	                     SELECT withdrawal_id FROM bitcoin_transaction_intents
+	                      WHERE reservation_id = reservation.id OFFSET 0) AS version
+	              OFFSET 0) AS settled
+	       UNION
+	       SELECT ended.withdrawal_id
+	         FROM (SELECT * FROM evm_nonce_consumption_proofs AS taken
+	                WHERE ` + network + ` AND (taken.retired_at IS NOT NULL OR EXISTS (
+	                      SELECT 1 FROM chain_blocks WHERE id = taken.block_id AND status = 'orphaned' OFFSET 0))
+	               OFFSET 0) AS proof
+	        CROSS JOIN LATERAL (
+	              SELECT id FROM evm_account_nonce_states
+	               WHERE blockchain_id = proof.blockchain_id AND address = proof.address OFFSET 0) AS account
+	        CROSS JOIN LATERAL (
+	              SELECT withdrawal_id FROM evm_nonce_allocations
+	               WHERE nonce_state_id = account.id AND nonce = proof.nonce AND status = 'replaced' OFFSET 0) AS ended
+	       ) AS reopened
 	 CROSS JOIN LATERAL (
-	       SELECT * FROM withdrawals WHERE chain_transaction_id = reverted.id OFFSET 0) AS ` + alias
+	       SELECT * FROM withdrawals WHERE id = reopened.id OFFSET 0) AS ` + alias
 }
 
 // UnconfirmedByReorg reads, as alias, the network's withdrawals whose transaction is not confirmed, each beside its
@@ -35,7 +70,8 @@ func transactionIs(network, hash, state string) string {
 }
 
 // OffChain says a settled withdrawal (alias) left the chain with a reorg: its books stay, the transaction it settled on
-// is reverted, and nothing it signed is on chain. It ends by itself once one of its transactions lands again.
+// is reverted, and nothing it signed is on chain, but for what ended another one. It ends by itself once one of its
+// transactions lands again.
 func OffChain(withdrawal string) string {
 	return `(` + withdrawal + `.status IN ('confirmed', 'failed') AND EXISTS (
 	     SELECT 1 FROM chain_transactions AS settled_on
@@ -44,19 +80,17 @@ func OffChain(withdrawal string) string {
 	     SELECT 1 FROM (
 	            SELECT blockchain_id, tx_hash FROM signed_transaction_intents
 	             WHERE withdrawal_id = ` + withdrawal + `.id OFFSET 0) AS own
-	      WHERE ` + OnChain("own.blockchain_id", "own.tx_hash") + `))`
+	      WHERE ` + OnChain("own.blockchain_id", "own.tx_hash") + `
+	        AND NOT EXISTS ( -- it is on chain, so the first at or after its key is it
+	            SELECT 1 FROM withdrawals WHERE chain_transaction_id = (
+	                   SELECT id FROM chain_transactions
+	                    WHERE (blockchain_id, tx_hash) >= (own.blockchain_id, own.tx_hash)
+	                    ORDER BY blockchain_id, tx_hash LIMIT 1))))`
 }
 
-// MayLandAgain says a settled withdrawal (alias) is off chain and nothing proves its bytes dead: no absence proof, and on
-// EVM no other transaction proven to hold its nonce.
+// MayLandAgain says a settled withdrawal (alias) has nothing on chain, and nothing proves its bytes dead.
 func MayLandAgain(withdrawal string) string {
-	return `(` + OffChain(withdrawal) + `
-	 AND NOT public.signed_sends_are_provably_absent(` + withdrawal + `.id, ` + withdrawal + `.blockchain_id)
-	 AND NOT EXISTS (
-	     SELECT 1 FROM evm_nonce_allocations AS allocation
-	      WHERE allocation.withdrawal_id = ` + withdrawal + `.id
-	        AND public.evm_payout_nonce_consumed_elsewhere(` + withdrawal + `.blockchain_id, allocation.address,
-	            allocation.nonce, ` + withdrawal + `.tx_hash)))`
+	return `public.ended_payout_may_land(` + withdrawal + `.id)`
 }
 
 // AnotherVersionLanded reads, as payout, the confirmed payout that signed the transaction of this id (an SQL

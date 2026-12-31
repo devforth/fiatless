@@ -188,6 +188,28 @@ func TestRejectingFailsAHeldPayout(t *testing.T) {
 	}
 }
 
+// A restored payout signed once and its window closed long ago. While the scanner cannot read the network nothing proves
+// that, so Reject says it may still land.
+func TestARestoredPayoutIsRejectedOnlyOnceWhatItSignedIsProvenDead(t *testing.T) {
+	t.Parallel()
+	f := newRecoveryFixture(t)
+	payout := f.awaitingApproval(t, "7")
+	f.signed(t, payout, strings.Repeat("d", 64))
+	testutil.BuryCheckpointBlock(t, f.db, f.network, "live:tron:canonical:v1", 70)
+	testutil.MustExec(t, f.db, `UPDATE chain_blocks SET block_time = now() + interval '1 hour' WHERE blockchain_id = ?`,
+		f.network)
+	scannerError := func(code any) {
+		testutil.MustExec(t, f.db, `UPDATE chain_sync_checkpoints SET last_error = ? WHERE blockchain_id = ?`, code, f.network)
+	}
+	scannerError("node_request_failed")
+	_, err := f.reject(t, payout)
+	requireApprovalRefusal(t, err, PayoutSendMayLand)
+	scannerError(nil)
+	if _, err := f.reject(t, payout); err != nil {
+		t.Fatalf("Reject once the scanner reads again: %v", err)
+	}
+}
+
 // A restored database may not show an approval the lost one made: neither door decides while its recovery is open.
 func TestNoPayoutIsDecidedWhileARecoveryIsOpen(t *testing.T) {
 	t.Parallel()

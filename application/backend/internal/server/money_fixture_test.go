@@ -264,10 +264,11 @@ func (n *moneyNetwork) signedIntent(t *testing.T, withdrawalID uuid.UUID, hash s
 			INSERT INTO signed_transaction_intents (
 				id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation, withdrawal_fencing_token,
 				protocol, protocol_identity, tx_hash, signed_transaction_bytes, signed_transaction_sha256,
-				signer_key_reference, signed_by, signed_at
-			) VALUES (?, ?, ?, ?, ?, 1, 'bitcoin', '{}', ?, convert_to(?, 'UTF8'), sha256(convert_to(?, 'UTF8')),
-			          'money-test', 'money-test', now())`,
-			uuid.New(), withdrawalID, n.blockchainID, n.assetID, n.next(), hash, hash, hash)
+				signer_key_reference, signed_by, signed_at, evm_nonce_allocation_id
+			) VALUES (?, ?, ?, ?, ?, 1, CASE WHEN ? LIKE '0x%' THEN 'evm' ELSE 'bitcoin' END, '{}', ?,
+			          convert_to(?, 'UTF8'), sha256(convert_to(?, 'UTF8')), 'money-test', 'money-test', now(),
+			          (SELECT id FROM evm_nonce_allocations WHERE withdrawal_id = ? AND ? LIKE '0x%'))`,
+			uuid.New(), withdrawalID, n.blockchainID, n.assetID, n.next(), hash, hash, hash, hash, withdrawalID, hash)
 	})
 }
 

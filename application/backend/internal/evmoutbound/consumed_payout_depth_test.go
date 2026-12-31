@@ -207,3 +207,40 @@ func TestAProofARewindLeftAboveTheDepthNoLongerFailsAPayout(t *testing.T) {
 		})
 	}
 }
+
+// Each claim asks the proof of a taken nonce for each queued repeat of a failed payout: it reads that payout's own
+// transaction by key beside thousands of the network's, on statistics from before them and on none.
+func TestATakenNoncesProofReadsOneTransactionByKey(t *testing.T) {
+	t.Parallel()
+	reconciled := seedReconciliationFixture(t)
+	fixture, tip := reconciled.preparationFixture, int64(testReorgDepth+2)
+	hashes := confirmPayoutChain(t, fixture.db, fixture.blockchainID, 1, tip)
+	keepAnswer(t, fixture, hashes, "7", 2, 9)
+	other := testutil.RecordPaymentByHand(t, fixture.db, reconciled.prepared.WithdrawalID, "0x"+strings.Repeat("a", 64), tip+1, 1, 0)
+	testutil.MustExec(t, fixture.db, `ANALYZE`)
+	testutil.WithTriggersDisabled(t, fixture.db, "chain_transactions", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO chain_transactions
+			SELECT (jsonb_populate_record(one, jsonb_build_object('id', gen_random_uuid(),
+			       'tx_hash', '0x' || encode(sha256(n::text::bytea), 'hex')))).*
+			  FROM chain_transactions AS one, generate_series(1, 3000) AS n WHERE one.id = ?`, other)
+	})
+	for _, statistics := range []string{"from before the transactions", "none"} {
+		if statistics == "none" {
+			testutil.MustExec(t, fixture.db, clearStatistics)
+		}
+		if err := fixture.db.Transaction(func(tx *gorm.DB) error {
+			before := testutil.RowsRead(t, tx, "chain_transactions")
+			var taken bool
+			err := tx.Raw(`SELECT evm_payout_nonce_consumed_elsewhere(?, ?, 7, ?)`, fixture.blockchainID, fixture.signerAddress,
+				reconciled.prepared.TxHash).Row().Scan(&taken)
+			if read := testutil.RowsRead(t, tx, "chain_transactions") - before; err != nil || !taken || read > 2 {
+				t.Errorf("statistics %s: taken %t, %d transactions and index entries read (%v), want true and 2 at most",
+					statistics, taken, read, err)
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

@@ -687,11 +687,7 @@ func TestAFailedInternalMoveThatLandsNamesNoIncident(t *testing.T) {
 	ours, treasury, token := m.network.ours, m.network.treasury, m.token(t)
 	topUp, _ := m.topUp(t, token, "1.1", "5")
 	hash, fence := m.sign(t, topUp, treasury)
-	if err := m.db.Transaction(func(tx *gorm.DB) error {
-		return outbound.FailExhausted(tx, topUp, fence, "lane")
-	}); err != nil {
-		t.Fatalf("fail the top-up: %v", err)
-	}
+	failWhileItMayLand(t, m.db, topUp, fence)
 	landed := m.land(t, 40, hash,
 		treasuryEffect{address: treasury, amount: "-1.1"},
 		treasuryEffect{address: treasury, amount: "-0.27", fee: true},

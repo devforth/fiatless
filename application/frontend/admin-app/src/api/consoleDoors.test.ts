@@ -268,10 +268,14 @@ test("who held sends is an email: payout readers see the hold, audit readers alo
 });
 
 test("every refusal the backend names reads as what to do next; anything else as the backend said it", async () => {
-  assert.equal(DOOR_REFUSAL_CODES.length, 15);
+  assert.equal(DOOR_REFUSAL_CODES.length, 16);
   for (const code of DOOR_REFUSAL_CODES) {
     assert.match(doorRefusal(409, { error: { code, message: "raw" } }), /^Nothing changed: /, code);
   }
+  assert.match(
+    doorRefusal(409, { error: { code: "earlier_payout_may_land", message: "raw" } }),
+    /an earlier payout .* may still arrive/,
+  );
   assert.equal(doorRefusal(409, { error: { code: "constructor", message: "raw" } }), "raw (constructor)");
   assert.equal(doorRefusal(400, { error: "A reason is required" }), "A reason is required");
 

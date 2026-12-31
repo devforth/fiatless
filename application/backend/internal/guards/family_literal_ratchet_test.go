@@ -46,6 +46,7 @@ var (
 		"internal/ops/fail_reorged_payout.go":           1, // the reorg door takes Tron's proof alone
 		"internal/ops/reanchor.go":                      1,
 		"internal/ops/recovery.go":                      5, // effectAtTreasury, evmNamespace, pendingSendReadings, recoveryExpiryBlocks (2)
+		"internal/outbound/off_chain.go":                1, // TakenByReorg: the spend that took a Bitcoin payout's coins
 		"internal/outbound/settlement.go":               2,
 		"internal/repositories/external_api.go":         9, // chainFamily: a chain code's public family (Network.family)
 		"internal/sqlfrag/sqlfrag.go":                   1,

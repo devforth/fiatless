@@ -124,7 +124,14 @@ func TestAnEVMPayoutThatLandsOtherwiseKeepsItsOutcome(t *testing.T) {
 			}
 			paysAnother := func(when string) {
 				t.Helper()
-				later := seedEVMWithdrawal(t, db, payout.lane.blockchainID, payout.lane.assetID)
+				// Of another amount: an equal one waits while the first may still pay.
+				later := uuid.New()
+				confirmationworker.MustExec(t, db, `
+					INSERT INTO withdrawals (id, blockchain_id, chain_asset_id, amount, destination_type, destination_address,
+						fee_policy, status, next_attempt_at, requested_by, external_id)
+					SELECT ?, blockchain_id, chain_asset_id, 1.5, destination_type, destination_address, fee_policy, 'queued',
+					       now(), requested_by, gen_random_uuid()::text FROM withdrawals WHERE id = ?`, later,
+					payout.lane.withdrawalID)
 				execution, err := store.ClaimForNetworks(t.Context(), "evm-worker-2", time.Minute,
 					[]uuid.UUID{payout.lane.blockchainID})
 				if err != nil || execution == nil || execution.Lease.WithdrawalID != later {

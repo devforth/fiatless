@@ -798,9 +798,10 @@ paths:
           the chain; on EVM once another transaction took its nonce; on Bitcoin
           once another transaction spent one of its coins.
         - `transfer_pays_this_payout`: the chain shows a transfer of exactly
-          this payout. End the payout as paid (`confirmPaidPayout`), or list
-          every such hash in `not_paid_by` once a person has checked that it
-          paid something else.
+          this payout, or an equal failed payout may still land. End the payout
+          as paid (`confirmPaidPayout`), or list every such hash in
+          `not_paid_by` once a person has checked that it paid, or would pay,
+          something else.
         - `its_coins_paid_this_payout`: the transaction that spent this Bitcoin
           payout's coins paid it. No list overrides this one.
         - `payout_still_in_its_lane`: Fiatless may still pay it. It must be
@@ -898,8 +899,8 @@ paths:
         - `payout_not_waiting_on_its_nonce`: no signed transaction of it waits.
         - `nonce_not_below_the_payout`: the nonce is not below its own.
         - `nonce_signed_by_the_gateway`: Fiatless signed a transaction at that
-          nonce, and it may still land. Only the nonce of a failed payout a
-          chain reorganisation took back is free.
+          nonce, and it may still land. Only the nonce of a payout that ended
+          and may still land is free.
         - `fill_already_requested`: a fill of that nonce is on its way or done.
         - `nonce_gap_not_at_the_treasury`: the transaction is a sweep from a
           customer address, and Fiatless fills only the treasury's nonces.
@@ -972,6 +973,10 @@ paths:
         transfer it is released from is named in `transactions`; one that
         pays it exactly later holds it again.
 
+        A queued payout also waits while a failed payout of the same amount to
+        the same address may still land. Nothing releases it until that one
+        cannot land (`earlier_payout_may_land`).
+
         Refused with `409` unless the payout is queued and such a transfer
         holds it (`payout_not_held_by_an_outflow`). Send a `reason` and the id
         of the audit event the console recorded for the person, a few minutes
@@ -1018,7 +1023,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The call was refused; `error.code` is `payout_not_held_by_an_outflow`.
+          description: The call was refused; `error.code` is `payout_not_held_by_an_outflow` or `earlier_payout_may_land`.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -1711,12 +1716,15 @@ paths:
       description: |
         For the operator console. Fails a payout that waits as
         `needs_approval` with `rejected_by_operator`, and the merchant gets
-        `payout.failed`. Nothing it signed can land, and it holds nothing.
+        `payout.failed`. It holds nothing.
 
-        Refused as approvePayout is, and with `transfer_pays_this_payout` while
-        the chain shows a transfer of exactly this payout: end it as paid
+        Refused as approvePayout is; with `signed_send_may_land` while a
+        transaction the payout signed is not proven dead; and with
+        `transfer_pays_this_payout` while the chain shows a transfer of exactly
+        this payout, or an equal failed payout may still land: end it as paid
         (`confirmPaidPayout`), or list every such hash in `not_paid_by` once a
-        person has checked that it paid something else. Send a `reason` and the id of the audit
+        person has checked that it paid, or would pay, something else. Send a
+        `reason` and the id of the audit
         event the console recorded for the person, a few minutes ago at most,
         with these very values.
       x-required-scopes: [admin:chains]
@@ -1759,7 +1767,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The call was refused; `error.code` is `payout_not_awaiting_approval`, `recovery_open` or `transfer_pays_this_payout`.
+          description: The call was refused; `error.code` is `payout_not_awaiting_approval`, `recovery_open`, `signed_send_may_land` or `transfer_pays_this_payout`.
           headers:
             X-Request-ID:
               $ref: '#/components/headers/XRequestID'
@@ -4289,7 +4297,10 @@ components:
           items:
             type: string
             minLength: 1
-          description: The hashes of the transfers of exactly this payout that a person says paid something else.
+          description: |
+            The hashes of the transfers of exactly this payout, landed or of an
+            equal failed payout that may still land, that a person says are for
+            something else.
         reason:
           type: string
           minLength: 1
@@ -4801,7 +4812,10 @@ components:
           items:
             type: string
             minLength: 1
-          description: The hashes of the transfers of exactly this payout that a person says paid something else.
+          description: |
+            The hashes of the transfers of exactly this payout, landed or of an
+            equal failed payout that may still land, that a person says are for
+            something else.
         reason:
           type: string
           minLength: 1

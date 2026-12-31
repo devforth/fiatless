@@ -1,5 +1,5 @@
--- Rule: a nonce gap fill takes only a nonce below a waiting payout that the gateway never signed, or signed for a
---   failed payout a reorg took; it changes only its status (never its signed bytes) and is never deleted.
+-- Rule: a nonce gap fill takes only a nonce below a waiting payout that the gateway never signed, or left empty
+--   (evm_nonce_left_empty); it changes only its status (never its signed bytes) and is never deleted.
 -- Mechanism: re-check only, on insert, update and delete.
 -- Without it: a gap fill could spend a payout's nonce, or its signed bytes change after signing.
 CREATE OR REPLACE FUNCTION public.guard_evm_nonce_gap_fill() RETURNS trigger
@@ -56,14 +56,7 @@ BEGIN
                 ON intent.evm_nonce_allocation_id = ours.id AND intent.withdrawal_id = ours.withdrawal_id
              WHERE ours.blockchain_id = NEW.blockchain_id AND ours.address = NEW.address
                AND ours.nonce = NEW.nonce
-               -- A failed payout a reorg took is never sent again, so its nonce is free to fill.
-               AND NOT EXISTS (
-                   SELECT 1
-                     FROM public.withdrawals AS payout
-                     JOIN public.chain_transactions AS reverted ON reverted.id = payout.chain_transaction_id
-                    WHERE payout.id = ours.withdrawal_id
-                      AND payout.kind = 'payout' AND payout.status = 'failed'
-                      AND reverted.tx_hash = intent.tx_hash AND reverted.state = 'reverted'))) THEN
+               AND NOT public.evm_nonce_left_empty(ours.id))) THEN
         RAISE EXCEPTION 'a nonce gap fill takes only a nonce never signed by the gateway, below a waiting payout'
             USING ERRCODE = '23514';
     END IF;

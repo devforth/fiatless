@@ -286,6 +286,82 @@ func TestAPayoutBehindThousandsOfHeldOnesIsClaimedInOneTick(t *testing.T) {
 	}
 }
 
+// Each held repeat of a failed payout reads that payout, its sends and their transactions by key, beside thousands of
+// other failed and paid payouts, whatever the statistics: half the failed ones are in no block, half landed. The bound
+// is one pass over the payouts, which the claim's own look for a candidate takes on the first statistics, and a half.
+func TestAPayoutBehindHeldRepeatsOfFailedOnesReadsEachByKey(t *testing.T) {
+	t.Parallel()
+	const held, others, bound = 100, 5_000, 30_000
+	tables := []string{"withdrawals", "signed_transaction_intents", "chain_transactions"}
+	f := newRecoveryFixture(t)
+	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
+	testutil.MustExec(t, f.db, `ANALYZE`)
+	failed := f.anotherPayout(t, "2.5", "queued")
+	testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			INSERT INTO signed_transaction_intents (id, withdrawal_id, blockchain_id, chain_asset_id, signing_generation,
+			       withdrawal_fencing_token, protocol, protocol_identity, tx_hash, signed_transaction_bytes,
+			       signed_transaction_sha256, signer_key_reference, signed_by, signed_at, tron_expiration)
+			SELECT gen_random_uuid(), id, blockchain_id, chain_asset_id, 1, 1, 'tron', '{}', ?, '\x01', sha256('\x01'),
+			       'key', 'test', now(), now() + interval '1 day' FROM withdrawals WHERE id = ?`, strings.Repeat("e", 64), failed)
+	})
+	testutil.PastThePayoutEndingRules(t, f.db, func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET status = 'failed', failure_code = 'protocol_execution_failed',
+			failure_message = 'x', next_attempt_at = NULL, completed_at = clock_timestamp() WHERE id = ?`, failed)
+	})
+	// Copies of the four, each repeat with a failed payout of its own; the first held / 2 failed ones' sends landed.
+	const destination = `'destination_address', 'TRepeatScale' || lpad(n::text, 22, '0')`
+	for _, copied := range []struct {
+		table, own, where string
+		source            uuid.UUID
+		count             int
+	}{
+		{"chain_transactions", `'id', md5('t' || n)::uuid, 'tx_hash', md5('t' || n) || md5('t' || n)`, "id = ?", transfer, others},
+		{"withdrawals", `'id', md5('f' || n)::uuid, 'external_id', 'failed-' || n, ` + destination, "id = ?", failed, others},
+		{"signed_transaction_intents", `'id', gen_random_uuid(), 'withdrawal_id', md5('f' || n)::uuid,
+			'tx_hash', CASE WHEN n <= 50 THEN md5('t' || n) || md5('t' || n) ELSE md5('s' || n) || md5('s' || n) END,
+			'signed_transaction_sha256', sha256(n::text::bytea)`, "withdrawal_id = ?", failed, others},
+		{"withdrawals", `'id', gen_random_uuid(), 'external_id', 'paid-' || n, 'destination_address', 'TPaid' || n,
+			'status', 'confirmed', 'failure_code', NULL, 'failure_message', NULL, 'broadcast_at', one.created_at,
+			'chain_transaction_id', md5('t' || n)::uuid, 'tx_hash', md5('t' || n) || md5('t' || n)`,
+			"n > 50 AND id = ?", failed, others},
+		{"withdrawals", `'id', gen_random_uuid(), 'external_id', 'repeat-' || n, ` + destination, "id = ?", f.payout, held},
+	} {
+		testutil.WithTriggersDisabled(t, f.db, copied.table, func(tx *gorm.DB) {
+			testutil.MustExec(t, tx, `INSERT INTO `+copied.table+`
+				SELECT (jsonb_populate_record(one, jsonb_build_object(`+copied.own+`))).*
+				  FROM `+copied.table+` AS one, generate_series(1, ?::int) AS n WHERE `+copied.where, copied.count, copied.source)
+		})
+	}
+	behind := f.anotherPayout(t, "1", "queued")
+	for _, statistics := range []struct {
+		name string
+		take func()
+	}{
+		{"of one row", func() {}},
+		{"none", func() { testutil.NeverAnalyzed(t, f.db, tables...) }},
+		{"fresh", func() { testutil.MustExec(t, f.db, `ANALYZE`) }},
+	} {
+		statistics.take()
+		tx := f.db.Begin()
+		lane, err := outbound.NewStore(tx, outbound.Lane{Name: "tron", Namespace: "tron", Protocol: "tron"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := testutil.RowsRead(t, tx, tables...)
+		lease, err := lane.Claim(t.Context(), "scale-lane", []uuid.UUID{f.network}, time.Minute, outbound.ClaimOptions{},
+			func(*gorm.DB, outbound.Lease) error { return nil })
+		if err != nil || lease.WithdrawalID != behind {
+			t.Fatalf("statistics %s: the lane claims %s (%v), want the payout behind the held ones", statistics.name,
+				lease.WithdrawalID, err)
+		}
+		if read := testutil.RowsRead(t, tx, tables...) - before; read > bound {
+			t.Errorf("statistics %s: the claim reads %d rows and index entries, want at most %d", statistics.name, read, bound)
+		}
+		tx.Rollback()
+	}
+}
+
 // A claim that read its candidate before a hold committed re-reads every hold in its write.
 func TestASharedClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
 	for name, hold := range map[string]func(t *testing.T, f *recoveryFixture, transfer uuid.UUID){

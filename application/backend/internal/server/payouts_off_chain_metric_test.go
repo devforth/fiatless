@@ -26,10 +26,10 @@ func (n *moneyNetwork) settledPayout(t *testing.T, status, hash string, transact
 			sql.NullString{String: "protocol_execution_failed", Valid: status == "failed"},
 			sql.NullString{String: "off chain gauge test", Valid: status == "failed"}, id.String())
 	})
-	n.signedIntent(t, id, hash)
 	if nonce > 0 {
 		n.allocateNonce(t, id, nonce)
 	}
+	n.signedIntent(t, id, hash)
 }
 
 func (n *moneyNetwork) allocateNonce(t *testing.T, withdrawal uuid.UUID, nonce int) {
@@ -72,7 +72,7 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	db, n := evmMoneyNetwork(t)
 	series := `fiatless_payouts_off_chain{network="` + n.code() + `",network_id="` + n.blockchainID.String() + `"}`
 	settle := func(status, state string, nonce int) string {
-		hash := n.hash()
+		hash := "0x" + n.hash()
 		n.settledPayout(t, status, hash, n.transaction(t, hash, state, true, 0), nonce)
 		return hash
 	}
@@ -94,7 +94,7 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	if err := db.Raw(`SELECT id FROM withdrawals WHERE tx_hash = ?`, taken).Row().Scan(&payout); err != nil {
 		t.Fatal(err)
 	}
-	version := n.hash()
+	version := "0x" + n.hash()
 	n.signedIntent(t, payout, version)
 	n.transaction(t, version, "confirming", true, 0)
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
@@ -102,6 +102,7 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	// A settled sweep a reorg took counts too: its address waits for it.
 	sweep := n.endedSweep(t, n.depositWallet(t), n.assetID, "confirmed", time.Hour)
 	requireNoGauge(t, renderAsRuntime(t, db, nil), series)
+	n.signedIntent(t, sweep, n.hash())
 	testutil.WithTriggersDisabled(t, db, "withdrawals", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `UPDATE withdrawals SET chain_transaction_id = (SELECT id FROM chain_transactions
 			WHERE tx_hash = ?) WHERE id = ?`, taken, sweep)
@@ -118,7 +119,7 @@ func TestTheOffChainGaugeLeavesTheSettledPayoutsAlone(t *testing.T) {
 	const settled = 3000
 	db, n := evmMoneyNetwork(t)
 	for nonce, state := range map[int]string{1: "confirmed", 2: "reverted"} {
-		hash := n.hash()
+		hash := "0x" + n.hash()
 		n.settledPayout(t, "confirmed", hash, n.transaction(t, hash, state, true, 0), nonce)
 	}
 	testutil.MustExec(t, db, `ANALYZE`)

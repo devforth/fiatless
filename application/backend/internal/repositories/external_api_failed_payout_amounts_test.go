@@ -71,7 +71,10 @@ func seedConfirmingWithdrawal(
 		   SET status = 'broadcast', tx_hash = ?, broadcast_at = ?,
 		       lease_owner = NULL, lease_acquired_at = NULL, lease_expires_at = NULL, updated_at = ?
 		 WHERE id = ?`, txHash, now, now, withdrawal.ID)
-	testutil.MustExec(t, db, `
-		UPDATE withdrawals SET status = 'confirming', chain_transaction_id = ?, updated_at = ?
-		 WHERE id = ?`, transactionID, now, withdrawal.ID)
+	// The fixture's payout signed nothing.
+	testutil.PastThePayoutEndingRules(t, db, func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE withdrawals SET status = 'confirming', chain_transaction_id = ?, updated_at = ?
+			 WHERE id = ?`, transactionID, now, withdrawal.ID)
+	})
 }

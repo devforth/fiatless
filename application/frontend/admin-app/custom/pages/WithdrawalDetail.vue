@@ -50,7 +50,8 @@
               approve
               :amount="`${amount.exact} ${symbol}`.trim()"
               :held="heldFor"
-              :held-by="heldHashes"
+              :held-by="paidHashes"
+              :may-land="mayLandHashes"
               :destination="approvalDestination"
               @decided="load"
               @changed="load"
@@ -60,7 +61,8 @@
               :approve="false"
               :amount="`${amount.exact} ${symbol}`.trim()"
               :held="heldFor"
-              :held-by="heldHashes"
+              :held-by="paidHashes"
+              :may-land="mayLandHashes"
               @decided="load"
               @changed="load"
             />
@@ -94,8 +96,13 @@
             </button>
           </h2>
           <div v-if="more" id="payout-details" class="payout-details">
-            <!-- Why it waits or failed, in full; a shortfall's line already says it. -->
-            <p v-if="details.why && !shortfall" class="payout-why s-muted"><DocsText :text="details.why" /></p>
+            <!-- Why it waits or failed, in full; a shortfall's line, or the earlier payout's below, already says it. -->
+            <p
+              v-if="details.why && !shortfall && !(mayLandHashes.length && waitingReason === 'needs_operator')"
+              class="payout-why s-muted"
+            >
+              <DocsText :text="details.why" />
+            </p>
             <dl>
               <div v-for="item in details.rows" :key="item.label">
                 <dt>{{ item.label }}</dt>
@@ -117,27 +124,44 @@
               <!-- The transfer to check before any door: a row of its own, the doors after it. -->
               <p
                 v-for="held in heldBy"
-                :key="held.incident_id"
+                :key="held.incident_id ?? held.tx_hash"
                 class="m-0 flex basis-full flex-wrap items-center gap-2"
               >
-                <span class="s-muted">Looks paid by</span>
+                <span class="s-muted">{{
+                  held.chain_transaction_id ? "Looks paid by" : "An earlier payout that failed may still arrive:"
+                }}</span>
                 <CopyValue :value="held.tx_hash" :shown="shortAddress(held.tx_hash)" what="transaction hash" />
                 <span class="s-muted">on {{ row.network }}</span>
-                <RouterLink v-if="opensItsCase" to="/cases?tab=treasury" class="s-link">Its case</RouterLink>
+                <RouterLink v-if="held.incident_id && opensItsCase" to="/cases?tab=treasury" class="s-link"
+                  >Its case</RouterLink
+                >
+              </p>
+              <p v-if="mayLandHashes.length" class="s-muted m-0 max-w-prose basis-full">
+                <DocsText
+                  :text="
+                    earlierPayoutText(
+                      record._chain_code,
+                      record.status === 'queued' && !paidHashes.length,
+                      nonceGap,
+                      mayEnd,
+                    )
+                  "
+                />
               </p>
               <p v-if="endNote" class="s-muted m-0 basis-full">{{ endNote }}</p>
               <PaidBy
                 v-if="mayEnd && offersPaidBy"
                 :withdrawal-id="String(record.id)"
                 :facts="doorFacts"
-                :held-by="heldHashes"
+                :held-by="paidHashes"
                 @toggle="decide"
               />
               <FailPayout
                 v-if="mayEnd && offersNotPaid"
                 :withdrawal-id="String(record.id)"
                 :facts="doorFacts"
-                :held-by="heldHashes"
+                :held-by="paidHashes"
+                :may-land="mayLandHashes"
                 @toggle="decide"
               />
               <p v-if="nonceGap && nonceFillText(nonceGap)" class="s-muted m-0 basis-full">
@@ -145,7 +169,12 @@
               </p>
               <FillNonce v-if="stuck && nonceGap?.empty_nonce" :gap="nonceGap" @toggle="decide" />
               <ReasonDoor
-                v-if="record.status === 'queued' && heldBy.length && can(core.adminUser, RELEASE_PAYOUT_DOOR)"
+                v-if="
+                  record.status === 'queued' &&
+                  paidHashes.length &&
+                  !mayLandHashes.length &&
+                  can(core.adminUser, RELEASE_PAYOUT_DOOR)
+                "
                 label="Send anyway"
                 title="Send this payout?"
                 :path="`/withdrawals/${encodeURIComponent(String(record.id))}/release`"
@@ -177,7 +206,15 @@ import FailPayout from "../components/FailPayout.vue";
 import FillNonce from "../components/FillNonce.vue";
 import PaidBy from "../components/PaidBy.vue";
 import ReasonDoor from "../components/ReasonDoor.vue";
-import { ASK_TO_END, END_PAYOUT_DOOR, RELEASE_PAYOUT_DOOR, nonceFillText, type NonceGap } from "../shared/consoleDoors";
+import {
+  ASK_TO_END,
+  END_PAYOUT_DOOR,
+  RELEASE_PAYOUT_DOOR,
+  earlierPayoutText,
+  nonceFillText,
+  type HeldBy,
+  type NonceGap,
+} from "../shared/consoleDoors";
 import LiveUpdates from "../components/LiveUpdates.vue";
 import PageHeader from "../components/PageHeader.vue";
 import ProgressDots from "../components/ProgressDots.vue";
@@ -263,9 +300,11 @@ const canTopUp = ref(false);
 const coinId = ref("");
 // Why a queued payout waits, as the backend reads it (the same route); null while unread or nothing holds it.
 const waitingReason = ref<string | null>(null);
-// The transfers Fiatless knows that paid exactly this payout, as every door reads them.
-const heldBy = ref<{ incident_id: string; tx_hash: string }[]>([]);
-const heldHashes = computed(() => [...new Set(heldBy.value.map((held) => held.tx_hash))]);
+// What holds this payout, as every door reads it: the transfers that paid exactly it, and what may still arrive.
+const heldBy = ref<HeldBy[]>([]);
+const hashesOf = (rows: HeldBy[]) => [...new Set(rows.map((held) => held.tx_hash))];
+const paidHashes = computed(() => hashesOf(heldBy.value.filter((held) => held.chain_transaction_id)));
+const mayLandHashes = computed(() => hashesOf(heldBy.value.filter((held) => !held.chain_transaction_id)));
 const opensItsCase = computed(() => caseTabsFor(core.adminUser).some((tab) => tab.id === "treasury"));
 // The nonce that holds an EVM payout, for a viewer who may fill it.
 const nonceGap = ref<NonceGap | null>(null);

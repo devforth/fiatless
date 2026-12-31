@@ -2,8 +2,9 @@
 // raising a deposit index, a token's deposits and payouts, holding payout sends, releasing a payout an outside transfer
 // seemed to pay, the two ends of a stuck payout, and filling the empty nonce below one.
 // The dialogs and the console's routes run the same checks as the backend; the backend decides.
+import { RUNBOOK_BASE } from "./runbooks.js";
 import { checkCountReason } from "./treasuryCount.js";
-import { errorMessageOf, isUuid, type Validation } from "./withdrawalForm.js";
+import { errorMessageOf, isUuid, takesFeePolicy, type Validation } from "./withdrawalForm.js";
 
 export const CLEAR_HALT_DOOR = "custom:scanners.clear_halt";
 export const SKIP_UNREADABLE_DOOR = "custom:scanners.skip_unreadable";
@@ -157,6 +158,28 @@ export function nonceFillText(gap: NonceGap): string {
     : `Nonce ${gap.fill_nonce} was not filled: another transaction already took it.`;
 }
 
+/** A row of public.payout_held_by: a transfer that paid exactly this payout, or, with no chain_transaction_id, an equal
+ * failed payout's transaction that may still arrive. */
+export type HeldBy = { incident_id: string | null; chain_transaction_id: string | null; tx_hash: string };
+
+/** What an equal failed payout that may still arrive means for this one: whether it alone keeps this one queued (waits),
+ * and, for whoever may end a payout (mayEnd), what stops it. */
+export function earlierPayoutText(chainCode: unknown, waits: boolean, gap: NonceGap | null, mayEnd: boolean): string {
+  const said = ["If both arrived, the customer would be paid twice."];
+  if (waits) said.push("This one goes out by itself once the earlier one can no longer arrive.");
+  // takesFeePolicy: EVM alone does.
+  if (mayEnd && gap?.empty_nonce) said.push("To stop the earlier one, press “Fill empty nonce”.");
+  else if (mayEnd && waits && takesFeePolicy(chainCode) && !gap?.fill_status)
+    said.push(
+      "To stop the earlier one, press “Fill empty nonce”: it shows here once a later payout is sent. If there is none, first make a small payout to a wallet of your own. If you have filled it already, wait: on Ethereum it takes about 26 minutes.",
+    );
+  else if (mayEnd && waits && chainCode === "bitcoin")
+    said.push(
+      `On Bitcoin that may never happen: wait, or pay by hand, but only with the earlier one's coin (${RUNBOOK_BASE}/payouts#repeat-waits-bitcoin).`,
+    );
+  return said.join(" ");
+}
+
 export type FillNonceSubmission = { withdrawal_id: string; nonce: string; reason: string };
 
 /** "Fill empty nonce": the treasury's nonce that nothing took. */
@@ -250,6 +273,8 @@ const REFUSALS: Record<string, string> = {
   payout_sends_not_held: "Nothing changed: sends are not held. Reload the page.",
   payout_not_held_by_an_outflow:
     "Nothing changed: no outside transfer holds this payout. Reload the page to see why it waits.",
+  earlier_payout_may_land:
+    "Nothing changed: an earlier payout of the same amount to this address failed, but may still arrive, and then the customer would be paid twice. Once that one can no longer arrive, this one goes out by itself, or its page offers Send anyway.",
 };
 
 /** A door's refusal in words, its own by code or by the request field it names; any other answer as the backend or the

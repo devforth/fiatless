@@ -237,9 +237,10 @@ func raiseTreasuryIncidents(tx *gorm.DB, transactionID uuid.UUID) error {
 	return nil
 }
 
-// A payout's own transaction confirmed against what the payout settled as, on any network: a failed one's paid after all
-// what the ledger had given back, or a confirmed one's, back from a reorg, failed. The branch above skips our signed
-// hashes, so without this nothing would name it. An internal move's landing posts from its effects, so it names nothing.
+// A payout's own transaction confirmed against what the payout settled as, on any network: that of a failed one, or of
+// one another transaction had paid, paid after all what the ledger had given back, or a confirmed one's, back from a
+// reorg, failed. The branch above skips our signed hashes, so without this nothing would name it. An internal move's
+// landing posts from its effects, so it names nothing.
 func raisePayoutLandedOtherwise(tx *gorm.DB, transactionID uuid.UUID) error {
 	var landed []struct {
 		WithdrawalID uuid.UUID `gorm:"column:withdrawal_id"`
@@ -250,17 +251,20 @@ func raisePayoutLandedOtherwise(tx *gorm.DB, transactionID uuid.UUID) error {
 		WITH otherwise AS (
 		    SELECT landed.blockchain_id, landed.id AS transaction_id, withdrawal.id AS withdrawal_id,
 		           withdrawal.chain_asset_id,
-		           CASE withdrawal.status WHEN 'failed' THEN -withdrawal.amount ELSE withdrawal.amount END AS amount,
-		           CASE withdrawal.status WHEN 'failed' THEN 'failed_payout_landed'
-		                                  ELSE 'confirmed_payout_failed' END AS kind
+		           CASE WHEN given_back THEN -withdrawal.amount ELSE withdrawal.amount END AS amount,
+		           CASE WHEN given_back THEN 'failed_payout_landed' ELSE 'confirmed_payout_failed' END AS kind
 		      FROM chain_transactions AS landed
 		     CROSS JOIN LATERAL (`+intentsByHash("landed")+`) AS intent
 		      JOIN withdrawals AS withdrawal
 		        ON withdrawal.id = intent.withdrawal_id AND withdrawal.kind = 'payout'
+		     CROSS JOIN LATERAL (
+		           SELECT withdrawal.status = 'failed' OR withdrawal.status = 'confirmed' AND NOT EXISTS (
+		               SELECT 1 FROM signed_transaction_intents AS own
+		                WHERE own.withdrawal_id = withdrawal.id AND own.tx_hash = withdrawal.tx_hash) AS given_back) AS books
 		     WHERE landed.id = ? AND landed.state = 'confirmed' AND intent.blockchain_id = landed.blockchain_id
-		       AND CASE withdrawal.status
-		           WHEN 'failed' THEN public.withdrawal_transaction_outcome(withdrawal.id, landed.id) IS DISTINCT FROM FALSE
-		           WHEN 'confirmed' THEN withdrawal.chain_transaction_id = landed.id
+		       AND CASE
+		           WHEN given_back THEN public.withdrawal_transaction_outcome(withdrawal.id, landed.id) IS DISTINCT FROM FALSE
+		           WHEN withdrawal.status = 'confirmed' THEN withdrawal.chain_transaction_id = landed.id
 		                AND NOT public.withdrawal_transaction_outcome(withdrawal.id, landed.id)
 		           END
 		), named AS (

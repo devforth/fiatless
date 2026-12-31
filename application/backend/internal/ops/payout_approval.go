@@ -122,6 +122,14 @@ func DecidePayout(ctx context.Context, db *gorm.DB, request PayoutDecisionReques
 			if err := refusePaid(tx, request.WithdrawalID, request.NotPaidBy); err != nil {
 				return err
 			}
+			// A restored payout may have signed: it is rejected only once that can land no more.
+			var dead bool
+			if err := tx.Raw(`SELECT public.payout_can_land_no_more(?)`, request.WithdrawalID).Scan(&dead).Error; err != nil {
+				return fmt.Errorf("read whether the payout can still land: %w", err)
+			}
+			if !dead {
+				return refuseMayLand()
+			}
 			metadata["not_paid_by"] = decided["not_paid_by"]
 		}
 		if decision.AuditEventID, err = recordAuditTx(tx, auditEntry{

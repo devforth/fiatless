@@ -25,6 +25,12 @@ type reconciliationFixture struct {
 func seedPreparedReconciliationBase(t *testing.T) (preparationFixture, PreparedSignedAttempt) {
 	t.Helper()
 	fixture := seedPreparationFixture(t)
+	return fixture, prepareReconciliationPayout(t, fixture)
+}
+
+// A payout of the token signed at nonce 7, not sent yet.
+func prepareReconciliationPayout(t *testing.T, fixture preparationFixture) PreparedSignedAttempt {
+	t.Helper()
 	withdrawalID := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 	fundPreparationAccount(t, fixture, fixture.tokenAssetID, "100")
 	fundPreparationAccount(t, fixture, fixture.nativeAssetID, "1")
@@ -42,7 +48,7 @@ func seedPreparedReconciliationBase(t *testing.T) (preparationFixture, PreparedS
 	if err != nil {
 		t.Fatalf("prepare reconciliation fixture: %v", err)
 	}
-	return fixture, prepared
+	return prepared
 }
 
 func seedReconciliationFixture(t *testing.T) reconciliationFixture {

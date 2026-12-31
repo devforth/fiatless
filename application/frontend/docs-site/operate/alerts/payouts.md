@@ -39,7 +39,7 @@ cause ends.
 | `validated_ledger_unchanged` | The XRPL node's ledger does not move. Use another node |
 | `fee_below_node_floor` | The network's fee is above what the payout pays. On XRPL raise `XRPL_OUTBOUND_FEE_DROPS`; on Bitcoin wait, or raise `BITCOIN_OUTBOUND_MIN_FEE_RATE` |
 | `signing_interrupted` | The database is too slow for the lane. Relieve it |
-| `needs_operator` | [End it](#stuck-payout), or remove what holds it: a set-aside payout goes on with **Return** on Home, one whose coin is off once its **Payouts** switch is on. If a transfer that looks like it paid something else, **Send anyway** |
+| `needs_operator` | [End it](#stuck-payout), or remove what holds it: a set-aside payout goes on with **Return** on Home, one whose coin is off once its **Payouts** switch is on. If a transfer that looks like it paid something else, **Send anyway**. If its page names an earlier payout that failed, see [what ends that wait](#repeat-waits) |
 | Nothing | The payout lane does not run or fails: [LaneFailingEveryCycle](lanes.md#lanefailingeverycycle). On EVM a sent payout or gas top-up that does not land also holds the ones behind it: [PayoutNotOnChain](#payoutnotonchain) |
 
 After you change a setting, [recreate the `api`](../install/configuration.md#apply-a-change).
@@ -134,10 +134,10 @@ spent. It goes out by itself once the fee falls. Payouts of other coins go on.
 - **Bitcoin.** The node's estimate is above `BITCOIN_OUTBOUND_MAX_FEE_RATE`. Raise it to at least the logged estimate and
   [recreate the `api`](../install/configuration.md#apply-a-change), but only on a node you trust: this limit is
   what stops a node that inflates its estimate. On a test network set `BITCOIN_OUTBOUND_CONFIRMATION_TARGET` to `144` instead.
-- **EVM.** The gas price or the whole fee is above **Fee limits** on the network's page. To send now, raise them there and
-  [recreate the `api`](../install/configuration.md#apply-a-change). The payout shows this reason until its next try, and
-  newer payouts may go before it for about 10 minutes. When about 50 payouts wait like this, the gas for token sweeps
-  waits too, on every EVM network.
+- **EVM.** The gas price or the whole fee is above **Fee limits**, under **Details** on the network's page. To send now,
+  raise them there and [recreate the `api`](../install/configuration.md#apply-a-change). The payout shows this reason
+  until its next try, and newer payouts may go before it for about 10 minutes. When about 50 payouts wait like this, the
+  gas for token sweeps waits too, on every EVM network.
 
 If the payout is not worth waiting for, [end it as not paid](#stuck-payout).
 
@@ -225,24 +225,37 @@ SELECT version.txid, version.fee_rate_sat_per_vbyte,
 
 ### PayoutOffChain {#payoutoffchain}
 
-A reorg took a finished payout's transaction out of the chain. Normally there is nothing to do: it lands again, and the
-alert clears. Meanwhile the payout stays `confirmed`, the merchant sees no change, and **Count** and gap credits of that
-coin wait (`payout_off_chain`).
+A reorg took a finished payout's transaction out of the chain, or the other transaction that had ended it. Normally there
+is nothing to do: it lands again, and the alert clears. Meanwhile the payout keeps its status and the merchant sees no
+change. **Count** and gap credits of that coin wait (`payout_off_chain`), unless a failed payout lost only the other
+transaction that had ended it.
 
 ```sql
 SELECT payout.id, payout.kind, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce,
        CASE WHEN payout.payment_hold_id IS NOT NULL THEN payout.destination_address END AS named_by_the_merchant
-  FROM chain_transactions AS reverted
-  JOIN withdrawals AS payout ON payout.chain_transaction_id = reverted.id
+  FROM withdrawals AS payout
   JOIN blockchains AS network ON network.id = payout.blockchain_id
+  LEFT JOIN chain_transactions AS settled ON settled.id = payout.chain_transaction_id
   LEFT JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = payout.id
- WHERE reverted.state = 'reverted' AND payout.status IN ('confirmed', 'failed');
+ WHERE payout.status IN ('confirmed', 'failed')
+   AND (settled.state = 'reverted'
+        OR (allocation.status = 'replaced' OR payout.status = 'failed' AND EXISTS (
+                SELECT 1 FROM bitcoin_transaction_intents WHERE withdrawal_id = payout.id))
+           AND ended_payout_may_land(payout.id));
 ```
 
 - **A confirmed payout on EVM or Bitcoin.** The gateway sends the same bytes again, so it pays once. If the node refuses
   them, the log says why: remove the reason.
-- **A failed payout on EVM.** It is never sent again, and its empty nonce holds every later payout. Fill it on the page of
-  the payout with the next nonce ([PayoutNotOnChain](#payoutnotonchain)).
+- **A failed payout on EVM.** It is never sent again, and its empty nonce holds every later payout. Fill it at once, since
+  the merchant's new payout for the same debt [waits for it](#repeat-waits): on the page of the payout with the next nonce
+  ([PayoutNotOnChain](#payoutnotonchain)).
+- **A payout on EVM confirmed on another transaction.** Look that transaction up on an explorer first. If no block holds it
+  and it used this payout's nonce, **do not fill the nonce**: the fill would take the payment's place, and the customer
+  would get nothing. Wait for it to land again, or send its raw bytes again. If it used another nonce, fill this payout's
+  own (`nonce` above), since its transaction could pay a second time. Type it in: the button may offer the payment's nonce,
+  which you must not fill.
+- **A failed payout on Bitcoin.** Its coin is free again, so it can still arrive, and a new payout for the same debt
+  [waits](#repeat-waits-bitcoin).
 - **A sweep or gas top-up.** Its address is swept again once it lands, or once it can land no more. Did the sweep pay
   [an address the merchant named](../../held-payments.md#send-the-money-to-an-address) (the query's last column)? Once it
   can land no more, its money goes to the treasury: tell the merchant, who pays that address with an ordinary payout.
@@ -316,7 +329,8 @@ Money left a treasury and the ledger did not expect it. The `kind` label says ho
 
 - `outside_outflow`: a transaction the gateway did not make;
 - `reserved_input_spent`: a Bitcoin coin held for a payout was spent by another transaction;
-- `failed_payout_landed`: [a payout the gateway had failed was paid after all](#failedpayoutlanded).
+- `failed_payout_landed`: [a payout the gateway had failed, or confirmed on another transaction, was paid after
+  all](#failedpayoutlanded).
 
 For the first two, find the transaction with the query under
 [TreasuryIncidentsUnacknowledged](#treasuryincidentsunacknowledged). Your own transfer or a nonce fill's fee is fine:
@@ -327,7 +341,11 @@ shown otherwise: stop payouts and sweeps on that network and move what the treas
 
 The gateway had proof that a payout could not land, failed it, and it landed. That takes a reorg deeper than the scanner
 follows, or a node that answered wrongly. The treasury paid it, the ledger still counts that money, and the merchant may
-have sent the payout again.
+have sent the payout again. The same alert names a payout confirmed on another transaction, such as a payment by hand,
+whose own transaction then landed. Look that other transaction up: if it stands, the customer was paid twice. If a reorg
+took it, the customer was paid once and the ledger is right. But if it used another nonce or coin than the payout, it can
+still land and pay a second time, and no alert names that. Acknowledge only once another transaction holds that nonce or
+coin: on EVM you can fill it now.
 
 ```sql
 SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id,
@@ -340,8 +358,9 @@ SELECT incident.id, incident.blockchain_id, landed.tx_hash, intent.withdrawal_id
 ```
 
 Escalate it to whoever owns the deployment's funds, settle the amount with the merchant, then acknowledge the incident
-with what was done. **Count** of that treasury is refused until you acknowledge it, and the next **Count** then takes the
-payment off the gap it adds; while the ledger counts more than the treasury holds, no button corrects it.
+with what was done. For a failed payout, **Count** of that treasury is refused until you acknowledge it, and the next
+**Count** then takes the payment off the gap it adds; while the ledger counts more than the treasury holds, no button
+corrects it.
 
 ## TreasuryIncidentsUnacknowledged {#treasuryincidentsunacknowledged}
 
@@ -470,6 +489,49 @@ the console's **Audit log** and check that a person you know made it. If nobody 
 | A transaction spent this payout's coins and paid it | Press **This transaction paid it** with that hash |
 | A reorganisation took back the transaction that paid it | It may land again: [tell the merchant what the chain shows](#paid-by-reorged) |
 | Something about a restored database | [Finish the recovery](../run/backups-and-recovery.md#recovering-after-a-restore) first |
+
+### A payout that waits for an earlier one that failed {#repeat-waits}
+
+Its page says **An earlier payout that failed may still arrive**. A reorg took back what had ended the earlier payout,
+or, on Tron, Solana and XRPL, the scanner is behind or failing and cannot prove that it expired. This one has the same
+amount and address, and if both arrived, the customer would be paid twice. So it waits, also when it is for a different
+debt, and no button sends it. Once the earlier one can no longer arrive, it goes out by itself, or fails if its attempts
+are spent. If the network's scanner halted, [clear the halt](../incidents/halted-scanner.md) first: nothing ends the wait
+before that.
+
+- **On Tron, Solana and XRPL** it ends by itself, usually within minutes.
+- **On EVM** press **Fill empty nonce** in **Details** on its page. The button shows once a later payout is sent. If
+  there is none, first make a small payout to a wallet of your own. After the fill it takes about 26 minutes on Ethereum.
+  Do not pay the customer by hand instead: at another nonce the earlier one can still arrive, and at that nonce this
+  payout goes out too while the treasury is not counted.
+- **On Bitcoin** it may never end: [see below](#repeat-waits-bitcoin).
+
+If the earlier one arrives, the page says **Looks paid by** once it is confirmed, and the usual buttons are back. Press
+**This transaction paid it** if it paid this debt, or **Send anyway** if this payout is for a different one. A reorg can
+take back one that had already arrived, and the page says **Looks paid by** even when it can no longer arrive. Look the
+hash up on an explorer. If no block holds it, it is the earlier payout's own and the network's scanner is up to date,
+**Send anyway** is right for this same debt. If it is a payment someone made by hand, wait: it can still arrive, and the
+customer would be paid twice.
+
+#### On Bitcoin {#repeat-waits-bitcoin}
+
+A Bitcoin payout does not expire. It can arrive until another transaction spends its coin, and that may never happen. Wait,
+or pay by hand **with that same coin**. With any other coin both can arrive, and the customer is paid twice. An earlier
+payout of several coins can show here although one of them is already spent: the steps below end that wait too.
+
+1. Find the earlier payout's coins by the hash on the page. Spending one of them is enough.
+
+    ```sql
+    -- The coins an earlier Bitcoin payout spends
+    SELECT coin.txid, coin.vout, coin.amount_sat
+      FROM bitcoin_transaction_intents AS version
+      JOIN bitcoin_utxos AS coin ON coin.spent_by_reservation_id = version.reservation_id
+     WHERE version.txid = '<hash>';
+    ```
+
+2. Pay the payout's exact amount to its address from the treasury, in a wallet that lets you choose the coin. Pay no
+   payout of another amount or address in it: while the treasury is not counted, that one would go out too.
+3. Once that transaction is confirmed, press **This transaction paid it** and paste its hash.
 
 ### Another transaction took its nonce (EVM) {#nonce-taken}
 

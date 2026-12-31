@@ -99,12 +99,15 @@ func TestAFailedPayoutExecutionMovesNoPrincipalInItsConfirmation(t *testing.T) {
 	if got := getTransactionAmounts(t, fixture); !reflect.DeepEqual(got, want) {
 		t.Fatalf("getTransaction amounts at confirmation = %v, want %v", got, want)
 	}
-	testutil.MustExec(t, fixture.db, `
-		UPDATE withdrawals
-		   SET status = 'failed', failure_code = 'protocol_execution_failed',
-		       failure_message = 'reverted on chain',
-		       completed_at = now(), updated_at = now()
-		 WHERE id = ?`, withdrawalID)
+	// The linked payout has no signed intent, which the schema asks of one that failed on chain.
+	testutil.PastThePayoutEndingRules(t, fixture.db, func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `
+			UPDATE withdrawals
+			   SET status = 'failed', failure_code = 'protocol_execution_failed',
+			       failure_message = 'reverted on chain',
+			       completed_at = now(), updated_at = now()
+			 WHERE id = ?`, withdrawalID)
+	})
 	if got := getTransactionAmounts(t, fixture); !reflect.DeepEqual(got, want) {
 		t.Fatalf("getTransaction amounts after settlement = %v, want %v", got, want)
 	}

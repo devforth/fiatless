@@ -11,10 +11,15 @@ const payout = (fields: Record<string, unknown>) => ({
   "/get_resource_data": { data: [{ id: ID, amount: "0.0085", _asset_symbol: "BTC", ...fields }] },
 });
 const shortfall = (body: unknown) => ({ [`GET /withdrawals/${ID}/shortfall`]: { body } });
-const HELD = {
-  held_by: [{ incident_id: "b5b50000-0000-4000-8000-0000000000aa", tx_hash: "ab".repeat(32) }],
-  waiting_reason: "needs_operator",
+const TRANSFER = {
+  incident_id: "b5b50000-0000-4000-8000-0000000000aa",
+  chain_transaction_id: "b5b50000-0000-4000-8000-0000000000ab",
+  tx_hash: "ab".repeat(32),
 };
+const HELD = { held_by: [TRANSFER], waiting_reason: "needs_operator" };
+// An equal failed payout's transaction that no block holds.
+const EARLIER = { incident_id: null, chain_transaction_id: null, tx_hash: "cd".repeat(32) };
+const MAY_ARRIVE = { held_by: [EARLIER], waiting_reason: "needs_operator" };
 const refusal = (code: string) => ({ status: 409, body: { error: { code, message: code } } });
 
 test("Approve and Reject are drawn for a payout that waits for approval, and only with the approve key", async () => {
@@ -128,6 +133,78 @@ test("Send anyway is drawn only beside the transfer that holds the payout, and o
   );
 });
 
+const TWICE = /If both arrived, the customer would be paid twice\./;
+const GOES_OUT = /goes out by itself once the earlier one can no longer arrive/;
+
+test("beside a failed payout that may still arrive there is no Send anyway and no case, but its transaction and why this one waits", async () => {
+  const keys = [SHOW, "custom:payouts.release_repeated", "custom:balances.read", "outbound_reconciliation_cases:list"];
+  const shown = (read: unknown) =>
+    mountPage("pages/WithdrawalDetail.vue", {
+      keys,
+      params: { id: ID },
+      adminForth: payout({ status: "queued", _chain_code: "tron" }),
+      routes: shortfall(read),
+    });
+  const page = await shown(MAY_ARRIVE);
+  assert.match(page.text(), /An earlier payout that failed may still arrive:\s*cdcdcd/);
+  assert.match(page.text(), TWICE);
+  assert.match(page.text(), GOES_OUT);
+  assert.doesNotMatch(page.text(), /Looks paid by|Its case|sent outside Fiatless/);
+  // Its network's scanner is stopped: that comes first, and the page says so.
+  assert.match((await shown({ ...MAY_ARRIVE, waiting_reason: "network_unavailable" })).text(), /its scanner is behind/);
+  assert.equal(drawn(page, "Send anyway"), false, "drawn though both payouts would pay");
+
+  // Beside a transfer that paid, too: the backend releases a payout from every row or from none.
+  const both = await shown({ ...HELD, held_by: [TRANSFER, EARLIER] });
+  assert.match(both.text(), /Looks paid by\s*ababab/);
+  assert.match(both.text(), /Its case/);
+  assert.match(both.text(), TWICE);
+  assert.doesNotMatch(both.text(), GOES_OUT, "the transfer still holds it then");
+  assert.equal(drawn(both, "Send anyway"), false, "drawn beside a transfer though the earlier payout may arrive");
+
+  // The chain holds a transfer before its case is written: no link to a case that is not there.
+  const fresh = await shown({ ...HELD, held_by: [{ ...TRANSFER, incident_id: null }] });
+  assert.match(fresh.text(), /Looks paid by/);
+  assert.doesNotMatch(fresh.text(), /Its case/);
+  assert.equal(drawn(fresh, "Send anyway"), true);
+});
+
+test("a payout that waits for an earlier one says how to end the wait on its network, to whoever may end a payout", async () => {
+  const gap = (fields: Record<string, unknown>) => ({ ...MAY_ARRIVE, nonce_gap: { ...NONCES, ...fields } });
+  const FIRST =
+    /press “Fill empty nonce”: it shows here once a later payout is sent\. If there is none, first make a small/;
+  const PRESS = /To stop the earlier one, press “Fill empty nonce”\./;
+  const COIN = /On Bitcoin that may never happen: wait, or pay by hand, but only with the earlier one's coin/;
+  for (const [fields, read, says] of [
+    [{ status: "queued", _chain_code: "ethereum" }, MAY_ARRIVE, [GOES_OUT, FIRST]],
+    [{ status: "queued", _chain_code: "evm-8453" }, gap({}), [GOES_OUT, PRESS]],
+    [{ status: "queued", _chain_code: "bsc" }, gap({ empty_nonce: null, fill_status: "requested" }), [GOES_OUT]],
+    [{ status: "broadcast", _chain_code: "ethereum" }, gap({}), [PRESS]],
+    [{ status: "queued", _chain_code: "bitcoin" }, MAY_ARRIVE, [GOES_OUT, COIN]],
+    [{ status: "queued", _chain_code: "xrpl" }, MAY_ARRIVE, [GOES_OUT]],
+    [{ status: "needs_approval", _chain_code: "bitcoin" }, MAY_ARRIVE, []],
+  ] as const) {
+    for (const keys of [[SHOW, END], [SHOW]]) {
+      const page = await mountPage("pages/WithdrawalDetail.vue", {
+        keys,
+        params: { id: ID },
+        adminForth: payout(fields),
+        routes: shortfall(keys.includes(END) ? read : { ...read, nonce_gap: null }),
+      });
+      const text = page.text();
+      const row = JSON.stringify([keys, fields]);
+      assert.match(text, TWICE, row);
+      for (const words of [GOES_OUT, FIRST, PRESS, COIN])
+        assert.equal(
+          words.test(text),
+          (says as readonly RegExp[]).includes(words) && (words === GOES_OUT || keys.includes(END)),
+          `${row} ${words}`,
+        );
+      page.unmount();
+    }
+  }
+});
+
 test("Send anyway names the button that ends the payout only to a viewer who has it", async () => {
   for (const [more, said, unsaid] of [
     [[END], /press “This transaction paid it” instead/, /custom:withdrawals\.end/],
@@ -214,6 +291,7 @@ test("a stuck payout's page opens its Details for every role; a new one's stay c
     [{ status: "broadcast", created_at: fresh }, { needs_operator: true }, "true"],
     [{ status: "confirming", created_at: fresh, last_error: "settlement_refused" }, {}, "true"],
     [{ status: "needs_approval", created_at: fresh }, HELD, "true"],
+    [{ status: "queued", created_at: fresh }, { held_by: [EARLIER] }, "true"],
     [{ status: "needs_approval", created_at: HOUR_AGO }, {}, "false"], // it waits for Approve or Reject
     [{ status: "confirmed", created_at: fresh, _undone: true }, {}, "true"],
   ] as const) {
@@ -300,6 +378,69 @@ test("This transaction paid it starts from the transfer that seems to have paid,
   });
   await decide(none, PAID, "sent by hand", { confirm: "It paid this payout" });
   assert.deepEqual(posted(), [], "sent without a hash");
+
+  // A failed payout's transaction that has not arrived paid nothing.
+  none.unmount();
+  const earlier = await mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, END],
+    params: { id: ID },
+    adminForth: payout({ status: "queued", created_at: HOUR_AGO }),
+    routes: shortfall(MAY_ARRIVE),
+  });
+  await decide(earlier, PAID, "sent by hand", { confirm: "It paid this payout" });
+  assert.deepEqual(posted(), [], "the hash of a transaction that has not arrived was filled in");
+});
+
+test("ending or rejecting a payout beside an earlier one that may still arrive says so, and sends its hash only once ticked", async () => {
+  for (const { door, confirm, keys, status, path, body } of [
+    {
+      door: UNPAID,
+      confirm: "End as not paid",
+      keys: [SHOW, END],
+      status: "queued",
+      path: "fail",
+      body: { checked_not_paid: true },
+    },
+    {
+      door: "Reject",
+      confirm: "Reject",
+      keys: [SHOW, "custom:withdrawals.approve"],
+      status: "needs_approval",
+      path: "reject",
+      body: {},
+    },
+  ]) {
+    const page = await mountPage("pages/WithdrawalDetail.vue", {
+      keys,
+      params: { id: ID },
+      adminForth: payout({ status, created_at: HOUR_AGO }),
+      routes: { ...shortfall(MAY_ARRIVE), [`POST /withdrawals/${ID}/${path}`]: { body: {} } },
+    });
+    await button(page, door)!.trigger("click");
+    await settle();
+    assert.match(
+      openDialog().text(),
+      /failed, but may still arrive\. If you also pay by hand, the\s+customer may be paid twice/,
+    );
+    assert.doesNotMatch(openDialog().text(), /The chain shows a transfer|This transaction paid it/);
+    await openDialog().find('input[type="text"]').setValue("a duplicate");
+    const [earlier, checked] = openDialog().findAll('input[type="checkbox"]');
+    await checked?.setValue(true);
+    assert.equal(button(openDialog(), confirm)!.attributes("disabled"), "", `${door}: the transaction is not ticked`);
+    await earlier.setValue(true);
+    const pressed = button(openDialog(), confirm)!;
+    await (pressed.attributes("type") === "submit"
+      ? openDialog().find("form").trigger("submit")
+      : pressed.trigger("click"));
+    await settle();
+    assert.deepEqual(posted(), [
+      {
+        route: `POST /withdrawals/${ID}/${path}`,
+        body: { ...body, reason: "a duplicate", not_paid_by: ["cd".repeat(32)] },
+      },
+    ]);
+    page.unmount();
+  }
 });
 
 test("It was not paid waits for the person's word on the chain and on each transfer that looks like the payout", async () => {
@@ -339,6 +480,25 @@ test("Approve says that a payout a transfer looks to have paid is queued and not
     assert.equal(/sent like any other payout/.test(text), held !== HELD, text);
     page.unmount();
   }
+  const earlier = await mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, "custom:withdrawals.approve"],
+    params: { id: ID },
+    adminForth: payout({ status: "needs_approval" }),
+    routes: shortfall(MAY_ARRIVE),
+  });
+  await button(earlier, "Approve")!.trigger("click");
+  assert.match(openDialog().text(), /this one is queued\s+but not sent until the earlier one can no longer arrive/);
+  assert.doesNotMatch(openDialog().text(), /sent like any other payout|already paid/);
+  earlier.unmount();
+  const both = await mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, "custom:withdrawals.approve"],
+    params: { id: ID },
+    adminForth: payout({ status: "needs_approval" }),
+    routes: shortfall({ ...HELD, held_by: [TRANSFER, EARLIER] }),
+  });
+  await button(both, "Approve")!.trigger("click");
+  assert.match(openDialog().text(), /until the earlier one can no longer arrive/);
+  assert.match(openDialog().text(), /already paid/, "the transfer that also holds it is not named");
 });
 
 test("Reject waits for the person's word on each transfer that looks like the payout, and sends it", async () => {

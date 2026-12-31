@@ -296,11 +296,13 @@ func TestAPayoutInFlightBlocksTheCountAndNamesItself(t *testing.T) {
 		{"landed and unsettled", inFlight, treasurycustody.ReasonPayoutUnsettled},
 		{"landed after its withdrawal failed", func(t *testing.T, lane *tronReorgFixture) {
 			inFlight(t, lane)
-			mustExec(t, lane.db, `
-				UPDATE withdrawals
-				   SET status = 'failed', failure_code = 'attempts_exhausted', failure_message = 'it failed',
-				       completed_at = clock_timestamp(), updated_at = clock_timestamp()
-				 WHERE id = ?`, lane.withdrawalID)
+			testutil.PastThePayoutEndingRules(t, lane.db, func(tx *gorm.DB) {
+				mustExec(t, tx, `
+					UPDATE withdrawals
+					   SET status = 'failed', failure_code = 'attempts_exhausted', failure_message = 'it failed',
+					       completed_at = clock_timestamp(), updated_at = clock_timestamp()
+					 WHERE id = ?`, lane.withdrawalID)
+			})
 		}, treasurycustody.ReasonPayoutLandedAfterFailure},
 		{"failed on chain", func(t *testing.T, lane *tronReorgFixture) {
 			settleTronPayout(t, lane, 42, 420_000, false)

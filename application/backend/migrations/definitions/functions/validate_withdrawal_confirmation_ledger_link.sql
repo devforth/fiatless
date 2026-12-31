@@ -1,46 +1,58 @@
--- Rule: a payout's hash is its linked transaction's, a confirmed payout's transaction is confirmed (successful on
---   EVM), the transaction carries the role of the payout's kind, a confirmed payout's principal is debited, or another
---   transaction paid it while it holds nothing, and a payout fails on chain only where its transaction did.
--- Mechanism: re-check only, deferred to commit, so the debit and the end of its payout are read together.
+-- Rule: a payout, sweep or top-up is linked to and confirmed on a transaction it signed, one confirmed on chain, in its
+--   kind's role, with a payout's principal debited; a payout also on another that paid it, once nothing it signed can
+--   land and it holds nothing. It ends as failed only where its own transaction failed on chain or nothing it signed can
+--   land.
+-- Mechanism: re-check only, deferred to commit, so the debit, the proof and the end of its payout are read together.
 -- Without it: a payout could read confirmed on a transaction that failed or is someone else's, or that the ledger was
---   never charged for, and one the chain paid could read failed, for the merchant to pay again.
+--   never charged for, and one whose money can still leave could read failed, for the merchant to pay again.
 CREATE OR REPLACE FUNCTION public.validate_withdrawal_confirmation_ledger_link() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
     AS $$
 DECLARE
-    linked_hash TEXT;
-    linked_state text;
-    linked_succeeded BOOLEAN;
-    linked_namespace TEXT;
+    linked public.chain_transactions;
+    own BOOLEAN;
 BEGIN
-    IF NEW.status = 'failed' AND NEW.failure_code = 'protocol_execution_failed' AND
-       public.withdrawal_transaction_outcome(NEW.id, NEW.chain_transaction_id) IS NOT FALSE THEN
-        RAISE EXCEPTION 'withdrawal % failed on chain, but its transaction did not', NEW.id
-            USING ERRCODE = '23514', CONSTRAINT = 'payout_failed_on_chain';
+    IF NEW.status NOT IN ('confirming', 'confirmed', 'failed') THEN
+        RETURN NEW;
     END IF;
-    IF NEW.status NOT IN ('confirming', 'confirmed') THEN
+    SELECT * INTO linked
+      FROM public.chain_transactions AS transaction
+     WHERE transaction.blockchain_id = NEW.blockchain_id AND transaction.tx_hash = NEW.tx_hash;
+    own := EXISTS (
+        SELECT 1 FROM public.signed_transaction_intents AS signed
+         WHERE signed.withdrawal_id = NEW.id AND signed.blockchain_id = NEW.blockchain_id
+           AND signed.tx_hash = NEW.tx_hash);
+
+    IF NEW.status = 'failed' THEN
+        IF own AND linked.id = NEW.chain_transaction_id AND linked.state = 'confirmed' AND
+           public.withdrawal_transaction_outcome(NEW.id, linked.id) IS FALSE THEN
+            RETURN NEW;
+        END IF;
+        IF NEW.failure_code = 'protocol_execution_failed' THEN
+            RAISE EXCEPTION 'withdrawal % failed on chain, but no transaction it signed did', NEW.id
+                USING ERRCODE = '23514', CONSTRAINT = 'payout_failed_on_chain';
+        END IF;
+        -- Bitcoin's coins are dead too when the spend that took them paid it.
+        IF NOT public.payout_can_land_no_more(NEW.id) OR
+           public.bitcoin_payout_coin_spender(NEW.id, NEW.blockchain_id, TRUE) IS NOT NULL THEN
+            RAISE EXCEPTION 'withdrawal % is failed, but a transaction it signed may still land or another paid it', NEW.id
+                USING ERRCODE = '23514', CONSTRAINT = 'failed_payout_can_land_no_more';
+        END IF;
         RETURN NEW;
     END IF;
 
-    SELECT transaction.tx_hash, transaction.state, transaction.succeeded, identity.namespace
-      INTO linked_hash, linked_state, linked_succeeded, linked_namespace
-      FROM public.chain_transactions transaction
-      LEFT JOIN public.chain_runtime_identities identity
-        ON identity.blockchain_id = transaction.blockchain_id
-     WHERE transaction.id = NEW.chain_transaction_id
-       AND transaction.blockchain_id = NEW.blockchain_id;
-
-    IF NOT FOUND OR linked_hash IS DISTINCT FROM NEW.tx_hash THEN
+    IF linked.id IS DISTINCT FROM NEW.chain_transaction_id THEN
         RAISE EXCEPTION 'withdrawal transaction hash differs from linked chain transaction'
             USING ERRCODE = '23514';
     END IF;
-    IF NEW.status = 'confirmed' AND linked_state <> 'confirmed' THEN
+    IF NEW.status = 'confirmed' AND linked.state <> 'confirmed' THEN
         RAISE EXCEPTION 'confirmed withdrawal requires a confirmed chain transaction'
             USING ERRCODE = '23514';
     END IF;
-    IF NEW.status = 'confirmed' AND linked_namespace = 'eip155' AND
-       linked_succeeded IS DISTINCT FROM TRUE THEN
+    IF NEW.status = 'confirmed' AND linked.succeeded IS DISTINCT FROM TRUE AND EXISTS (
+        SELECT 1 FROM public.chain_runtime_identities AS identity
+         WHERE identity.blockchain_id = NEW.blockchain_id AND identity.namespace = 'eip155') THEN
         RAISE EXCEPTION 'confirmed EVM withdrawal requires a successful receipt outcome'
             USING ERRCODE = '23514';
     END IF;
@@ -55,18 +67,15 @@ BEGIN
             CASE WHEN NEW.kind = 'payout' THEN 'withdrawal' ELSE 'sweep' END
             USING ERRCODE = '23514', CONSTRAINT = 'withdrawal_seen_in_its_kinds_role';
     END IF;
-    IF NEW.kind = 'payout' AND NEW.status = 'confirmed' AND NOT EXISTS (
+    IF NOT own AND NOT (public.payout_can_land_no_more(NEW.id) AND public.payout_is_paid_by(NEW.id, linked.id)) THEN
+        RAISE EXCEPTION 'withdrawal % did not sign transaction %, and it did not pay it', NEW.id, NEW.tx_hash
+            USING ERRCODE = '23514', CONSTRAINT = 'payout_ends_on_its_own_transaction';
+    END IF;
+    IF NEW.kind = 'payout' AND NEW.status = 'confirmed' AND own <> EXISTS (
         SELECT 1
           FROM public.withdrawal_reservations AS hold
          WHERE hold.withdrawal_id = NEW.id
-           AND hold.purpose = 'principal'
-           AND hold.status = 'consumed'
-    ) AND NOT (
-        NOT EXISTS (
-            SELECT 1 FROM public.withdrawal_reservations AS hold
-             WHERE hold.withdrawal_id = NEW.id AND hold.status = 'active')
-        AND public.payout_can_land_no_more(NEW.id)
-        AND public.payout_is_paid_by(NEW.id, NEW.chain_transaction_id)
+           AND CASE WHEN own THEN hold.purpose = 'principal' AND hold.status = 'consumed' ELSE hold.status = 'active' END
     ) THEN
         RAISE EXCEPTION 'withdrawal % is confirmed, but the ledger was never charged its principal', NEW.id
             USING ERRCODE = '23514', CONSTRAINT = 'payout_confirmed_is_debited';

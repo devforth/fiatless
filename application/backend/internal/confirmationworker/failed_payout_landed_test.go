@@ -12,6 +12,16 @@ import (
 	"gorm.io/gorm"
 )
 
+// What a node that answered wrongly leaves: the schema refuses to fail a move whose bytes may land.
+func failWhileItMayLand(t *testing.T, db *gorm.DB, withdrawalID uuid.UUID, fence int64) {
+	t.Helper()
+	testutil.PastThePayoutEndingRules(t, db, func(tx *gorm.DB) {
+		if err := outbound.FailExhausted(tx, withdrawalID, fence, "lane"); err != nil {
+			t.Fatalf("fail the withdrawal: %v", err)
+		}
+	})
+}
+
 // Before: only an EVM payout's landing was named, so on Tron, XRPL, Solana and Bitcoin a payout failed on a proof that
 // turned out wrong was paid by the treasury while the ledger had given its holds back, and nothing said so.
 func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
@@ -54,11 +64,7 @@ func TestAFailedPayoutWhoseOwnBytesLandIsNamedOnEveryFamily(t *testing.T) {
 				) VALUES (?, ?, ?, ?, 1, ?, ?, '{}'::jsonb, ?, '\x01'::bytea, sha256('\x01'::bytea),
 					'fixture', 'lane', clock_timestamp()`+values+`)`,
 				uuid.New(), withdrawalID, f.blockchainID, f.assetID, fence, test.protocol, hash)
-			if err := f.db.Transaction(func(tx *gorm.DB) error {
-				return outbound.FailExhausted(tx, withdrawalID, fence, "lane")
-			}); err != nil {
-				t.Fatalf("fail the payout: %v", err)
-			}
+			failWhileItMayLand(t, f.db, withdrawalID, fence)
 
 			f.record(t, treasuryTransaction{position: 50, pending: true, effects: []treasuryEffect{
 				{address: f.network.foreign, amount: "1"},

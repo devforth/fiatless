@@ -188,7 +188,7 @@ var guardedTables = map[string]struct {
 			"amount are immutable"},
 		deleted: "55000 withdrawal reservations cannot be deleted",
 		writes: map[string]string{
-			"status = 'released', release_reason_code = 'payout_failed', released_by = 'lane', terminal_at = now()": "",
+			"status = 'released', release_reason_code = 'resigned_over_the_same_coins', released_by = 'lane', terminal_at = now()": "",
 		},
 	},
 	"withdrawals": {

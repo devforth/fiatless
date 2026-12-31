@@ -66,6 +66,8 @@ func (s *Store) FailExhausted(
 		                  FROM signed_transaction_intents AS intent
 		                 WHERE intent.withdrawal_id = candidate.id
 		            )
+		        -- The schema refuses to fail any other, and one refusal would undo the whole batch.
+		        AND public.payout_can_land_no_more(candidate.id)
 		      ORDER BY candidate.next_attempt_at
 		      LIMIT ?
 		        FOR UPDATE SKIP LOCKED
