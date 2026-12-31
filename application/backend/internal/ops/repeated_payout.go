@@ -114,6 +114,12 @@ func ReleaseRepeatedPayout(
 				return fmt.Errorf("release the payout from transaction %s: %w", outflow.TxHash, err)
 			}
 		}
+		// With its attempts spent it would end as failed, not go out: it gets as many again.
+		if err := tx.Exec(`
+			UPDATE withdrawals SET max_attempts = max_attempts + attempt_count, updated_at = clock_timestamp()
+			 WHERE id = ? AND attempt_count >= max_attempts`, request.WithdrawalID).Error; err != nil {
+			return fmt.Errorf("give the payout its attempts again: %w", err)
+		}
 		released = ReleasedRepeatedPayout{
 			WithdrawalID: request.WithdrawalID, NetworkID: payout.BlockchainID, Transactions: hashes, DoorAnswer: answer,
 		}

@@ -97,6 +97,14 @@ func TreasuryWallet(t *testing.T, db *gorm.DB, networkID uuid.UUID) {
 		 WHERE signer.blockchain_id = ? ON CONFLICT DO NOTHING`, networkID)
 }
 
+// NameOutflow names transaction paying as an outflow of the treasury no payout signed, for the payout's amount.
+func NameOutflow(t *testing.T, db *gorm.DB, withdrawalID, paying uuid.UUID) {
+	t.Helper()
+	MustExec(t, db, `INSERT INTO treasury_incidents (blockchain_id, chain_transaction_id, wallet_id, chain_asset_id, amount, kind)
+		SELECT blockchain_id, ?, (SELECT id FROM wallets ORDER BY derivation_index LIMIT 1), chain_asset_id, -amount,
+		       'outside_outflow' FROM withdrawals WHERE id = ?`, paying, withdrawalID)
+}
+
 // Replay writes into to what from's scanner holds of transaction txHash on the network, its block, row, events and
 // effects, as to's scanner writes them when it reads that block again: confirmed as in from, at its first generation.
 func Replay(t *testing.T, from, to *gorm.DB, blockchainID uuid.UUID, txHash string) uuid.UUID {

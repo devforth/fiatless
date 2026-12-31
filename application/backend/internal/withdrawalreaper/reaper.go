@@ -68,6 +68,8 @@ func (s *Store) FailExhausted(
 		            )
 		        -- The schema refuses to fail any other, and one refusal would undo the whole batch.
 		        AND public.payout_can_land_no_more(candidate.id)
+		        -- One a transaction may have paid already waits for a person.
+		        AND `+sqlfrag.NoRepeatHold("candidate")+`
 		      ORDER BY candidate.next_attempt_at
 		      LIMIT ?
 		        FOR UPDATE SKIP LOCKED

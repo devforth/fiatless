@@ -8,6 +8,7 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
+	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -203,6 +204,37 @@ func TestALandingThatEndedTheRepeatHoldsNoLaterPayout(t *testing.T) {
 		t.Fatalf("the lane claims %v (%v), want the next payout; it is held by %s, its merchant reads %q", lease.WithdrawalID,
 			err, f.scalar(t, `SELECT COALESCE(string_agg(tx_hash, ','), 'nothing') FROM payout_held_by(?)`, next),
 			f.waitingReason(t, next))
+	}
+}
+
+// A transfer may have paid a payout whose attempts are spent: ended as failed, its merchant would pay it again.
+func TestAnExhaustedPayoutATransferPaidWaitsForAPerson(t *testing.T) {
+	t.Parallel()
+	f := newRecoveryFixture(t)
+	f.incident(t, f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0), "outside_outflow")
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `UPDATE withdrawals SET attempt_count = max_attempts, lease_fencing_token = max_attempts,
+			last_attempt_at = now(), next_attempt_at = now() WHERE id = ?`, f.payout)
+	})
+	reaper, err := withdrawalreaper.NewStore(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reaped, err := reaper.FailExhausted(t.Context(), []uuid.UUID{f.network}, 10)
+	if got := f.waitingReason(t, f.payout); err != nil || reaped != 0 || got != "needs_operator" {
+		t.Fatalf("reaped %d (%v), the merchant reads %q; want the payout left for a person", reaped, err, got)
+	}
+	// Send anyway sends it: with no attempt left the reaper would end it instead.
+	if _, err := f.releaseRepeat(t, f.payout); err != nil {
+		t.Fatalf("Send anyway: %v", err)
+	}
+	if reaped, err := reaper.FailExhausted(t.Context(), []uuid.UUID{f.network}, 10); err != nil || reaped != 0 {
+		t.Fatalf("after Send anyway reaped %d (%v), want the payout left to its lane", reaped, err)
+	}
+	var due bool
+	if err := f.db.Raw(`SELECT `+outbound.Due("withdrawal")+` FROM withdrawals AS withdrawal WHERE id = ?`,
+		f.payout).Row().Scan(&due); err != nil || !due {
+		t.Fatalf("after Send anyway the payout is due %t (%v), want its lane to claim it", due, err)
 	}
 }
 

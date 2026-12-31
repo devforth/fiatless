@@ -297,3 +297,22 @@ func TestAnExhaustedQueuedTronWithdrawalWithDeadIntentsIsClosed(t *testing.T) {
 		t.Fatalf("withdrawal after closing = %q, want %q", got, want)
 	}
 }
+
+// A person's transfer paid it while its last send expired: the lane leaves it to that person, its merchant would pay
+// a failed one again.
+func TestAnExhaustedTronPayoutATransferPaidIsNotEndedByItsLane(t *testing.T) {
+	t.Parallel()
+	f := newAdoptionFixture(t)
+	prepared := f.signAmbiguously(t, 2*time.Second)
+	f.waitForExpiry(t, prepared.Expiration)
+	f.recoverAsRuntime(t)
+	f.spendAttempts(t)
+	paying := testutil.RecordPaymentByHand(t, f.db, f.withdrawalID, strings.Repeat("ab", 32), 1000, 1_100_000, 0)
+	testutil.TreasuryWallet(t, f.db, f.blockchainID)
+	testutil.NameOutflow(t, f.db, f.withdrawalID, paying)
+	f.recoverAsRuntime(t)
+	if got := f.text(t, `SELECT status || ' held=' || payout_repeats_outflow(id) FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "queued held=true" {
+		t.Fatalf("the payout is %q, want it queued for a person", got)
+	}
+}

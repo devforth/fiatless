@@ -84,8 +84,10 @@ func TreasuryShort(payout string) string {
 	   AND headroom.read_at > clock_timestamp() - interval '` + TreasuryHeadroomFresh + `')`
 }
 
-// Every attempt spent, outside a recovery: during one the last may have paid after the point, so its accept decides.
-const WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempts AND ` + NoRecoveryHold + `)`
+// Every attempt spent, outside a recovery: during one the last may have paid after the point, so its accept decides. One a
+// transaction may have paid already is a person's to end.
+var WithdrawalExhausted = `(withdrawal.attempt_count >= withdrawal.max_attempts AND ` + NoRecoveryHold + `
+	AND ` + NoRepeatHold("withdrawal") + `)`
 
 // What a recovery's readings wait past after it opens: a Tron payout send has landed by then or never will.
 const RecoveryReadMargin = "5 minutes"

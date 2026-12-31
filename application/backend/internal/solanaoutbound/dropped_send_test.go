@@ -3,6 +3,7 @@ package solanaoutbound
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -48,6 +49,24 @@ func (f *fixture) makeClaimable(t *testing.T) {
 	t.Helper()
 	mustExec(t, f.db, `UPDATE withdrawals SET next_attempt_at = clock_timestamp() WHERE id = ?`,
 		f.withdrawalID)
+}
+
+// A transfer may have paid it: its attempts spent and its send expired, it stays queued for a person's word.
+func TestAnExhaustedSolanaPayoutATransferPaidIsNotEndedByItsLane(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.accepted(t, 100_000, 100_100)
+	f.spendAttempts(t)
+	paying := testutil.RecordPaymentByHand(t, f.db, f.withdrawalID, strings.Repeat("5", 87), 900, 5000, 0)
+	testutil.TreasuryWallet(t, f.db, f.blockchainID)
+	testutil.NameOutflow(t, f.db, f.withdrawalID, paying)
+	if err := f.recover(t, pastExpiry, pastExpiry); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.scalar(t, `SELECT status || ' held=' || payout_repeats_outflow(id) FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "queued held=true" {
+		t.Fatalf("the payout is %q, want it queued for a person", got)
+	}
 }
 
 func TestADroppedSolanaSendWithNoAttemptsLeftFailsAndReleasesTheHolds(t *testing.T) {

@@ -3,6 +3,7 @@ package xrploutbound
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,6 +70,25 @@ func (f *fixture) activeHolds(t *testing.T) string {
 func (f *fixture) status(t *testing.T) string {
 	t.Helper()
 	return f.scalar(t, `SELECT status FROM withdrawals WHERE id = ?`, f.withdrawalID)
+}
+
+// A transfer may have paid it: its attempts spent and its send expired, it stays queued for a person's word.
+func TestAnExhaustedXRPLPayoutATransferPaidIsNotEndedByItsLane(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.broadcastAccepted(t)
+	mustExec(t, f.db, `UPDATE withdrawals SET max_attempts = attempt_count WHERE id = ?`, f.withdrawalID)
+	paying := testutil.RecordPaymentByHand(t, f.db, f.withdrawalID, strings.Repeat("AB", 32), 900, 12, 0)
+	testutil.TreasuryWallet(t, f.db, f.blockchainID)
+	testutil.NameOutflow(t, f.db, f.withdrawalID, paying)
+	f.ingestThrough(t, closedAfter(1020))
+	if err := f.recover(t); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.scalar(t, `SELECT status || ' held=' || payout_repeats_outflow(id) FROM withdrawals WHERE id = ?`,
+		f.withdrawalID); got != "queued held=true" {
+		t.Fatalf("the payout is %q, want it queued for a person", got)
+	}
 }
 
 // The recovery requeues the claim it judged: under a later claim's fence it changes nothing, its holds included.
