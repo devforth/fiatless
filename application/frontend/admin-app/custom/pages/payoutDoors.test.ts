@@ -134,9 +134,9 @@ test("Send anyway is drawn only beside the transfer that holds the payout, and o
 });
 
 const TWICE = /If both arrived, the customer would be paid twice\./;
-const GOES_OUT = /goes out by itself once the earlier one can no longer arrive/;
+const GOES_OUT = /this one goes out by itself, or this page offers “Send anyway”/;
 
-test("beside a failed payout that may still arrive there is no Send anyway and no case, but its transaction and why this one waits", async () => {
+test("beside an earlier payout that may still arrive there is no Send anyway and no case, but its transaction and why this one waits", async () => {
   const keys = [SHOW, "custom:payouts.release_repeated", "custom:balances.read", "outbound_reconciliation_cases:list"];
   const shown = (read: unknown) =>
     mountPage("pages/WithdrawalDetail.vue", {
@@ -146,7 +146,7 @@ test("beside a failed payout that may still arrive there is no Send anyway and n
       routes: shortfall(read),
     });
   const page = await shown(MAY_ARRIVE);
-  assert.match(page.text(), /An earlier payout that failed may still arrive:\s*cdcdcd/);
+  assert.match(page.text(), /An earlier payout may still arrive:\s*cdcdcd/);
   assert.match(page.text(), TWICE);
   assert.match(page.text(), GOES_OUT);
   assert.doesNotMatch(page.text(), /Looks paid by|Its case|sent outside Fiatless/);
@@ -172,9 +172,10 @@ test("beside a failed payout that may still arrive there is no Send anyway and n
 test("a payout that waits for an earlier one says how to end the wait on its network, to whoever may end a payout", async () => {
   const gap = (fields: Record<string, unknown>) => ({ ...MAY_ARRIVE, nonce_gap: { ...NONCES, ...fields } });
   const FIRST =
-    /press “Fill empty nonce”: it shows here once a later payout is sent\. If there is none, first make a small/;
-  const PRESS = /To stop the earlier one, press “Fill empty nonce”\./;
-  const COIN = /On Bitcoin that may never happen: wait, or pay by hand, but only with the earlier one's coin/;
+    /If the earlier one failed, press “Fill empty nonce” to stop it: it shows here once a later payout is sent\. If there is none, first make a small.*If it is confirmed, do not:/;
+  const PRESS = /If the earlier one failed, press “Fill empty nonce” to stop it\. If it is confirmed, do not:/;
+  const COIN =
+    /On Bitcoin that may never happen\. If the earlier one failed, wait, or pay by hand, but only with its coin.*If it is confirmed, do not:/;
   for (const [fields, read, says] of [
     [{ status: "queued", _chain_code: "ethereum" }, MAY_ARRIVE, [GOES_OUT, FIRST]],
     [{ status: "queued", _chain_code: "evm-8453" }, gap({}), [GOES_OUT, PRESS]],
@@ -420,7 +421,7 @@ test("ending or rejecting a payout beside an earlier one that may still arrive s
     await settle();
     assert.match(
       openDialog().text(),
-      /failed, but may still arrive\. If you also pay by hand, the\s+customer may be paid twice/,
+      /An earlier payout of this amount to this address may still arrive\.\s+If you also pay by hand,\s+the\s+customer\s+may\s+be\s+paid\s+twice/,
     );
     assert.doesNotMatch(openDialog().text(), /The chain shows a transfer|This transaction paid it/);
     await openDialog().find('input[type="text"]').setValue("a duplicate");
@@ -487,7 +488,10 @@ test("Approve says that a payout a transfer looks to have paid is queued and not
     routes: shortfall(MAY_ARRIVE),
   });
   await button(earlier, "Approve")!.trigger("click");
-  assert.match(openDialog().text(), /this one is queued\s+but not sent until the earlier one can no longer arrive/);
+  assert.match(
+    openDialog().text(),
+    /to this address may still arrive\.\s+Approved, this one is queued\s+but not sent\s+until the earlier one can no longer arrive/,
+  );
   assert.doesNotMatch(openDialog().text(), /sent like any other payout|already paid/);
   earlier.unmount();
   const both = await mountPage("pages/WithdrawalDetail.vue", {

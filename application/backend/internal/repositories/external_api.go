@@ -1294,7 +1294,7 @@ var withdrawalWaitingReason = `CASE WHEN withdrawal.status = 'queued' THEN CASE
 	       AND checkpoint.stream ~ '^live:[a-z0-9-]+:canonical:v1$'
 	       AND checkpoint.last_successful_scan_at > clock_timestamp() - interval '10 minutes')
 	THEN 'network_unavailable'
-	-- A treasury incident's transaction already paid it, or an equal failed payout may still land. Read after the
+	-- A treasury incident's transaction already paid it, or an equal earlier payout may still land. Read after the
 	-- scanner's: while the network is unread nothing proves a failed payout dead.
 	WHEN NOT ` + sqlfrag.NoRepeatHold("withdrawal") + ` THEN 'needs_operator'
 	WHEN EXISTS (SELECT 1 FROM evm_treasury_nonce_drifts AS drift WHERE drift.blockchain_id = withdrawal.blockchain_id)

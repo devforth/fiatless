@@ -128,7 +128,7 @@
                 class="m-0 flex basis-full flex-wrap items-center gap-2"
               >
                 <span class="s-muted">{{
-                  held.chain_transaction_id ? "Looks paid by" : "An earlier payout that failed may still arrive:"
+                  held.chain_transaction_id ? "Looks paid by" : "An earlier payout may still arrive:"
                 }}</span>
                 <CopyValue :value="held.tx_hash" :shown="shortAddress(held.tx_hash)" what="transaction hash" />
                 <span class="s-muted">on {{ row.network }}</span>

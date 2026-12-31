@@ -18,8 +18,8 @@
   </div>
   <div v-if="mayLand.length">
     <p class="s-warn m-0 max-w-prose">
-      An earlier payout of this amount to this address failed, but may still arrive. If you also pay by hand, the
-      customer may be paid twice.
+      An earlier payout of this amount to this address may still arrive. If you also pay by hand, the customer may be
+      paid twice.
     </p>
     <label v-for="hash in mayLand" :key="hash" class="flex min-h-[44px] items-center gap-2.5">
       <input v-model="otherwise" type="checkbox" :value="hash" class="h-5 w-5 flex-none" />

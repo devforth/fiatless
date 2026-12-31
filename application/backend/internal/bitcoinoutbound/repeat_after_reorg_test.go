@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -105,6 +106,72 @@ func TestAPayoutAReorgedPaymentByHandPaidStillWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.requireNothingClaimed(t, "a reorg took the payment")
+}
+
+// A payout confirmed on a payment by hand that a reorg took, then one of its own two versions, taken too: Send anyway is
+// refused while either version may pay, also with the other one in a block, and offered once that one is confirmed.
+func TestSendAnywayWaitsWhileAnyVersionOfAConfirmedPayoutMayPay(t *testing.T) {
+	t.Parallel()
+	f := newOutboundFixture(t)
+	f.openTreasuryBranch(t)
+	f.fund(t, nonPalindromicTxID, 0, 900_000)
+	first, second := f.twoVersions(t)
+	byHand := f.paidBy(t, paidElsewhere, []consolidationCoin{{outpoint: nonPalindromicTxID + ":0", address: f.treasury,
+		sats: 900_000}}, 398_000)
+	if _, err := f.settleSpent(t); err != nil {
+		t.Fatalf("premise: confirm the payout on the payment by hand: %v", err)
+	}
+	if err := f.rewind(t, byHand); err != nil {
+		t.Fatal(err)
+	}
+	f.fund(t, strings.Repeat("7d", 32), 0, 5_000_000)
+	repeat := f.seedWithdrawal(t, "0.005")
+	sendAnyway := func() error {
+		_, err := ops.ReleaseRepeatedPayout(t.Context(), f.db, ops.ReleaseRepeatedPayoutRequest{WithdrawalID: repeat,
+			Operator: "operator:console", Reason: "another debt", ConsoleAuditEventID: testutil.ConsoleAuditEvent(t, f.db,
+				"admin_console.payouts.release_repeated", "withdrawal", repeat.String(), map[string]any{"reason": "another debt"})})
+		return err
+	}
+	requireRefused := func(stage string) {
+		t.Helper()
+		var refusal *ops.DoorRefusal
+		if err := sendAnyway(); !errors.As(err, &refusal) || refusal.Code != ops.RepeatedPayoutEarlierMayLand {
+			t.Errorf("%s: Send anyway answered %v, want %s", stage, err, ops.RepeatedPayoutEarlierMayLand)
+		}
+		f.requireNothingClaimed(t, stage)
+	}
+	requireRefused("a reorg took the payment by hand")
+	own, _ := f.landPayoutVersion(t, first.TxID)
+	f.drainConfirmations(t)
+	f.ingest(t)
+	if err := f.rewind(t, own); err != nil {
+		t.Fatal(err)
+	}
+	requireRefused("both versions are off the chain")
+	f.landPayoutVersion(t, second.TxID)
+	requireRefused("the second version is in a block")
+	policy := uuid.New()
+	mustExec(t, f.db, `
+		INSERT INTO confirmation_policies (id, blockchain_id, version, required_confirmation_count, created_by,
+		       change_reason, activated_at)
+		SELECT ?, blockchain_id, version + 1, 2, 'test', 'a depth of two', now()
+		  FROM confirmation_policies WHERE blockchain_id = ?`, policy, f.blockchainID)
+	mustExec(t, f.db, `
+		UPDATE chain_transactions AS landed
+		   SET state = 'confirming', effective_policy_id = policy.id, effective_policy_version = policy.version,
+		       required_confirmation_count = 2, current_confirmation_count = 1, remaining_confirmation_count = 1,
+		       progress_percent = 50
+		  FROM confirmation_policies AS policy WHERE policy.id = ? AND landed.tx_hash = ?`, policy, second.TxID)
+	requireRefused("the second version is one block short of its depth")
+	f.setDepth(t, second.TxID, "confirmed")
+	f.ingest(t)
+	if err := sendAnyway(); err != nil {
+		t.Fatalf("Send anyway once the second version is confirmed: %v", err)
+	}
+	execution, err := f.store.Claim(t.Context(), "w", []uuid.UUID{f.blockchainID}, time.Minute)
+	if err != nil || execution.Lease.WithdrawalID != repeat {
+		t.Fatalf("the lane claims %v (%v), want the released repeat", execution, err)
+	}
 }
 
 // The runbook's payment by hand with the first payout's coin ends that payout's wait and pays two repeats: each waits

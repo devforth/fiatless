@@ -111,8 +111,11 @@ export const PAYOUT_SQL = `
    WHERE payout.id = $1 AND payout.kind = 'payout'`;
 
 // What holds this payout, as Send anyway, Reject and "It was not paid" read it: transfers that paid exactly it, and, with
-// no chain_transaction_id, an equal failed payout's transaction that may still arrive.
-export const HELD_BY_SQL = `SELECT held.incident_id, held.chain_transaction_id, held.tx_hash FROM public.payout_held_by($1) AS held`;
+// no chain_transaction_id, an earlier payout's transaction that may still arrive. One row a transaction, its case first.
+export const HELD_BY_SQL = `
+  SELECT DISTINCT ON (held.tx_hash) held.incident_id, held.chain_transaction_id, held.tx_hash
+    FROM public.payout_held_by($1) AS held
+   ORDER BY held.tx_hash, held.chain_transaction_id NULLS FIRST, held.incident_id`;
 
 // The EVM transaction whose nonce holds a payout: its own, or, for a queued one ($2 its network, else null), the
 // treasury's transaction sent before it, a gas top-up's too.

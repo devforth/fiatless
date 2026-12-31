@@ -144,7 +144,7 @@ Some holds write nothing on the payout, so a queued payout can wait with no `las
 - a Tron or EVM treasury cannot fund it (`_treasury_short` is true; the lane records what its treasury can fund once per asset): it goes out once the treasury holds enough;
 - an operator holds every payout send (Hold sends on Payouts, until it is switched back), or a restored database waits for its `recovery-accept`;
 - a treasury incident's transaction already moved this payout's asset and amount to its destination: it is set aside, and an operator decides on its page with This transaction paid it or Send anyway, or answers No to Was this a payout? on the incident;
-- an earlier payout of the same amount to the same address failed but may still arrive, after a reorg or, on Tron, Solana and XRPL, while the scanner is behind or failing: nobody can send this one, since both would pay. It goes out by itself once the earlier one can no longer arrive; its page names that transaction and says how to end the wait;
+- an earlier payout of the same amount to the same address failed but may still arrive, after a reorg or, on Tron, Solana and XRPL, while the scanner is behind or failing: nobody can send this one, since both would pay. Once the earlier one can no longer arrive, it goes out by itself, or its page offers Send anyway; its page names that transaction and says how to end the wait;
 - its asset's payouts are turned off on the network's page: it waits for an operator to turn them on again or fail it;
 - an expired Tron payout whose send the node's blocks show absent stays as it is, with its holds, until Tronscan also shows the send absent; if Tronscan holds the send, it may have paid, and an operator checks it.
 

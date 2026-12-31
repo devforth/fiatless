@@ -219,7 +219,7 @@ func (payout stuckPayout) proofOfDeath(tx *gorm.DB) (map[string]any, error) {
 	}
 }
 
-// Refuses while a transfer Fiatless knows paid exactly this payout, or an equal failed one may still land, unless the
+// Refuses while a transfer Fiatless knows paid exactly this payout, or an equal earlier one may still land, unless the
 // person says of each that it paid something else.
 func refusePaid(tx *gorm.DB, withdrawalID uuid.UUID, notPaidBy []string) error {
 	var hashes []string

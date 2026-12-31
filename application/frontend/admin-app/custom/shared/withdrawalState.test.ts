@@ -341,7 +341,7 @@ test("every reason the merchant API gives a queued payout has plain words, and o
   const held = withdrawalView({ status: "queued", _waiting_reason: "needs_operator" });
   assert.equal(held.reason, "Waiting for an operator");
   assert.match(held.why, /sent outside Fiatless already paid this amount to this address/);
-  assert.match(held.why, /an earlier payout of this amount to this address failed but may still arrive/);
+  assert.match(held.why, /an earlier payout of this amount to this address may still arrive/);
   // Read once the payout moved on, a stale reason says nothing.
   assert.equal(withdrawalView({ status: "signing", _waiting_reason: "needs_operator" }).reason, "");
 });

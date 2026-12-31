@@ -128,6 +128,61 @@ func TestARepeatOfAFailedPayoutThatPaidAfterAllWaitsForAPerson(t *testing.T) {
 	}
 }
 
+// A payout confirmed on a payment by hand whose own bytes landed too, until a second reorg took them: Send anyway is
+// refused while they may land again, and offered once another transaction holds their nonce.
+func TestSendAnywayWaitsWhileAConfirmedPayoutsOwnBytesMayLandAgain(t *testing.T) {
+	t.Parallel()
+	r := endedOnANonceProof()["paid by another transaction"](t)
+	fixture, db := r.fixture, r.fixture.db
+	rollBackAbove(t, fixture, r.kept, 9)
+	own := testutil.RecordPaymentByHand(t, db, r.first.WithdrawalID, r.first.TxHash, 10, 21_000, 0)
+	testutil.TreasuryWallet(t, db, fixture.blockchainID)
+	testutil.NameOutflow(t, db, r.first.WithdrawalID, own)
+	repeat := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	requireRepeatWaits(t, fixture, repeat, "both stand")
+	reorgOutPayout(t, db, fixture.blockchainID, r.first.TxHash)
+	var refusal *ops.DoorRefusal
+	if _, err := ops.ReleaseRepeatedPayout(t.Context(), db, releaseDoor(t, db, repeat, "another debt")); !errors.As(err, &refusal) ||
+		refusal.Code != ops.RepeatedPayoutEarlierMayLand {
+		t.Errorf("Send anyway answered %v while the first one's bytes may land, want %s", err, ops.RepeatedPayoutEarlierMayLand)
+	}
+	requireRepeatWaits(t, fixture, repeat, "its own bytes may land again")
+	r.prove(t, 2)
+	if _, err := ops.ReleaseRepeatedPayout(t.Context(), db, releaseDoor(t, db, repeat, "another debt")); err != nil {
+		t.Fatalf("Send anyway once another transaction holds the nonce: %v", err)
+	}
+	requireClaims(t, fixture, repeat)
+}
+
+// A payout confirmed on a payment by hand, and one reorg takes that payment with the proof that the payout's own bytes are
+// dead: Send anyway is refused while they may land, and offered once another transaction holds their nonce.
+func TestSendAnywayWaitsWhileAReorgTookThePaymentByHand(t *testing.T) {
+	t.Parallel()
+	r := endedOnANonceProof()["paid by another transaction"](t)
+	fixture, db := r.fixture, r.fixture.db
+	byHand := "0x" + strings.Repeat("ab", 32)
+	testutil.TreasuryWallet(t, db, fixture.blockchainID)
+	var payment uuid.UUID
+	if err := db.Raw(`SELECT chain_transaction_id FROM withdrawals WHERE id = ?`, r.first.WithdrawalID).Row().Scan(&payment); err != nil {
+		t.Fatal(err)
+	}
+	testutil.NameOutflow(t, db, r.first.WithdrawalID, payment)
+	repeat := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
+	reorgOutPayout(t, db, fixture.blockchainID, byHand)
+	rollBackAbove(t, fixture, r.kept, 9)
+	var refusal *ops.DoorRefusal
+	if _, err := ops.ReleaseRepeatedPayout(t.Context(), db, releaseDoor(t, db, repeat, "another debt")); !errors.As(err, &refusal) ||
+		refusal.Code != ops.RepeatedPayoutEarlierMayLand {
+		t.Errorf("Send anyway answered %v while the first one's bytes may land, want %s", err, ops.RepeatedPayoutEarlierMayLand)
+	}
+	requireRepeatWaits(t, fixture, repeat, "a reorg took the payment by hand")
+	r.prove(t, 2)
+	if _, err := ops.ReleaseRepeatedPayout(t.Context(), db, releaseDoor(t, db, repeat, "another debt")); err != nil {
+		t.Fatalf("Send anyway once another transaction holds the nonce: %v", err)
+	}
+	requireClaims(t, fixture, repeat)
+}
+
 // The other side: once the first can land no more, or for another debt, no person is asked.
 func TestARepeatOfADeadPayoutIsSent(t *testing.T) {
 	t.Parallel()

@@ -9,8 +9,8 @@
 
       <div class="space-y-3 text-sm text-consoleText">
         <p v-if="approve && mayLand?.length">
-          An earlier payout of this amount to this address failed, but may still arrive. Approved, this one is queued
-          but not sent until the earlier one can no longer arrive.
+          An earlier payout of this amount to this address may still arrive. Approved, this one is queued but not sent
+          until the earlier one can no longer arrive.
         </p>
         <p v-if="approve && heldBy?.length">
           A transfer already paid this amount to this address. Approved, the payout is queued but not sent until you say
@@ -72,7 +72,7 @@ const props = defineProps<{
   /** The hashes of the transfers Fiatless knows that paid exactly this payout: they hold it, and a rejection says what
    * else they paid. */
   heldBy?: string[];
-  /** The hashes of an equal failed payout, which may still arrive. */
+  /** The hashes of an equal earlier payout, which may still arrive. */
   mayLand?: string[];
 }>();
 // decided: approved or rejected; changed: refused, and the payout may have moved.

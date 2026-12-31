@@ -470,7 +470,7 @@ test("a payout's own read names the transfers that paid exactly it, as the doors
   const reader = session(["withdrawals:show", "custom:balances.read"]);
   const held = withdrawals({ query: heldOf("queued"), backend: treasuryOverview("125.5") });
   assert.deepEqual((await shortfallOf(held, reader)).body.held_by, [holder]);
-  // The page tells a transfer on chain from a failed payout that may still arrive by this id alone.
+  // The page tells a transfer on chain from an earlier payout that may still arrive by this id alone.
   assert.match(HELD_BY_SQL, /held\.chain_transaction_id/);
   assert.deepEqual(held.queries.find((query) => query.sql === HELD_BY_SQL)?.params, [PAYOUT_ID]);
   const blind = withdrawals({ query: heldOf("queued"), backend: treasuryOverview("125.5") });

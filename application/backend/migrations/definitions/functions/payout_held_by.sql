@@ -1,6 +1,7 @@
 -- Rule: lists what already paid a payout, or still may: a treasury incident's transaction with a transfer left for it,
---   or that a reorg took and may land again, unless an operator released the payout past it; and, without an incident,
---   an equal failed payout whose own bytes, or another spend of its Bitcoin coins, paid after all, or whose bytes
+--   or that a reorg took and may land again, unless an operator released the payout past it, which nobody can while
+--   that transaction is an ended payout's own, or the one it was confirmed on, and anything that payout signed may
+--   still pay; and, without an incident, an equal failed payout whose own bytes, or another spend of its Bitcoin coins, paid after all, or whose bytes
 --   still may: nobody releases it while they may.
 -- Mechanism: read only: the claims, the signing check, the operator doors and the console's payout page read it.
 -- Without it: a payout another transfer paid, or a failed one still can, could be sent again.
@@ -9,7 +10,29 @@ CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS T
     SET search_path TO 'pg_catalog', 'public'
     AS $$
     -- DISTINCT: a transaction may pay the destination its amount twice.
-    SELECT DISTINCT incident.id, incident.chain_transaction_id, landed.tx_hash
+    SELECT DISTINCT incident.id,
+           -- Another version of it, in a block and not confirmed, may pay too.
+           CASE WHEN landed.state = 'confirmed' OR NOT EXISTS (
+                     SELECT 1 FROM (SELECT withdrawal_id FROM public.signed_transaction_intents
+                                     WHERE blockchain_id = landed.blockchain_id AND tx_hash = landed.tx_hash
+                                    UNION ALL
+                                    -- Or that payout was confirmed on it: with it gone, what the payout signed may pay.
+                                    SELECT id FROM public.withdrawals WHERE chain_transaction_id = landed.id
+                                    OFFSET 0) AS signer
+                      WHERE public.ended_payout_may_land(signer.withdrawal_id) OR EXISTS (
+                            -- The first at or after its unique key, as in ended_payout_may_land.
+                            SELECT 1
+                              FROM (SELECT blockchain_id, tx_hash FROM public.signed_transaction_intents
+                                     WHERE withdrawal_id = signer.withdrawal_id OFFSET 0) AS version
+                             CROSS JOIN LATERAL (
+                                   SELECT blockchain_id, tx_hash, state FROM public.chain_transactions AS nearest
+                                    WHERE (nearest.blockchain_id, nearest.tx_hash) >= (version.blockchain_id, version.tx_hash)
+                                    ORDER BY nearest.blockchain_id, nearest.tx_hash
+                                    LIMIT 1) AS own
+                             WHERE own.blockchain_id = version.blockchain_id AND own.tx_hash = version.tx_hash
+                               AND own.state IN ('detected', 'confirming')))
+                THEN incident.chain_transaction_id END,
+           landed.tx_hash
       FROM public.withdrawals AS withdrawal
      -- From the payout, each step by key alone (OFFSET 0): asked of every incident, thousands of held payouts beside
      -- as many incidents took the claim past its deadline.

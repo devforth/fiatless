@@ -268,7 +268,7 @@ const WAITING_REASONS: Record<string, { reason: string; why: string }> = {
   },
   needs_operator: {
     reason: "Waiting for an operator",
-    why: "A transaction sent outside Fiatless already paid this amount to this address, an earlier payout of this amount to this address failed but may still arrive, the payout failed the same way several times, its last send waits for a person, or its asset's payouts are turned off. An operator checks the chain, then says in Details whether a transaction paid it.",
+    why: "A transaction sent outside Fiatless already paid this amount to this address, an earlier payout of this amount to this address may still arrive, the payout failed the same way several times, its last send waits for a person, or its asset's payouts are turned off. An operator checks the chain, then says in Details whether a transaction paid it.",
   },
   retry_scheduled: {
     reason: "Trying again shortly",
