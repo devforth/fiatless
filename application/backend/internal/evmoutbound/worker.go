@@ -390,7 +390,7 @@ func (w *Worker) OPStackNetworks() map[uuid.UUID]bool {
 }
 
 func (w *Worker) SettleNext(ctx context.Context) error {
-	_, err := w.store.ProcessNextCanonicalWithdrawalForNetworks(ctx, w.owner, w.networkIDs)
+	_, err := w.store.ProcessNextCanonicalWithdrawalForNetworks(ctx, w.owner, w.networkIDs, w.reorgDepth)
 	if errors.Is(err, ErrNoCanonicalWithdrawal) {
 		return nil
 	}

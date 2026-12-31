@@ -400,7 +400,7 @@ func TestAnEVMSettlementTheLedgerKeepsRefusingIsSetAsideAndTheOthersSettle(t *te
 	poison := payouts[3]
 	settle := func(runtime *gorm.DB) error {
 		_, err := runtimeStore(t, runtime).ProcessNextCanonicalWithdrawalForNetworks(
-			t.Context(), "settlement-worker", networks)
+			t.Context(), "settlement-worker", networks, 0)
 		return err
 	}
 	testutil.WithPostgresRole(t, db, testutil.PostgresRuntimeRole, func(runtime *gorm.DB) {

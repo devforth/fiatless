@@ -11,7 +11,8 @@ CREATE OR REPLACE FUNCTION public.evm_nonce_left_empty(p_allocation_id uuid) RET
           FROM public.evm_nonce_allocations AS ours
           JOIN public.withdrawals AS payout ON payout.id = ours.withdrawal_id
          WHERE ours.id = p_allocation_id
-           -- The lane sends any other ended one again (evicted_broadcast.go).
+           -- The lane sends any other ended one again (evicted_broadcast.go), but a held payment's failed send: that
+           -- one is a customer address's, which no fill serves.
            AND (ours.status = 'replaced' OR payout.kind = 'payout' AND payout.status = 'failed')
            AND public.ended_payout_may_land(payout.id))
 $$;

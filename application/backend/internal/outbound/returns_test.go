@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,14 @@ func (f *kindsFixture) heldPayment(t *testing.T, hold uuid.UUID) string {
 	t.Helper()
 	return f.text(t, `SELECT concat_ws('/', status, destination_address, usd_value, approved_by, reason,
 		CASE WHEN answered_at IS NULL THEN 'unanswered' END) FROM payment_holds WHERE id = ?`, hold)
+}
+
+// The chain's time passes every signed send's expiration, deeper than the scanner rewinds: none can land any more.
+func (f *kindsFixture) closeWindows(t *testing.T) {
+	t.Helper()
+	testutil.BuryCheckpointBlock(t, f.db, f.network, "live:tron:canonical:v1", 64)
+	testutil.MustExec(t, f.db, `UPDATE chain_blocks SET block_time = now() + interval '1 hour' WHERE blockchain_id = ?`,
+		f.network)
 }
 
 func (f *kindsFixture) fail(t *testing.T, id uuid.UUID, code string) {
@@ -289,6 +298,9 @@ func TestASendSaysWhatReachedTheAddress(t *testing.T) {
 			testutil.RecordShortPayoutTransfer(t, f.db, transaction, test.credited)
 			f.postFee(t, transaction)
 			f.nameDebits(t, wallet)
+			if test.credited == "0" {
+				f.closeWindows(t)
+			}
 			if err := f.settle(); err != nil {
 				t.Fatal(err)
 			}
@@ -311,6 +323,36 @@ func TestASendSaysWhatReachedTheAddress(t *testing.T) {
 				t.Fatalf("after a reorg took the send the shop hears %q sent, want 5", got)
 			}
 		})
+	}
+}
+
+// A send that failed in a block can still pay in another while its window is open: it stays live, so the shop is not
+// asked again and nothing more is planned for its answer. It ends failed once the window is closed.
+func TestAFailedSendEndsOnlyOnceItsWindowIsClosed(t *testing.T) {
+	t.Parallel()
+	f := newKindsFixture(t)
+	wallet, address := f.depositWallet(t)
+	_, hold := f.sentAway(t, wallet, f.token, "5")
+	id := f.sendRow(t, f.db, hold, "5")
+	sent := f.send(t, f.store, f.claim(t, true), "0.1")
+	f.postFee(t, f.confirm(t, sent.TxHash, address, "0.1", false))
+	state := func() string {
+		t.Helper()
+		if err := f.settle(); err != nil && !errors.Is(err, ErrNothingToSettle) {
+			t.Fatal(err)
+		}
+		asked, err := AskAgain(f.db, hold, testutil.AnsweredAt(t, f.db, hold), ProtocolExecutionFailed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f.text(t, `SELECT status FROM withdrawals WHERE id = ?`, id) + fmt.Sprintf(", asked again: %t", asked)
+	}
+	if got := state(); got != "broadcast, asked again: false" {
+		t.Fatalf("with its window open the failed send is %s, want it live and the shop not asked", got)
+	}
+	f.closeWindows(t)
+	if got := state(); got != "failed, asked again: true" {
+		t.Fatalf("with its window closed the failed send is %s, want it ended and the shop asked", got)
 	}
 }
 

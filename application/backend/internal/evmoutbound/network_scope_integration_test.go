@@ -86,7 +86,7 @@ func TestScopedEVMOutboundStoresRejectInvalidNetworkAllowlists(t *testing.T) {
 	for _, test := range invalid {
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := fixture.store.ProcessNextCanonicalWithdrawalForNetworks(
-				t.Context(), "scope-invalid-settlement", test.networkIDs,
+				t.Context(), "scope-invalid-settlement", test.networkIDs, 0,
 			); !errors.Is(err, ErrCanonicalSettlementConflict) {
 				t.Fatalf("settlement allowlist error = %v, want %v", err, ErrCanonicalSettlementConflict)
 			}

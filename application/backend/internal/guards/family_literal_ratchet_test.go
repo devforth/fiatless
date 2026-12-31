@@ -83,9 +83,9 @@ var (
 		"queue_late_work_of_gate()":                   1,
 		"reject_second_live_send()":                   1, // Tron's send still unanswered
 		// each expiring family's window, with its scanner's stream: the one place it is read
-		"signed_intent_may_land(signed_transaction_intents)": 5,
-		"validate_new_outbound_broadcast_attempt()":          1,
-		"validate_signed_transaction_intent()":               1,
+		"signed_intent_window_closed(signed_transaction_intents)": 5,
+		"validate_new_outbound_broadcast_attempt()":               1,
+		"validate_signed_transaction_intent()":                    1,
 		// EVM's bound-signer principal, and who paid the fee in each family: the check's one dispatch point
 		"validate_withdrawal_settlement_posting(ledger_postings)": 7,
 		"validate_withdrawal_confirmation_ledger_link()":          1,

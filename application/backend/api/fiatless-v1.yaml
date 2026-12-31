@@ -844,7 +844,10 @@ paths:
         cause in `reason`, and an operator decides.
         `held_payment.updated` tells you each change after your answer. When
         the money could not be sent, the payment is `waiting` again with a
-        `reason`, and you answer again.
+        `reason`, and you answer again. After a transaction that failed on
+        chain this comes once one chain reorganisation of the depth the
+        install follows can no longer make that transaction pay; until then
+        the payment stays `sending`.
 
         An address of the install itself, a customer's or the treasury's,
         answers `422` with `destination_not_allowed`. While the install's

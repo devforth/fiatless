@@ -41,5 +41,5 @@ func (s *Store) recoverExpiredUnsignedClaimAllNetworks(ctx context.Context, acto
 }
 
 func (s *Store) processNextCanonicalWithdrawalAllNetworks(ctx context.Context, workerID string) (CanonicalSettlementResult, error) {
-	return s.ProcessNextCanonicalWithdrawalForNetworks(ctx, workerID, s.allNetworkIDs())
+	return s.ProcessNextCanonicalWithdrawalForNetworks(ctx, workerID, s.allNetworkIDs(), 0)
 }

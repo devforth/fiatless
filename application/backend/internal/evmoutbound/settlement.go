@@ -30,23 +30,26 @@ type CanonicalSettlementResult struct {
 	Settled            bool
 }
 
-// Never queries a node or trusts an indexer. An empty allowlist is invalid, never "all networks".
+// Never queries a node or trusts an indexer. An empty allowlist is invalid, never "all networks". reorgDepth is the
+// deepest reorg the scanner follows: a held payment's failed send settles only below it.
 func (s *Store) ProcessNextCanonicalWithdrawalForNetworks(
 	ctx context.Context,
 	workerID string,
 	networkIDs []uuid.UUID,
+	reorgDepth uint64,
 ) (CanonicalSettlementResult, error) {
 	allowed, err := normalizeReconciliationNetworkAllowlist(networkIDs)
 	if err != nil {
 		return CanonicalSettlementResult{}, ErrCanonicalSettlementConflict
 	}
-	return s.processNextCanonicalWithdrawal(ctx, workerID, allowed)
+	return s.processNextCanonicalWithdrawal(ctx, workerID, allowed, reorgDepth)
 }
 
 func (s *Store) processNextCanonicalWithdrawal(
 	ctx context.Context,
 	workerID string,
 	networkIDs []uuid.UUID,
+	reorgDepth uint64,
 ) (CanonicalSettlementResult, error) {
 	workerID = strings.TrimSpace(workerID)
 	if s == nil || s.db == nil || workerID == "" || len(workerID) > 255 {
@@ -57,7 +60,7 @@ func (s *Store) processNextCanonicalWithdrawal(
 		refused error
 	)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		candidate, err := lockNextCanonicalWithdrawal(tx, networkIDs)
+		candidate, err := lockNextCanonicalWithdrawal(tx, networkIDs, reorgDepth)
 		if err != nil {
 			return err
 		}
@@ -199,6 +202,7 @@ type canonicalSettlementCandidate struct {
 func lockNextCanonicalWithdrawal(
 	tx *gorm.DB,
 	networkIDs []uuid.UUID,
+	reorgDepth uint64,
 ) (canonicalSettlementCandidate, error) {
 	var candidate canonicalSettlementCandidate
 	result := tx.Raw(`
@@ -246,12 +250,18 @@ func lockNextCanonicalWithdrawal(
 		   -- An internal move already linked waits apart for its fee's posting, so it heads no queue meanwhile.
 		   AND NOT (withdrawal.kind <> 'payout' AND withdrawal.chain_transaction_id IS NOT DISTINCT FROM transaction.id
 		            AND COALESCE(transaction.fee, 0) > 0 AND NOT `+outbound.FeePosted+`)
+		   -- A held payment's send that failed stays live while a reorg the scanner follows can take its failure: it
+		   -- may pay on the other branch, and the shop is asked again only once it cannot.
+		   AND NOT (withdrawal.payment_hold_id IS NOT NULL AND transaction.state = 'confirmed'
+		            AND public.withdrawal_transaction_outcome(withdrawal.id, transaction.id) IS NOT TRUE
+		            AND (transaction.inclusion_position
+		                 <= public.evm_nonce_proof_position(withdrawal.blockchain_id, ?::bigint)) IS NOT TRUE)
 		 ORDER BY `+outbound.RefusedLast+`,
 		          CASE transaction.state WHEN 'confirmed' THEN 0 ELSE 1 END,
 		          withdrawal.created_at, withdrawal.id
 		 LIMIT 1
 		 FOR UPDATE OF withdrawal, transaction SKIP LOCKED
-	`, networkIDs).Scan(&candidate)
+	`, networkIDs, int64(reorgDepth)).Scan(&candidate) //nolint:gosec // G115: NewWorkerWithConfig held it to MaxInt64
 	if result.Error != nil {
 		return canonicalSettlementCandidate{}, fmt.Errorf("lock canonical EVM withdrawal settlement: %w", result.Error)
 	}

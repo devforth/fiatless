@@ -256,9 +256,13 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
   which you must not fill.
 - **A failed payout on Bitcoin.** Its coin is free again, so it can still arrive, and a new payout for the same debt
   [waits](#repeat-waits-bitcoin).
-- **A sweep or gas top-up.** Its address is swept again once it lands, or once it can land no more. Did the sweep pay
-  [an address the merchant named](../../held-payments.md#send-the-money-to-an-address) (the query's last column)? Once it
-  can land no more, its money goes to the treasury: tell the merchant, who pays that address with an ordinary payout.
+- **A sweep or gas top-up.** Its address is swept again once it lands, or once it can land no more. Did a `confirmed` one
+  pay [an address the merchant named](../../held-payments.md#send-the-money-to-an-address) (the query's last column)? Once
+  it can land no more, its money goes to the treasury: tell the merchant, who pays that address with an ordinary payout.
+- **A failed send to an address the merchant named, on EVM.** The gateway never sends it again, because the merchant was
+  asked again. Do not send it by hand either: that address could be paid twice. Nothing at the customer's address moves
+  until it lands by itself or another transaction takes its nonce. No button does that yet: with the customer address's
+  own key, send 0 from the address to itself at that `nonce`. The failed send can then never pay.
 - **A confirmed payout on Tron, Solana or XRPL.** It has expired and nothing sends it again. Check your node first: this
   takes a failure of the network, or a node that lost its chain.
 

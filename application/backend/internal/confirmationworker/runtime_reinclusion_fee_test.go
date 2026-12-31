@@ -115,7 +115,7 @@ func settleAnEIP1559PayoutAs(t *testing.T, succeeded bool) evmPayoutReinclusion 
 	}
 	transactionID := observe(t, db, node, blockchainID, assetID, prepared, sender)
 	if settled, err := store.ProcessNextCanonicalWithdrawalForNetworks(
-		t.Context(), "evm-settler", []uuid.UUID{blockchainID}); err != nil || !settled.Settled {
+		t.Context(), "evm-settler", []uuid.UUID{blockchainID}, 0); err != nil || !settled.Settled {
 		t.Fatalf("settle: %+v %v", settled, err)
 	}
 	lane := evmLane{db: db, node: node, blockchainID: blockchainID, assetID: assetID, withdrawalID: withdrawalID,

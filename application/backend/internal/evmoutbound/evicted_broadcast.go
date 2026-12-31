@@ -49,8 +49,8 @@ type broadcastPayoutCheck struct {
 }
 
 // Payouts broadcast longer than olderThan ago whose exact hash no canonical transaction carries: a linked or settled
-// one is there only once a reorg reverted its transaction. A payout reported failed is never sent again; a failed sweep
-// or gas top-up, which nobody was told of, is.
+// one is there only once a reorg reverted its transaction. A payout reported failed is never sent again, nor a held
+// payment's failed send, whose shop was asked again; a failed sweep or gas top-up, which nobody was told of, is.
 func (s *Store) broadcastPayoutsNotLanded(
 	ctx context.Context,
 	networkIDs []uuid.UUID,
@@ -76,7 +76,8 @@ func (s *Store) broadcastPayoutsNotLanded(
 		        WHERE live.blockchain_id IN ? AND live.status IN ('broadcast', 'confirming')
 		       UNION ALL
 		       SELECT settled.*, TRUE FROM `+outbound.TakenByReorg("blockchain_id IN ?", "settled")+`
-		        WHERE settled.status = 'confirmed' OR settled.status = 'failed' AND settled.kind <> 'payout'
+		        WHERE settled.status = 'confirmed'
+		           OR settled.status = 'failed' AND settled.kind <> 'payout' AND settled.payment_hold_id IS NULL
 		       ) AS withdrawal
 		 -- By key alone (OFFSET 0): without statistics it read every signed transaction.
 		 CROSS JOIN LATERAL (

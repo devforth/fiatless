@@ -208,4 +208,6 @@ spl-token transfer --from <account> --owner <wallet keypair> --fee-payer <your k
 ```
 
 **A gap below a sweep in an EVM customer address's nonces.** Fiatless fills only the treasury's. Send that address's own
-transaction at the empty nonce.
+transaction at the empty nonce. Is it a failed send to an address the merchant named? Never send that one, since that
+address could be paid twice: send 0 to the customer's address itself at that nonce
+([PayoutOffChain](payouts.md#payoutoffchain)).

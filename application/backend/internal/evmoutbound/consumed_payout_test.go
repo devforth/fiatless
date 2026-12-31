@@ -412,7 +412,7 @@ func TestTheDoorFailsAProvenPayoutAndReleasesBothHolds(t *testing.T) {
 			sends := len(node.sent)
 			reconcilePayouts(t, stuck.fixture, node, 2)
 			if _, err := stuck.fixture.store.ProcessNextCanonicalWithdrawalForNetworks(
-				t.Context(), "settlement-worker", []uuid.UUID{stuck.fixture.blockchainID},
+				t.Context(), "settlement-worker", []uuid.UUID{stuck.fixture.blockchainID}, 0,
 			); !errors.Is(err, ErrNoCanonicalWithdrawal) {
 				t.Fatalf("settlement after the door = %v, want nothing to settle", err)
 			}

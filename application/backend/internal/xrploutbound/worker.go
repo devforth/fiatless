@@ -335,6 +335,10 @@ func (s *Store) SettleNext(ctx context.Context, owner string) error {
 	if s == nil || s.lane == nil {
 		return ErrInvalidStore
 	}
+	// The scanner may rewind one ledger, also under a held payment's failed send that waits for its window.
+	if err := s.lane.LinkIncluded(ctx); err != nil {
+		return err
+	}
 	return s.lane.SettleNext(ctx, owner,
 		"the XRPL transaction was included but its result was not tesSUCCESS")
 }

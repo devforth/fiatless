@@ -1,6 +1,7 @@
 package xrploutbound
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -93,6 +94,46 @@ func TestAHeldPaymentsXRPGoesToTheShopWithItsTag(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A send that failed in a ledger waits for its window. The one ledger the scanner may still rewind takes it meanwhile and
+// it never lands again: it goes back to broadcast, and is signed again once its window is closed, not left confirming.
+func TestAHeldPaymentsFailedSendWhoseLedgerWasRewoundIsNotLeftConfirming(t *testing.T) {
+	t.Parallel()
+	s := newSweepFixture(t)
+	s.node.accounts[shopAddress] = AccountState{}
+	id := s.send(t, "23.99998", nil)
+	s.run(t)
+	hash := s.scalar(t, `SELECT tx_hash FROM withdrawals WHERE id = ?`, id)
+	s.observeOutcomeAt(t, hash, sweepFeeDrops, false, 1001)
+	// As its confirmation links it.
+	mustExec(t, s.db, `
+		WITH linked AS (
+		    UPDATE withdrawals SET status = 'confirming', updated_at = clock_timestamp(),
+		           chain_transaction_id = (SELECT id FROM chain_transactions WHERE tx_hash = ?)
+		     WHERE id = ? RETURNING chain_transaction_id, blockchain_id)
+		INSERT INTO ledger_chain_transaction_roles (chain_transaction_id, blockchain_id, role)
+		SELECT chain_transaction_id, blockchain_id, 'sweep' FROM linked`, hash, id)
+	step := func(want string) {
+		t.Helper()
+		s.withWorker(t, sweepFeeDrops, func(worker *SweepWorker) {
+			if err := worker.SettleNext(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if err := worker.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if got := s.state(t, id); got != want {
+			t.Fatalf("the send is %s, want %s", got, want)
+		}
+	}
+	step("confirming/1/-/1")
+	s.revert(t, hash)
+	step("broadcast/1/-/1")
+	s.ingestThrough(t, closedAfter(1020))
+	s.node.accounts[s.deposit.Address] = AccountState{Sequence: 5, ValidatedLedger: 1022, BalanceDrops: 25_000_000}
+	step("queued/1/ledger_window_closed_without_inclusion/1")
 }
 
 // What the shop's account refuses ends the send unsigned under the payouts' code; an answer the node owes is waited for.

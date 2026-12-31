@@ -171,6 +171,10 @@ func (s *Store) SettleNext(ctx context.Context, owner, failureMessage string) er
 			   -- An internal move already linked waits apart for its fee's posting, so it heads no queue meanwhile.
 			   AND NOT (withdrawal.kind <> 'payout' AND withdrawal.chain_transaction_id IS NOT DISTINCT FROM transaction.id
 			            AND transaction.fee > 0 AND NOT `+FeePosted+`)
+			   -- A held payment's send that failed stays live while its window is open: a reorg the scanner follows can
+			   -- still make it pay, and the shop is asked again only once it cannot.
+			   AND NOT (withdrawal.payment_hold_id IS NOT NULL AND public.signed_intent_window_closed(intent) IS FALSE
+			            AND public.withdrawal_transaction_outcome(withdrawal.id, transaction.id) IS NOT TRUE)
 			 ORDER BY `+RefusedLast+`, intent.signing_generation DESC
 			 LIMIT 1
 			   FOR UPDATE OF withdrawal SKIP LOCKED

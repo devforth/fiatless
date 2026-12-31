@@ -1,6 +1,8 @@
--- Rule: the highest block at which a nonce proof counts: confirmed, and below the reorg depth the scanner follows.
--- Mechanism: read only: a helper the nonce proofs call.
--- Without it: a payout could be replaced on a proof a reorg can still undo.
+-- Rule: the highest block at which a nonce proof counts: confirmed, and below the reorg depth the scanner follows. A
+--   held payment's failed send ends only at or below it too.
+-- Mechanism: read only: a helper the nonce proofs and the EVM settlement call.
+-- Without it: a payout could be replaced on a proof a reorg can still undo, or a shop asked again about a send that
+--   one reorg of that depth can still make pay.
 CREATE OR REPLACE FUNCTION public.evm_nonce_proof_position(checked_blockchain_id uuid, followed_reorg_depth bigint) RETURNS bigint
     LANGUAGE sql STABLE
     SET search_path TO 'pg_catalog', 'public'

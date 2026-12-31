@@ -122,7 +122,7 @@ SELECT hold.id, hold.blockchain_id, hold.answered_at,
           JOIN chain_transactions AS payment ON payment.id = other.chain_transaction_id AND payment.state <> 'reverted'
          WHERE other.deposit_wallet_id = hold.deposit_wallet_id
            AND other.status IN ('waiting', 'needs_approval')) AS others,
-       (SELECT concat_ws(' ', send.status, send.failure_code, send.last_error) FROM withdrawals AS send
+       (SELECT concat_ws(' ', send.status, send.tx_hash, send.failure_code, send.last_error) FROM withdrawals AS send
          WHERE send.payment_hold_id = hold.id ORDER BY send.created_at DESC LIMIT 1) AS newest_send,
        (SELECT concat_ws(' ', run.status, run.failure_code) FROM bitcoin_sweep_runs AS run
          WHERE run.payment_hold_id = hold.id ORDER BY run.created_at DESC LIMIT 1) AS newest_bitcoin_send
@@ -136,4 +136,5 @@ SELECT hold.id, hold.blockchain_id, hold.answered_at,
 | `others` is not 0 | Another payment at the address waits for its answer. Get that one first |
 | No send, or a `failed` one | The api's log says why: search it for the payment's id. The fee is over [your limit](payouts.md#payoutsoverthefeelimit), the treasury is short of the native coin, or the node does not answer |
 | A send `queued` | `last_error` says what it waits for ([the table](sweeps.md#queued-sweeps)) |
-| A send `broadcast` or `confirming` | It does not land: [PayoutNotOnChain](payouts.md#payoutnotonchain), on Bitcoin [BitcoinConsolidationNotConfirming](sweeps.md#bitcoinconsolidationnotconfirming) |
+| A send `broadcast` or `confirming`, and its transaction failed in a block | It waits until one reorg of the followed depth can no longer change that, then the merchant is asked again. If it stays, the scanner is [halted](../incidents/halted-scanner.md) or [behind](scanners.md#scannerbehindhead) |
+| A send `broadcast` or `confirming`, in no block | It does not land: [PayoutNotOnChain](payouts.md#payoutnotonchain), on Bitcoin [BitcoinConsolidationNotConfirming](sweeps.md#bitcoinconsolidationnotconfirming) |
