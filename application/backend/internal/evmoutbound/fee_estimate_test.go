@@ -92,21 +92,25 @@ func TestEstimateTransferFeeLegacyExactRoundingAndCaps(t *testing.T) {
 		name   string
 		mutate func(*NetworkPolicy)
 		want   string
+		over   error
 	}{
 		{
 			name:   "gas limit",
 			mutate: func(p *NetworkPolicy) { p.MaximumGasLimit = 25_201 },
 			want:   "EVM gas limit exceeds configured ceiling",
+			over:   ErrFeeOverCeiling,
 		},
 		{
 			name:   "price",
 			mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = big.NewInt(1_251) },
 			want:   "EVM fee per gas exceeds configured ceiling",
+			over:   ErrGasPriceOverCeiling,
 		},
 		{
 			name:   "total",
 			mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = new(big.Int).Sub(wantMaximum, big.NewInt(1)) },
 			want:   "EVM total fee exceeds configured ceiling",
+			over:   ErrFeeOverCeiling,
 		},
 	} {
 		t.Run(test.name+" cap", func(t *testing.T) {
@@ -118,11 +122,16 @@ func TestEstimateTransferFeeLegacyExactRoundingAndCaps(t *testing.T) {
 				&types.Header{Number: big.NewInt(17)},
 			)
 			// The ceiling that refused must be the one the case lowered; any other means the estimate never reached it.
-			if err == nil || !strings.Contains(err.Error(), test.want) {
+			if err == nil || !strings.Contains(err.Error(), test.want) || !onlyOver(err, test.over) {
 				t.Fatalf("legacy %s cap: err = %v, want %q", test.name, err, test.want)
 			}
 		})
 	}
+}
+
+// The transfer's own ceilings and the network's fee per gas are told apart: a sweep pass stops only on the latter.
+func onlyOver(err, ceiling error) bool {
+	return errors.Is(err, ceiling) && errors.Is(err, ErrFeeOverCeiling) != errors.Is(err, ErrGasPriceOverCeiling)
 }
 
 func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
@@ -165,17 +174,20 @@ func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
 		name   string
 		mutate func(*NetworkPolicy)
 		want   string
+		over   error
 	}{
 		{
 			name:   "price",
 			mutate: func(p *NetworkPolicy) { p.MaximumFeePerGasAtomic = big.NewInt(1_405) },
 			// Base-fee cap plus tip: the tip alone passes here, so a "fee per gas" refusal is the wrong arm.
 			want: "EVM maximum fee per gas exceeds configured ceiling",
+			over: ErrGasPriceOverCeiling,
 		},
 		{
 			name:   "total",
 			mutate: func(p *NetworkPolicy) { p.MaximumTotalFeeAtomic = new(big.Int).Sub(wantMaximum, big.NewInt(1)) },
 			want:   "EVM total fee exceeds configured ceiling",
+			over:   ErrFeeOverCeiling,
 		},
 	} {
 		t.Run(test.name+" cap", func(t *testing.T) {
@@ -186,7 +198,7 @@ func TestEstimateTransferFeeEIP1559ExactRoundingAndCaps(t *testing.T) {
 				capped, models.WithdrawalFeePolicyFast, ethereum.CallMsg{},
 				&types.Header{Number: big.NewInt(23), BaseFee: big.NewInt(1_003)},
 			)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
+			if err == nil || !strings.Contains(err.Error(), test.want) || !onlyOver(err, test.over) {
 				t.Fatalf("EIP-1559 %s cap: err = %v, want %q", test.name, err, test.want)
 			}
 		})

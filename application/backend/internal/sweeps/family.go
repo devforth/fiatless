@@ -31,7 +31,7 @@ type Candidate struct {
 }
 
 // A family prices a candidate off the database: it reads its node and answers a plan or an answered verdict, a
-// *NodeError the pass waits out uncharged, or an error of the wallet's own.
+// *NodeError or ErrNetworkFeeOverLimit the pass waits out uncharged, or an error of the wallet's own.
 type Family interface {
 	Price(ctx context.Context, candidate Candidate) (Plan, error)
 }
@@ -60,6 +60,10 @@ func (e *NodeError) Unwrap() error { return e.Cause }
 
 var ErrBehindLedger = errors.New("the node shows less than the ledger confirmed")
 
+// The network's own fee is over the operator's limit, whatever the wallet: the asset's pass waits, and no wallet gets a
+// verdict, which would hold it for an hour after the fee fell.
+var ErrNetworkFeeOverLimit = errors.New("the network's fee is over its limit")
+
 // The treasury's own account for a token cannot receive it, as under the issuer's freeze: the token's sweeps wait.
 var ErrTreasuryAccountUnusable = errors.New("the treasury's own account for the token cannot receive it")
 
@@ -81,6 +85,13 @@ func identifyOncePerPass(ctx context.Context) context.Context {
 // A verdict read from a node that shows less than the ledger is the node's, not the wallet's: none is written. A held
 // payment waits for such a node too: it would leave short, once and for good.
 func answered(candidate Candidate, plan Plan, err error, node *big.Int) (Plan, error) {
+	// The operator's own ceiling, not a node that did not answer: the wallet waits, the pass goes on.
+	if errors.Is(err, evmoutbound.ErrFeeOverCeiling) {
+		plan, err = Plan{Verdict: VerdictFeeAboveCap}, nil
+	}
+	if errors.Is(err, evmoutbound.ErrGasPriceOverCeiling) {
+		return Plan{}, ErrNetworkFeeOverLimit
+	}
 	if err == nil && (plan.Verdict != VerdictTransfer || candidate.returned()) && node.Cmp(candidate.Confirmed) < 0 {
 		return Plan{}, &NodeError{Cause: ErrBehindLedger}
 	}

@@ -277,9 +277,14 @@ func (s *Store) claim(
 				   AND `+sqlfrag.NoRecoveryHold+` AND `+sqlfrag.NoPayoutSendHold+`
 				   AND `+sqlfrag.NoRepeatHold("withdrawal")+outbound.ClaimedKinds("withdrawal", sweeps, true)+
 			toppedUp+filter+`
-				 -- A due payout goes before a gas top-up: each holds the treasury's lane until it confirms.
-				 ORDER BY withdrawal.kind = 'gas_top_up', withdrawal.next_attempt_at, withdrawal.created_at,
-				          withdrawal.id
+				 -- A due payout goes before a gas top-up: each holds the treasury's lane until it confirms. One tried in the
+				 -- last 10 minutes ranks with the top-ups, so payouts that no try can send leave turns for them. Its price:
+				 -- a payout tried once lets every untried one, later ones too, go first for that time, and those that fit a
+				 -- fee limit only now and then wait longer. Its limit: above as many such payouts as the lane can try in that
+				 -- time, at most some 60, or 15 whose estimates time out, top-ups starve again; other payouts lower it.
+				 ORDER BY withdrawal.kind = 'gas_top_up' OR withdrawal.kind = 'payout'
+				          AND COALESCE(withdrawal.last_attempt_at > db_time.now - INTERVAL '10 minutes', FALSE),
+				          withdrawal.next_attempt_at, withdrawal.created_at, withdrawal.id
 				 FOR UPDATE OF withdrawal SKIP LOCKED
 				 FOR KEY SHARE OF checkpoint
 				 LIMIT 1

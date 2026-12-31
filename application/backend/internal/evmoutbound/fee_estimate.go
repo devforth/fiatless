@@ -219,7 +219,7 @@ func PriceTransferFeeFromQuote(
 	estimate.MaxFeePerGas = new(big.Int).Add(baseFeeCap, estimate.MaxPriorityFeePerGas)
 	if !positiveUint256Value(estimate.MaxFeePerGas) ||
 		estimate.MaxFeePerGas.Cmp(policy.MaximumFeePerGasAtomic) > 0 {
-		return TransferFeeEstimate{}, errors.New("EVM maximum fee per gas exceeds configured ceiling")
+		return TransferFeeEstimate{}, fmt.Errorf("EVM maximum %w", ErrGasPriceOverCeiling)
 	}
 	estimate.MaximumFeeAtomic = new(big.Int).Mul(
 		new(big.Int).SetUint64(gasLimit), estimate.MaxFeePerGas,

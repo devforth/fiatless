@@ -30,7 +30,8 @@ const (
 	VerdictTokenRefused Verdict = "token_refused"
 	// XRPL: the treasury cannot receive it (RequireDest, DepositAuth, or unfunded below the reserve).
 	VerdictTreasuryRefuses Verdict = "treasury_refuses"
-	// Tron: the token leg's fee limit is over TRON_OUTBOUND_FEE_LIMIT_SUN at today's energy price.
+	// The transfer is priced over the operator's own limit. Tron: the token leg's fee limit is over
+	// TRON_OUTBOUND_FEE_LIMIT_SUN at today's energy price. EVM: a leg's gas limit or total fee is over the network's.
 	VerdictFeeAboveCap Verdict = "fee_above_cap"
 	// Solana: the treasury, every sweep's fee payer, cannot pay one more above its rent-exempt minimum.
 	VerdictFeePayerShort Verdict = "fee_payer_short"

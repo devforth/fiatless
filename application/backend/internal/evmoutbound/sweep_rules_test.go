@@ -89,6 +89,34 @@ func TestAFeeSpikePastASweepsCeilingDefersATokenAndEndsANative(t *testing.T) {
 	}
 }
 
+// A queued sweep priced over one of its network's fee limits at the head waits under the limit's own reason, not the
+// node's, its attempt refunded.
+func TestASweepOverItsNetworksFeeLimitsWaitsUnderTheirReason(t *testing.T) {
+	t.Parallel()
+	for name, lower := range map[string]func(*NetworkPolicy){
+		"gas limit":   func(policy *NetworkPolicy) { policy.MaximumGasLimit = 25_199 },
+		"total fee":   func(policy *NetworkPolicy) { policy.MaximumTotalFeeAtomic = big.NewInt(nativeTransferFee - 1) },
+		"fee per gas": func(policy *NetworkPolicy) { policy.MaximumFeePerGasAtomic = big.NewInt(1_249_999_999) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := seedSweepFixture(t)
+			sweepID := f.sweep(t, f.db, f.source(t, 6), f.nativeAssetID, "1", roomyFee, nil)
+			node := sweepNode(ether("2"), nil)
+			f.asSweeper(t, node, func(worker *Worker) {
+				network := worker.networks[f.blockchainID]
+				lower(&network.Policy)
+				worker.networks[f.blockchainID] = network
+				cycle(t, worker, 1)
+			})
+			if state := sweepState(t, f.db, sweepID); state != "queued/0/network_fee_above_limit/0/0/-" || len(node.sent) != 0 {
+				t.Fatalf("the sweep is %s with %d sent, want queued/0/network_fee_above_limit/0/0/- with none", state,
+					len(node.sent))
+			}
+		})
+	}
+}
+
 // A deposit address's first sweep signs only once its nonce at the confirmed block is its pending one, never
 // on the treasury's fail-open path: unread, or under a pending answer an outside transaction raised, it waits
 // unclaimed and named.

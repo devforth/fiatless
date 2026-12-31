@@ -9,7 +9,8 @@
     <template #trigger><button type="button" class="s-link ml-2" @click="open">Change</button></template>
     <div class="space-y-4 text-sm text-consoleText">
       <p class="m-0">
-        The most one payout or sweep may spend in network fees. One priced above them waits for fees to fall.
+        The most one payout or sweep may spend in network fees. One priced above them waits for fees to fall; a payout
+        that needs more than Max gas fails.
       </p>
       <label class="block"
         ><span class="mb-1 block">Max gas</span><Input v-model="input.gas" type="text" inputmode="numeric" fullWidth

@@ -158,6 +158,10 @@ func (p *Planner) planReturn(
 	plan, err := p.priceReturn(ctx, network, block, held)
 	var node *NodeError
 	switch {
+	case errors.Is(err, ErrNetworkFeeOverLimit):
+		applog.L().Warn("a held payment's send waits for the network's fee to fall; the next pass sends it", "network_id",
+			network.ID, "held_payment_id", held.HoldID, "error", err)
+		return nil
 	case errors.As(err, &node):
 		applog.L().Warn("a held payment's send waits for the node; the next pass sends it", "network_id", network.ID,
 			"held_payment_id", held.HoldID, "error", err)

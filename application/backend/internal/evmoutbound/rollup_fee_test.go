@@ -274,8 +274,8 @@ func TestAnOPStackPayoutAboveTheTotalFeeCeilingIsNeverSigned(t *testing.T) {
 	}
 	// A fee spike is back-pressure: the payout waits for the fee to fall, spending nothing.
 	if len(node.sent) != 0 || withdrawal.Status != models.WithdrawalStatusQueued || withdrawal.AttemptCount != 0 ||
-		withdrawal.LastError == nil || *withdrawal.LastError != "rpc_estimate_failed" {
-		t.Fatalf("payout = %s/%d attempts (%v), %d sends; want it requeued unsigned with its attempt refunded",
+		withdrawal.LastError == nil || *withdrawal.LastError != "network_fee_above_limit" {
+		t.Fatalf("payout = %s/%d attempts (%v), %d sends; want it requeued unsigned over its limit, its attempt refunded",
 			withdrawal.Status, withdrawal.AttemptCount, withdrawal.LastError, len(node.sent))
 	}
 	if _, held := networkFeeHold(t, fixture, withdrawalID); held {

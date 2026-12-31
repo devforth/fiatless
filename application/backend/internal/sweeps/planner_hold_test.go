@@ -8,17 +8,20 @@ import (
 
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 // A balance verdict holds a wallet as long as it had been still, but never past a week of quiet
-// periods. Both wallets have been still for 30 days; one verdict is 2 days old (held), the other 8 (read again).
+// periods; a fee verdict holds one quiet period, however still the wallet. Every wallet has been still for 30 days: the
+// balance verdict 2 days old holds, the one 8 days old and the fee's just over an hour old are read again.
 func TestABalanceVerdictHoldsAsLongAsTheWalletWasStillUpToAWeek(t *testing.T) {
 	t.Parallel()
 	f := newPlannerFixture(t, evmPlannerSeed())
 	f.sweepOnly(t, f.native)
 	recent, _ := f.wallet(t)
 	old, _ := f.wallet(t)
+	capped, _ := f.wallet(t)
 	testutil.WithTriggersDisabled(t, f.db, "deposit_wallets", func(tx *gorm.DB) {
 		testutil.MustExec(t, tx, `UPDATE deposit_wallets SET created_at = now() - interval '30 days'
 			WHERE blockchain_id = ?`, f.network)
@@ -28,14 +31,24 @@ func TestABalanceVerdictHoldsAsLongAsTheWalletWasStillUpToAWeek(t *testing.T) {
 		testutil.MustExec(t, tx, `UPDATE chain_sweep_policies SET created_at = now() - interval '30 days',
 			updated_at = now() - interval '30 days' WHERE blockchain_id = ?`, f.network)
 	})
-	for wallet, age := range map[string]string{recent.String(): "2 days", old.String(): "8 days"} {
+	for wallet, row := range map[uuid.UUID]struct {
+		verdict Verdict
+		age     string
+	}{recent: {VerdictZeroBalance, "2 days"}, old: {VerdictZeroBalance, "8 days"},
+		capped: {VerdictFeeAboveCap, "61 minutes"}} {
 		testutil.MustExec(t, f.db, `INSERT INTO sweep_verdicts (deposit_wallet_id, chain_asset_id, verdict, decided_at)
-			VALUES (?::uuid, ?, 'zero_balance', now() - ?::interval)`, wallet, f.native, age)
+			VALUES (?, ?, ?, now() - ?::interval)`, wallet, f.native, string(row.verdict), row.age)
 	}
 	node := newPlannerEVMNode(f.seed.treasury)
+	// Automatic: Sweep now would price the fee verdict again whatever its age.
+	f.tick(t, f.evmFamily(node))
+	if node.reads != 2 || f.verdict(t, capped, f.native) != string(VerdictZeroBalance) {
+		t.Fatalf("verdicts on wallets still for 30 days: %d reads and the fee's is %q, want the 8-day balance and the "+
+			"61-minute fee read again", node.reads, f.verdict(t, capped, f.native))
+	}
 	outcome, err := f.planner(t, f.evmFamily(node)).RunNow(context.Background(), f.network)
-	if err != nil || node.reads != 1 || outcome.Reasons[ReasonBelowMinimum] != 2 {
-		t.Fatalf("verdicts 2 and 8 days old on wallets still for 30: %+v (%v) after %d reads, want the older read",
+	if err != nil || node.reads != 2 || outcome.Reasons[ReasonBelowMinimum] != 3 {
+		t.Fatalf("Sweep now over the same wallets: %+v (%v) after %d reads, want all held below the minimum and no read more",
 			outcome, err, node.reads)
 	}
 }

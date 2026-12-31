@@ -103,7 +103,8 @@ func (p *Planner) enrolQuery(
 			  WHEN NOT ` + notSetAside + ` THEN '` + ReasonSetAside + `'
 			  WHEN ` + addressInFlight + ` THEN '` + ReasonInFlight + `'
 			  WHEN ` + failedSweepHold + ` THEN '` + ReasonWaiting + `'
-			  ELSE ` + verdictHold + ` END`
+			  -- Priced again: the operator may have raised the limit, or the fee fell.
+			  ELSE NULLIF(` + verdictHold + `, '` + string(VerdictFeeAboveCap) + `') END`
 		held = ""
 	}
 	coin := ""

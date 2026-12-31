@@ -53,6 +53,7 @@ export function feeLimitsText(policy: FeePolicy | null, symbol: string): string 
 }
 
 export function feeLimitsInput(policy: FeePolicy | null): FeeLimitsInput {
+  // An added network: a built-in one takes the backend's own limits at its first start.
   if (!policy) return { gas: "200000", gwei: "", total: "" };
   return {
     gas: policy.maximum_gas_limit,

@@ -1,6 +1,8 @@
 package evmoutbound
 
 import (
+	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -47,6 +49,33 @@ func TestNetworkPolicyFeeClassesHeadroomAndCaps(t *testing.T) {
 	policy.MaximumTotalFeeAtomic = big.NewInt(1)
 	if err := policy.validateTotalFee(gas, big.NewInt(1_500)); err == nil {
 		t.Fatal("total fee above ceiling was admitted")
+	}
+}
+
+// The reviewed ceilings to the wei, as they bound what one payout may burn. They fit the dearest sends measured on
+// Ethereum after the Amsterdam fork: ETH to a new address, and LEO to a new holder. BSC has not forked.
+func TestTheBuiltInCeilingsAreTheReviewedOnesAndFitTheirNetworksDearestSend(t *testing.T) {
+	t.Parallel()
+	const ethereum, bsc = "800000 gas, 50000000000 a gas, 5000000000000000", "200000 gas, 5000000000 a gas, 1000000000000000"
+	for chainID, ceilings := range map[int64]string{1: ethereum, 11155111: ethereum, 56: bsc, 97: bsc} {
+		policy, ok := DefaultPolicy(chainID)
+		if !ok {
+			t.Fatalf("chain %d has no default", chainID)
+		}
+		if got := fmt.Sprintf("%d gas, %s a gas, %s", policy.MaximumGasLimit, policy.MaximumFeePerGasAtomic,
+			policy.MaximumTotalFeeAtomic); got != ceilings {
+			t.Errorf("chain %d starts from %s, want %s", chainID, got, ceilings)
+		}
+		fits := ceilings == ethereum
+		for estimate, want := range map[uint64]uint64{207_391: 248_870, 610_062: 732_075} {
+			gas, err := policy.gasLimit(estimate)
+			if fits && (err != nil || gas != want) {
+				t.Errorf("chain %d signs %d gas for an estimate of %d (%v), want %d", chainID, gas, estimate, err, want)
+			}
+			if !fits && !errors.Is(err, ErrFeeOverCeiling) {
+				t.Errorf("chain %d signs %d gas for an estimate of %d (%v), want it refused", chainID, gas, estimate, err)
+			}
+		}
 	}
 }
 

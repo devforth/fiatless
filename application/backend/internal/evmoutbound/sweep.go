@@ -292,8 +292,8 @@ func (w *Worker) sendSweep(ctx context.Context, execution *Execution, nonce trea
 			return w.store.FailPreBroadcast(cleanupContext, execution.Lease, treasurycustody.NodeRefusesTransfer,
 				"the address refuses the coin, so it was not signed and paid no fee")
 		}
-		// Back-pressure: an unanswered read or a refused estimate at the head spends no attempt.
-		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
+		// Back-pressure: an unanswered read, a refused estimate at the head or a price over a fee limit spends no attempt.
+		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, estimateWait(err))
 	}
 	fee := new(big.Int).Mul(new(big.Int).SetUint64(estimate.GasLimit), maxFeePerGas(estimate))
 	if rollup != nil {

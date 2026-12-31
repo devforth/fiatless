@@ -101,7 +101,7 @@ func TestABuiltInEVMNetworkPaysOutUnderItsCompiledDefault(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(revisions) != 1 || revisions[0].Revision != 1 || revisions[0].CreatedBy != "fiatless" ||
-			revisions[0].Gas != 200_000 {
+			revisions[0].Gas != 800_000 {
 			t.Fatalf("Sepolia's revisions = %+v, want the compiled default alone", revisions)
 		}
 		requireScans(t, application, admin, head, sepolia)

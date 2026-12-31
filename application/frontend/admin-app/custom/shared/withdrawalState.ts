@@ -210,7 +210,7 @@ const WAITING: Record<string, { reason: string; why: string }> = {
   },
   rpc_estimate_failed: {
     reason: "Waiting for the node",
-    why: `The node did not answer this payout's fee estimate, or priced it past the fee ceiling. ${REFUNDED} It goes out once the node answers and the price fits (${QUEUE_RUNBOOK}).`,
+    why: `The node did not answer this payout's fee estimate. ${REFUNDED} It goes out once the node answers (${QUEUE_RUNBOOK}).`,
   },
   canonical_checkpoint_unavailable: {
     reason: "Waiting for the scanner",

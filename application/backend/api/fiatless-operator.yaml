@@ -2422,14 +2422,17 @@ paths:
         fees, with an audit event, as the next revision of its fee policy. The
         api prices with the newest revision from its next start; revisions are
         never changed or removed. A transfer priced past either fee ceiling
-        waits until the fee falls, one whose gas passes the gas ceiling fails,
-        and the treasury keeps the most one payout may spend aside for each.
+        waits until the fee falls. A payout or gas top-up whose gas passes
+        the gas ceiling fails after its attempts; a sweep waits. The treasury
+        keeps the most one payout may spend aside for each.
 
-        A built-in network starts from compiled limits: 200,000 gas, 50 gwei and
+        A built-in network starts from compiled limits: 800,000 gas, 50 gwei and
         0.005 ETH a payout on Ethereum and Sepolia; 200,000 gas, 5 gwei and
         0.001 BNB on BSC and its testnet. A network that `EVM_<chain id>_NODE_URL`
         turned on starts from its `EVM_<chain id>_MAXIMUM_*` settings; without
-        them it pays and sweeps nothing until its limits are set here.
+        them it pays and sweeps nothing until its limits are set here. A stored
+        limit stays, through new releases too, until somebody changes it on the
+        network's page.
 
         The three ceilings are required. Each basis-point field left out keeps
         the newest revision's value, or the default: the gas estimate +20%
@@ -2469,7 +2472,7 @@ paths:
                 slow_fee_multiplier_bps: 10000
                 normal_fee_multiplier_bps: 12000
                 fast_fee_multiplier_bps: 15000
-                maximum_gas_limit: 300000
+                maximum_gas_limit: 800000
                 maximum_fee_per_gas_atomic: '200000000000'
                 maximum_total_fee_atomic: '30000000000000000'
                 status: pending_restart

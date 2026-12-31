@@ -13,6 +13,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/withdrawalreaper"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
 	gethrpc "github.com/ethereum/go-ethereum/rpc"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -312,6 +313,43 @@ func TestAnEVMPayoutTheLedgerCannotCoverFailsAtOnceEvenWhenTheTreasuryCannotFund
 			}
 			if len(node.calls) != 0 {
 				t.Fatalf("asked the node to estimate %d times for a payout the ledger cannot cover", len(node.calls))
+			}
+		})
+	}
+}
+
+// A payout priced over a fee ceiling is no refused one: it waits for the fee to fall, under the fee limit's own reason,
+// and spends no attempt.
+func TestAnEVMPayoutOverAFeeCeilingWaitsForTheFeeAndSpendsNoAttempt(t *testing.T) {
+	t.Parallel()
+	// 25,200 gas at 1.25 gwei is 31,500 gwei.
+	total := func(policy NetworkPolicy) { policy.MaximumTotalFeeAtomic.SetInt64(31_499_000_000_000) }
+	for name, test := range map[string]struct {
+		baseFee *big.Int
+		lower   func(NetworkPolicy)
+	}{
+		"total fee":               {nil, total},
+		"total fee at a base fee": {big.NewInt(1), total},
+		"gas price":               {nil, func(policy NetworkPolicy) { policy.MaximumFeePerGasAtomic.SetInt64(1_249_999_999) }},
+		// The tip alone is 1.25 gwei; twice the base fee beside it is 2 wei past.
+		"fee per gas at a base fee": {big.NewInt(1), func(policy NetworkPolicy) {
+			policy.MaximumFeePerGasAtomic.SetInt64(1_250_000_000)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			fixture := seedPreparationFixture(t)
+			withdrawalID := createPreparationWithdrawal(t, fixture, fixture.nativeAssetID, "1.0")
+			fundPreparationAccount(t, fixture, fixture.nativeAssetID, "2")
+			node := &fakeOutboundNode{gasPrice: big.NewInt(1_000_000_000),
+				header: &types.Header{Number: big.NewInt(1), BaseFee: test.baseFee}}
+			worker := nativeWorker(t, fixture, node)
+			test.lower(worker.networks[fixture.blockchainID].Policy)
+			cycle(t, worker, 1)
+			if got := payoutState(t, fixture, withdrawalID); got != "queued/0/network_fee_above_limit/0/0" ||
+				len(node.sent) != 0 {
+				t.Fatalf("the payout is %s after %d sends, want queued/0/network_fee_above_limit/0/0 after none", got,
+					len(node.sent))
 			}
 		})
 	}

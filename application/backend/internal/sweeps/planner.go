@@ -29,7 +29,7 @@ const (
 	longestHold      = 168
 	sweepMaxAttempts = 20
 	topUpMaxAttempts = 10
-	// Live gas top-ups per network: each takes the treasury's lane for a confirmation window, behind any due payout.
+	// Live gas top-ups per network: each takes the treasury's lane for a confirmation window.
 	maxLiveTopUps = 8
 	// historybackfill.UsedBeforeCode: the freshness probe found the address used before Fiatless.
 	usedBeforeCode = "history_address_used_before"
@@ -571,7 +571,8 @@ func heldReason(held string) string {
 	return held
 }
 
-// Prices one wallet's asset and writes its rows or verdict; stop is true once the node stopped answering.
+// Prices one wallet's asset and writes its rows or verdict; stop is true once the node stopped answering or the network's
+// fee is over its limit.
 func (p *Planner) planWallet(
 	ctx context.Context, outcome *Outcome, family Family, network plannedNetwork, asset plannedAsset, holding Holding,
 	wallet enrolled, budget *passBudget,
@@ -588,6 +589,11 @@ func (p *Planner) planWallet(
 	}
 	var node *NodeError
 	switch {
+	case errors.Is(err, ErrNetworkFeeOverLimit):
+		outcome.Reasons[ReasonFeeAboveCap]++
+		applog.L().Warn("sweep planning waits for the network's fee to fall; the next pass plans", "network_id", network.ID,
+			"asset_id", asset.ID, "error", err)
+		return true, nil
 	case errors.As(err, &node):
 		outcome.Reasons[ReasonWaiting]++
 		if errors.Is(err, ErrBehindLedger) {

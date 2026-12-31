@@ -2,6 +2,7 @@ package evmoutbound
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 
@@ -14,8 +15,16 @@ const (
 	feeBasisPoints          = uint64(10_000)
 	maximumFeeMultiplierBPS = uint64(100_000)
 	// A recipient that empties its balance turns its write into a cold one from zero: the whole write, so a proxy's 1/64 fits.
+	// Not on Ethereum from the Amsterdam fork on: a new slot costs 97,920 more there, which the new holder's estimate covers.
 	tokenRecipientAllowance = params.SstoreSetGasEIP2200 + params.ColdSloadCostEIP2929
 )
+
+// A transfer's gas limit or total fee is past its network's ceiling. The total is never ErrTransferRefused: a payout over
+// it waits for the fee to fall and spends no attempt. A payout's gas limit is: PriceTransferFee wraps it, and it spends one.
+var ErrFeeOverCeiling = errors.New("exceeds configured ceiling")
+
+// The network's own fee per gas is past its ceiling, whatever the transfer: a payout waits and spends no attempt.
+var ErrGasPriceOverCeiling = errors.New("fee per gas exceeds configured ceiling")
 
 // The estimation every policy starts from: the gas estimate +20%, twice the head block's base fee (Ethereum's passed 1.5x
 // within 25 blocks 6.8% of the time and 2x 1.7%, 4096 blocks to 2026-10-13), the priority fee at 1x, 1.2x or 1.5x.
@@ -28,20 +37,24 @@ const (
 )
 
 // The reviewed ceilings of the built-in networks, a testnet at its mainnet's. A token payout signs about 86,000 gas at
-// most (measured 2026-11-12), so 200,000 leaves room; a payout priced past either fee ceiling waits for the fee to fall,
-// so a payout spends at most 0.005 ETH or 0.001 BNB, and the treasury keeps that much aside for each.
+// most (measured 2026-11-12), so 200,000 leaves room, but not on Ethereum from the Amsterdam fork on: LEO, the dearest
+// token measured, signs 732,075 there (2026-12-30). A payout priced past either fee ceiling waits for the fee to fall,
+// so a payout spends at most 0.005 ETH or 0.001 BNB, and the treasury keeps that much aside for each. At a low gas price
+// the gas limit is the bound: at a base fee of 0.265 gwei a hostile token or payout contract can burn about 0.0002 ETH,
+// at most 0.0004 if the base fee doubles before it lands, up to four times what 200,000 allowed.
 func DefaultPolicy(chainID int64) (NetworkPolicy, bool) {
+	var gas uint64
 	var perGas, total int64
 	switch chainID {
 	case 1, 11155111:
-		perGas, total = 50_000_000_000, 5_000_000_000_000_000
+		gas, perGas, total = 800_000, 50_000_000_000, 5_000_000_000_000_000
 	case 56, 97:
-		perGas, total = 5_000_000_000, 1_000_000_000_000_000
+		gas, perGas, total = 200_000, 5_000_000_000, 1_000_000_000_000_000
 	default:
 		// No generic default: a ceiling in one chain's wei blocks or overspends on another.
 		return NetworkPolicy{}, false
 	}
-	return WithEstimationDefaults(200_000, big.NewInt(perGas), big.NewInt(total)), true
+	return WithEstimationDefaults(gas, big.NewInt(perGas), big.NewInt(total)), true
 }
 
 // A policy of these ceilings with the default estimation.
@@ -153,7 +166,7 @@ func (policy NetworkPolicy) gasLimit(estimate uint64) (uint64, error) {
 	}
 	limit := scaled.Uint64()
 	if limit == 0 || limit > policy.MaximumGasLimit {
-		return 0, errors.New("EVM gas limit exceeds configured ceiling")
+		return 0, fmt.Errorf("EVM gas limit %w", ErrFeeOverCeiling)
 	}
 	return limit, nil
 }
@@ -164,7 +177,7 @@ func (policy NetworkPolicy) fee(value *big.Int, multiplier uint64) (*big.Int, er
 	}
 	scaled := scaleBigIntCeiling(value, multiplier)
 	if !positiveUint256Value(scaled) || scaled.Cmp(policy.MaximumFeePerGasAtomic) > 0 {
-		return nil, errors.New("EVM fee per gas exceeds configured ceiling")
+		return nil, fmt.Errorf("EVM %w", ErrGasPriceOverCeiling)
 	}
 	return scaled, nil
 }
@@ -172,7 +185,7 @@ func (policy NetworkPolicy) fee(value *big.Int, multiplier uint64) (*big.Int, er
 func (policy NetworkPolicy) validateTotalFee(gasLimit uint64, price *big.Int) error {
 	total := new(big.Int).Mul(new(big.Int).SetUint64(gasLimit), price)
 	if !positiveUint256Value(total) || total.Cmp(policy.MaximumTotalFeeAtomic) > 0 {
-		return errors.New("EVM total fee exceeds configured ceiling")
+		return fmt.Errorf("EVM total fee %w", ErrFeeOverCeiling)
 	}
 	return nil
 }

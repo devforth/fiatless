@@ -259,8 +259,8 @@ func (w *Worker) processFundable(
 		if errors.Is(err, ErrTransferRefused) {
 			return w.store.RetryPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_refused")
 		}
-		// Back-pressure: an unanswered read or a price past the ceiling spends no attempt.
-		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, "rpc_estimate_failed")
+		// Back-pressure: an unanswered read or a price over a fee limit spends no attempt.
+		return w.store.DeferPreBroadcast(cleanupContext, execution.Lease, w.retryDelay, estimateWait(err))
 	}
 	if execution.AssetStandard == models.AssetStandardEVMERC20 {
 		// Only a refusal recorded before this claim: one recorded since may have seen a newer head.
@@ -595,7 +595,7 @@ func (w *Worker) estimate(
 	// The total fee ceiling bounds the whole hold, so the treasury gate that assumed it still covers the send.
 	if rollupFee != nil && new(big.Int).Add(feeEstimate.MaximumFeeAtomic, rollupFee).
 		Cmp(network.Policy.MaximumTotalFeeAtomic) > 0 {
-		return SignedAttemptEstimate{}, errors.New("EVM total fee with its L1 data fee exceeds configured ceiling")
+		return SignedAttemptEstimate{}, fmt.Errorf("EVM total fee with its L1 data fee %w", ErrFeeOverCeiling)
 	}
 	estimate := SignedAttemptEstimate{
 		ObservedPendingNonce: nonce.pending,
@@ -608,6 +608,14 @@ func (w *Worker) estimate(
 		RollupFeeAtomic:      rollupFee,
 	}
 	return estimate, nil
+}
+
+// Why an estimate that spends no attempt waits: its price is over the network's fee limits, or the node did not answer.
+func estimateWait(err error) string {
+	if errors.Is(err, ErrFeeOverCeiling) || errors.Is(err, ErrGasPriceOverCeiling) {
+		return outbound.FeeAboveLimitCode
+	}
+	return "rpc_estimate_failed"
 }
 
 func outboundCall(execution *Execution, sender common.Address) (ethereum.CallMsg, error) {

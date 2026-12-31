@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 
@@ -326,7 +327,7 @@ func PriceERC20(
 		}
 		topUpMaximum := new(big.Int).Add(topUpFee.MaximumFeeAtomic, rollupFee)
 		if topUpMaximum.Cmp(network.Policy.MaximumTotalFeeAtomic) > 0 {
-			return Plan{}, tokenRPC(errors.New("EVM total fee with its L1 data fee exceeds configured ceiling"))
+			return Plan{}, tokenRPC(fmt.Errorf("EVM total fee with its L1 data fee %w", evmoutbound.ErrFeeOverCeiling))
 		}
 		plan.Legs = append(plan.Legs, Leg{
 			Kind: LegGasTopUp, From: holding.Treasury, To: holding.Source, Value: shortfall,
@@ -379,7 +380,7 @@ func RollupFee(
 	}
 	for _, gasMaximum := range gasMaximums {
 		if new(big.Int).Add(gasMaximum, rollupFee).Cmp(policy.MaximumTotalFeeAtomic) > 0 {
-			return nil, errors.New("EVM total fee with its L1 data fee exceeds configured ceiling")
+			return nil, fmt.Errorf("EVM total fee with its L1 data fee %w", evmoutbound.ErrFeeOverCeiling)
 		}
 	}
 	return rollupFee, nil
