@@ -15,7 +15,7 @@ The scanner reads every block in full and in order: the block, its receipts and 
 |---|---|
 | `eth_chainId` with the network's chain id | The network is left out at start |
 | `eth_getBlockByNumber` with full transactions | The scanner waits on the block |
-| `eth_getBlockReceipts` | Receipts are read one by one, and a busy network falls behind |
+| `eth_getBlockReceipts` | Receipts are read one by one. At the default rate the scanner then stops at a block of more than about 70 transactions |
 | `debug_traceBlockByNumber` with `callTracer`, or `trace_block`. Coins that a smart wallet or contract sends show only in traces | The scanner waits at the first block with transactions, on a test network too |
 | `debug_traceTransaction` and `debug_traceCall`, or `trace_transaction` and `trace_call` where it answers `trace_block` | The scanner stops at [a block its node cannot trace](#untraceable-block) |
 | State and receipts as old as your longest outage | After an outage the scanner waits until a node serves those blocks. A new customer address whose first state the node has dropped is credited, but not swept until a node that has it answers |
@@ -47,8 +47,8 @@ day.
 
 **Before that day:**
 
-1. **Update Fiatless and set the gas limit.** Open **Fee limits** on Ethereum's page. The gas must be 800,000 or more. An
-   install first started on an earlier release still has 200,000: set 800,000 and
+1. **Update Fiatless and set the gas limit.** Look at **Fee limits**, under **Details** on Ethereum's page. The gas must
+   be 800,000 or more. An install first started on an earlier release still has 200,000: set 800,000 and
    [recreate the `api`](../install/configuration.md#apply-a-change), which reads the limits when it starts. With 200,000,
    ETH payouts to new addresses fail and most token sweeps stop.
 2. **If you run your own node, update both of its programs:** the consensus client **before 7 January**, when another rule

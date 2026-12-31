@@ -83,9 +83,9 @@ is spent, until the fee falls or you raise the limit
 
 | Network | Limit | Default |
 |---|---|---|
-| Ethereum, Sepolia | **Fee limits** on the network's page | 800,000 gas, 50 gwei, 0.005 ETH a payout |
-| BSC, BSC testnet | **Fee limits** on the network's page | 200,000 gas, 5 gwei, 0.001 BNB a payout |
-| [Any other EVM network](../connect/evm-nodes.md#dynamic-networks) | **Fee limits** on the network's page | None: it pays and sweeps nothing until you set them |
+| Ethereum, Sepolia | **Fee limits**, under **Details** on the network's page | 800,000 gas, 50 gwei, 0.005 ETH a payout |
+| BSC, BSC testnet | **Fee limits**, under **Details** on the network's page | 200,000 gas, 5 gwei, 0.001 BNB a payout |
+| [Any other EVM network](../connect/evm-nodes.md#dynamic-networks) | **Fee limits**, under **Details** on the network's page | None: it pays and sweeps nothing until you set them |
 | Tron | `TRON_OUTBOUND_FEE_LIMIT_SUN` | 15 TRX a token payout. A USDT payout signs about 13.25 TRX at 100 sun an energy |
 | Bitcoin | `BITCOIN_OUTBOUND_MAX_FEE_RATE` | 500 sat/vB |
 | XRPL | `XRPL_OUTBOUND_FEE_DROPS`, the fee each send pays | 20 drops |
