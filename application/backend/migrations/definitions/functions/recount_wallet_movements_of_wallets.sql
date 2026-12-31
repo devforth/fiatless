@@ -15,7 +15,12 @@ BEGIN
     SELECT ours.id, effect.chain_asset_id, event.chain_transaction_id, effect.blockchain_id,
            COALESCE(sum(effect.amount) FILTER (WHERE event.status <> 'orphaned'), 0),
            max(event.event_time), max(event.block_position)
-      FROM public.wallets AS ours
+      -- Each wallet by key alone (OFFSET 0): on the statistics of a few, a join read the network's every wallet.
+      FROM unnest(wallet_ids) AS named (id)
+     CROSS JOIN LATERAL (
+           SELECT wallet.id, wallet.address, wallet.meta_id
+             FROM public.wallets AS wallet WHERE wallet.id = named.id
+           OFFSET 0) AS ours
       JOIN public.wallet_meta AS meta ON meta.id = ours.meta_id
       JOIN public.chain_runtime_identities AS runtime ON runtime.blockchain_id = meta.blockchain_id
       JOIN public.chain_assets AS asset ON asset.blockchain_id = meta.blockchain_id
@@ -29,7 +34,7 @@ BEGIN
            SELECT event.blockchain_id, event.chain_transaction_id, event.status, event.event_time, event.block_position
              FROM public.chain_events AS event WHERE event.id = effect.event_id
            OFFSET 0) AS event
-     WHERE ours.id = ANY (wallet_ids) AND effect.kind IN ('balance_delta', 'fee')
+     WHERE effect.kind IN ('balance_delta', 'fee')
        AND effect.blockchain_id = meta.blockchain_id AND event.blockchain_id = effect.blockchain_id
        AND event.chain_transaction_id IS NOT NULL
      GROUP BY 1, 2, 3, 4
