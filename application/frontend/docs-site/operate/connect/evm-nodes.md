@@ -173,11 +173,8 @@ customer would be paid twice.
 2. Update the node. Wait until its newest block has the same hash as on a public explorer.
 3. Switch **Hold sends** on, on the console's **Payouts** page (it takes `custom:payouts.hold`): a repeat that is
    already in the queue then waits. It holds new payouts and sweeps on every network until step 5.
-4. Put the setting back, set `ETHEREUM_RPS` to 50 or more if your node allows it, and recreate the `api`. The scanner
-   asks for the wrong blocks one after another and must reach the last good one within 8 seconds. If it does not, it
-   starts from the beginning, again and again. At 10, the default, it can go back about 50 blocks. At 50 it can go back
-   128, if the node answers in 40 ms or less. If Ethereum still waits, use a node closer to the `api`. Set the old value
-   again once the scanner has caught up.
+4. Put the setting back and recreate the `api`. The scanner goes back over the wrong blocks to the last good one. A long
+   way back takes it several runs, and there is nothing to set. Do not restart the `api` meanwhile: it would start over.
    - If the scanner halts, follow [A reorg deeper than the depth](../incidents/halted-scanner.md#reorg-past-depth).
    - If it waits as `evm_node_state_unavailable`, use an archive node until it has caught up.
 5. Once the scanner has caught up, [check the payouts](#ethereum-payouts-after-wrong-blocks). Then switch **Hold sends**

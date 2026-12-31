@@ -177,6 +177,17 @@ type Scanner[O any] struct {
 
 	// Writes and rewinds in a row their lease cut; this replica's next lease grows with it (writeLease).
 	cuts atomic.Int32
+
+	// How far this replica's walk back over a reorg got, so a run its deadline cut goes on in the next: the last stored
+	// block that differed, for this stored tip and this node hash at it. A hash fixes the whole branch below it.
+	walk reorgWalk
+}
+
+type reorgWalk struct {
+	tip      uuid.UUID
+	node     string
+	position int64
+	depth    uint64
 }
 
 func NewScanner[O any](db *gorm.DB, source Source[O], decoder Decoder[O], writer Writer, config Config) (*Scanner[O], error) {
@@ -827,6 +838,8 @@ func (s *Scanner[O]) handleReorg(
 		return Result{}, s.fail(ctx, lease, heads, "read_reorg_ancestor_failed", err)
 	}
 	if haltReason != "" {
+		// A cleared halt reads every header again.
+		s.walk = reorgWalk{}
 		return Result{Outcome: OutcomeHalted, NextPosition: lease.NextPosition}, s.halt(ctx, lease, heads, haltReason, errors.New(haltReason))
 	}
 	// Taking back a large posted payment may outlast the run, as a block's write may: it gets the renewed lease, sized
@@ -922,8 +935,11 @@ func (s *Scanner[O]) findCommonAncestor(
 	nodeHashAtTip string,
 ) (blockAnchor, uint64, string, error) {
 	// A bound, not a block: the checkpoint may have advanced past empty slots.
-	position := lease.NextPosition - 1
-	for depth := uint64(0); depth <= s.config.MaxReorgDepth; depth++ {
+	position, depth := lease.NextPosition-1, uint64(0)
+	if lease.LastBlockID != nil && s.walk.tip == *lease.LastBlockID && s.walk.node == nodeHashAtTip {
+		position, depth = s.walk.position, s.walk.depth+1
+	}
+	for ; depth <= s.config.MaxReorgDepth; depth++ {
 		if err := ctx.Err(); err != nil {
 			return blockAnchor{}, depth, "", err
 		}
@@ -961,7 +977,7 @@ func (s *Scanner[O]) findCommonAncestor(
 			header, err := s.source.Header(ctx, uint64(stored.Position)) //nolint:gosec // G115: chain_blocks holds positions >= 0
 			if errors.Is(err, ErrNoBlockAtPosition) {
 				// At confirmed commitment a Solana slot can lose its block: a disagreement, keep descending.
-				continue
+				header, err = BlockHeader{}, nil
 			}
 			if err != nil {
 				return blockAnchor{}, depth, "", fmt.Errorf(
@@ -972,6 +988,7 @@ func (s *Scanner[O]) findCommonAncestor(
 		if nodeHash == stored.BlockHash {
 			return stored, depth, "", nil
 		}
+		s.walk = reorgWalk{tip: *lease.LastBlockID, node: nodeHashAtTip, position: position, depth: depth}
 	}
 	return blockAnchor{}, s.config.MaxReorgDepth, "reorg_depth_exceeded", nil
 }

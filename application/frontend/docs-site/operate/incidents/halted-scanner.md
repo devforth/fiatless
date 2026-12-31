@@ -137,12 +137,10 @@ reorg took can still arrive, and the customer would be paid twice.
    depth reaches the count.
 2. Set the depth to at least that number, and [recreate the `api`](../install/configuration.md#apply-a-change):
    - Bitcoin: `BITCOIN_CANONICAL_MAX_REORG_DEPTH`, below the count.
-   - EVM: `EVM_MAX_REORG_DEPTH`. Set the network's requests per second, for example `ETHEREUM_RPS`, to at least a
-     quarter of that number too, until the scanner has caught up. It must go back over all those blocks within 8
-     seconds, one request after another, or it starts again from the beginning. So the node must answer fast: in 40 ms
-     or less for 130 blocks, 20 ms for 250, 10 ms for 600 and 6 ms for 1000.
-3. Clear the halt. The scanner takes the replaced blocks back and reads the new ones. A payment that is in them confirms
-   again; one that is not is taken back.
+   - EVM: `EVM_MAX_REORG_DEPTH`.
+3. Clear the halt. The scanner takes the replaced blocks back and reads the new ones. A long way back takes it several
+   runs, and there is nothing to set. Do not restart the `api` meanwhile: it would start over. A payment that is in the
+   new blocks confirms again; one that is not is taken back.
 
 For the payouts the reorg took, see [PayoutOffChain](../alerts/payouts.md#payoutoffchain) and
 [FailedPayoutLanded](../alerts/payouts.md#failedpayoutlanded). On EVM, [check the
