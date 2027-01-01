@@ -52,10 +52,13 @@ func ReleaseRepeatedPayout(
 			ChainAssetID uuid.UUID `gorm:"column:chain_asset_id"`
 			Status       string    `gorm:"column:status"`
 			Held         bool      `gorm:"column:held"`
+			Attempts     int       `gorm:"column:attempt_count"`
+			MaxAttempts  int       `gorm:"column:max_attempts"`
 		}
 		// Locked first, as the fail door locks it: the two doors take turns, and a claim passes the row by.
 		found := tx.Raw(`
 			SELECT withdrawal.blockchain_id, withdrawal.chain_asset_id, withdrawal.status,
+			       withdrawal.attempt_count, withdrawal.max_attempts,
 			       NOT `+sqlfrag.NoRepeatHold("withdrawal")+` AS held
 			  FROM withdrawals AS withdrawal
 			 WHERE withdrawal.id = ? AND withdrawal.kind = 'payout'
@@ -95,15 +98,22 @@ func ReleaseRepeatedPayout(
 			if outflow.TransactionID == uuid.Nil {
 				return &DoorRefusal{Code: RepeatedPayoutEarlierMayLand, Message: "an earlier payout of the same amount to " +
 					"the same address may still land with transaction " + outflow.TxHash + ", and then both would pay; " +
-					"once that transaction cannot land, this payout goes out by itself or can be released"}
+					"once that transaction cannot land, this payout goes out by itself, can be released, or fails if its " +
+					"attempts are spent"}
 			}
 			hashes = append(hashes, outflow.TxHash)
 		}
-		answer, err := recordDoorAudit(tx, door, person, auditEntry{
+		entry := auditEntry{
 			Action: releasePayoutAuditAction, TargetType: "withdrawal", TargetID: request.WithdrawalID.String(),
-			Before:   map[string]any{"status": payout.Status, "held_by": hashes},
+			Before:   map[string]any{"held_by": hashes},
+			After:    map[string]any{"held_by": []string{}},
 			Metadata: map[string]any{"blockchain_id": payout.BlockchainID.String()},
-		})
+		}
+		if payout.Attempts >= payout.MaxAttempts { // as the update below raises them
+			entry.Before["max_attempts"] = payout.MaxAttempts
+			entry.After["max_attempts"] = payout.MaxAttempts + payout.Attempts
+		}
+		answer, err := recordDoorAudit(tx, door, person, entry)
 		if err != nil {
 			return err
 		}

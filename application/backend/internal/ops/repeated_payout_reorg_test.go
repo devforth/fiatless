@@ -228,6 +228,12 @@ func TestAnExhaustedPayoutATransferPaidWaitsForAPerson(t *testing.T) {
 	if _, err := f.releaseRepeat(t, f.payout); err != nil {
 		t.Fatalf("Send anyway: %v", err)
 	}
+	if got, want := f.scalar(t, `SELECT concat_ws(' to ', before_state ->> 'max_attempts', after_state ->> 'max_attempts')
+		|| ', held by ' || (after_state ->> 'held_by')
+		FROM audit_events WHERE target_id = ? AND action = ?`, f.payout.String(), releasePayoutAuditAction), f.scalar(t,
+		`SELECT attempt_count || ' to ' || max_attempts || ', held by []' FROM withdrawals WHERE id = ?`, f.payout); got != want {
+		t.Fatalf("the audit row says the attempts went from %q, want %s", got, want)
+	}
 	if reaped, err := reaper.FailExhausted(t.Context(), []uuid.UUID{f.network}, 10); err != nil || reaped != 0 {
 		t.Fatalf("after Send anyway reaped %d (%v), want the payout left to its lane", reaped, err)
 	}

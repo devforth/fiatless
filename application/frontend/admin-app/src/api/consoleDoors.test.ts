@@ -274,7 +274,7 @@ test("every refusal the backend names reads as what to do next; anything else as
   }
   assert.match(
     doorRefusal(409, { error: { code: "earlier_payout_may_land", message: "raw" } }),
-    /an earlier payout .* may still arrive/,
+    /an earlier payout .* may still arrive.* goes out by itself, or fails if its attempts are spent/,
   );
   assert.equal(doorRefusal(409, { error: { code: "constructor", message: "raw" } }), "raw (constructor)");
   assert.equal(doorRefusal(400, { error: "A reason is required" }), "A reason is required");

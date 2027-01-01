@@ -86,6 +86,8 @@ docker build --target omnibus --file application/deploy/Dockerfile --tag fiatles
 - [The docs site](https://fiatless.devforth.io/): the API guides and
   reference, the webhook events, and the operator docs. Its source is
   [application/frontend/docs-site](application/frontend/docs-site/index.md).
+- [Held payments](application/frontend/docs-site/held-payments.md): check a
+  payment before its money moves.
 - [Operator docs](application/frontend/docs-site/operate/index.md): install,
   connect, run and respond, with the
   [alerts](application/frontend/docs-site/operate/alerts/index.md) and

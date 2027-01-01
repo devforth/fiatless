@@ -89,11 +89,11 @@ function exact(value: string): string {
   }
 }
 
-/** "≥ 10", or "≥ 10 · keep 2"; the amounts stay exact. */
+/** "10", or "10 · keep 2"; the amounts stay exact. No sign: an exact minimum is swept on Bitcoin alone. */
 export function sweepPolicyText(minimum: string | null, retain: string | null): string {
   if (minimum === null) return "—";
   const kept = retain === null ? "0" : exact(retain);
-  return `≥ ${exact(minimum)}${kept === "0" ? "" : ` · keep ${kept}`}`;
+  return `${exact(minimum)}${kept === "0" ? "" : ` · keep ${kept}`}`;
 }
 
 const ADDRESS_SEGMENT: Record<string, string> = { tx: "address", transaction: "address", transactions: "accounts" };

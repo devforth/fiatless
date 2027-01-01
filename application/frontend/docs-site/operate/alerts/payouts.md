@@ -230,6 +230,8 @@ is nothing to do: it lands again, and the alert clears. Meanwhile the payout kee
 change. **Count** and gap credits of that coin wait (`payout_off_chain`), unless a failed payout lost only the other
 transaction that had ended it.
 
+Run this query as the schema owner. It only reads:
+
 ```sql
 SELECT payout.id, payout.kind, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce,
        CASE WHEN payout.payment_hold_id IS NOT NULL THEN payout.destination_address END AS named_by_the_merchant

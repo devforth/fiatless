@@ -210,7 +210,7 @@ groups:
         labels:
           severity: page
         annotations:
-          summary: "{{ $value }} payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took them out of the chain (network {{ $labels.network }}) and they have not landed again."
+          summary: "{{ $value }} payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took the transaction that ended them, their own or another, out of the chain (network {{ $labels.network }}) and it has not confirmed again."
           runbook: https://fiatless.devforth.io/operate/alerts/payouts#outboundreconciliationneedsanoperator
 
       - alert: OutboundReconciliationNotResolving

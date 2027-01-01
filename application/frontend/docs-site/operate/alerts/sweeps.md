@@ -67,7 +67,7 @@ SELECT deposit.id AS deposit_wallet_id, deposit.address, deposit.history_sync_st
 | `used_before_fiatless` | Never swept by itself: [UsedBeforeFiatless](history.md#usedbeforefiatless) |
 | No sweep and no verdict | Nothing plans the network. Its page says why: no sweep policy for the coin, or the reason after `sweeping nothing on these networks`. On an EVM network the gas price may be over **Fee limits**: planning then stops until it falls |
 | `payment_waits` | A payment at the address waits for the merchant's answer ([the list](payouts.md#payments-that-wait)). Nothing to do |
-| `below_minimum` | The balance is under the policy's minimum. Nothing to do |
+| `below_minimum` | The address cannot send more than the policy's minimum. Nothing to do |
 | `in_flight`, or a sweep `queued` or `broadcast` | A sweep is on its way. `last_error` says what it waits for ([the table](#queued-sweeps)) |
 | `set_aside` | [LaneItemSetAside](payouts.md#laneitemsetaside), or [DepositKeyDerivesAnotherAddress](#depositkeyderivesanotheraddress) |
 | `token_refused`, `token_refuses_the_transfer` | The coin's issuer froze that address. Settle it with the issuer and the merchant; it is swept by itself once it is free |

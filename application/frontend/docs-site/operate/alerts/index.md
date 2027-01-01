@@ -35,9 +35,9 @@ Each rule carries a `severity` label:
 
 ## Who runs the queries {#queries}
 
-A query on these pages only reads: run it as any role with `SELECT` on its tables, never as the api's own. A block that
-starts with `BEGIN;` repairs: run it as the schema owner, the role `fiatless migrate` runs as, and only when its section
-says so. Save what a check lists before you repair anything.
+A query on these pages only reads: run it as any role with `SELECT` on its tables, or as the role its section names, never
+as the api's own. A block that starts with `BEGIN;` repairs: run it as the schema owner, the role `fiatless migrate` runs
+as, and only when its section says so. Save what a check lists before you repair anything.
 
 ## Before anything else {#before-anything-else}
 
@@ -95,7 +95,7 @@ Panels to build in any tool that reads Prometheus. [Metrics](../reference/metric
 | Consolidation (Bitcoin) | `sum by (status) (fiatless_bitcoin_sweep_runs)` | The runs that fill the Bitcoin treasury. |
 | Deposits not swept | `max by (network_id, asset_id) (fiatless_deposit_unswept_seconds)` | The oldest deposit that waits for a sweep. |
 | Sweeps waiting for funds | `max by (network_id) (fiatless_sweeps_waiting_for_native_funds)` | Above 0, the treasury is short of the native coin. |
-| Payouts off chain | `max by (network_id) (fiatless_payouts_off_chain)` | Finished payouts, sweeps and gas top-ups that a reorg took out. |
+| Payouts off chain | `max by (network_id) (fiatless_payouts_off_chain)` | Finished payouts, sweeps and gas top-ups that a reorg left without the transaction that ended them. |
 | Reconciliation | `sum by (status) (fiatless_outbound_reconciliation_cases)` | `operator_attention` needs a person. |
 | Deposit gaps | `sum by (kind) (fiatless_deposit_gap_incidents_open)` and `sum by (network_id) (fiatless_deposit_balance_read_failures)` | `ledger_above_chain` is an alarm. |
 | Balance checks | `max by (network_id) (fiatless_deposit_balance_check_oldest_due_seconds)` | Near 0 while the checks keep up. |

@@ -168,7 +168,7 @@ export function earlierPayoutText(chainCode: unknown, waits: boolean, gap: Nonce
   const said = ["If both arrived, the customer would be paid twice."];
   if (waits)
     said.push(
-      "Once the earlier one can no longer arrive, this one goes out by itself, or this page offers “Send anyway”.",
+      "Once the earlier one can no longer arrive, this one goes out by itself, or fails if its attempts are spent, or this page offers “Send anyway”.",
     );
   const paidByHand = `If it is confirmed, do not: its payment could be lost (${RUNBOOK_BASE}/payouts#payoutoffchain).`;
   // takesFeePolicy: EVM alone does.
@@ -281,7 +281,7 @@ const REFUSALS: Record<string, string> = {
   payout_not_held_by_an_outflow:
     "Nothing changed: no outside transfer holds this payout. Reload the page to see why it waits.",
   earlier_payout_may_land:
-    "Nothing changed: an earlier payout of the same amount to this address may still arrive, and then the customer would be paid twice. Once that one can no longer arrive, this one goes out by itself, or its page offers Send anyway.",
+    "Nothing changed: an earlier payout of the same amount to this address may still arrive, and then the customer would be paid twice. Once that one can no longer arrive, this one goes out by itself, or fails if its attempts are spent, or its page offers Send anyway.",
 };
 
 /** A door's refusal in words, its own by code or by the request field it names; any other answer as the backend or the

@@ -179,8 +179,9 @@ var metricsStateQueries = []stateCountQuery{
 	},
 	{
 		metric: "fiatless_payouts_off_chain",
-		help: "Payouts, sweeps and gas top-ups a chain reorganisation took out of the chain after they settled, by " +
-			"network: confirmed payouts that have not landed again, and any other that still may.",
+		help: "Ended payouts, sweeps and gas top-ups that a chain reorganisation left without the transaction that ended " +
+			"them, their own or another, by network: confirmed payouts, and held payments sent to an address, that have " +
+			"not landed again, and any other that may still land. On Bitcoin only payouts are counted.",
 		label: "network_id",
 		sql:   payoutsOffChainSQL,
 	},

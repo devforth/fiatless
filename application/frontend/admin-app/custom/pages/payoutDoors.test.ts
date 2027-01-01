@@ -134,7 +134,7 @@ test("Send anyway is drawn only beside the transfer that holds the payout, and o
 });
 
 const TWICE = /If both arrived, the customer would be paid twice\./;
-const GOES_OUT = /this one goes out by itself, or this page offers “Send anyway”/;
+const GOES_OUT = /this one goes out by itself, or fails if its attempts are spent, or this page offers “Send anyway”/;
 
 test("beside an earlier payout that may still arrive there is no Send anyway and no case, but its transaction and why this one waits", async () => {
   const keys = [SHOW, "custom:payouts.release_repeated", "custom:balances.read", "outbound_reconciliation_cases:list"];

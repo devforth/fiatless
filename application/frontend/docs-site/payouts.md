@@ -138,7 +138,7 @@ So once `getPayout` shows `confirmed` or `failed`, the payout's newest event say
 
 ### A new payout after one that failed
 
-A network can undo its last blocks, and then a payout that had failed can still arrive. While it can, a new payout of the same amount to the same address waits with `needs_operator`, so that the customer is not paid twice. It goes out by itself once the failed one can no longer arrive. If the failed one arrives, the operator [confirms the new one](#a-stuck-payout-the-operator-ends) on its transaction and sends nothing more. Do not pay the customer another way meanwhile. A payout for a different debt of the same amount to the same address waits too.
+A network can undo its last blocks, and then a payout that had failed can still arrive. While it can, a new payout of the same amount to the same address waits with `needs_operator`, so that the customer is not paid twice. It goes out by itself once the failed one can no longer arrive, or fails if its attempts are spent. If the failed one arrives, the operator [confirms the new one](#a-stuck-payout-the-operator-ends) on its transaction and sends nothing more. Do not pay the customer another way meanwhile. A payout for a different debt of the same amount to the same address waits too.
 
 ### A Solana payout on a congested cluster
 

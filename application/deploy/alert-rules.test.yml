@@ -348,7 +348,7 @@ tests:
           - &off_chain
             exp_labels: {network: tron, network_id: n1, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
-              summary: "1 payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took them out of the chain (network tron) and they have not landed again."
+              summary: "1 payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took the transaction that ended them, their own or another, out of the chain (network tron) and it has not confirmed again."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#outboundreconciliationneedsanoperator
       - eval_time: 36m
         alertname: OutboundReconciliationNeedsAnOperator
@@ -356,7 +356,7 @@ tests:
           - *off_chain
           - exp_labels: {status: operator_attention, job: fiatless, instance: api-1, severity: page}
             exp_annotations:
-              summary: "3 payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took them out of the chain (network ) and they have not landed again."
+              summary: "3 payouts, sweeps or gas top-ups need an operator: their cases are parked, or a chain reorganisation took the transaction that ended them, their own or another, out of the chain (network ) and it has not confirmed again."
               runbook: https://fiatless.devforth.io/operate/alerts/payouts#outboundreconciliationneedsanoperator
 
   # A Bitcoin consolidation not sent in 2 hours tickets, and clears once it is sent. One 12 hours in flight, however long

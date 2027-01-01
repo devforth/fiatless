@@ -103,8 +103,8 @@ waits. The gas limit also bounds what a payout to a contract, or a hostile token
 ## Sweeps {#sweep-policies}
 
 An asset is swept once it has a sweep policy and its network's **Auto sweep** is on. A policy is two amounts on the
-network's page: the least a customer address must hold to be swept, and what is left behind. Both are in whole units:
-`0.05` on ETH is 0.05 ETH. These assets have a policy from the start, which leaves nothing behind:
+network's page: an address is swept once it can send more than the first, and leaves the second behind. Both are in whole
+units: `0.05` on ETH is 0.05 ETH. These assets have a policy from the start, which leaves nothing behind:
 
 | Network | Native coin | Tokens |
 |---|---|---|

@@ -86,9 +86,9 @@ test("network status is one short label, in priority order", () => {
 
 test("sweep policy text keeps exact amounts and drops a zero retain", () => {
   assert.equal(sweepPolicyText(null, null), "—");
-  assert.equal(sweepPolicyText("10.000000000000000000", "0.000000000000000000"), "≥ 10");
-  assert.equal(sweepPolicyText("0.000000000000000001", "2.5"), "≥ 0.000000000000000001 · keep 2.5");
-  assert.equal(sweepPolicyText("123456789012345678901234567890.1", null), "≥ 123456789012345678901234567890.1");
+  assert.equal(sweepPolicyText("10.000000000000000000", "0.000000000000000000"), "10");
+  assert.equal(sweepPolicyText("0.000000000000000001", "2.5"), "0.000000000000000001 · keep 2.5");
+  assert.equal(sweepPolicyText("123456789012345678901234567890.1", null), "123456789012345678901234567890.1");
 });
 
 test("treasury explorer links follow each family's address route, or none", () => {
