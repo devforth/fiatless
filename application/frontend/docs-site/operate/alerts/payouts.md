@@ -227,20 +227,27 @@ SELECT version.txid, version.fee_rate_sat_per_vbyte,
 
 A reorg took a finished payout's transaction out of the chain, or the other transaction that had ended it. Normally there
 is nothing to do: it lands again, and the alert clears. Meanwhile the payout keeps its status and the merchant sees no
-change. **Count** and gap credits of that coin wait (`payout_off_chain`), unless a failed payout lost only the other
+change. **Count** and gap credits of that coin wait (`payout_off_chain`), unless the payout lost only the other
 transaction that had ended it.
 
 Run this query as the schema owner. It only reads:
 
 ```sql
 SELECT payout.id, payout.kind, network.name, network.network, payout.status, payout.tx_hash, allocation.nonce,
+       settled.metadata ->> 'nonce' AS settled_at_nonce,
        CASE WHEN payout.payment_hold_id IS NOT NULL THEN payout.destination_address END AS named_by_the_merchant
   FROM withdrawals AS payout
   JOIN blockchains AS network ON network.id = payout.blockchain_id
   LEFT JOIN chain_transactions AS settled ON settled.id = payout.chain_transaction_id
   LEFT JOIN evm_nonce_allocations AS allocation ON allocation.withdrawal_id = payout.id
  WHERE payout.status IN ('confirmed', 'failed')
-   AND (settled.state = 'reverted'
+   AND (settled.state = 'reverted' AND (payout.status = 'confirmed' OR ended_payout_may_land(payout.id))
+           AND NOT EXISTS ( -- its own transaction has paid since
+                SELECT 1 FROM signed_transaction_intents AS own
+                  JOIN chain_transactions AS landed
+                    ON landed.blockchain_id = own.blockchain_id AND landed.tx_hash = own.tx_hash
+                 WHERE own.withdrawal_id = payout.id AND landed.state <> 'reverted'
+                   AND withdrawal_transaction_outcome(payout.id, landed.id) IS DISTINCT FROM FALSE)
         OR (allocation.status = 'replaced' OR payout.status = 'failed' AND EXISTS (
                 SELECT 1 FROM bitcoin_transaction_intents WHERE withdrawal_id = payout.id))
            AND ended_payout_may_land(payout.id));
@@ -250,13 +257,20 @@ SELECT payout.id, payout.kind, network.name, network.network, payout.status, pay
   once. If the node refuses them, the log says why: remove the reason.
 - **A failed payout on EVM.** It is never sent again, and its empty nonce holds every later payout. Fill it at once, since
   the merchant's new payout for the same debt [waits for it](#repeat-waits): on the page of the payout with the next nonce
-  ([PayoutNotOnChain](#payoutnotonchain)).
-- **A payout on EVM confirmed on another transaction.** Look that transaction up on an explorer first. If no block holds it
-  and it used this payout's nonce, **do not fill the nonce**: the fill would take the payment's place, and the customer
-  would get nothing. Wait for it to land again, or send its raw bytes again. If it used another nonce, fill this payout's
-  own (`nonce` above), since its transaction could pay a second time. Type it in: the button may offer the payment's nonce,
-  which you must not fill. If that one is lower and still empty, the page refuses yours and says to fill the lower one
-  first: do not. Wait for the payment to land again, or send its raw bytes again, then fill yours.
+  ([PayoutNotOnChain](#payoutnotonchain)). But if you paid a customer by hand at that nonce, or the button names a
+  payment there, do not fill it: do what the next point says about the payment's nonce. The bytes of what the gateway
+  signed itself are in signed_transaction_intents.
+- **A payout on EVM confirmed on another transaction.** Look that transaction up on an explorer. Two nonces may be empty.
+  Settle the lower one first:
+  - This payout's own `nonce`, if the payment used another one. Fill it, since this payout's own transaction could pay a
+    second time: type it in, and if the page says a lower one is empty, fill that one first, unless it is the payment's.
+  - The payment's nonce (settled_at_nonce in the query), if no block holds the payment. Wait for it to land again, or send
+    its raw bytes again, but never once this payout's own transaction has paid: see on the explorer what took its nonce.
+    Until then, do not fill the payment's nonce, or the payment can never land. **Fill empty nonce** refuses it, but not
+    if the column is empty: then read the nonce on the explorer.
+
+  Do not pay the customer again: both payments could arrive. Are the payment's bytes lost, or did another transaction take
+  its nonce, as the gateway's next payout can? Then escalate it to whoever owns the deployment's funds.
 - **A payout on Bitcoin confirmed on another transaction.** The gateway sends nothing for it. Look that transaction up on
   an explorer. If no block holds it, wait for it to land again, or send its raw bytes again. Do not pay again with another
   coin: both payments could arrive.
@@ -511,9 +525,8 @@ anyway**, or it fails if its attempts are spent. If the network's scanner halted
 halt](../incidents/halted-scanner.md) first: nothing ends the wait before that.
 
 If the earlier payout is `confirmed`, someone paid it by hand, and a reorg took that payment or the payout's own
-transaction. Do not use the steps below, which could lose that payment: follow [PayoutOffChain](#payoutoffchain) for the
-earlier payout. If this one is for the same debt, [end it](#stuck-payout): once the payment is confirmed again, this one
-goes out by itself.
+transaction. Follow [PayoutOffChain](#payoutoffchain) for the earlier payout, not the steps below. If this one is for the
+same debt, [end it](#stuck-payout): once the payment is confirmed again, this one goes out by itself.
 
 - **On Tron, Solana and XRPL** it ends by itself, usually within minutes.
 - **On EVM** press **Fill empty nonce** in **Details** on its page. The button shows once a later payout is sent. If
@@ -586,7 +599,9 @@ back first, the payout goes out again by itself. Then acknowledge the `reserved_
 
 You pressed **This transaction paid it**, and a deep reorg took that transaction. The ledger gives the money back, and
 charges it again when the transaction lands again. Until then the payout stays `confirmed` and no button ends it, since the
-transaction may still land. Look it up on an explorer and tell the merchant what the chain shows.
+transaction may still land. Look it up on an explorer and tell the merchant what the chain shows. If it never lands, the
+alert stays on: silence it for that network and run [its query](#payoutoffchain) regularly, since a new case there no
+longer pages.
 
 ### A reorg took a confirmed Bitcoin payout, and another transaction spent its coin {#reorged-coin-spent}
 

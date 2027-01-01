@@ -411,8 +411,8 @@ func (s *RPCSource) typedTransaction(transaction *types.Transaction) (nodeTransa
 		return nodeTransaction{}, fmt.Errorf("recover sender: %w", err)
 	}
 	return nodeTransaction{
-		Hash: transaction.Hash(), From: sender, To: transaction.To(), Value: transaction.Value(),
-		Input: transaction.Data(), GasPrice: transaction.GasPrice(), ChainID: chainID,
+		Hash: transaction.Hash(), From: sender, To: transaction.To(), Nonce: new(transaction.Nonce()),
+		Value: transaction.Value(), Input: transaction.Data(), GasPrice: transaction.GasPrice(), ChainID: chainID,
 	}, nil
 }
 
@@ -496,6 +496,7 @@ type nodeTransaction struct {
 	Hash     common.Hash
 	From     common.Address
 	To       *common.Address
+	Nonce    *uint64
 	Value    *big.Int
 	Input    []byte
 	GasPrice *big.Int // fee fallback when a receipt omits effectiveGasPrice
@@ -580,6 +581,7 @@ func (s *RPCSource) observation(
 		TransactionIndex:  index,
 		From:              canonicalAddress(transaction.From),
 		To:                recipient,
+		Nonce:             transaction.Nonce,
 		ValueAtomic:       transaction.Value.String(),
 		FeeAtomic:         fee.String(),
 		Input:             hexutil.Encode(transaction.Input),

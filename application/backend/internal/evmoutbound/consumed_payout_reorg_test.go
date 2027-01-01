@@ -58,6 +58,9 @@ func TestTheConsumedNonceDoorFailsAPayoutAReorgTook(t *testing.T) {
 				state.ActiveHolds != 0 || state.FailedEvents != 1 {
 				t.Fatalf("the failed payout is %+v, want failed with its holds released and announced once", state)
 			}
+			if listed := offChainByTheRunbook(t, fixture); len(listed) != 0 {
+				t.Errorf("the runbook still lists %v, whose transaction can land no more", listed)
+			}
 
 			second := createPreparationWithdrawal(t, fixture, fixture.tokenAssetID, "1.25")
 			sendQueued(t, fixture, signed.Nonce()+1)
@@ -269,9 +272,10 @@ func TestTheGapAReorgedFailedPayoutLeavesIsFilled(t *testing.T) {
 		testutil.WithTriggersDisabled(t, fixture.db, "chain_transactions", func(tx *gorm.DB) {
 			testutil.MustExec(t, tx, `
 				INSERT INTO chain_transactions
-				SELECT (jsonb_populate_record(one, jsonb_build_object('id', ?::text, 'tx_hash', next.tx_hash))).*
+				SELECT (jsonb_populate_record(one, jsonb_build_object('id', ?::text, 'tx_hash', next.tx_hash,
+				       'metadata', jsonb_build_object('nonce', ?::numeric)))).*
 				  FROM chain_transactions AS one, withdrawals AS next WHERE one.id = ? AND next.id = ?`,
-				transactionID, landing.transaction.ID, next)
+				transactionID, signed.Nonce()+1, landing.transaction.ID, next)
 		})
 		// Settled as its lane leaves it, but for its postings and events: put back before the fixture checks those.
 		settled := func(set string) {

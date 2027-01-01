@@ -11,7 +11,7 @@
       { k: 'Treasury', v: gap.treasury },
     ]"
     :unready="nonce.trim() === ''"
-    note="Look the treasury up on an explorer that is not your node: its next nonce must be this one. If you paid a customer by hand at this nonce and a reorg took that payment back, do not fill it: that payment could never arrive. Fiatless sends a transfer of nothing from the treasury to itself at it, and the treasury pays the fee. A sent transfer cannot be taken back."
+    note="Look the treasury up on an explorer that is not your node: its next nonce must be this one. If you paid a customer by hand at this nonce and a reorg took that payment back, do not fill it, since that payment could never arrive, unless the payout's own transaction has paid the customer since: then that payment would pay a second time. Fiatless sends a transfer of nothing from the treasury to itself at it, and the treasury pays the fee. A sent transfer cannot be taken back."
     confirm="Fill nonce"
     done="Asked. Fiatless signs it once it reads the nonce still empty, and the payout lands behind it."
     @toggle="toggle"

@@ -1,7 +1,9 @@
 -- Rule: a nonce gap fill takes only a nonce below a waiting payout that the gateway never signed, or left empty
---   (evm_nonce_left_empty); it changes only its status (never its signed bytes) and is never deleted.
+--   (evm_nonce_left_empty), and where no payment a reorg took may land again (evm_payment_lost_at_nonce); it changes
+--   only its status (never its signed bytes) and is never deleted.
 -- Mechanism: re-check only, on insert, update and delete.
--- Without it: a gap fill could spend a payout's nonce, or its signed bytes change after signing.
+-- Without it: a gap fill could spend the nonce of a payout or of a payment by hand, or its signed bytes change after
+--   signing.
 CREATE OR REPLACE FUNCTION public.guard_evm_nonce_gap_fill() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path TO 'pg_catalog', 'public'
@@ -58,6 +60,11 @@ BEGIN
                AND ours.nonce = NEW.nonce
                AND NOT public.evm_nonce_left_empty(ours.id))) THEN
         RAISE EXCEPTION 'a nonce gap fill takes only a nonce never signed by the gateway, below a waiting payout'
+            USING ERRCODE = '23514';
+    END IF;
+    IF (TG_OP = 'INSERT' OR (NEW.status = 'signed' AND OLD.status = 'requested')) AND
+       public.evm_payment_lost_at_nonce(NEW.blockchain_id, NEW.address, NEW.nonce) IS NOT NULL THEN
+        RAISE EXCEPTION 'a nonce gap fill never takes the nonce of a payment a reorg took'
             USING ERRCODE = '23514';
     END IF;
     RETURN NEW;

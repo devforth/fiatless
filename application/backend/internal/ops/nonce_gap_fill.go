@@ -16,6 +16,7 @@ const (
 	GapFillNonceNotBelow    = "nonce_not_below_the_payout"
 	GapFillNonceSignedByUs  = "nonce_signed_by_the_gateway"
 	GapFillAlreadyRequested = "fill_already_requested"
+	GapFillPaymentReorged   = "payment_at_nonce_reorged"
 	GapFillNotTheTreasury   = "nonce_gap_not_at_the_treasury"
 
 	nonceGapFillConsoleAction = "admin_console.withdrawals.fill_nonce_gap"
@@ -37,7 +38,8 @@ type RequestedNonceFill struct {
 
 // Asks the payout lane to fill an empty treasury nonce below a waiting payout with a zero-value transfer to the
 // treasury itself. The lane signs it only while the nonce is the empty one at the scanner's latest canonical block; this
-// door refuses a nonce the gateway signed at, unless its payout ended and left it empty, or one not below the payout's.
+// door refuses a nonce the gateway signed at, unless its payout ended and left it empty, one a payment a reorg took may
+// land at again (evm_payment_lost_at_nonce), or one not below the payout's.
 func FillNonceGap(ctx context.Context, db *gorm.DB, request FillNonceGapRequest) (RequestedNonceFill, error) {
 	door, err := request.ConsoleDoor.checked()
 	if err != nil {
@@ -87,6 +89,7 @@ func FillNonceGap(ctx context.Context, db *gorm.DB, request FillNonceGapRequest)
 				"nonce %s is not below the payout's own nonce %s", nonce, waiting[0].Nonce)}
 		}
 		var signed, live bool
+		var payment string
 		if err := tx.Raw(`
 			SELECT EXISTS (
 			           SELECT 1 FROM evm_nonce_allocations AS ours
@@ -94,13 +97,21 @@ func FillNonceGap(ctx context.Context, db *gorm.DB, request FillNonceGapRequest)
 			            WHERE ours.blockchain_id = ? AND ours.address = ? AND ours.nonce = ?::numeric
 			              AND NOT public.evm_nonce_left_empty(ours.id)),
 			       EXISTS (SELECT 1 FROM evm_nonce_gap_fills
-			                WHERE blockchain_id = ? AND address = ? AND nonce = ?::numeric AND status <> 'refused')`,
-			network, address, nonce, network, address, nonce).Row().Scan(&signed, &live); err != nil {
+			                WHERE blockchain_id = ? AND address = ? AND nonce = ?::numeric AND status <> 'refused'),
+			       COALESCE(public.evm_payment_lost_at_nonce(?, ?, ?::numeric), '')`,
+			network, address, nonce, network, address, nonce, network, address, nonce).Row().
+			Scan(&signed, &live, &payment); err != nil {
 			return fmt.Errorf("read what the gateway signed at the nonce: %w", err)
 		}
 		if signed {
 			return &DoorRefusal{Code: GapFillNonceSignedByUs, Message: fmt.Sprintf(
 				"the gateway signed a transaction at nonce %s; filling it would take that transaction's nonce", nonce)}
+		}
+		if payment != "" {
+			return &DoorRefusal{Code: GapFillPaymentReorged, Message: fmt.Sprintf(
+				"a payout was confirmed on transaction %s at nonce %s, and a reorg took it: a fill would cancel it for good. "+
+					"If a lower nonce is empty, fill that one first. The runbook's PayoutOffChain says what comes next",
+				payment, nonce)}
 		}
 		if live {
 			return &DoorRefusal{Code: GapFillAlreadyRequested,

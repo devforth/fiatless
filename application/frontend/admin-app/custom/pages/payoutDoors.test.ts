@@ -172,8 +172,9 @@ test("beside an earlier payout that may still arrive there is no Send anyway and
 test("a payout that waits for an earlier one says how to end the wait on its network, to whoever may end a payout", async () => {
   const gap = (fields: Record<string, unknown>) => ({ ...MAY_ARRIVE, nonce_gap: { ...NONCES, ...fields } });
   const FIRST =
-    /If the earlier one failed, press “Fill empty nonce” to stop it: it shows here once a later payout is sent\. If there is none, first make a small.*If it is confirmed, do not:/;
-  const PRESS = /If the earlier one failed, press “Fill empty nonce” to stop it\. If it is confirmed, do not:/;
+    /If the earlier one failed, press “Fill empty nonce” to stop it: it shows here once a later payout is sent\. If there is none, first make a small.*If it is confirmed, follow the runbook/;
+  const PRESS =
+    /If the earlier one failed, press “Fill empty nonce” to stop it\. If it is confirmed, follow the runbook/;
   const COIN =
     /On Bitcoin that may never happen\. If the earlier one failed, wait, or pay by hand, but only with its coin.*If it is confirmed, do not:/;
   for (const [fields, read, says] of [
@@ -696,6 +697,14 @@ test("the payout's page says what the fill asked for did", async () => {
     [
       { fill_status: "refused", fill_refusal_code: "lower_nonce_empty" },
       /Nonce 7 was not filled: a lower nonce is empty too\. Fill that one first/,
+    ],
+    [
+      { fill_status: "refused", fill_refusal_code: "payment_at_nonce_reorged" },
+      /Nonce 7 is not filled: it is the nonce of a payment a reorg took\. Follow the runbook/,
+    ],
+    [
+      { fill_status: "signed", fill_refusal_code: "payment_at_nonce_reorged", empty_nonce: null },
+      /Nonce 7 is not filled: it is the nonce of a payment a reorg took\. Follow the runbook/,
     ],
   ] as const)
     assert.match((await waitsAt({ ...NONCES, fill_nonce: "7", ...fields })).text(), says);

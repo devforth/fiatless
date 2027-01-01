@@ -48,6 +48,7 @@ type rpcTransaction struct {
 	Hash             common.Hash     `json:"hash"`
 	From             *common.Address `json:"from"`
 	To               *common.Address `json:"to"`
+	Nonce            json.RawMessage `json:"nonce"`
 	Value            *hexutil.Big    `json:"value"`
 	Input            hexutil.Bytes   `json:"input"`
 	Type             hexutil.Uint64  `json:"type"`
@@ -59,6 +60,7 @@ type rpcTransaction struct {
 	TransactionIndex *hexutil.Uint64 `json:"transactionIndex"`
 	// What the signature commits to, derived as the entry decodes.
 	signedChain *big.Int
+	nonce       *hexutil.Uint64
 }
 
 // Decoded one at a time, each refused at once without a field its conversion needs: a node's list of incomplete
@@ -97,6 +99,9 @@ func (t *rpcTransaction) complete() (err error) {
 	case t.Value == nil:
 		return fmt.Errorf("transaction %s has no value", t.Hash.Hex())
 	}
+	if err := t.known(t.Nonce, "nonce", &t.nonce); err != nil {
+		return err
+	}
 	t.signedChain, err = t.signedChainID()
 	return err
 }
@@ -113,8 +118,8 @@ func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) 
 		return nodeTransaction{}, fmt.Errorf("transaction %s reports index %d at position %d", t.Hash.Hex(), uint64(*t.TransactionIndex), index)
 	}
 	converted := nodeTransaction{
-		Hash: t.Hash, From: *t.From, To: t.To, Value: new(big.Int).Set(t.Value.ToInt()), Input: []byte(t.Input),
-		ChainID: t.signedChain,
+		Hash: t.Hash, From: *t.From, To: t.To, Nonce: (*uint64)(t.nonce), Value: new(big.Int).Set(t.Value.ToInt()),
+		Input: []byte(t.Input), ChainID: t.signedChain,
 	}
 	if t.GasPrice != nil {
 		converted.GasPrice = new(big.Int).Set(t.GasPrice.ToInt())
@@ -122,16 +127,25 @@ func (t rpcTransaction) node(blockHash common.Hash, position uint64, index int) 
 	return converted, nil
 }
 
+// Reads a field as go-ethereum does, which refuses a malformed one on the types it decodes; any other type is carried
+// whatever it holds, and into stays nil.
+func (t rpcTransaction) known(raw json.RawMessage, name string, into any) error {
+	if t.Type > types.SetCodeTxType || raw == nil {
+		return nil
+	}
+	if err := json.Unmarshal(raw, into); err != nil {
+		// The provider's raw bytes: bounded, and made valid UTF-8.
+		shown := strings.ToValidUTF8(string(raw[:min(len(raw), 66)]), "?")
+		return fmt.Errorf("type %d transaction %s reports a malformed %s %s: %w", t.Type, t.Hash.Hex(), name, shown, err)
+	}
+	return nil
+}
+
 // The chain ID the signature commits to, derived as the typed path derives it.
 func (t rpcTransaction) signedChainID() (*big.Int, error) {
 	var v *hexutil.Big
-	// go-ethereum refuses a malformed v on the types it decodes; any other type is carried whatever its v.
-	if t.Type <= types.SetCodeTxType && t.V != nil {
-		if err := json.Unmarshal(t.V, &v); err != nil {
-			// The provider's raw bytes: bounded, and made valid UTF-8.
-			shown := strings.ToValidUTF8(string(t.V[:min(len(t.V), 66)]), "?")
-			return nil, fmt.Errorf("type %d transaction %s reports a malformed v %s: %w", t.Type, t.Hash.Hex(), shown, err)
-		}
+	if err := t.known(t.V, "v", &v); err != nil {
+		return nil, err
 	}
 	switch t.Type {
 	case types.LegacyTxType:

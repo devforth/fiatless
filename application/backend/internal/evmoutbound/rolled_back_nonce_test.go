@@ -1,11 +1,13 @@
 package evmoutbound
 
 import (
+	"cmp"
 	"math/big"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/devforth/fiatless/application/backend/internal/ops"
 	"github.com/devforth/fiatless/application/backend/internal/ops/opstest"
 	"github.com/devforth/fiatless/application/backend/internal/outbound"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
@@ -215,10 +217,8 @@ func TestAnEndedPayoutWhoseNonceARollbackEmptiedIsCounted(t *testing.T) {
 			if !countedOffChain(t, r.fixture, r.first.WithdrawalID) {
 				t.Error("the ended payout's bytes may land again, and nothing counts it")
 			}
-			var listed []struct{ ID uuid.UUID }
-			if err := r.fixture.db.Raw(testutil.DocsQuery(t, "operate/alerts/payouts.md", "SELECT payout.id, payout.kind, network.name")).
-				Scan(&listed).Error; err != nil || len(listed) != 1 || listed[0].ID != r.first.WithdrawalID {
-				t.Errorf("the runbook lists %v (%v), want the ended payout alone", listed, err)
+			if listed := offChainByTheRunbook(t, r.fixture); !slices.Equal(listed, []uuid.UUID{r.first.WithdrawalID}) {
+				t.Errorf("the runbook lists %v, want the ended payout alone", listed)
 			}
 		})
 	}
@@ -424,4 +424,173 @@ func TestARetiredNonceProofIsMadeAgainAndFreesTheRepeat(t *testing.T) {
 	reconcilePayouts(t, r.fixture, consumedNonceNode(r.signed), 4)
 	sinkProofs(t, r.fixture.db, r.fixture.blockchainID)
 	requireClaims(t, r.fixture, repeat)
+}
+
+// Lands a payment by hand for the payout, as the scanner records it: from sender, at this nonce.
+func payByHandAt(t *testing.T, r *rolledBackProof, payout uuid.UUID, sender string, nonce uint64, position int64) string {
+	t.Helper()
+	hash := "0x" + strings.Repeat("ab", 32)
+	testutil.RecordPaymentByHand(t, r.fixture.db, payout, hash, position, 21_000, 0)
+	testutil.MustExec(t, r.fixture.db, `UPDATE chain_transactions
+		   SET sender_address = ?, metadata = jsonb_build_object('nonce', ?::numeric) WHERE tx_hash = ?`, sender, nonce, hash)
+	return hash
+}
+
+// A reorg takes a payment by hand and the proof the payout ended on. At the payout's nonce a fill would cancel the
+// payment; at another one, or from another sender, the fill stops the payout's own bytes, which could pay twice.
+func TestAFillTakesNoNonceOfAPaymentAReorgTook(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		sender string
+		nonce  uint64
+		filled bool
+	}{
+		"at the payout's nonce": {nonce: 7},
+		"at another nonce":      {nonce: 9, filled: true},
+		"from another sender":   {sender: "0x" + strings.Repeat("e", 40), nonce: 7, filled: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := evictedProof(t)
+			confirmPayoutChain(t, r.fixture.db, r.fixture.blockchainID, 1, 0)
+			hash := payByHandAt(t, r, r.first.WithdrawalID, cmp.Or(tc.sender, r.fixture.signerAddress), tc.nonce, 1)
+			r.prove(t, 2)
+			if _, err := opstest.PaidBy(t, r.fixture.db, r.first.WithdrawalID, hash); err != nil {
+				t.Fatalf("premise: confirm the payout on the payment by hand: %v", err)
+			}
+			r.sendNext(t)
+			reorgOutPayout(t, r.fixture.db, r.fixture.blockchainID, hash)
+			rollBackAbove(t, r.fixture, 0, 9)
+			_, err := opstest.FillNonceGap(t, r.fixture.db, r.next, 7)
+			want := []uint64{8}
+			if tc.filled {
+				want = []uint64{7, 8}
+				if err != nil {
+					t.Errorf("the payment does not need nonce 7; Fill empty nonce answers %v", err)
+				}
+			} else {
+				opstest.RequireRefusal(t, err, ops.GapFillPaymentReorged, "the fill")
+				testutil.RequireRefusal(t, fillPastTheDoor(t, r.fixture, r.next, 7), "23514",
+					"a nonce gap fill never takes the nonce of a payment a reorg took", "a fill written past the door")
+			}
+			if sent := laneSends(t, r.fixture, treasuryNonceNode(r.signed, 7)); !slices.Equal(sent, want) {
+				t.Errorf("the lane sends %v, want %v", sent, want)
+			}
+		})
+	}
+}
+
+// The payment used nonce 8, above the payout's own 7. Once the payout's own bytes land and pay, the payment would pay a
+// second time, and the fill takes its nonce; not while those bytes failed there, or a reorg took them too.
+func TestAFillTakesThePaymentsNonceOnceThePayoutsOwnBytesPaid(t *testing.T) {
+	t.Parallel()
+	for name, own := range map[string]struct {
+		state     string
+		succeeded bool
+		filled    bool
+	}{
+		"paid":                 {"detected", true, true},
+		"failed there":         {"detected", false, false},
+		"taken by a reorg too": {"reverted", true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := evictedProof(t)
+			confirmPayoutChain(t, r.fixture.db, r.fixture.blockchainID, 1, 0)
+			hash := payByHandAt(t, r, r.first.WithdrawalID, r.fixture.signerAddress, 8, 1)
+			r.prove(t, 2)
+			if _, err := opstest.PaidBy(t, r.fixture.db, r.first.WithdrawalID, hash); err != nil {
+				t.Fatalf("premise: confirm the payout on the payment by hand: %v", err)
+			}
+			r.next = createPreparationWithdrawal(t, r.fixture, r.fixture.tokenAssetID, "1.25")
+			sendQueued(t, r.fixture, 9)
+			reorgOutPayout(t, r.fixture.db, r.fixture.blockchainID, hash)
+			rollBackAbove(t, r.fixture, 0, 9)
+			_, err := opstest.FillNonceGap(t, r.fixture.db, r.next, 8)
+			opstest.RequireRefusal(t, err, ops.GapFillPaymentReorged, "the fill while the payment is the only one")
+			landWithdrawalTransaction(t, r.fixture.db, r.fixture.blockchainID, r.first.TxHash, own.state)
+			testutil.MustExec(t, r.fixture.db, `UPDATE chain_transactions SET succeeded = ? WHERE tx_hash = ?`,
+				own.succeeded, r.first.TxHash)
+			_, err = opstest.FillNonceGap(t, r.fixture.db, r.next, 8)
+			want := []uint64{9}
+			if own.filled {
+				want = []uint64{8, 9}
+				if err != nil {
+					t.Errorf("the payout's own bytes paid, and the payment at 8 would pay again; the fill answers %v", err)
+				}
+			} else {
+				opstest.RequireRefusal(t, err, ops.GapFillPaymentReorged, "the fill")
+			}
+			if sent := laneSends(t, r.fixture, treasuryNonceNode(r.signed, 8)); !slices.Equal(sent, want) {
+				t.Errorf("the lane sends %v, want %v", sent, want)
+			}
+			// Beside it the runbook says what an unpaid customer needs.
+			if listed := offChainByTheRunbook(t, r.fixture); slices.Contains(listed, r.first.WithdrawalID) == own.filled {
+				t.Errorf("the runbook lists %v, the payout paid: %v", listed, own.filled)
+			}
+		})
+	}
+}
+
+func offChainByTheRunbook(t *testing.T, fixture preparationFixture) (listed []uuid.UUID) {
+	t.Helper()
+	var rows []struct{ ID uuid.UUID }
+	query := testutil.DocsQuery(t, "operate/alerts/payouts.md", "SELECT payout.id, payout.kind, network.name")
+	if err := fixture.db.Raw(query).Scan(&rows).Error; err != nil {
+		t.Fatalf("run the runbook's query: %v", err)
+	}
+	for _, row := range rows {
+		listed = append(listed, row.ID)
+	}
+	return listed
+}
+
+func fillPastTheDoor(t *testing.T, fixture preparationFixture, waiting uuid.UUID, nonce uint64) error {
+	t.Helper()
+	audit := uuid.New()
+	testutil.MustExec(t, fixture.db, `
+		INSERT INTO audit_events (id, actor_type, actor_id, action, target_type, target_id, occurred_at)
+		VALUES (?, 'admin_user', 'owner@example.test', 'withdrawal.nonce_gap_fill_requested', 'withdrawal', ?,
+		        clock_timestamp())`, audit, waiting.String())
+	return fixture.db.Exec(`
+		INSERT INTO evm_nonce_gap_fills (blockchain_id, address, nonce, withdrawal_id, requested_by, reason, audit_event_id)
+		VALUES (?, ?, ?, ?, 'owner@example.test', 'probe', ?)`, fixture.blockchainID, fixture.signerAddress, nonce,
+		waiting, audit).Error
+}
+
+// A payout Fiatless never signed is paid by hand at nonce 6, where a fill was already asked for or had already ended.
+// Once a reorg takes the payment, the lane neither signs nor sends that fill, and the door takes no other.
+func TestTheLaneLeavesANonceToThePaymentAReorgTook(t *testing.T) {
+	t.Parallel()
+	for _, asked := range []bool{true, false} {
+		t.Run(map[bool]string{true: "a fill asked for", false: "a fill that ended"}[asked], func(t *testing.T) {
+			t.Parallel()
+			r := evictedProof(t)
+			confirmPayoutChain(t, r.fixture.db, r.fixture.blockchainID, 1, 0)
+			waits, position := "7 above none 6 filled payment_at_nonce_reorged", int64(100)
+			if asked {
+				waits, position = "7 above 6 6 refused payment_at_nonce_reorged", 1
+				if _, err := opstest.FillNonceGap(t, r.fixture.db, r.first.WithdrawalID, 6); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				landedFill(t, r.fixture, r.signed, r.first.WithdrawalID, 6, true)
+			}
+			unsigned := createPreparationWithdrawal(t, r.fixture, r.fixture.tokenAssetID, "1.5")
+			hash := payByHandAt(t, r, unsigned, r.fixture.signerAddress, 6, position)
+			if _, err := opstest.PaidBy(t, r.fixture.db, unsigned, hash); err != nil {
+				t.Fatalf("premise: confirm the unsigned payout on the payment by hand: %v", err)
+			}
+			_, err := opstest.FillNonceGap(t, r.fixture.db, r.first.WithdrawalID, 6)
+			opstest.RequireRefusal(t, err, ops.GapFillAlreadyRequested, "a second fill while the payment stands")
+			reorgOutPayout(t, r.fixture.db, r.fixture.blockchainID, hash)
+			rollBackAbove(t, r.fixture, 0, 9)
+			if sent := laneSends(t, r.fixture, treasuryNonceNode(r.signed, 6)); !slices.Equal(sent, []uint64{7}) {
+				t.Errorf("the lane sends %v, want the payout at 7 alone", sent)
+			}
+			requireWaitingNonce(t, r.fixture.db, r.first.WithdrawalID, nil, waits)
+			_, err = opstest.FillNonceGap(t, r.fixture.db, r.first.WithdrawalID, 6)
+			opstest.RequireRefusal(t, err, ops.GapFillPaymentReorged, "another fill")
+		})
+	}
 }

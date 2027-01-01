@@ -316,6 +316,12 @@ func TestAChainIDTheSignatureDoesNotCommitToIsRefusedOnEveryPath(t *testing.T) {
 			map[string]any{"type": "0x7f", "chainId": nil, "v": "0x00"}, "", leadingZero},
 		{"a deposit (0x7e) with a numeric v", 0,
 			map[string]any{"type": "0x7e", "chainId": nil, "v": 0}, "", "cannot unmarshal non-string"},
+		{"a type-2 transaction with a malformed nonce", 0, map[string]any{"nonce": "0x00"},
+			refused(0, 2, `reports a malformed nonce "0x00"`), leadingZero},
+		{"a deposit (0x7e) with a malformed nonce", 0,
+			map[string]any{"type": "0x7e", "chainId": nil, "nonce": "0x00"}, "", leadingZero},
+		{"an unknown type (0x71) with a nonce over 64 bits", 0,
+			map[string]any{"type": "0x71", "chainId": nil, "nonce": "0x10000000000000000"}, "", "hex number > 64 bits"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			edited := recorded.with(t, test.index, test.fields)

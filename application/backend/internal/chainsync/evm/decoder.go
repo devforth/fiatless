@@ -49,6 +49,7 @@ type Observation struct {
 	TransactionIndex uint64
 	From             string
 	To               *string
+	Nonce            *uint64
 	ValueAtomic      string
 	FeeAtomic        string
 	Input            string
@@ -178,6 +179,11 @@ func (d *Decoder) Decode(observation Observation) (scan.DecodedTransaction, erro
 		RecipientAddress: to,
 		Succeeded:        observation.Succeeded,
 		Events:           make([]scan.Event, 0, len(logs)+2),
+	}
+
+	// A payment by hand keeps its nonce from a fill once a reorg took it (evm_payment_lost_at_nonce).
+	if observation.Nonce != nil {
+		decoded.Metadata = fmt.Appendf(nil, `{"nonce":%d}`, *observation.Nonce)
 	}
 
 	if observation.Succeeded && value.Sign() > 0 {

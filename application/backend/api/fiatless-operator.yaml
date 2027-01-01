@@ -905,6 +905,11 @@ paths:
         - `fill_already_requested`: a fill of that nonce is on its way or done.
         - `nonce_gap_not_at_the_treasury`: the transaction is a sweep from a
           customer address, and Fiatless fills only the treasury's nonces.
+        - `payment_at_nonce_reorged`: a payout is confirmed on a transaction
+          the treasury sent at that nonce, and a reorg took it. It may land
+          again, and the fill would cancel it for good. This refusal ends
+          once a transaction the payout itself signed is on chain, unless
+          that one did not pay it: the other would then pay a second time.
 
         Send the `nonce`, a `reason`, and the id of the audit event the console
         recorded for the person, a few minutes ago at most, with these very

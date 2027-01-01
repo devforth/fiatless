@@ -230,6 +230,9 @@ func TestRPCSourceBuildsStrictNodeOnlyDecoderObservations(t *testing.T) {
 		!strings.HasSuffix(decoded.Events[1].EventKey, ":fee") {
 		t.Fatalf("unexpected decoded event keys: %#v", decoded.Events)
 	}
+	if string(decoded.Metadata) != `{"nonce":7}` {
+		t.Fatalf("the transaction records %s, want its nonce", decoded.Metadata)
+	}
 }
 
 func TestRPCSourceHeaderDoesNotReadBlockBodyOrReceipts(t *testing.T) {

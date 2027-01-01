@@ -1,13 +1,17 @@
 -- Rule: lists each EVM transaction the gateway signed that waits on its nonce: in no block yet, or taken out by a reorg
 --   and sent again. Beside it: the lowest nonce of the gap just below it, where the gateway signed nothing it still
---   sends, and the newest fill asked for it.
+--   sends, and the newest fill asked for it, with why it was refused or is held back.
 -- Mechanism: read only: the fill door and the console's payout page read it.
 -- Without it: nothing says which nonce holds a sent payout, or why a fill was refused.
 CREATE OR REPLACE VIEW public.evm_waiting_nonces AS
 SELECT waiting.withdrawal_id, waiting.blockchain_id, waiting.address, waiting.nonce,
        CASE WHEN waiting.nonce > 0 AND below.nonce IS DISTINCT FROM waiting.nonce - 1
             THEN COALESCE(below.nonce + 1, waiting.nonce - 1) END AS empty_nonce,
-       fill.nonce AS fill_nonce, fill.status AS fill_status, fill.refusal_code AS fill_refusal_code
+       fill.nonce AS fill_nonce, fill.status AS fill_status,
+       -- A signed fill is held back, not refused, while a payment a reorg took may land at its nonce.
+       COALESCE(fill.refusal_code, CASE WHEN public.evm_payment_lost_at_nonce(
+            waiting.blockchain_id, waiting.address, fill.nonce) IS NOT NULL
+            THEN 'payment_at_nonce_reorged' END) AS fill_refusal_code
   FROM public.evm_nonce_allocations AS waiting
   JOIN public.signed_transaction_intents AS intent
     ON intent.evm_nonce_allocation_id = waiting.id AND intent.withdrawal_id = waiting.withdrawal_id

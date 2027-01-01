@@ -183,13 +183,11 @@ func TestAPayoutFailedOnAProofADeepReorgTookIsPaidOnce(t *testing.T) {
 	}
 }
 
-// A payout confirmed on the transfer a person sent by hand at nonce 1, after an outside transaction took its nonce 0. A
-// deep reorg takes both; the payout's own bytes land at 0, and the transfer lands again behind them.
-func TestAPayoutPaidByHandWhoseOwnBytesLandAfterADeepReorgIsNamed(t *testing.T) {
-	t.Parallel()
+// A payout confirmed on the transfer a person sent by hand at nonce 1, after an outside transaction took its nonce 0.
+func seedPaidByHandLane(t *testing.T, followed uint64) (consumedNonceLane, *types.Transaction) {
+	t.Helper()
 	lane := seedConsumedNonceLane(t)
 	lane.nameTheTreasuryWallet(t)
-	const followed, raised = 2, 12
 	lane.followReorgs(t, followed)
 	key, err := crypto.HexToECDSA(strings.Repeat("1", 64))
 	if err != nil {
@@ -208,6 +206,48 @@ func TestAPayoutPaidByHandWhoseOwnBytesLandAfterADeepReorgIsNamed(t *testing.T) 
 	if _, err := opstest.PaidBy(t, lane.db, lane.withdrawalID, strings.ToLower(byHand.Hash().Hex())); err != nil {
 		t.Fatalf("premise: confirm the payout on the transfer by hand: %v", err)
 	}
+	return lane, byHand
+}
+
+// A deep reorg takes both, and the next payout waits at nonce 2. The fill takes nonce 0 from the payout's own bytes and
+// is refused the transfer's nonce 1, so the customer is paid once.
+func TestAFillAfterADeepReorgLeavesThePaymentByHandItsNonce(t *testing.T) {
+	t.Parallel()
+	const followed, raised = 2, 12
+	lane, byHand := seedPaidByHandLane(t, followed)
+	var assetID uuid.UUID
+	if err := lane.db.Raw(`SELECT chain_asset_id FROM withdrawals WHERE id = ?`, lane.withdrawalID).Row().
+		Scan(&assetID); err != nil {
+		t.Fatal(err)
+	}
+	next := lane.sendPayout(t, assetID, followed)
+	lane.reorgPastDepth(t, raised)
+	_, err := opstest.FillNonceGap(t, lane.db, next, 1)
+	opstest.RequireRefusal(t, err, ops.GapFillPaymentReorged, "the fill of the transfer's nonce")
+	if _, err := opstest.FillNonceGap(t, lane.db, next, 0); err != nil {
+		t.Fatalf("nonce 0 is empty and the payout's own bytes may land at it; Fill empty nonce answers %v", err)
+	}
+	lane.runLanes(t, raised, 1)
+	var wire []byte
+	if err := lane.db.Raw(`SELECT signed_transaction_bytes FROM evm_nonce_gap_fills`).Row().Scan(&wire); err != nil {
+		t.Fatal(err)
+	}
+	fill := new(types.Transaction)
+	if err := fill.UnmarshalBinary(wire); err != nil {
+		t.Fatal(err)
+	}
+	lane.land(t, raised, fill, byHand, lane.signedBytes(t, next))
+	if status := lane.statusOf(t, next); status != "confirmed" || lane.standing(t, byHand) != 1 {
+		t.Errorf("the next payout is %s and the transfer by hand stands %d times, want confirmed and once", status,
+			lane.standing(t, byHand))
+	}
+}
+
+// A deep reorg takes both; the payout's own bytes land at 0, and the transfer lands again behind them.
+func TestAPayoutPaidByHandWhoseOwnBytesLandAfterADeepReorgIsNamed(t *testing.T) {
+	t.Parallel()
+	const followed, raised = 2, 12
+	lane, byHand := seedPaidByHandLane(t, followed)
 	lane.reorgPastDepth(t, raised)
 	if status := lane.statusOf(t, lane.withdrawalID); status != "confirmed" || lane.standing(t, byHand) != 0 {
 		t.Fatalf("premise: the payout is %s with its transfer standing %d times, want confirmed on a reverted one", status,

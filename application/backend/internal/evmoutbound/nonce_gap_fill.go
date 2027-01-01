@@ -20,10 +20,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// Why a requested fill was never signed: the nonce was not the empty one at the scanner's latest block.
+// Why a requested fill was never signed: the nonce was not the empty one at the scanner's latest block, or a payment a
+// reorg took may land at it again.
 const (
 	gapNonceTakenCode      = "nonce_already_taken"
 	gapNonceLowerEmptyCode = "lower_nonce_empty"
+	gapNoncePaymentCode    = "payment_at_nonce_reorged"
 )
 
 const (
@@ -53,6 +55,7 @@ type nonceGapFill struct {
 	BlockHash     *string    `gorm:"column:block_hash"`
 	Proven        bool       `gorm:"column:proven"`
 	ProofSunk     bool       `gorm:"column:proof_sunk"`
+	PaymentLost   bool       `gorm:"column:payment_lost"`
 }
 
 func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, reorgDepth uint64) ([]nonceGapFill, error) {
@@ -67,7 +70,8 @@ func (s *Store) openNonceGapFills(ctx context.Context, networkIDs []uuid.UUID, r
 		       confirmed.id AS block_id, confirmed.position AS block_position, confirmed.block_hash,
 		       proof.block_position IS NOT NULL AS proven,
 		       COALESCE(proof.block_position <= evm_nonce_proof_position(fill.blockchain_id, ?::bigint), FALSE)
-		           AS proof_sunk
+		           AS proof_sunk,
+		       evm_payment_lost_at_nonce(fill.blockchain_id, fill.address, fill.nonce) IS NOT NULL AS payment_lost
 		  FROM evm_nonce_gap_fills AS fill
 		  JOIN chain_runtime_identities AS runtime
 		    ON runtime.blockchain_id = fill.blockchain_id AND runtime.namespace = 'eip155'
@@ -130,8 +134,9 @@ func (s *Store) moveNonceGapFill(ctx context.Context, fill nonceGapFill, status,
 }
 
 // An operator asked for these: each fill is signed only while its nonce is the empty one at the scanner's newest
-// canonical block, is sent byte for byte while that block shows the nonce empty, and ends once a proof that the nonce
-// is taken, read at the confirmed block, has sunk below the followed reorg depth, since a reorg can empty it above.
+// canonical block, is sent byte for byte while that block shows the nonce empty and no payment a reorg took may land at
+// it, and ends once a proof that the nonce is taken, read at the confirmed block, has sunk below the followed reorg
+// depth, since a reorg can empty it above.
 func (w *Worker) fillNonceGaps(ctx context.Context) error {
 	// A fill is the treasury's alone, signed with its key; a deposit address's gap is an operator's (ops.FillNonceGap).
 	if w.sweeps {
@@ -169,6 +174,11 @@ func (w *Worker) fillNonceGap(ctx context.Context, network Network, fill nonceGa
 	}
 	if fill.Status != nonceGapFillRequested {
 		if account <= nonce {
+			if fill.PaymentLost {
+				applog.L().Warn("an EVM nonce gap fill is held back: a payment a reorg took may land at its nonce",
+					"blockchain_id", fill.BlockchainID, "fill_id", fill.ID, "nonce", fill.Nonce)
+				return nil
+			}
 			return w.sendNonceGapFill(ctx, network, fill)
 		}
 		if fill.Proven || fill.BlockID == nil || fill.BlockPosition == nil || fill.BlockHash == nil ||
@@ -192,6 +202,8 @@ func (w *Worker) fillNonceGap(ctx context.Context, network Network, fill nonceGa
 		return w.store.refuseNonceGapFill(ctx, fill, gapNonceTakenCode)
 	case account < nonce:
 		return w.store.refuseNonceGapFill(ctx, fill, gapNonceLowerEmptyCode)
+	case fill.PaymentLost:
+		return w.store.refuseNonceGapFill(ctx, fill, gapNoncePaymentCode)
 	}
 	signed, err := w.signNonceGapFill(readContext, network, fill, nonce)
 	if err != nil {

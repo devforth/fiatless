@@ -40,14 +40,14 @@ func settleLandedPayout(
 	testutil.MustExec(t, db, `
 		INSERT INTO chain_transactions (
 			id, blockchain_id, tx_hash, inclusion_block_id, inclusion_position, inclusion_block_hash,
-			state, succeeded, sender_address, recipient_address, fee, raw_fee,
+			state, succeeded, sender_address, metadata, recipient_address, fee, raw_fee,
 			effective_policy_id, effective_policy_version, required_confirmation_count,
 			current_confirmation_count, remaining_confirmation_count, progress_percent, required_position,
 			processed_position, confirmed_at, confirmation_calculated_at, scanner_stale, created_at, updated_at
-		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, ?, ?, 0.000021, '21000000000000', ?, 1, 1,
+		) VALUES (?, ?, ?, ?, 1, ?, 'confirmed', ?, ?, jsonb_build_object('nonce', ?::numeric), ?, 0.000021, '21000000000000', ?, 1, 1,
 			1, 0, 100, 1, 1, now(), now(), false, now(), now())`,
 		transaction.ID, fixture.blockchainID, prepared.TxHash, blockID, blockHash, succeeded,
-		fixture.signerAddress, strings.ToLower(storeDestination), policyID)
+		fixture.signerAddress, prepared.Nonce, strings.ToLower(storeDestination), policyID)
 	event := func(kind, key string) uuid.UUID {
 		id := uuid.New()
 		testutil.MustExec(t, db, `

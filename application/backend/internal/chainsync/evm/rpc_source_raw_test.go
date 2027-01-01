@@ -135,7 +135,8 @@ func rawFixtureRPC(t *testing.T, f rpcSourceFixture) *rawFakeRPC {
 	}
 	block["hash"] = f.block.Hash()
 	block["transactions"] = []any{map[string]any{
-		"hash": f.tx.Hash(), "from": f.from, "to": f.tx.To(), "value": (*hexutil.Big)(f.tx.Value()),
+		"hash": f.tx.Hash(), "from": f.from, "to": f.tx.To(), "nonce": hexutil.Uint64(f.tx.Nonce()),
+		"value": (*hexutil.Big)(f.tx.Value()),
 		"input": hexutil.Bytes(f.tx.Data()), "type": hexutil.Uint64(f.tx.Type()),
 		"gasPrice": (*hexutil.Big)(f.tx.GasPrice()), "chainId": (*hexutil.Big)(f.tx.ChainId()),
 		"blockHash": f.block.Hash(), "blockNumber": (*hexutil.Big)(f.block.Number()), "transactionIndex": hexutil.Uint64(0),

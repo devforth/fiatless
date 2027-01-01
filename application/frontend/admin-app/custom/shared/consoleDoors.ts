@@ -151,6 +151,8 @@ export type NonceGap = {
 /** What the fill asked for did, in a line; "" before one is asked. */
 export function nonceFillText(gap: NonceGap): string {
   if (gap.fill_status === null) return "";
+  if (gap.fill_refusal_code === "payment_at_nonce_reorged")
+    return `Nonce ${gap.fill_nonce} is not filled: it is the nonce of a payment a reorg took. Follow the runbook (${RUNBOOK_BASE}/payouts#payoutoffchain).`;
   if (gap.fill_status !== "refused")
     return `Fiatless fills the treasury's empty nonce ${gap.fill_nonce}. The payout lands behind it.`;
   return gap.fill_refusal_code === "lower_nonce_empty"
@@ -171,13 +173,14 @@ export function earlierPayoutText(chainCode: unknown, waits: boolean, gap: Nonce
       "Once the earlier one can no longer arrive, this one goes out by itself, or fails if its attempts are spent, or this page offers “Send anyway”.",
     );
   const paidByHand = `If it is confirmed, do not: its payment could be lost (${RUNBOOK_BASE}/payouts#payoutoffchain).`;
+  const offChain = `If it is confirmed, follow the runbook (${RUNBOOK_BASE}/payouts#payoutoffchain).`;
   // takesFeePolicy: EVM alone does.
   if (mayEnd && gap?.empty_nonce)
-    said.push("If the earlier one failed, press “Fill empty nonce” to stop it.", paidByHand);
+    said.push("If the earlier one failed, press “Fill empty nonce” to stop it.", offChain);
   else if (mayEnd && waits && takesFeePolicy(chainCode) && !gap?.fill_status)
     said.push(
       "If the earlier one failed, press “Fill empty nonce” to stop it: it shows here once a later payout is sent. If there is none, first make a small payout to a wallet of your own. If you have filled it already, wait: on Ethereum it takes about 26 minutes.",
-      paidByHand,
+      offChain,
     );
   else if (mayEnd && waits && chainCode === "bitcoin")
     said.push(
