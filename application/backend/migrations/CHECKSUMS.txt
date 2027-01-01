@@ -6,7 +6,7 @@
 # has no line here. The files under definitions/ are not listed: fiatless migrate applies a function, view or trigger
 # again whenever its file changes.
 # The baseline holds every table of its version. A database below that version is not upgraded: start with a new one.
-# The NEXT repair starts at version 253.
+# The NEXT repair starts at version 254.
 # A new versioned migration is one .up.sql at that version: a schema only goes forward. It adds its line below and
 # moves the line above, in one commit:
 #   cd application/backend/migrations && sha256sum $(ls *.sql | sort -t_ -k1 -n)
@@ -17,3 +17,4 @@ a008ac1de18306f8c426bc143c53399226e7878dad83352854aea0d7156389b5  248_payment_ho
 640209b076dcac52ec244ac34605ee471f4af10fe7aa69acccd72347597f7a6d  250_bitcoin_held_payment_returns.up.sql
 f464d5cccb79a40d6e6fc846e7e731748d12f97f8c94ba4c5fdd85b8894b6506  251_payment_holds_listing.up.sql
 46fcf029191d782f66176591c1808a02d84c26ef5c46ab30dd2a6f8fb5d59fac  252_failed_payout_twins.up.sql
+cad5b14f3fe0e0ac69b4ce144e6ca14f1b5f4c17237d4ed5b0254152bd963e0c  253_spent_coin_index.up.sql

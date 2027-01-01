@@ -14,6 +14,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 func (f *outboundFixture) requireNothingClaimed(t *testing.T, stage string) {
@@ -218,5 +219,39 @@ func TestARepeatPaidByHandWithTheFirstPayoutsCoinIsNotSent(t *testing.T) {
 				t.Fatalf("the lane claims %v (%v), want the next payout", execution.Lease.WithdrawalID, err)
 			}
 		})
+	}
+}
+
+// Each held repeat finds what spent the failed payout's coin by the coin's key, not among everything confirmed since the
+// coin's block. The statistics are from before the rows.
+func TestHeldRepeatsReadTheFailedPayoutsCoinByKey(t *testing.T) {
+	t.Parallel()
+	const repeats, later = 10, 2_000
+	f := failedPayoutWhoseCoinsAReorgFreed(t)
+	for range repeats {
+		f.seedWithdrawal(t, "0.005")
+	}
+	mustExec(t, f.db, `ANALYZE`)
+	testutil.WithTriggersDisabled(t, f.db, "chain_transactions", func(tx *gorm.DB) {
+		mustExec(t, tx, `INSERT INTO chain_transactions SELECT (jsonb_populate_record(one, jsonb_build_object(
+			'id', gen_random_uuid(), 'tx_hash', md5(n::text) || md5(n::text)))).*
+			FROM chain_transactions AS one, generate_series(1, ?::int) AS n WHERE id = ?`, later, f.chainTxID)
+	})
+	testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
+		mustExec(t, tx, `INSERT INTO chain_effects SELECT (jsonb_populate_record(one, jsonb_build_object(
+			'id', gen_random_uuid(), 'effect_key', 'in:' || n, 'effect_index', 10 + n))).*
+			FROM chain_effects AS one, generate_series(1, ?::int) AS n WHERE effect_key = ?`, later, "in:"+nonPalindromicTxID+":0")
+	})
+	tx := f.db.Begin()
+	defer tx.Rollback()
+	tables := []string{"chain_transactions", "chain_events", "chain_effects"}
+	before := testutil.RowsRead(t, tx, tables...)
+	var held int
+	if err := tx.Raw(`SELECT count(*) FROM withdrawals WHERE status = 'queued' AND payout_repeats_outflow(id)`).Row().
+		Scan(&held); err != nil || held != repeats {
+		t.Fatalf("premise: %d repeats are held (%v), want %d", held, err, repeats)
+	}
+	if read := testutil.RowsRead(t, tx, tables...) - before; read > later {
+		t.Errorf("%d held repeats read %d rows and index entries of the chain, want at most %d", repeats, read, later)
 	}
 }

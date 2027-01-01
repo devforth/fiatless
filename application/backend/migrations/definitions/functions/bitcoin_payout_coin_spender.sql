@@ -9,7 +9,7 @@ CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal
     AS $$
     SELECT min(spender.tx_hash)
       FROM (
-          SELECT later.id, later.tx_hash
+          SELECT DISTINCT later.id, later.tx_hash
             FROM (
                 SELECT array_agg('in:' || coin.txid || ':' || coin.vout) AS keys,
                        min((SELECT inclusion_position FROM public.chain_transactions
@@ -22,18 +22,17 @@ CREATE OR REPLACE FUNCTION public.bitcoin_payout_coin_spender(checked_withdrawal
                           AND version.blockchain_id = checked_blockchain_id
                         LIMIT 1)
                 HAVING count(*) > 0) AS spent
-           -- A coin keeps its first spender for ever, one a reorg took too, so the chain names the one that stands: from
-           -- the block that made the coins on, each step by key alone (ORDER BY its index, OFFSET 0).
+           -- A coin keeps its first spender for ever, one a reorg took too, so the chain names the one that stands: the
+           -- effect that spends the coin, its event and its transaction, each by key alone (OFFSET 0).
            CROSS JOIN LATERAL (
-               SELECT id, tx_hash FROM public.chain_transactions
-                WHERE blockchain_id = checked_blockchain_id AND state = 'confirmed'
-                  AND inclusion_position >= spent.created_at_position
-                ORDER BY inclusion_position) AS later
+               SELECT event_id FROM public.chain_effects
+                WHERE effect_key = ANY (spent.keys) AND left(effect_key, 3) = 'in:' OFFSET 0) AS effect
            CROSS JOIN LATERAL (
-               SELECT id FROM public.chain_events WHERE chain_transaction_id = later.id OFFSET 0) AS event
-           WHERE EXISTS (
-               SELECT 1 FROM public.chain_effects
-                WHERE event_id = event.id AND effect_key = ANY (spent.keys) OFFSET 0)
+               SELECT chain_transaction_id FROM public.chain_events WHERE id = effect.event_id OFFSET 0) AS event
+           CROSS JOIN LATERAL (
+               SELECT * FROM public.chain_transactions WHERE id = event.chain_transaction_id OFFSET 0) AS later
+           WHERE later.blockchain_id = checked_blockchain_id AND later.state = 'confirmed'
+             AND later.inclusion_position >= spent.created_at_position
           OFFSET 0) AS spender
      WHERE NOT EXISTS (
            SELECT 1
