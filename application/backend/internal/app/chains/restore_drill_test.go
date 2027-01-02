@@ -16,7 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/repositories"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
-	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
+	addresscodec "github.com/XRPLF/xrpl-go/address-codec"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/gagliardetto/solana-go"
 	"github.com/google/uuid"

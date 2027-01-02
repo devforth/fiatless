@@ -10,7 +10,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/scan"
 	"github.com/devforth/fiatless/application/backend/internal/models"
 
-	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
+	addresscodec "github.com/XRPLF/xrpl-go/address-codec"
 	"github.com/google/uuid"
 )
 

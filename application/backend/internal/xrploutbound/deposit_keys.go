@@ -33,7 +33,7 @@ func NewDepositKeys(keyGenerator *keywallet.BIPKeyGenerator) (*DepositKeys, erro
 	return &DepositKeys{keyGenerator: keyGenerator}, nil
 }
 
-// The SDK signs for any Account and tefBAD_AUTH comes only after the send is recorded, so the address is proven here.
+// Proven here, so the sweep lane sets aside a deposit whose key derives another address.
 func (keys *DepositKeys) Signer(ctx context.Context, key outbound.DepositKey) (DepositSigner, error) {
 	if ctx == nil || keys == nil || keys.keyGenerator == nil || key.WalletID == uuid.Nil {
 		return DepositSigner{}, outbound.ErrDepositKeyMismatch

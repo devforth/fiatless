@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
+	addresscodec "github.com/XRPLF/xrpl-go/address-codec"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 

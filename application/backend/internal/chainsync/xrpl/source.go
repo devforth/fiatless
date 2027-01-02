@@ -55,8 +55,7 @@ var errResponseTooLarge = httpclient.ErrResponseTooLarge
 // close_time counts from the Ripple epoch, 2000-01-01T00:00:00Z.
 const rippleEpochOffset = 946684800
 
-// Raw JSON-RPC, not xrpl-go: its client ignores ctx (a cancelled scan outlives its lease)
-// and models expanded transactions as []any.
+// Raw JSON-RPC, not xrpl-go: its client models expanded transactions as []any.
 type Source struct {
 	url    string
 	client *http.Client

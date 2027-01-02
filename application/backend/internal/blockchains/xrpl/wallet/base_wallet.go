@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Peersyst/xrpl-go/keypairs"
-	xrpl_types "github.com/Peersyst/xrpl-go/xrpl/transaction/types"
-	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
+	"github.com/XRPLF/xrpl-go/keypairs"
+	xrpl_types "github.com/XRPLF/xrpl-go/xrpl/transaction/types"
+	xrpl_wallet "github.com/XRPLF/xrpl-go/xrpl/wallet"
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 )
 

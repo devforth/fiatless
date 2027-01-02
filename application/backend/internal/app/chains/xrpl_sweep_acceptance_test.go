@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	binarycodec "github.com/Peersyst/xrpl-go/binary-codec"
+	binarycodec "github.com/XRPLF/xrpl-go/binary-codec"
 
 	"github.com/devforth/fiatless/application/backend/internal/chainids"
 	"github.com/devforth/fiatless/application/backend/internal/models"

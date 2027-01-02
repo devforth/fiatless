@@ -1,10 +1,11 @@
 package xrploutbound
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
-	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
+	xrpl_wallet "github.com/XRPLF/xrpl-go/xrpl/wallet"
 	"github.com/btcsuite/btcd/btcutil/v2/hdkeychain"
 	"github.com/btcsuite/btcd/chaincfg/v2"
 
@@ -104,15 +105,15 @@ func TestSignerRefusesUnusableInput(t *testing.T) {
 		t.Fatal("a nil key was accepted")
 	}
 	signer := deterministicSigner(t, 3)
-	if _, _, err := signer.Sign(nil); err == nil {
+	if _, _, err := signer.Sign(nil); !errors.Is(err, ErrInvalidSigner) {
 		t.Fatal("a nil payment was accepted")
 	}
-	if _, _, err := signer.Sign(map[string]any{"TransactionType": "Payment"}); err == nil {
+	if _, _, err := signer.Sign(map[string]any{"TransactionType": "Payment"}); !errors.Is(err, ErrInvalidSigner) {
 		t.Fatal("a payment with no account was accepted")
 	}
-	// The SDK itself signs both of these; only this lane's own guard refuses them.
+	// The SDK refuses both too; ErrInvalidSigner is this lane's own guard.
 	stranger := deterministicSigner(t, 5)
-	if _, _, err := signer.Sign(payment(stranger.Address(), signer.Address(), "1000", 1)); err == nil {
+	if _, _, err := signer.Sign(payment(stranger.Address(), signer.Address(), "1000", 1)); !errors.Is(err, ErrInvalidSigner) {
 		t.Fatal("a payment from another account was accepted")
 	}
 }

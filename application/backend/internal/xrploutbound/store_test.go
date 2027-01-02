@@ -16,7 +16,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/chainsync/provisioning"
 	"github.com/devforth/fiatless/application/backend/internal/testutil"
 
-	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
+	xrpl_wallet "github.com/XRPLF/xrpl-go/xrpl/wallet"
 	"github.com/google/uuid"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"

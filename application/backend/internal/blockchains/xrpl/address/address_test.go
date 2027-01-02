@@ -47,7 +47,7 @@ func TestAnythingButAClassicAddressIsRefusedWithoutAPanic(t *testing.T) {
 	}
 }
 
-// The decoder's cost grows with the square of the length: a node's megabyte would take it minutes.
+// xrpl-go's decoder before 0.4.0 took any length, at a cost that grows with its square.
 func TestALongStringOfTheAlphabetIsRefusedAtOnce(t *testing.T) {
 	started := time.Now()
 	if _, err := AccountID(strings.Repeat("H", 1<<20)); !errors.Is(err, ErrInvalid) || time.Since(started) > time.Second {

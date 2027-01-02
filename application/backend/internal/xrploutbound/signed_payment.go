@@ -9,8 +9,8 @@ import (
 	"slices"
 	"strings"
 
-	binarycodec "github.com/Peersyst/xrpl-go/binary-codec"
-	"github.com/Peersyst/xrpl-go/keypairs"
+	binarycodec "github.com/XRPLF/xrpl-go/binary-codec"
+	"github.com/XRPLF/xrpl-go/keypairs"
 )
 
 var ErrSignedPaymentMismatch = errors.New("XRPL signed bytes are not the payment that was asked for")

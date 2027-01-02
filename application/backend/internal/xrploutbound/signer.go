@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
+	xrpl_wallet "github.com/XRPLF/xrpl-go/xrpl/wallet"
 )
 
 // Wraps the SDK wallet directly: BaseXRPLWallet discards the hash the intent and settlement key on.
@@ -42,7 +42,7 @@ func (s *KeySigner) Sign(payment map[string]any) (string, string, error) {
 	if payment == nil {
 		return "", "", fmt.Errorf("%w: no payment to sign", ErrInvalidSigner)
 	}
-	// The SDK signs any map; a foreign Account fails as tefBAD_AUTH only after the send is recorded.
+	// Checked here first: xrpl-go before 0.4.0 signed for any Account.
 	account, _ := payment["Account"].(string)
 	if account != s.address {
 		return "", "", fmt.Errorf(

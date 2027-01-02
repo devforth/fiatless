@@ -25,7 +25,7 @@ import (
 	"github.com/devforth/fiatless/application/backend/internal/tronoutbound"
 	"github.com/devforth/fiatless/application/backend/internal/xrploutbound"
 
-	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
+	xrpl_wallet "github.com/XRPLF/xrpl-go/xrpl/wallet"
 	"github.com/btcsuite/btcd/address/v2/base58"
 	"github.com/ethereum/go-ethereum/crypto"
 	solanago "github.com/gagliardetto/solana-go"

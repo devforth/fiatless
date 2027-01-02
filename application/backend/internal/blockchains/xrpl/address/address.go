@@ -1,4 +1,4 @@
-// Package address reads an XRPL classic address without handing xrpl-go a string its decoder panics on.
+// Package address reads an XRPL classic address in its one canonical spelling.
 package address
 
 import (
@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"strings"
 
-	addresscodec "github.com/Peersyst/xrpl-go/address-codec"
+	addresscodec "github.com/XRPLF/xrpl-go/address-codec"
 )
 
 var ErrInvalid = errors.New("not an XRPL classic address")
 
-// xrpl-go's decoder indexes a 256-entry table by rune, so a character past U+00FF panics it.
+// Checked here first: xrpl-go's decoder before 0.4.0 panicked on a character past U+00FF.
 const alphabet = "rpshnaf39wBUDNEGHJKLM4PQRST7VWXYZ2bcdeCg65jkm8oFqi1tuvAxyz"
 
-// No classic address is longer; the decoder's cost grows with the square of the length.
+// No classic address is longer; the decoder before 0.4.0 took any length, at a cost that grows with its square.
 const maxLength = 35
 
 // AccountID decodes a classic address in its one canonical spelling; anything else is ErrInvalid.

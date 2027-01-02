@@ -31,7 +31,7 @@ const (
 	SendAmbiguous = outbound.SendAmbiguous
 )
 
-// Raw JSON-RPC: the xrpl-go client ignores cancellation and sleeps between retries.
+// Raw JSON-RPC: the xrpl-go client sleeps and sends again by itself after a 503.
 type NodeRPC struct {
 	url    string
 	client *http.Client

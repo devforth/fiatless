@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	binarycodec "github.com/Peersyst/xrpl-go/binary-codec"
-	xrpl_wallet "github.com/Peersyst/xrpl-go/xrpl/wallet"
+	binarycodec "github.com/XRPLF/xrpl-go/binary-codec"
+	xrpl_wallet "github.com/XRPLF/xrpl-go/xrpl/wallet"
 )
 
 // A signer that hands back bytes for something other than what it was asked to sign.
@@ -58,6 +58,9 @@ func paymentLies(t *testing.T, asked map[string]any) []signedLie {
 	t.Helper()
 	treasury, stranger := treasuryWallet(t), deterministicWallet(t, 5)
 	strangerAddress := string(stranger.ClassicAddress)
+	// The library signs only for the account its wallet names.
+	forger := *stranger
+	forger.ClassicAddress = treasury.ClassicAddress
 	lies := []signedLie{
 		{"differ in Account", signedWith(stranger, set("Account", strangerAddress))},
 		{"differ in Destination", signedWith(treasury, set("Destination", strangerAddress))},
@@ -77,7 +80,7 @@ func paymentLies(t *testing.T, asked map[string]any) []signedLie {
 			payment["Destination"] = strangerAddress
 			return treasury.Sign(payment)
 		}},
-		{"SigningPubKey is not the key", signedWith(stranger, func(map[string]any) {})},
+		{"SigningPubKey is not the key", signedWith(&forger, func(map[string]any) {})},
 		{"TxnSignature does not verify", func(payment map[string]any) (string, string, error) {
 			blob, hash := withTrueHash(t, forgedSignature(t, treasury, payment))
 			return blob, hash, nil
