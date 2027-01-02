@@ -14,6 +14,8 @@ import (
 // flagged as consumed at the scanner's block or proven so, or reorged out after it was linked. Read at the confirmed
 // block, where a full node keeps state; the proof counts once that block sinks below the deepest reorg the scanner
 // follows. A payout with a live proof is read again at each newer confirmed block, since a door fails it on that proof.
+// So are both nonces of a payout confirmed on a payment by hand that a reorg took, its own and the payment's; once it has
+// failed, each is read like a nonce given up, since a repeat the payment holds waits for the proof.
 func (s *Store) consumedPayoutCandidates(
 	ctx context.Context, networkIDs []uuid.UUID, reorgDepth uint64,
 ) ([]ConsumedNonceCheck, error) {
@@ -41,12 +43,20 @@ func (s *Store) consumedPayoutCandidates(
 		       ) AS withdrawal
 		 -- By key alone (OFFSET 0): without statistics it read every allocation.
 		 CROSS JOIN LATERAL (
-		       SELECT * FROM evm_nonce_allocations
-		        WHERE withdrawal_id = withdrawal.id AND blockchain_id = withdrawal.blockchain_id OFFSET 0) AS allocation
+		       SELECT id, address, nonce, status FROM evm_nonce_allocations
+		        WHERE withdrawal_id = withdrawal.id AND blockchain_id = withdrawal.blockchain_id
+		       UNION ALL
+		       SELECT NULL, sender_address, (metadata ->> 'nonce')::numeric, 'replaced' FROM chain_transactions
+		        WHERE id = withdrawal.chain_transaction_id AND state = 'reverted'
+		          AND sender_address IS NOT NULL AND metadata ->> 'nonce' IS NOT NULL
+		       OFFSET 0) AS allocation
 		 CROSS JOIN LATERAL (
-		       SELECT * FROM signed_transaction_intents
+		       SELECT id, tx_hash FROM signed_transaction_intents
 		        WHERE evm_nonce_allocation_id = allocation.id AND withdrawal_id = withdrawal.id
-		          AND protocol = 'evm' OFFSET 0) AS intent
+		          AND protocol = 'evm'
+		       UNION ALL
+		       SELECT NULL, withdrawal.tx_hash WHERE allocation.id IS NULL
+		       OFFSET 0) AS intent
 		 CROSS JOIN LATERAL (
 		       SELECT block.id, block.position, block.block_hash FROM chain_blocks AS block
 		        WHERE block.blockchain_id = withdrawal.blockchain_id AND block.status = 'canonical'
@@ -70,8 +80,11 @@ func (s *Store) consumedPayoutCandidates(
 		               AND flag.reason_code = ?))) OR
 		        (withdrawal.status = 'confirming' AND allocation.status = 'broadcast') OR
 		        (withdrawal.status IN ('confirmed', 'failed') AND
-		         -- One given up is read once more, until a proof stands again.
-		         (allocation.status = 'confirmed' OR allocation.status = 'replaced' AND proof.position IS NULL)))
+		         -- One given up is read once more, until a proof stands again; while the payout is confirmed on a
+		         -- payment a reorg took, at each newer block, since a door fails it on both proofs.
+		         (allocation.status = 'confirmed' OR allocation.status = 'replaced' AND (proof.position IS NULL OR
+		          withdrawal.status = 'confirmed' AND
+		          NOT `+outbound.OnChain("withdrawal.blockchain_id", "withdrawal.tx_hash")+`))))
 		   AND (proof.position IS NULL OR proof.position < confirmed.position)
 		   AND NOT `+outbound.OnChain("withdrawal.blockchain_id", "intent.tx_hash")+`
 		 ORDER BY random()

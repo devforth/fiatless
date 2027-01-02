@@ -306,6 +306,26 @@ func (f *recoveryFixture) confirmations(t *testing.T) {
 	}
 }
 
+// On Tron a closed window proves dead what the payout signed, never the payment by hand a reorg took.
+func TestATronPayoutWhosePaymentByHandAReorgTookIsNotFailed(t *testing.T) {
+	t.Parallel()
+	f := newRecoveryFixture(t)
+	f.signed(t, f.payout, lateHash)
+	payment := f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
+	testutil.BuryCheckpointBlock(t, f.db, f.network, "live:tron:canonical:v1", 70)
+	testutil.MustExec(t, f.db, `UPDATE chain_blocks SET block_time = now() + interval '1 hour' WHERE blockchain_id = ?`,
+		f.network)
+	if _, err := paidByAsRuntime(t, f.db, f.payout, paidHash); err != nil {
+		t.Fatalf("premise: confirm the payout on the payment by hand: %v", err)
+	}
+	f.reorgOut(t, payment)
+	_, err := failPayoutAsRuntime(t, f.db, failRequest(t, f.db, f.payout))
+	var refusal *DoorRefusal
+	if !errors.As(err, &refusal) || refusal.Code != FailPayoutPaymentReorged {
+		t.Fatalf("It was not paid answers %v, want %s", err, FailPayoutPaymentReorged)
+	}
+}
+
 // What the button refuses, and that a refusal changes nothing.
 func TestTheButtonRefusesATransactionThatDidNotPayThePayout(t *testing.T) {
 	f := newRecoveryFixture(t)

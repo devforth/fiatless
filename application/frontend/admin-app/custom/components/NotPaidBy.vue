@@ -5,7 +5,7 @@
       The chain shows a transfer of exactly this payout. If it was for this payout,
       {{
         can(core.adminUser, END_PAYOUT_DOOR)
-          ? "press “This transaction paid it” instead."
+          ? "press “This transaction paid it” instead, or leave the payout as it is if it is confirmed."
           : `do not go on: ${ASK_TO_END} to confirm it with this transaction.`
       }}
     </p>

@@ -223,7 +223,12 @@ func (payout stuckPayout) proofOfDeath(tx *gorm.DB) (map[string]any, error) {
 // person says of each that it paid something else.
 func refusePaid(tx *gorm.DB, withdrawalID uuid.UUID, notPaidBy []string) error {
 	var hashes []string
-	if err := tx.Raw(`SELECT DISTINCT tx_hash FROM public.payout_held_by(?) ORDER BY tx_hash`, withdrawalID).
+	// The payout page lists these same transfers (HELD_BY_SQL), so the person can tick each one named here.
+	if err := tx.Raw(`
+		SELECT tx_hash FROM public.payout_held_by(?)
+		UNION
+		SELECT tx_hash FROM public.payout_paid_at_its_nonce(?)
+		 ORDER BY tx_hash`, withdrawalID, withdrawalID).
 		Scan(&hashes).Error; err != nil {
 		return fmt.Errorf("read the transfers that paid the payout: %w", err)
 	}
@@ -232,8 +237,8 @@ func refusePaid(tx *gorm.DB, withdrawalID uuid.UUID, notPaidBy []string) error {
 		return nil
 	}
 	return &DoorRefusal{Code: FailPayoutPaidAfterThePoint, Message: "A transfer of exactly this payout is on chain, or may " +
-		"still land: " + strings.Join(hashes, ", ") + ". If it paid this payout, use \"This transaction paid it\". If it " +
-		"is for something else, tick that and try again."}
+		"still land: " + strings.Join(hashes, ", ") + ". If it paid this payout, use \"This transaction paid it\", or " +
+		"leave the payout as it is if it is confirmed. If it is for something else, tick that and try again."}
 }
 
 // The caller locked the payout, so only a trigger refuses this.

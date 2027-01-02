@@ -267,7 +267,8 @@ test("the two ends of a stuck payout are drawn for its state, and only with thei
     [{ status: "confirming" }, [true, true]],
     [{ status: "confirmed" }, [false, false]],
     [{ status: "confirmed", _undone: true }, [false, true]],
-    [{ status: "confirmed", _undone: true, _payment_reorged: true }, [false, false]], // it may land again
+    [{ status: "confirmed", _undone: true, _payment_reorged: true, _chain_code: "tron" }, [false, false]], // it may land again
+    [{ status: "confirmed", _undone: true, _payment_reorged: true, _chain_code: "ethereum" }, [false, true]],
     // Its own transaction: only on EVM and Tron can the backend prove it dead. One that landed again as a failure ends.
     [{ status: "confirmed", _undone: true, _off_chain: true, _chain_code: "ethereum" }, [false, true]],
     [{ status: "confirmed", _undone: true, _off_chain: true, _chain_code: "tron" }, [false, true]],
@@ -280,6 +281,16 @@ test("the two ends of a stuck payout are drawn for its state, and only with thei
     assert.deepEqual(await drawnFor([END], fields), offered, JSON.stringify(fields));
     assert.deepEqual(await drawnFor([], fields), [false, false], `without the key ${JSON.stringify(fields)}`);
   }
+});
+
+test("on EVM a payout whose payment a reorg took says to look for another payment first", async () => {
+  const page = await mountPage("pages/WithdrawalDetail.vue", {
+    keys: [SHOW, END],
+    params: { id: ID },
+    adminForth: payout({ status: "confirmed", _undone: true, _payment_reorged: true, _chain_code: "ethereum" }),
+    routes: shortfall({}),
+  });
+  assert.match(page.text(), /if nothing else has paid it since, and nothing can, end it as not paid/);
 });
 
 test("a stuck payout's page opens its Details for every role; a new one's stay closed", async () => {

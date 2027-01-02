@@ -237,6 +237,36 @@ func TestALandingReorgedOutBeforeItConfirmsLeavesThePayoutOffChain(t *testing.T)
 	}
 }
 
+// Another attempt landed and failed, so the ledger has its fee in the settlement's place. A second reorg of the settled
+// transaction charges nothing again, though the alert still counts the payout.
+func TestASecondReorgBesideAFailedAttemptChargesNothingAgain(t *testing.T) {
+	t.Parallel()
+	f := seedTronNetwork(t)
+	f.rewind(t, settleTronPayout(t, &f, 42, 420_000, true).Block)
+	other := f
+	other.txHash = strings.Repeat("0c", 32)
+	testutil.WithTriggersDisabled(t, f.db, "signed_transaction_intents", func(tx *gorm.DB) {
+		mustExec(t, tx, `
+			INSERT INTO signed_transaction_intents
+			SELECT (jsonb_populate_record(signed, jsonb_build_object('id', gen_random_uuid(), 'tx_hash', ?::text,
+			           'signing_generation', 2, 'signed_transaction_sha256', sha256('another attempt')))).*
+			  FROM signed_transaction_intents AS signed WHERE withdrawal_id = ?`, other.txHash, f.withdrawalID)
+	})
+	other.transactionID = writeAsScanner(t, f.db, f.blockchainID, other.payoutAt(t, 70, 300_000, false))
+	other.confirmAt(t, 70)
+	again := f.payoutAt(t, 200, 420_000, true)
+	writeAsScanner(t, f.db, f.blockchainID, again)
+	f.rewind(t, again.Block)
+	if got := settledByRole(t, f.db, f.withdrawalID); got != "network_fee=0 principal=0" {
+		t.Fatalf("the settlement charges %q, want nothing", got)
+	}
+	var counted bool
+	if err := f.db.Raw(`SELECT `+outbound.Unpaid("payout")+` FROM withdrawals AS payout WHERE id = ?`,
+		f.withdrawalID).Row().Scan(&counted); err != nil || !counted {
+		t.Fatalf("the alert counts the unpaid payout: %t (%v), want true", counted, err)
+	}
+}
+
 // Past the Tron lane: a payout whose own landing fared the other way keeps its settled principal on every family that
 // settles through the shared path, and only its fee and rent follow the chain.
 func TestAGenericLanePayoutThatLandsOtherwiseKeepsItsPrincipal(t *testing.T) {

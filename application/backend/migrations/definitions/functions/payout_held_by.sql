@@ -1,8 +1,10 @@
 -- Rule: lists what already paid a payout, or still may: a treasury incident's transaction with a transfer left for it,
---   or that a reorg took and may land again, unless an operator released the payout past it, which nobody can while
---   that transaction is an ended payout's own, or the one it was confirmed on, and anything that payout signed may
---   still pay; and, without an incident, an equal failed payout whose own bytes, or another spend of its Bitcoin coins, paid after all, or whose bytes
---   still may: nobody releases it while they may.
+--   or that a reorg took and may land again, or that landed again with no transfer left for it, nor one for every equal
+--   payout once confirmed on it, while what one of those signed may still pay, unless an operator released the payout
+--   past it. Nobody can in that last case, nor while that transaction, an ended payout's own or one a payout was
+--   confirmed on, is not confirmed and what that payout signed may still pay, or on EVM the transaction itself may,
+--   until another one holds its nonce. And, without an incident, an equal failed payout whose own bytes, or another
+--   spend of its Bitcoin coins, paid after all, or whose bytes still may: nobody releases it while they may.
 -- Mechanism: read only: the claims, the signing check, the operator doors and the console's payout page read it.
 -- Without it: a payout another transfer paid, or a failed one still can, could be sent again.
 CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS TABLE(incident_id uuid, chain_transaction_id uuid, tx_hash text)
@@ -11,28 +13,15 @@ CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS T
     AS $$
     -- DISTINCT: a transaction may pay the destination its amount twice.
     SELECT DISTINCT incident.id,
-           -- Another version of it, in a block and not confirmed, may pay too.
-           CASE WHEN landed.state = 'confirmed' OR NOT EXISTS (
-                     SELECT 1 FROM (SELECT withdrawal_id FROM public.signed_transaction_intents
-                                     WHERE blockchain_id = landed.blockchain_id AND tx_hash = landed.tx_hash
-                                    UNION ALL
-                                    -- Or that payout was confirmed on it: with it gone, what the payout signed may pay.
-                                    SELECT id FROM public.withdrawals WHERE chain_transaction_id = landed.id
-                                    OFFSET 0) AS signer
-                      WHERE public.ended_payout_may_land(signer.withdrawal_id) OR EXISTS (
-                            -- The first at or after its unique key, as in ended_payout_may_land.
-                            SELECT 1
-                              FROM (SELECT blockchain_id, tx_hash FROM public.signed_transaction_intents
-                                     WHERE withdrawal_id = signer.withdrawal_id OFFSET 0) AS version
-                             CROSS JOIN LATERAL (
-                                   SELECT blockchain_id, tx_hash, state FROM public.chain_transactions AS nearest
-                                    WHERE (nearest.blockchain_id, nearest.tx_hash) >= (version.blockchain_id, version.tx_hash)
-                                    ORDER BY nearest.blockchain_id, nearest.tx_hash
-                                    LIMIT 1) AS own
-                             WHERE own.blockchain_id = version.blockchain_id AND own.tx_hash = version.tx_hash
-                               AND own.state IN ('detected', 'confirming')))
+           CASE WHEN landed.state = 'confirmed' AND NOT again.unpaid OR NOT signed.may_pay
                 THEN incident.chain_transaction_id END,
-           landed.tx_hash
+           -- It did not pay them all: what may still pay is what an equal payout confirmed on it signed.
+           COALESCE(CASE WHEN again.unpaid AND signed.may_pay THEN (
+               SELECT own.tx_hash
+                 FROM (SELECT withdrawal_id, tx_hash FROM public.signed_transaction_intents
+                        WHERE withdrawal_id = ANY (equal.payouts) OFFSET 0) AS own
+                ORDER BY public.ended_payout_may_land(own.withdrawal_id) DESC, own.tx_hash
+                LIMIT 1) END, landed.tx_hash)
       FROM public.withdrawals AS withdrawal
      -- From the payout, each step by key alone (OFFSET 0): asked of every incident, thousands of held payouts beside
      -- as many incidents took the claim past its deadline.
@@ -46,15 +35,61 @@ CREATE OR REPLACE FUNCTION public.payout_held_by(p_withdrawal_id uuid) RETURNS T
      CROSS JOIN LATERAL (
            SELECT chain_transaction_id FROM public.chain_events WHERE id = credit.event_id OFFSET 0) AS event
      CROSS JOIN LATERAL (
-           SELECT id, chain_transaction_id FROM public.treasury_incidents
+           SELECT id, chain_transaction_id, kind FROM public.treasury_incidents
             WHERE chain_transaction_id = event.chain_transaction_id
               AND chain_asset_id = withdrawal.chain_asset_id AND blockchain_id = withdrawal.blockchain_id
-              AND kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
+              AND kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed', 'confirmed_payout_failed')
               AND NOT paid_no_payout
            OFFSET 0) AS incident
       JOIN public.chain_transactions AS landed ON landed.id = incident.chain_transaction_id
+     -- One payment by hand may settle many payouts: these are for the same coin, amount and address as this one.
+     CROSS JOIN LATERAL (
+           SELECT ARRAY(SELECT id FROM public.withdrawals
+                         WHERE chain_transaction_id = landed.id AND chain_asset_id = withdrawal.chain_asset_id
+                           AND amount = withdrawal.amount
+                           AND lower(destination_address) = lower(withdrawal.destination_address)) AS payouts
+           OFFSET 0) AS equal
+     -- Landed again, it may fail or skip a transfer: it answers for as many equal payouts, ended ones too, as it shows
+     -- transfers. With one left for this payout it is itself what a person is asked about.
+     CROSS JOIN LATERAL (
+           SELECT landed.state = 'confirmed' AND cardinality(equal.payouts)
+                  > public.withdrawal_transfer_count(equal.payouts[1], landed.id)
+                  AND NOT public.transaction_pays_payout(withdrawal.id, landed.id) AS unpaid) AS again
+     CROSS JOIN LATERAL (
+           -- Another version of it, in a block and not confirmed, may pay too.
+           -- So may the payment a reorg took, until it confirms again or another transaction holds its EVM nonce.
+           SELECT EXISTS (
+                     SELECT 1 FROM (SELECT withdrawal_id FROM public.signed_transaction_intents
+                                     WHERE blockchain_id = landed.blockchain_id AND tx_hash = landed.tx_hash
+                                    UNION ALL
+                                    -- Or that payout was confirmed on it: with it gone, what the payout signed may
+                                    -- pay. Once it is confirmed again, only an equal payout's can pay this debt.
+                                    SELECT id FROM public.withdrawals
+                                     WHERE chain_transaction_id = landed.id
+                                       AND (landed.state <> 'confirmed' OR id = ANY (equal.payouts))
+                                    OFFSET 0) AS signer
+                      WHERE public.ended_payout_may_land(signer.withdrawal_id)
+                         OR landed.state <> 'confirmed' AND landed.metadata ->> 'nonce' IS NOT NULL
+                            AND NOT public.evm_payout_nonce_consumed_elsewhere(landed.blockchain_id,
+                                landed.sender_address, (landed.metadata ->> 'nonce')::numeric, landed.tx_hash)
+                         OR EXISTS (
+                            -- The first at or after its unique key, as in ended_payout_may_land.
+                            SELECT 1
+                              FROM (SELECT blockchain_id, tx_hash FROM public.signed_transaction_intents
+                                     WHERE withdrawal_id = signer.withdrawal_id OFFSET 0) AS version
+                             CROSS JOIN LATERAL (
+                                   SELECT blockchain_id, tx_hash, state FROM public.chain_transactions AS nearest
+                                    WHERE (nearest.blockchain_id, nearest.tx_hash) >= (version.blockchain_id, version.tx_hash)
+                                    ORDER BY nearest.blockchain_id, nearest.tx_hash
+                                    LIMIT 1) AS own
+                             WHERE own.blockchain_id = version.blockchain_id AND own.tx_hash = version.tx_hash
+                               AND own.state IN ('detected', 'confirming'))) AS may_pay) AS signed
      WHERE withdrawal.id = p_withdrawal_id AND withdrawal.kind = 'payout'
-       AND (landed.state <> 'confirmed' OR
+       -- The payment it is confirmed on is no other transfer.
+       AND landed.id IS DISTINCT FROM withdrawal.chain_transaction_id
+       -- Nobody answers for a failed landing, so once it can land no more it holds nothing.
+       AND (landed.state <> 'confirmed' AND incident.kind <> 'confirmed_payout_failed' OR
+            (landed.state <> 'confirmed' OR again.unpaid) AND signed.may_pay OR
             public.transaction_pays_payout(withdrawal.id, incident.chain_transaction_id))
        AND NOT EXISTS (
            SELECT 1 FROM public.repeated_payout_releases AS released

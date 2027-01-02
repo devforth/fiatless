@@ -42,7 +42,7 @@ const NoPayoutSendHold = `NOT EXISTS (SELECT 1 FROM public.payout_send_holds)`
 // their transactions' effects in the incident's asset, by key alone (OFFSET 0) whatever the statistics say (alias moved).
 const (
 	RepeatIncidents = ` FROM treasury_incidents AS incident
-	 WHERE incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed')
+	 WHERE incident.kind IN ('outside_outflow', 'reserved_input_spent', 'failed_payout_landed', 'confirmed_payout_failed')
 	   AND NOT incident.paid_no_payout`
 	repeatMoves = ` FROM (SELECT incident.chain_transaction_id, incident.chain_asset_id` + RepeatIncidents + `) AS incident
 	 CROSS JOIN LATERAL (SELECT event.id FROM chain_events AS event

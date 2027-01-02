@@ -160,7 +160,7 @@ export function nonceFillText(gap: NonceGap): string {
     : `Nonce ${gap.fill_nonce} was not filled: another transaction already took it.`;
 }
 
-/** A row of public.payout_held_by: a transfer that paid exactly this payout, or, with no chain_transaction_id, an
+/** A row of HELD_BY_SQL: a transfer that paid exactly this payout, or, with no chain_transaction_id, an
  * earlier payout's transaction that may still arrive. */
 export type HeldBy = { incident_id: string | null; chain_transaction_id: string | null; tx_hash: string };
 

@@ -89,11 +89,16 @@ func TestTheOffChainGaugeCountsThePayoutsAReorgTook(t *testing.T) {
 	n.takeNonces(t, "{3,4}")
 	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
 
-	// Another version of the first payout lands.
+	// Another version of the first payout lands and fails: nobody is paid. Then one that may have paid lands.
 	var payout uuid.UUID
 	if err := db.Raw(`SELECT id FROM withdrawals WHERE tx_hash = ?`, taken).Row().Scan(&payout); err != nil {
 		t.Fatal(err)
 	}
+	failed := "0x" + n.hash()
+	n.signedIntent(t, payout, failed)
+	testutil.MustExec(t, db, `UPDATE chain_transactions SET succeeded = false WHERE id = ?`,
+		n.transaction(t, failed, "confirming", true, 0))
+	requireGauge(t, renderAsRuntime(t, db, nil), series, 1, 0)
 	version := "0x" + n.hash()
 	n.signedIntent(t, payout, version)
 	n.transaction(t, version, "confirming", true, 0)

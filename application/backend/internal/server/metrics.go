@@ -56,15 +56,15 @@ const withdrawalsOverTheFeeLimitSQL = `
 	        WHERE intent.withdrawal_id = payout.id AND intent.withdrawal_fencing_token = payout.lease_fencing_token)
 	 GROUP BY payout.blockchain_id, payout.kind`
 
-// What a reorg took and has not landed again: confirmed payouts, and any other settled move that still may. A failed EVM
-// payout is never sent again, so every later payout waits on its empty nonce; a sweep's address waits for the sweep. From
-// each network's reverted transactions and lost proofs.
+// What a reorg took: confirmed payouts nothing has paid since, and any other settled move that may still land. A failed
+// EVM payout is never sent again, so every later payout waits on its empty nonce; a sweep's address waits for the
+// sweep. From each network's reverted transactions and lost proofs.
 var payoutsOffChainSQL = `
 	SELECT moved.blockchain_id::text, count(*)
 	  FROM blockchains AS network
 	 CROSS JOIN LATERAL ` + outbound.TakenByReorg("blockchain_id = network.id", "moved") + `
 	 WHERE (moved.kind = 'payout' OR moved.payment_hold_id IS NOT NULL) AND moved.status = 'confirmed'
-	       AND ` + outbound.OffChain("moved") + `
+	       AND ` + outbound.Unpaid("moved") + `
 	    OR ` + outbound.MayLandAgain("moved") + `
 	 GROUP BY moved.blockchain_id`
 
@@ -181,7 +181,8 @@ var metricsStateQueries = []stateCountQuery{
 		metric: "fiatless_payouts_off_chain",
 		help: "Ended payouts, sweeps and gas top-ups that a chain reorganisation left without the transaction that ended " +
 			"them, their own or another, by network: confirmed payouts, and held payments sent to an address, that have " +
-			"not landed again, and any other that may still land. On Bitcoin only payouts are counted.",
+			"no transaction of their own on chain, or only ones that did not pay them, and any other that may still " +
+			"land. On Bitcoin only payouts are counted.",
 		label: "network_id",
 		sql:   payoutsOffChainSQL,
 	},

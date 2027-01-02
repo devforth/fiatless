@@ -799,9 +799,10 @@ paths:
           once another transaction spent one of its coins.
         - `transfer_pays_this_payout`: Fiatless knows a transfer of exactly
           this payout, on chain or taken by a reorg, or an equal failed payout
-          may still land. End the payout as paid (`confirmPaidPayout`), or list
-          every such hash in `not_paid_by` once a person has checked that it
-          paid, or would pay, something else.
+          may still land. End the payout as paid (`confirmPaidPayout`), or
+          leave it as it is if it is confirmed, or list every such hash in
+          `not_paid_by` once a person has checked that it paid, or would pay,
+          something else.
         - `its_coins_paid_this_payout`: the transaction that spent this Bitcoin
           payout's coins paid it. No list overrides this one.
         - `payout_still_in_its_lane`: Fiatless may still pay it. It must be
@@ -812,16 +813,21 @@ paths:
         - `payout_ended`: it has failed already.
         - `payout_was_paid`: it is confirmed, and its transaction stands.
         - `paying_transaction_reorged`: it was confirmed on a transaction it did
-          not sign, and a chain reorganisation took that one back. It may land
-          again, so the payout stays confirmed.
+          not sign, and a chain reorganisation took that one back. That one, or
+          one the payout signed, may still land or has landed, so the payout
+          stays confirmed. It ends here only on EVM, if the treasury's address
+          sent that transaction, once other transactions hold its nonce and the
+          nonce of what the payout signed, if it signed anything, below the
+          reorg depth the scanner follows.
         - `recovery_open`: a restored database's recovery is open. Accept it
           first (`fiatless recovery-accept`).
 
         A confirmed payout is ended here only where a chain reorganisation
         undid it: its transaction landed again and failed, or it is proven dead
-        (Tron and EVM). Where the payout's own transaction landed and Fiatless
-        cannot read from it that it paid, this records that it did not, and the
-        payout ends on it in a minute.
+        (the payout's own on Tron and EVM; on EVM also one it did not sign,
+        which the treasury's address sent). Where the payout's own transaction
+        landed and Fiatless cannot read from it that it paid, this records that
+        it did not, and the payout ends on it in a minute.
 
         Send `checked_not_paid: true` once a person has checked on chain that
         the treasury did not pay the payout, a `reason`, and the id of the audit
@@ -908,8 +914,8 @@ paths:
         - `payment_at_nonce_reorged`: a payout is confirmed on a transaction
           the treasury sent at that nonce, and a reorg took it. It may land
           again, and the fill would cancel it for good. This refusal ends
-          once a transaction the payout itself signed is on chain, unless
-          that one did not pay it: the other would then pay a second time.
+          once a transaction that payout itself signed is on chain and did not
+          fail to pay it: the other could then pay a second time.
 
         Send the `nonce`, a `reason`, and the id of the audit event the console
         recorded for the person, a few minutes ago at most, with these very
@@ -982,8 +988,12 @@ paths:
         A queued payout also waits while a failed payout of the same amount to
         the same address may still land. Nothing releases it until that one
         cannot land (`earlier_payout_may_land`). The same answer comes while a
-        reorg has taken the transfer that holds the payout and the ended payout
-        that signed it, or was confirmed on it, may still land.
+        reorg has taken the transfer that holds the payout, or it landed again,
+        pays neither this payout nor every equal one once confirmed on it, and
+        the ended payout that signed it, or an equal one once confirmed on it,
+        may still land; or, on EVM, if a payout was confirmed on that transfer,
+        until it confirms again or another transaction holds its nonce below the
+        reorg depth the scanner follows.
 
         Refused with `409` unless the payout is queued and such a transfer
         holds it (`payout_not_held_by_an_outflow`). Send a `reason` and the id

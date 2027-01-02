@@ -23,8 +23,9 @@ const (
 )
 
 // Fails a confirmed payout a reorg undid and reverses what it charged the ledger, once: its transaction landed again as
-// a failure, or left the chain and is proven dead, which a transaction the payout did not sign never is. The lifecycle
-// trigger checks the same and announces payout.failed.
+// a failure, or left the chain and is proven dead. On EVM a payment by hand from the treasury counts too, once another
+// transaction holds its nonce and nothing the payout signed can land. The lifecycle trigger checks the same and announces
+// payout.failed.
 func failReorgedPayout(
 	tx *gorm.DB, door ConsoleDoor, person string, payout stuckPayout, notPaidBy []string,
 ) (DoorAnswer, error) {
@@ -43,11 +44,18 @@ func failReorgedPayout(
 		           (signed_sends_are_provably_absent(payout.id, payout.blockchain_id) AND EXISTS (
 		               -- Tron alone, as the lifecycle trigger
 		               SELECT 1 FROM signed_transaction_intents AS signed
-		                WHERE signed.withdrawal_id = payout.id AND signed.protocol = 'tron')) OR EXISTS (
+		                WHERE signed.withdrawal_id = payout.id AND signed.tx_hash = payout.tx_hash
+		                  AND signed.protocol = 'tron')) OR EXISTS (
 		               SELECT 1 FROM evm_nonce_allocations AS allocation
 		                WHERE allocation.withdrawal_id = payout.id AND allocation.status = 'confirmed'
 		                  AND evm_payout_nonce_consumed_elsewhere(payout.blockchain_id, allocation.address,
-		                      allocation.nonce, payout.tx_hash))) AS dead,
+		                      allocation.nonce, payout.tx_hash))
+		               OR (payout_can_land_no_more(payout.id) AND EXISTS (
+		               SELECT 1 FROM chain_signer_bindings AS signer
+		                WHERE signer.blockchain_id = payout.blockchain_id
+		                  AND lower(signer.main_address) = settled_on.sender_address
+		                  AND evm_payout_nonce_consumed_elsewhere(payout.blockchain_id, settled_on.sender_address,
+		                      (settled_on.metadata ->> 'nonce')::numeric, settled_on.tx_hash)))) AS dead,
 		       settled_on.state = 'confirmed'
 		           AND withdrawal_transaction_outcome(payout.id, settled_on.id) IS FALSE AS landed_failed
 		  FROM withdrawals AS payout
@@ -55,10 +63,11 @@ func failReorgedPayout(
 		 WHERE payout.id = ? AND payout.kind = 'payout' AND payout.status = 'confirmed'`, payout.ID).Scan(&settled).Error; err != nil {
 		return DoorAnswer{}, fmt.Errorf("read the payout's transaction: %w", err)
 	}
-	if settled.Reverted && !settled.Own {
+	// A payment by hand that failed proves nothing of what the payout signed.
+	if !settled.Own && (settled.Reverted && !settled.Dead || settled.LandedFailed && !payout.Dead) {
 		return DoorAnswer{}, &DoorRefusal{Code: FailPayoutPaymentReorged, Message: "A chain reorganisation took back the " +
-			"transaction that paid this payout, and it may land again. The payout stays confirmed. Look the transaction " +
-			"up on an explorer and tell the merchant what the chain shows."}
+			"transaction that paid this payout. It, or one the payout signed, may still land or has landed, so the payout " +
+			"stays confirmed. Do not pay again before you follow the runbook's PayoutOffChain."}
 	}
 	if settled.Reverted && !settled.Dead {
 		return DoorAnswer{}, refuseMayLand()

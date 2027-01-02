@@ -72,7 +72,22 @@ func transactionIs(network, hash, state string) string {
 // OffChain says a settled withdrawal (alias) left the chain with a reorg: its books stay, the transaction it settled on
 // is reverted, and nothing it signed is on chain, but for what ended another one. It ends by itself once one of its
 // transactions lands again.
-func OffChain(withdrawal string) string {
+func OffChain(withdrawal string) string { return offChain(withdrawal, "") }
+
+// Unpaid is OffChain, but a transaction of its own that did not pay it does not end it: the alert goes on. Not for the
+// ledger, which has booked that one in the settlement's place and would charge the settlement again.
+func Unpaid(withdrawal string) string {
+	return offChain(withdrawal, `
+	        AND public.withdrawal_transaction_outcome(`+withdrawal+`.id, `+ownLanded+`) IS DISTINCT FROM FALSE`)
+}
+
+// The transaction own names is on chain, so the first at or after its key is it.
+const ownLanded = `(
+	                   SELECT id FROM chain_transactions
+	                    WHERE (blockchain_id, tx_hash) >= (own.blockchain_id, own.tx_hash)
+	                    ORDER BY blockchain_id, tx_hash LIMIT 1)`
+
+func offChain(withdrawal, paid string) string {
 	return `(` + withdrawal + `.status IN ('confirmed', 'failed') AND EXISTS (
 	     SELECT 1 FROM chain_transactions AS settled_on
 	      WHERE settled_on.id = ` + withdrawal + `.chain_transaction_id AND settled_on.state = 'reverted' OFFSET 0)
@@ -81,11 +96,8 @@ func OffChain(withdrawal string) string {
 	            SELECT blockchain_id, tx_hash FROM signed_transaction_intents
 	             WHERE withdrawal_id = ` + withdrawal + `.id OFFSET 0) AS own
 	      WHERE ` + OnChain("own.blockchain_id", "own.tx_hash") + `
-	        AND NOT EXISTS ( -- it is on chain, so the first at or after its key is it
-	            SELECT 1 FROM withdrawals WHERE chain_transaction_id = (
-	                   SELECT id FROM chain_transactions
-	                    WHERE (blockchain_id, tx_hash) >= (own.blockchain_id, own.tx_hash)
-	                    ORDER BY blockchain_id, tx_hash LIMIT 1))))`
+	        AND NOT EXISTS (
+	            SELECT 1 FROM withdrawals WHERE chain_transaction_id = ` + ownLanded + `)` + paid + `))`
 }
 
 // MayLandAgain says a settled withdrawal (alias) has nothing on chain, and nothing proves its bytes dead.
@@ -112,7 +124,7 @@ func AnotherVersionLanded(transaction string) string {
 // PayoutOffChain says the ledger's count of the asset (both arguments are SQL expressions) waits for a payout a reorg
 // undid, so no Count or gap credit may book its money as new: a confirmed one with no transaction confirmed now, or
 // whose own landed again and failed (until a person fails it), and a failed one that may charge its fee again or landed
-// again and is still to confirm.
+// again and is still to confirm. Not for a payment by hand that failed: the reorg gave its money back.
 func PayoutOffChain(network, asset string) string {
 	return `(SELECT EXISTS (
 	     SELECT 1 FROM ` + UnconfirmedByReorg("target.network", "payout") + `
@@ -131,9 +143,11 @@ func PayoutOffChain(network, asset string) string {
 	             WHERE blockchain_id = target.network AND chain_asset_id = target.asset
 	               AND kind = 'confirmed_payout_failed' OFFSET 0) AS failed
 	      CROSS JOIN LATERAL (
-	            SELECT id, kind, status FROM withdrawals WHERE chain_transaction_id = failed.chain_transaction_id
+	            SELECT id, kind, status, tx_hash FROM withdrawals WHERE chain_transaction_id = failed.chain_transaction_id
 	            OFFSET 0) AS payout
 	      WHERE payout.kind = 'payout' AND payout.status = 'confirmed'
+	        AND EXISTS (SELECT 1 FROM signed_transaction_intents AS own
+	                     WHERE own.withdrawal_id = payout.id AND own.tx_hash = payout.tx_hash)
 	        AND public.withdrawal_transaction_outcome(payout.id, failed.chain_transaction_id) IS FALSE)
 	  FROM (SELECT CAST(` + network + ` AS uuid) AS network, CAST(` + asset + ` AS uuid) AS asset) AS target)`
 }

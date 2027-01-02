@@ -41,7 +41,8 @@ BEGIN
     END IF;
 
     -- A person fails a confirmed payout that did not pay: its transaction landed again as a failure, or a reorg took it
-    -- and its bytes are dead for good, as those of a transaction it did not sign never are.
+    -- and its bytes are dead for good. One it did not sign is, on EVM alone, once the treasury sent it and another
+    -- transaction took its nonce, and nothing the payout signed can land either.
     IF OLD.status = 'confirmed' AND OLD.kind = 'payout' AND
        NEW.status = 'failed' AND NEW.failure_code = 'failed_by_operator' THEN
         unchanged := NEW;
@@ -71,6 +72,13 @@ BEGIN
                               AND allocation.status = 'confirmed'
                               AND public.evm_payout_nonce_consumed_elsewhere(
                                   OLD.blockchain_id, allocation.address, allocation.nonce, OLD.tx_hash))
+                       OR (public.payout_can_land_no_more(OLD.id) AND EXISTS (
+                           SELECT 1
+                             FROM public.chain_signer_bindings AS signer
+                            WHERE signer.blockchain_id = OLD.blockchain_id
+                              AND lower(signer.main_address) = settled_on.sender_address
+                              AND public.evm_payout_nonce_consumed_elsewhere(OLD.blockchain_id, settled_on.sender_address,
+                                  (settled_on.metadata ->> 'nonce')::numeric, settled_on.tx_hash)))
                    END
                -- What it charged is back in the ledger first, but for the fee of a landing that failed.
                AND NOT EXISTS (

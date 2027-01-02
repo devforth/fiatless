@@ -362,6 +362,42 @@ func TestAPayoutBehindHeldRepeatsOfFailedOnesReadsEachByKey(t *testing.T) {
 	}
 }
 
+// One payment by hand settled hundreds of payouts, and a customer's next equal payout asks it about that customer's
+// alone: asked of every payout on it, each of them read every transfer of the payment.
+func TestARepeatAsksAPaymentOfManyPayoutsAboutItsOwn(t *testing.T) {
+	t.Parallel()
+	const settled, bound = 300, 3_000
+	f := newRecoveryFixture(t)
+	transfer := f.landed(t, paidHash, recoveryDestination, "2.5", 0, 0)
+	f.incident(t, transfer, "outside_outflow")
+	const destination = `CASE WHEN n > 1 THEN 'TSettled' || n ELSE ? END`
+	testutil.WithTriggersDisabled(t, f.db, "withdrawals", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `INSERT INTO withdrawals SELECT (jsonb_populate_record(one, jsonb_build_object(
+			'id', gen_random_uuid(), 'external_id', 'settled-' || n, 'destination_address', `+destination+`, 'status', 'confirmed',
+			'next_attempt_at', NULL, 'broadcast_at', one.created_at, 'completed_at', now(),
+			'chain_transaction_id', ?::uuid, 'tx_hash', ?::text))).*
+			FROM withdrawals AS one, generate_series(1, ?::int) AS n WHERE id = ?`,
+			recoveryDestination, transfer, paidHash, settled, f.payout)
+	})
+	testutil.WithTriggersDisabled(t, f.db, "chain_effects", func(tx *gorm.DB) {
+		testutil.MustExec(t, tx, `INSERT INTO chain_effects SELECT (jsonb_populate_record(one, jsonb_build_object(
+			'id', gen_random_uuid(), 'effect_key', 'settled:' || n, 'effect_index', 1000 + n, 'address', 'TSettled' || n))).*
+			FROM chain_effects AS one, generate_series(2, ?::int) AS n
+			WHERE amount = 2.5 AND event_id IN (SELECT id FROM chain_events WHERE chain_transaction_id = ?)`, settled, transfer)
+	})
+	testutil.MustExec(t, f.db, `ANALYZE`)
+	tx := f.db.Begin()
+	defer tx.Rollback()
+	before := testutil.RowsRead(t, tx, "chain_effects")
+	var held int
+	if err := tx.Raw(`SELECT count(*) FROM payout_held_by(?)`, f.payout).Row().Scan(&held); err != nil || held != 0 {
+		t.Fatalf("the payment holds the next payout %d times (%v), want none: it answers for the one it settled", held, err)
+	}
+	if read := testutil.RowsRead(t, tx, "chain_effects") - before; read > bound {
+		t.Errorf("the next payout reads %d movements and index entries of %d settled ones, want at most %d", read, settled, bound)
+	}
+}
+
 // A claim that read its candidate before a hold committed re-reads every hold in its write.
 func TestASharedClaimThatReadItsCandidateBeforeAHoldLeavesThePayoutQueued(t *testing.T) {
 	for name, hold := range map[string]func(t *testing.T, f *recoveryFixture, transfer uuid.UUID){

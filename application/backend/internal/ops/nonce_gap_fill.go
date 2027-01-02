@@ -110,7 +110,7 @@ func FillNonceGap(ctx context.Context, db *gorm.DB, request FillNonceGapRequest)
 		if payment != "" {
 			return &DoorRefusal{Code: GapFillPaymentReorged, Message: fmt.Sprintf(
 				"a payout was confirmed on transaction %s at nonce %s, and a reorg took it: a fill would cancel it for good. "+
-					"If a lower nonce is empty, fill that one first. The runbook's PayoutOffChain says what comes next",
+					"Before you fill any other nonce, read the runbook's PayoutOffChain",
 				payment, nonce)}
 		}
 		if live {

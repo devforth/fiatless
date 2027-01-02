@@ -229,6 +229,7 @@ import { caseTabsFor } from "../lib/cases";
 import { setPageTitle } from "../lib/pageTitle";
 import { payoutDetails, payoutRow, referenceText } from "../lib/payoutList";
 import { ASK_TO_TOP_UP, type Shortfall } from "../shared/treasuryReceive";
+import { takesFeePolicy } from "../shared/withdrawalForm";
 import { consoleCatalog } from "../lib/catalogData";
 import { payoutDots, payoutMark } from "../shared/withdrawalState";
 
@@ -244,7 +245,8 @@ const canReadDestination = computed(() => can(core.adminUser, "field:withdrawals
 const mayEnd = computed(() => can(core.adminUser, END_PAYOUT_DOOR));
 // Confirmed, then a reorg took its transaction or ran it again as a failure.
 const undone = computed(() => record.value?.status === "confirmed" && record.value._undone === true);
-// Confirmed on a transaction it did not sign, which a reorg took: nothing here ends it.
+// Confirmed on a transaction it did not sign, which a reorg took: only on EVM (takesFeePolicy) can the backend prove
+// that one dead.
 const PAYMENT_REORGED =
   "A chain reorganisation took back the transaction that paid this payout, and it may land again. The payout stays " +
   "confirmed. Look the transaction up on an explorer and tell the merchant what the chain shows.";
@@ -255,7 +257,7 @@ const OWN_REORGED =
 const noEnd = computed(() =>
   !undone.value
     ? ""
-    : record.value?._payment_reorged === true
+    : record.value?._payment_reorged === true && !takesFeePolicy(record.value._chain_code)
       ? PAYMENT_REORGED
       : record.value?._off_chain === true && ["bitcoin", "solana", "xrpl"].includes(String(record.value._chain_code))
         ? OWN_REORGED
@@ -267,8 +269,12 @@ const offersNotPaid = computed(() => (undone.value ? !noEnd.value : offersPaidBy
 // What the two ends are for, or whom to ask without their key.
 const endNote = computed(() => {
   if (noEnd.value) return noEnd.value;
-  if (undone.value)
-    return `A chain reorganisation undid this payout. If it cannot land again, ${mayEnd.value ? "end it as not paid" : ASK_TO_END}.`;
+  if (undone.value) {
+    const end = mayEnd.value ? "end it as not paid" : ASK_TO_END;
+    return record.value?._payment_reorged === true
+      ? `A chain reorganisation took back the transaction that paid this payout. Look on chain: if nothing else has paid it since, and nothing can, ${end}.`
+      : `A chain reorganisation undid this payout. If it cannot land again, ${end}.`;
+  }
   return offersPaidBy.value && (mayEnd.value || stuck.value)
     ? `Stuck? Look on chain, then ${mayEnd.value ? "say what happened" : ASK_TO_END}.`
     : "";

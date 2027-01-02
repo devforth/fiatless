@@ -141,7 +141,8 @@ func (n *evmForkNode) forkFrom(position, head uint64) {
 	n.mutex.Lock()
 	defer n.mutex.Unlock()
 	n.head = head
-	n.build(position, head, n.headers[position-1].Hash(), 7)
+	// Another branch each time, also within one second.
+	n.build(position, head, n.headers[position-1].Hash(), uint64(time.Now().UnixNano())) //nolint:gosec // G115: after 1970
 }
 
 func drainTo(t *testing.T, db *gorm.DB, bundle *evmruntime.Bundle, blockchainID uuid.UUID, next int64) {
@@ -245,6 +246,7 @@ type consumedNonceLane struct {
 	signer       *wallet.BaseEthereumWallet
 	payoutTx     *types.Transaction
 	payoutHash   string
+	cancel       *types.Transaction // the manual cancel that took its nonce
 }
 
 func seedConsumedNonceLane(t *testing.T) consumedNonceLane {
@@ -304,6 +306,7 @@ func seedConsumedNonceLane(t *testing.T) consumedNonceLane {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lane.cancel = cancel
 	node.mineTreasuryTransaction(18, cancel)
 	lane.bundle, err = evmruntime.NewBundle(t.Context(), db, []evmruntime.Network{{
 		BlockchainID: blockchainID, ChainID: evmLaneChainID, NodeProvider: "evm-consumed-nonce", Node: node,
